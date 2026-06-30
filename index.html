@@ -107,6 +107,78 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   const _PROJECT = 'map-music-eb8aa';
   const _API_KEY = 'AIzaSyBausGqamGuEbxV8NdHfuRY0Tx21LELj-Y';
 
+  // ── Auth Anônimo (Firebase) ────────────────────────────────────────────────
+  // Todas as chamadas ao Firestore passam a exigir um usuário autenticado
+  // (request.auth != null nas Regras). Como o app não força login para usar
+  // mapa/música/calendário, usamos Auth Anônimo do Firebase: o navegador recebe
+  // um uid + idToken automaticamente, sem pedir nada ao usuário. O token é
+  // anexado (Authorization: Bearer ...) em toda chamada ao Firestore dentro
+  // de _ft(), e renovado sozinho antes de expirar (idTokens duram 1h).
+  let _authIdToken = null;
+  let _authRefreshToken = null;
+  let _authExpiresAt = 0; // epoch ms
+  let _authInFlight = null; // evita sign-in/refresh duplicado em paralelo
+
+  async function _signInAnon() {
+    const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + _API_KEY, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ returnSecureToken: true })
+    });
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error((d.error && d.error.message) || 'anon_auth_failed');
+    _authIdToken = d.idToken;
+    _authRefreshToken = d.refreshToken;
+    _authExpiresAt = Date.now() + (parseInt(d.expiresIn || '3600', 10) * 1000) - 60000; // margem de 60s
+    return _authIdToken;
+  }
+
+  async function _refreshAuthToken() {
+    const r = await fetch('https://securetoken.googleapis.com/v1/token?key=' + _API_KEY, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(_authRefreshToken)
+    });
+    const d = await r.json();
+    if (!r.ok || d.error) throw new Error('refresh_failed');
+    _authIdToken = d.id_token;
+    _authRefreshToken = d.refresh_token;
+    _authExpiresAt = Date.now() + (parseInt(d.expires_in || '3600', 10) * 1000) - 60000;
+    return _authIdToken;
+  }
+
+  // Garante um idToken válido, fazendo sign-in/refresh apenas uma vez mesmo
+  // que várias chamadas ao Firestore disparem ao mesmo tempo no boot do app.
+  async function _ensureAuthToken() {
+    if (_authIdToken && Date.now() < _authExpiresAt) return _authIdToken;
+    if (_authInFlight) return _authInFlight;
+    _authInFlight = (async () => {
+      try {
+        if (_authRefreshToken) return await _refreshAuthToken();
+        return await _signInAnon();
+      } catch(e) {
+        // Sem auth: chamadas ao Firestore vão falhar com 401/403 (rede ou regras).
+        // Os call-sites já tratam esse erro e tentam novamente.
+        _authIdToken = null;
+        return null;
+      } finally {
+        _authInFlight = null;
+      }
+    })();
+    return _authInFlight;
+  }
+
+  // Quando um usuário real faz login/registo, passamos a usar o idToken DELE
+  // (em vez do anônimo) nas chamadas ao Firestore — assim request.auth.uid
+  // bate com o uid do documento em 'usuarios/{uid}', permitindo regras mais
+  // específicas de dono do documento.
+  function _adotarTokenReal(d) {
+    if (!d || !d.idToken) return;
+    _authIdToken = d.idToken;
+    _authRefreshToken = d.refreshToken || _authRefreshToken;
+    _authExpiresAt = Date.now() + (parseInt(d.expiresIn || d.expires_in || '3600', 10) * 1000) - 60000;
+  }
+
   // Fetch com timeout de 10s para evitar hanging no Safari iOS
   // _ft: wrapper de fetch/XHR com fallback automático para Safari iOS
   // O fetch com mode:'cors' pode falhar em file:// ou Safari ITP
@@ -143,15 +215,23 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     });
   }
 
-  function _ft(url, opts) {
+  async function _ft(url, opts) {
     var reqOpts = Object.assign({}, opts || {});
     delete reqOpts.signal;
     delete reqOpts.mode; // Remover mode:'cors' — causa preflight que Safari bloqueia
+    // Regras do Firestore exigem request.auth != null — anexa o idToken (anônimo
+    // ou de usuário logado) automaticamente só nas chamadas ao Firestore.
+    if (url.indexOf('https://firestore.googleapis.com/') === 0) {
+      var token = await _ensureAuthToken();
+      if (token) {
+        reqOpts.headers = Object.assign({}, reqOpts.headers || {}, { 'Authorization': 'Bearer ' + token });
+      }
+    }
     // Tenta fetch primeiro; se falhar com erro de rede, usa XHR como fallback
     var timeoutMs = 15000;
     var fetchPromise = fetch(url, reqOpts).catch(function(fetchErr) {
       // fetch falhou (Load failed, CORS, etc.) — tenta XHR
-      return _xhrFetch(url, opts);
+      return _xhrFetch(url, reqOpts);
     });
     var timeoutPromise = new Promise(function(_, reject) {
       setTimeout(function() { reject(new Error('timeout')); }, timeoutMs);
@@ -258,7 +338,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const code = err.error && err.error.code;
         // 403 = regras bloqueiam, não adianta tentar novamente
         if (code === 403 || code === 401) {
-          if (window._DEBUG) console.error('Firebase 403: Regras bloqueando. Firebase Console → Firestore → Regras → allow read, write: if true');
+          if (window._DEBUG) console.error('Firebase 403: Regras bloqueando a escrita. Verifique se o Auth Anônimo está ativo no Firebase Console (Authentication → Sign-in method) e se as Regras do Firestore exigem apenas request.auth != null.');
           if (typeof showToast === 'function') showToast('Firestore bloqueado (403). Verifique as Regras no Firebase Console.');
           return false;
         }
@@ -289,6 +369,40 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     } catch(e) { return false; }
   }
 
+  // FIX RACE (entrar/sair da sala): grava ou remove APENAS o campo aninhado
+  // viewers.<uid>, nunca o mapa 'viewers' inteiro. Isso evita que duas pessoas
+  // entrando/saindo quase ao mesmo tempo se sobrescrevam uma à outra (o que
+  // antes podia "perder" um visitante já conectado quando um segundo entrava).
+  // nome === null remove o uid do mapa; onlineCount é best-effort (só exibição).
+  async function _setViewerField(path, uid, nome, onlineCount) {
+    const maskParts = ['viewers.' + uid];
+    const fields = {};
+    if (nome !== null && nome !== undefined) {
+      fields.viewers = { mapValue: { fields: { [uid]: { stringValue: nome } } } };
+    }
+    if (onlineCount !== undefined) {
+      maskParts.push('onlineCount');
+      fields.onlineCount = { integerValue: String(onlineCount) };
+    }
+    const suffix = '&updateMask.fieldPaths=' + maskParts.map(encodeURIComponent).join('&updateMask.fieldPaths=');
+    for (let attempt = 0; attempt <= 2; attempt++) {
+      try {
+        const r = await _ft(_url(path, suffix), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields })
+        });
+        if (r.ok) return true;
+        const err = await r.json().catch(() => ({}));
+        const code = err.error && err.error.code;
+        if (code === 403 || code === 401) return false;
+        if (attempt < 2) await new Promise(res => setTimeout(res, 500 * (attempt + 1)));
+      } catch(e) {
+        if (attempt < 2) await new Promise(res => setTimeout(res, 500 * (attempt + 1)));
+      }
+    }
+    return false;
+  }
 
   async function _query(collection, filters, orderField, limitN) {
     const sf = (filters || []).map(f => ({
@@ -480,6 +594,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         }
         const d = await r.json();
         if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
+        _adotarTokenReal(d);
         return { ok: true, uid: d.localId, idToken: d.idToken };
       } catch(e) {
         const isTimeout = e.message === 'timeout';
@@ -505,6 +620,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           }
           const d = await r.json();
           if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
+          _adotarTokenReal(d);
           return { ok: true, uid: d.localId, idToken: d.idToken };
         } catch(e) {
           const isTimeout = e.message === 'timeout';
@@ -552,6 +668,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         });
         const d = await r.json();
         if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
+        _adotarTokenReal(d);
         return { ok: true, idToken: d.idToken };
       } catch(e) { return { ok: false, msg: 'Erro de rede' }; }
     },
@@ -792,9 +909,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           if (!jaEsta && Object.keys(viewers).length >= 9) {
             return { erro: 'lotada' };
           }
-          viewers[viewerUid] = viewerNome;
-          var onlineCount = Object.keys(viewers).length + 1;
-          await _set('salas/' + codigo, { viewers: viewers, onlineCount: onlineCount }, true);
+          var onlineCountEstimado = (jaEsta ? Object.keys(viewers).length : Object.keys(viewers).length + 1) + 1;
+          // FIX RACE: grava só viewers.<uid> (campo aninhado), não o mapa 'viewers' inteiro —
+          // assim dois viewers entrando ao mesmo tempo não se sobrescrevem mais.
+          await _setViewerField('salas/' + codigo, viewerUid, viewerNome, onlineCountEstimado);
           return { ok: true, data: data };
         } catch(e) {
           var status = e && e.status;
@@ -812,12 +930,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const data = await _get('salas/' + codigo);
         if (!data) return;
         const viewers = Object.assign({}, data.viewers || {});
-        delete viewers[viewerUid];
-        const onlineCount = Math.max(1, Object.keys(viewers).length + 1);
-        await _set('salas/' + codigo, { viewers, onlineCount }, true);
+        const onlineCount = Math.max(1, Object.keys(viewers).length); // estimativa pós-saída
+        // FIX RACE: remove só viewers.<uid> via updateMask, não regrava o mapa inteiro.
+        await _setViewerField('salas/' + codigo, viewerUid, null, onlineCount);
       } catch(e) {}
     },
-    _set, _get, // expostos para setlist público e outras features internas
+    _set, _get, _ft, _url, _API_KEY, _PROJECT, // expostos para setlist público, diagnóstico e outras features internas
     async enviarMensagemSala(codigo, msg) {
       try { return await _add('salas/' + codigo + '/mensagens', msg); } catch(e) { return false; }
     },
@@ -1003,6 +1121,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   }
 
   window._fbReady = true;
+  // Pré-aquece o Auth Anônimo (fire-and-forget) para já ter um idToken pronto
+  // antes da 1ª chamada real ao Firestore. Não bloqueia o boot do app; se falhar,
+  // _ensureAuthToken() tenta de novo automaticamente na próxima chamada via _ft().
+  _ensureAuthToken().catch(function(){});
   // Usa setTimeout(0) para garantir que Script[3] já registou o listener
   // antes do evento ser disparado (os scripts executam em ordem síncrona)
   setTimeout(function() {
@@ -1470,6 +1592,32 @@ function _pinVerificar() {
   }
 
 
+// ── Idioma (PT/EN/ES) ────────────────────────────────────────────────────────
+// Por enquanto troca só o estado visual dos botões e lembra a escolha entre
+// sessões; o texto do app continua em português até a tradução completa.
+window._i18nLang = 'pt'; // valor inicial; ajustado pelo localStorage no DOMContentLoaded
+
+function _i18nAtualizarBotoesIdioma() {
+  ['pt', 'en', 'es'].forEach(function(lang) {
+    var btnBarra = document.getElementById('ob-lang-' + lang);
+    if (btnBarra) btnBarra.style.opacity = (window._i18nLang === lang) ? '1' : '0.4';
+  });
+  var botoesTela = document.querySelectorAll('.ob-lang-btn');
+  botoesTela.forEach(function(btn) {
+    btn.classList.toggle('sel', btn.getAttribute('data-lang') === window._i18nLang);
+  });
+}
+
+function obSelecionarIdioma(lang) {
+  if (['pt', 'en', 'es'].indexOf(lang) === -1) return;
+  window._i18nLang = lang;
+  _lsSet('map_idioma_v1', lang);
+  _i18nAtualizarBotoesIdioma();
+  // Se a tela inicial de seleção de idioma estiver visível, avança para o login
+  var telaSelecao = document.getElementById('ob-lang-select');
+  if (telaSelecao && telaSelecao.style.display !== 'none') telaSelecao.style.display = 'none';
+}
+
 // ── Abas ──────────────────────────────────────────────────────────────────────
 function obMostrarAba(aba) {
   const isLogin = aba === 'login';
@@ -1686,14 +1834,15 @@ async function obDiagnosticarConexao() {
   var msgEl = document.getElementById('login-msg');
   if (msgEl) { msgEl.style.color = 'rgba(138,92,246,0.9)'; msgEl.style.fontSize = '10px'; msgEl.style.lineHeight = '1.6'; msgEl.textContent = 'Testando...'; }
 
-  var API_KEY = _API_KEY; // usa a constante já definida — chave não duplicada no fonte
+  var API_KEY = window._fb._API_KEY; // FIX: _API_KEY não existe neste escopo (era ReferenceError)
+  var PROJECT = window._fb._PROJECT;
   var linhas = [];
   linhas.push('Protocolo: ' + window.location.protocol);
   linhas.push('Online: ' + navigator.onLine);
 
   try {
     var r1 = await Promise.race([
-      fetch('https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents?pageSize=1&key=' + API_KEY, {mode:'cors'}),
+      window._fb._ft('https://firestore.googleapis.com/v1/projects/' + PROJECT + '/databases/(default)/documents?pageSize=1&key=' + API_KEY),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
     ]);
     linhas.push('Firestore: ' + r1.status);
@@ -1737,6 +1886,10 @@ window._setPerfil = function(dados) {
 window._invalidarCachePerfil = function() { window._perfilCache = null; };
 
 document.addEventListener('DOMContentLoaded', function() {
+
+  // ── Idioma — aplica a preferência salva (ou 'pt' por padrão) nos botões ──────
+  window._i18nLang = _lsGet('map_idioma_v1', 'pt');
+  _i18nAtualizarBotoesIdioma();
 
   // ── Link seguro de acesso — verificar antes de qualquer render ───────────────
   (function() {
@@ -10004,7 +10157,7 @@ async function diagnosticarSala() {
   var pingOk = false, pingStatus = 0, pingMsg = '';
   try {
     var r1 = await Promise.race([
-      fetch(BASE + '?pageSize=1&key=' + API_KEY),
+      window._fb._ft(BASE + '?pageSize=1&key=' + API_KEY),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
     ]);
     pingStatus = r1.status;
@@ -10022,7 +10175,7 @@ async function diagnosticarSala() {
   var salaStatus = 0, salaBody = null;
   try {
     var r2 = await Promise.race([
-      fetch(BASE + '/salas/' + code + '?key=' + API_KEY),
+      window._fb._ft(BASE + '/salas/' + code + '?key=' + API_KEY),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
     ]);
     salaStatus = r2.status;
@@ -10033,7 +10186,7 @@ async function diagnosticarSala() {
   }
 
   if (salaStatus === 403 || salaStatus === 401) {
-    setConnStatus('REGRAS DO FIRESTORE BLOQUEIAM (HTTP ' + salaStatus + ')\n\nSolucao:\n1. Acesse console.firebase.google.com\n2. Projeto "map-music-eb8aa"\n3. Firestore Database > Regras\n4. Mude para: allow read, write: if true;', 'error');
+    setConnStatus('ACESSO NEGADO PELAS REGRAS (HTTP ' + salaStatus + ')\n\nSolucao:\n1. Acesse console.firebase.google.com\n2. Projeto "map-music-eb8aa"\n3. Authentication > Sign-in method > ative "Anonimo"\n4. Firestore Database > Regras > confirme que exigem apenas request.auth != null', 'error');
     return;
   }
   if (salaStatus === 404 || (salaBody && salaBody.error && salaBody.error.code === 404)) {
