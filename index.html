@@ -107,78 +107,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   const _PROJECT = 'map-music-eb8aa';
   const _API_KEY = 'AIzaSyBausGqamGuEbxV8NdHfuRY0Tx21LELj-Y';
 
-  // ── Auth Anônimo (Firebase) ────────────────────────────────────────────────
-  // Todas as chamadas ao Firestore passam a exigir um usuário autenticado
-  // (request.auth != null nas Regras). Como o app não força login para usar
-  // mapa/música/calendário, usamos Auth Anônimo do Firebase: o navegador recebe
-  // um uid + idToken automaticamente, sem pedir nada ao usuário. O token é
-  // anexado (Authorization: Bearer ...) em toda chamada ao Firestore dentro
-  // de _ft(), e renovado sozinho antes de expirar (idTokens duram 1h).
-  let _authIdToken = null;
-  let _authRefreshToken = null;
-  let _authExpiresAt = 0; // epoch ms
-  let _authInFlight = null; // evita sign-in/refresh duplicado em paralelo
-
-  async function _signInAnon() {
-    const r = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + _API_KEY, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ returnSecureToken: true })
-    });
-    const d = await r.json();
-    if (!r.ok || d.error) throw new Error((d.error && d.error.message) || 'anon_auth_failed');
-    _authIdToken = d.idToken;
-    _authRefreshToken = d.refreshToken;
-    _authExpiresAt = Date.now() + (parseInt(d.expiresIn || '3600', 10) * 1000) - 60000; // margem de 60s
-    return _authIdToken;
-  }
-
-  async function _refreshAuthToken() {
-    const r = await fetch('https://securetoken.googleapis.com/v1/token?key=' + _API_KEY, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(_authRefreshToken)
-    });
-    const d = await r.json();
-    if (!r.ok || d.error) throw new Error('refresh_failed');
-    _authIdToken = d.id_token;
-    _authRefreshToken = d.refresh_token;
-    _authExpiresAt = Date.now() + (parseInt(d.expires_in || '3600', 10) * 1000) - 60000;
-    return _authIdToken;
-  }
-
-  // Garante um idToken válido, fazendo sign-in/refresh apenas uma vez mesmo
-  // que várias chamadas ao Firestore disparem ao mesmo tempo no boot do app.
-  async function _ensureAuthToken() {
-    if (_authIdToken && Date.now() < _authExpiresAt) return _authIdToken;
-    if (_authInFlight) return _authInFlight;
-    _authInFlight = (async () => {
-      try {
-        if (_authRefreshToken) return await _refreshAuthToken();
-        return await _signInAnon();
-      } catch(e) {
-        // Sem auth: chamadas ao Firestore vão falhar com 401/403 (rede ou regras).
-        // Os call-sites já tratam esse erro e tentam novamente.
-        _authIdToken = null;
-        return null;
-      } finally {
-        _authInFlight = null;
-      }
-    })();
-    return _authInFlight;
-  }
-
-  // Quando um usuário real faz login/registo, passamos a usar o idToken DELE
-  // (em vez do anônimo) nas chamadas ao Firestore — assim request.auth.uid
-  // bate com o uid do documento em 'usuarios/{uid}', permitindo regras mais
-  // específicas de dono do documento.
-  function _adotarTokenReal(d) {
-    if (!d || !d.idToken) return;
-    _authIdToken = d.idToken;
-    _authRefreshToken = d.refreshToken || _authRefreshToken;
-    _authExpiresAt = Date.now() + (parseInt(d.expiresIn || d.expires_in || '3600', 10) * 1000) - 60000;
-  }
-
   // Fetch com timeout de 10s para evitar hanging no Safari iOS
   // _ft: wrapper de fetch/XHR com fallback automático para Safari iOS
   // O fetch com mode:'cors' pode falhar em file:// ou Safari ITP
@@ -215,23 +143,15 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     });
   }
 
-  async function _ft(url, opts) {
+  function _ft(url, opts) {
     var reqOpts = Object.assign({}, opts || {});
     delete reqOpts.signal;
     delete reqOpts.mode; // Remover mode:'cors' — causa preflight que Safari bloqueia
-    // Regras do Firestore exigem request.auth != null — anexa o idToken (anônimo
-    // ou de usuário logado) automaticamente só nas chamadas ao Firestore.
-    if (url.indexOf('https://firestore.googleapis.com/') === 0) {
-      var token = await _ensureAuthToken();
-      if (token) {
-        reqOpts.headers = Object.assign({}, reqOpts.headers || {}, { 'Authorization': 'Bearer ' + token });
-      }
-    }
     // Tenta fetch primeiro; se falhar com erro de rede, usa XHR como fallback
     var timeoutMs = 15000;
     var fetchPromise = fetch(url, reqOpts).catch(function(fetchErr) {
       // fetch falhou (Load failed, CORS, etc.) — tenta XHR
-      return _xhrFetch(url, reqOpts);
+      return _xhrFetch(url, opts);
     });
     var timeoutPromise = new Promise(function(_, reject) {
       setTimeout(function() { reject(new Error('timeout')); }, timeoutMs);
@@ -338,7 +258,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const code = err.error && err.error.code;
         // 403 = regras bloqueiam, não adianta tentar novamente
         if (code === 403 || code === 401) {
-          if (window._DEBUG) console.error('Firebase 403: Regras bloqueando a escrita. Verifique se o Auth Anônimo está ativo no Firebase Console (Authentication → Sign-in method) e se as Regras do Firestore exigem apenas request.auth != null.');
+          if (window._DEBUG) console.error('Firebase 403: Regras bloqueando. Firebase Console → Firestore → Regras → allow read, write: if true');
           if (typeof showToast === 'function') showToast('Firestore bloqueado (403). Verifique as Regras no Firebase Console.');
           return false;
         }
@@ -369,40 +289,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     } catch(e) { return false; }
   }
 
-  // FIX RACE (entrar/sair da sala): grava ou remove APENAS o campo aninhado
-  // viewers.<uid>, nunca o mapa 'viewers' inteiro. Isso evita que duas pessoas
-  // entrando/saindo quase ao mesmo tempo se sobrescrevam uma à outra (o que
-  // antes podia "perder" um visitante já conectado quando um segundo entrava).
-  // nome === null remove o uid do mapa; onlineCount é best-effort (só exibição).
-  async function _setViewerField(path, uid, nome, onlineCount) {
-    const maskParts = ['viewers.' + uid];
-    const fields = {};
-    if (nome !== null && nome !== undefined) {
-      fields.viewers = { mapValue: { fields: { [uid]: { stringValue: nome } } } };
-    }
-    if (onlineCount !== undefined) {
-      maskParts.push('onlineCount');
-      fields.onlineCount = { integerValue: String(onlineCount) };
-    }
-    const suffix = '&updateMask.fieldPaths=' + maskParts.map(encodeURIComponent).join('&updateMask.fieldPaths=');
-    for (let attempt = 0; attempt <= 2; attempt++) {
-      try {
-        const r = await _ft(_url(path, suffix), {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ fields })
-        });
-        if (r.ok) return true;
-        const err = await r.json().catch(() => ({}));
-        const code = err.error && err.error.code;
-        if (code === 403 || code === 401) return false;
-        if (attempt < 2) await new Promise(res => setTimeout(res, 500 * (attempt + 1)));
-      } catch(e) {
-        if (attempt < 2) await new Promise(res => setTimeout(res, 500 * (attempt + 1)));
-      }
-    }
-    return false;
-  }
 
   async function _query(collection, filters, orderField, limitN) {
     const sf = (filters || []).map(f => ({
@@ -594,7 +480,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         }
         const d = await r.json();
         if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-        _adotarTokenReal(d);
         return { ok: true, uid: d.localId, idToken: d.idToken };
       } catch(e) {
         const isTimeout = e.message === 'timeout';
@@ -620,7 +505,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           }
           const d = await r.json();
           if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-          _adotarTokenReal(d);
           return { ok: true, uid: d.localId, idToken: d.idToken };
         } catch(e) {
           const isTimeout = e.message === 'timeout';
@@ -668,7 +552,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         });
         const d = await r.json();
         if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-        _adotarTokenReal(d);
         return { ok: true, idToken: d.idToken };
       } catch(e) { return { ok: false, msg: 'Erro de rede' }; }
     },
@@ -811,17 +694,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const testUrl = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents?key=' + _API_KEY + '&pageSize=1';
         try {
           const testR = await _ft(testUrl);
-          // Apenas verifica se chegou resposta — qualquer HTTP code significa que o Firestore responde
-          // (401/403 são normais sem auth, 200/400 são OK também)
-          if (window._DEBUG) console.log('Firebase ping:', testR.status);
-        } catch(te) {
-          // Sem resposta alguma = sem internet
-          if (!navigator.onLine) {
-            if (window._DEBUG) console.error('Firebase rede:', te.message);
-            return false;
-          }
-          // Se online mas ping falhou, tenta criar mesmo assim (pode ser CORS bloqueado pelo browser)
-        }
+          if (!testR.ok) {
+            const testErr = await testR.json().catch(() => ({}));
+            if (window._DEBUG) console.error('Firebase conectividade:', testR.status, JSON.stringify(testErr));
+          } else {
+              }
+        } catch(te) { if (window._DEBUG) console.error('Firebase rede:', te.message); }
 
         const result = await _set('salas/' + codigo, {
           codigo, hostUid, hostNome,
@@ -904,15 +782,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           if (!data || Object.keys(data).length === 0) return { erro: 'nao_encontrada' };
           if (data.ativa === false) return { erro: 'encerrada' };
           var viewers = Object.assign({}, data.viewers || {});
-          // Limite: host + 9 viewers = máximo 10 pessoas
-          var jaEsta = !!viewers[viewerUid];
-          if (!jaEsta && Object.keys(viewers).length >= 9) {
-            return { erro: 'lotada' };
-          }
-          var onlineCountEstimado = (jaEsta ? Object.keys(viewers).length : Object.keys(viewers).length + 1) + 1;
-          // FIX RACE: grava só viewers.<uid> (campo aninhado), não o mapa 'viewers' inteiro —
-          // assim dois viewers entrando ao mesmo tempo não se sobrescrevem mais.
-          await _setViewerField('salas/' + codigo, viewerUid, viewerNome, onlineCountEstimado);
+          viewers[viewerUid] = viewerNome;
+          var onlineCount = Object.keys(viewers).length + 1;
+          await _set('salas/' + codigo, { viewers: viewers, onlineCount: onlineCount }, true);
           return { ok: true, data: data };
         } catch(e) {
           var status = e && e.status;
@@ -930,12 +802,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const data = await _get('salas/' + codigo);
         if (!data) return;
         const viewers = Object.assign({}, data.viewers || {});
-        const onlineCount = Math.max(1, Object.keys(viewers).length); // estimativa pós-saída
-        // FIX RACE: remove só viewers.<uid> via updateMask, não regrava o mapa inteiro.
-        await _setViewerField('salas/' + codigo, viewerUid, null, onlineCount);
+        delete viewers[viewerUid];
+        const onlineCount = Math.max(1, Object.keys(viewers).length + 1);
+        await _set('salas/' + codigo, { viewers, onlineCount }, true);
       } catch(e) {}
     },
-    _set, _get, _ft, _url, _API_KEY, _PROJECT, // expostos para setlist público, diagnóstico e outras features internas
+    _set, _get, // expostos para setlist público e outras features internas
     async enviarMensagemSala(codigo, msg) {
       try { return await _add('salas/' + codigo + '/mensagens', msg); } catch(e) { return false; }
     },
@@ -1121,10 +993,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   }
 
   window._fbReady = true;
-  // Pré-aquece o Auth Anônimo (fire-and-forget) para já ter um idToken pronto
-  // antes da 1ª chamada real ao Firestore. Não bloqueia o boot do app; se falhar,
-  // _ensureAuthToken() tenta de novo automaticamente na próxima chamada via _ft().
-  _ensureAuthToken().catch(function(){});
   // Usa setTimeout(0) para garantir que Script[3] já registou o listener
   // antes do evento ser disparado (os scripts executam em ordem síncrona)
   setTimeout(function() {
@@ -1592,32 +1460,6 @@ function _pinVerificar() {
   }
 
 
-// ── Idioma (PT/EN/ES) ────────────────────────────────────────────────────────
-// Por enquanto troca só o estado visual dos botões e lembra a escolha entre
-// sessões; o texto do app continua em português até a tradução completa.
-window._i18nLang = 'pt'; // valor inicial; ajustado pelo localStorage no DOMContentLoaded
-
-function _i18nAtualizarBotoesIdioma() {
-  ['pt', 'en', 'es'].forEach(function(lang) {
-    var btnBarra = document.getElementById('ob-lang-' + lang);
-    if (btnBarra) btnBarra.style.opacity = (window._i18nLang === lang) ? '1' : '0.4';
-  });
-  var botoesTela = document.querySelectorAll('.ob-lang-btn');
-  botoesTela.forEach(function(btn) {
-    btn.classList.toggle('sel', btn.getAttribute('data-lang') === window._i18nLang);
-  });
-}
-
-function obSelecionarIdioma(lang) {
-  if (['pt', 'en', 'es'].indexOf(lang) === -1) return;
-  window._i18nLang = lang;
-  _lsSet('map_idioma_v1', lang);
-  _i18nAtualizarBotoesIdioma();
-  // Se a tela inicial de seleção de idioma estiver visível, avança para o login
-  var telaSelecao = document.getElementById('ob-lang-select');
-  if (telaSelecao && telaSelecao.style.display !== 'none') telaSelecao.style.display = 'none';
-}
-
 // ── Abas ──────────────────────────────────────────────────────────────────────
 function obMostrarAba(aba) {
   const isLogin = aba === 'login';
@@ -1834,15 +1676,14 @@ async function obDiagnosticarConexao() {
   var msgEl = document.getElementById('login-msg');
   if (msgEl) { msgEl.style.color = 'rgba(138,92,246,0.9)'; msgEl.style.fontSize = '10px'; msgEl.style.lineHeight = '1.6'; msgEl.textContent = 'Testando...'; }
 
-  var API_KEY = window._fb._API_KEY; // FIX: _API_KEY não existe neste escopo (era ReferenceError)
-  var PROJECT = window._fb._PROJECT;
+  var API_KEY = _API_KEY; // usa a constante já definida — chave não duplicada no fonte
   var linhas = [];
   linhas.push('Protocolo: ' + window.location.protocol);
   linhas.push('Online: ' + navigator.onLine);
 
   try {
     var r1 = await Promise.race([
-      window._fb._ft('https://firestore.googleapis.com/v1/projects/' + PROJECT + '/databases/(default)/documents?pageSize=1&key=' + API_KEY),
+      fetch('https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents?pageSize=1&key=' + API_KEY, {mode:'cors'}),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
     ]);
     linhas.push('Firestore: ' + r1.status);
@@ -1886,10 +1727,6 @@ window._setPerfil = function(dados) {
 window._invalidarCachePerfil = function() { window._perfilCache = null; };
 
 document.addEventListener('DOMContentLoaded', function() {
-
-  // ── Idioma — aplica a preferência salva (ou 'pt' por padrão) nos botões ──────
-  window._i18nLang = _lsGet('map_idioma_v1', 'pt');
-  _i18nAtualizarBotoesIdioma();
 
   // ── Link seguro de acesso — verificar antes de qualquer render ───────────────
   (function() {
@@ -4720,7 +4557,7 @@ body { font-family: -apple-system, 'Inter', BlinkMacSystemFont, 'Segoe UI', sans
 /* Desktop: sem restrição de largura */
 @media (min-width: 641px) {
   .dc-machine { width: 100%; padding: 8px 12px 10px; }
-  .dc-pads-grid { gap: 8px; }
+  .dc-pads-grid { gap: 10px; }
   .dc-pad { border-radius: 14px; }
   .dc-fx-modal-box { max-width: 560px; }
   .drumcam-header { padding: 16px 24px 12px; }
@@ -4730,7 +4567,7 @@ body { font-family: -apple-system, 'Inter', BlinkMacSystemFont, 'Segoe UI', sans
 /* Large desktop */
 @media (min-width: 1025px) {
   .dc-machine { padding: 10px 16px 12px; }
-  .dc-pads-grid { gap: 10px; }
+  .dc-pads-grid { gap: 14px; }
   .dc-topbar { margin-bottom: 4px; }
 }
 
@@ -5345,28 +5182,17 @@ body.performance-mode #perf-font-ctrl { display: flex; }
 /* CAMPO HARMONICO — POPUP */
 .harmonic-popup {
   position: fixed; z-index: 4000;
-  /* FIX: ancora no FUNDO da tela, acima do teclado — nunca bloqueia a edição */
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-  left: 50%;
-  transform: translateX(-50%);
-  /* Largura adaptável — máx 340px */
-  width: min(340px, calc(100vw - 24px));
   background: rgba(10,10,18,0.97);
   border: 1px solid rgba(10,158,110,0.25);
   border-radius: 14px;
   backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   box-shadow: 0 16px 48px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.03) inset;
-  padding: 12px 14px 14px;
+  padding: 14px 16px 16px;
+  width: 280px;
   display: none;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   pointer-events: auto;
-  /* Transição suave */
-  animation: harmonicSlideUp 0.2s ease;
-}
-@keyframes harmonicSlideUp {
-  from { opacity: 0; transform: translateX(-50%) translateY(16px); }
-  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
 }
 .harmonic-popup.visible { display: flex; }
 
@@ -6169,48 +5995,35 @@ body.theme-light .chat-global-input-row { border-top-color: rgba(0,0,0,0.07); }
   border-top: 1px solid rgba(255,255,255,0.05);
   flex-shrink: 0;
 }
-.pads-footer {
+.pads-oct-btn {
+  width: 30px; height: 30px; border-radius: 8px;
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.08);
+  color: rgba(255,255,255,0.5); cursor: pointer;
   display: flex; align-items: center; justify-content: center;
-  padding: 10px 20px calc(10px + env(safe-area-inset-bottom, 0px));
-  flex-shrink: 0;
-  border-top: 1px solid rgba(255,255,255,0.05);
-  background: #08080e;
-}
-.pads-oct-btn { display: none; } /* legado — substituído por pads-oct-pill */
-.pads-oct-track { display: none; }
-.pads-oct-pip { display: none; }
-.pads-oct-label { display: none; }
-
-/* Pill elegante de oitava */
-.pads-oct-pill {
-  display: inline-flex; align-items: center; gap: 0;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid rgba(255,255,255,0.10);
-  border-radius: 50px;
-  overflow: hidden;
-  height: 38px;
-}
-.pads-oct-pill-btn {
-  width: 42px; height: 38px;
-  background: none; border: none;
-  color: rgba(255,255,255,0.55);
-  cursor: pointer; display: flex; align-items: center; justify-content: center;
-  transition: background 0.15s, color 0.15s;
+  transition: all 0.15s; flex-shrink: 0;
   -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
-  flex-shrink: 0;
 }
-.pads-oct-pill-btn:active { background: rgba(10,158,110,0.18); color: #0A9E6E; }
-.pads-oct-pill-label {
-  font-size: 11px; font-weight: 800;
-  color: rgba(255,255,255,0.55);
-  padding: 0 14px; white-space: nowrap;
-  letter-spacing: 0.3px;
-  border-left: 1px solid rgba(255,255,255,0.08);
-  border-right: 1px solid rgba(255,255,255,0.08);
-  line-height: 38px;
+.pads-oct-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+.pads-oct-btn:active { transform: scale(0.9); }
+.pads-oct-track {
+  flex: 1; height: 4px; background: rgba(255,255,255,0.07);
+  border-radius: 2px; position: relative; max-width: 140px;
 }
-.pads-oct-pill-label strong { color: #0A9E6E; font-size: 13px; }
+.pads-oct-pip {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #0A9E6E;
+  box-shadow: 0 0 10px rgba(10,158,110,0.5);
+  transition: left 0.2s cubic-bezier(0.34,1.56,0.64,1);
+  left: 25%; /* default oct 3 out of 2-6 range */
+}
+.pads-oct-label {
+  font-size: 10px; font-weight: 700;
+  color: rgba(255,255,255,0.3); letter-spacing: 0.5px;
+  margin-left: auto;
+}
+.pads-oct-label strong { color: rgba(255,255,255,0.7); }
 
 /* MODAL IMPORTAR CIFRA */
 .cifra-textarea {
@@ -7656,7 +7469,16 @@ body.auth-pending #toast {
   </div>
 </div>
 
-<!-- aviso sala removido -->
+<!-- AVISO DA SALA — banner flutuante para viewers -->
+<div id="sala-aviso-banner">
+  <div class="aviso-icon">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#0A9E6E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17H2a3 3 0 0 0 3-3V9a7 7 0 0 1 14 0v5a3 3 0 0 0 3 3z"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+  </div>
+  <div>
+    <div class="aviso-label" id="sala-aviso-nome">Host</div>
+    <div class="aviso-texto" id="sala-aviso-texto"></div>
+  </div>
+</div>
 
 <div class="sync-bar" id="sync-bar">
   <div class="sync-dot"></div>
@@ -8008,18 +7830,18 @@ body.auth-pending #toast {
 
   <!-- Footer: oitava -->
   <div class="pads-footer">
-    <div class="pads-oct-pill">
-      <button class="pads-oct-pill-btn" onclick="padsOitavaStep(-1)" title="Oitava abaixo" touch-action="manipulation">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-      </button>
-      <span class="pads-oct-pill-label">Oitava <strong id="pads-octave-val">3</strong></span>
-      <button class="pads-oct-pill-btn" onclick="padsOitavaStep(1)" title="Oitava acima" touch-action="manipulation">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-      </button>
+    <button class="pads-oct-btn" onclick="padsOitavaStep(-1)">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+    </button>
+    <div class="pads-oct-track">
+      <div class="pads-oct-pip" id="pads-oct-pip"></div>
     </div>
+    <button class="pads-oct-btn" onclick="padsOitavaStep(1)">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+    </button>
+    <span class="pads-oct-label">Oitava <strong id="pads-octave-val">3</strong></span>
     <input type="range" id="pads-octave" min="2" max="6" value="3"
       oninput="padsOitavaChange(this.value)" style="display:none">
-    <div id="pads-oct-pip" style="display:none"></div>
   </div>
 
 </div>
@@ -8348,7 +8170,6 @@ body.auth-pending #toast {
         <div class="dc-fx-chip" data-fx="filter"    onclick="dcFxToggleChip('filter')">Filter</div>
         <div class="dc-fx-chip" data-fx="pitch"     onclick="dcFxToggleChip('pitch')">Pitch</div>
         <div class="dc-fx-chip" data-fx="sidechain" onclick="dcFxToggleChip('sidechain')">Sidechain</div>
-        <div class="dc-fx-chip" data-fx="eq"        onclick="dcFxToggleChip('eq')">EQ 4B</div>
       </div>
     </div>
     <!-- FX Panel original mantido no DOM para compatibilidade JS -->
@@ -8501,38 +8322,6 @@ body.auth-pending #toast {
           </div>
         </div>
       </div>
-      <div class="dc-fx-block" id="dc-fxb-eq">
-          <div class="dc-fx-block-header">
-            <span class="dc-fx-name">EQ 4 Bandas</span>
-            <button class="dc-fx-onoff" id="dc-fx-on-eq" onclick="dcFxOnOff('eq')"></button>
-          </div>
-          <div class="dc-fx-knobs">
-            <div class="dc-fx-knob-wrap">
-              <div class="dc-fx-knob-label">Sub (60Hz)</div>
-              <input type="range" class="dc-fx-slider" id="dc-fx-eq-sub" min="-18" max="18" value="0" step="1"
-                oninput="dcFxParam('eq','sub',this.value);this.nextElementSibling.textContent=(this.value>0?'+':'')+this.value+'dB'">
-              <div class="dc-fx-knob-val">0dB</div>
-            </div>
-            <div class="dc-fx-knob-wrap">
-              <div class="dc-fx-knob-label">Low (200Hz)</div>
-              <input type="range" class="dc-fx-slider" id="dc-fx-eq-low" min="-18" max="18" value="0" step="1"
-                oninput="dcFxParam('eq','low',this.value);this.nextElementSibling.textContent=(this.value>0?'+':'')+this.value+'dB'">
-              <div class="dc-fx-knob-val">0dB</div>
-            </div>
-            <div class="dc-fx-knob-wrap">
-              <div class="dc-fx-knob-label">Mid (2kHz)</div>
-              <input type="range" class="dc-fx-slider" id="dc-fx-eq-mid" min="-18" max="18" value="0" step="1"
-                oninput="dcFxParam('eq','mid',this.value);this.nextElementSibling.textContent=(this.value>0?'+':'')+this.value+'dB'">
-              <div class="dc-fx-knob-val">0dB</div>
-            </div>
-            <div class="dc-fx-knob-wrap">
-              <div class="dc-fx-knob-label">High (8kHz)</div>
-              <input type="range" class="dc-fx-slider" id="dc-fx-eq-high" min="-18" max="18" value="0" step="1"
-                oninput="dcFxParam('eq','high',this.value);this.nextElementSibling.textContent=(this.value>0?'+':'')+this.value+'dB'">
-              <div class="dc-fx-knob-val">0dB</div>
-            </div>
-          </div>
-        </div>
       <div class="dc-fx-block" id="dc-fxb-sidechain">
         <div class="dc-fx-block-header">
           <span class="dc-fx-name">Sidechain (ducker)</span>
@@ -8748,7 +8537,7 @@ body.auth-pending #toast {
 <div class="perf-song-indicator" id="perf-indicator">
   <span id="perf-song-pos">1/1</span>
   <span class="perf-song-name" id="perf-song-name">—</span>
-
+  <span id="perf-debug-btn" onclick="(function(){var e=capturarEstado?capturarEstado():{};alert('HOST Estado:\ncurrentSongName: '+e.currentSongName+'\ncurrentSongIndex: '+e.currentSongIndex+'\nsetlistPos: '+e.setlistPos+'\nsetlistNomes: '+JSON.stringify(e.setlistNomes)+'\nsongTotal: '+e.songTotal+'\nviewerNome: '+(window._viewerUltimoNomeMusica||'null')+'\nisHost: '+isHost+'\nisViewer: '+isViewer);})()" style="cursor:pointer;font-size:9px;background:rgba(255,0,0,0.3);padding:2px 6px;border-radius:4px;margin-left:6px;">DBG</span>
 </div>
 
 <!-- Controle de fonte por música no modo show -->
@@ -9460,6 +9249,10 @@ function _renderHistoricoShow() {
   try { hist = JSON.parse(localStorage.getItem('map_historico_shows_v1') || '[]'); } catch(e) {}
 
   // Atualiza contagem no botão do perfil e no header do modal
+  // Atualiza todos os elementos com contagem (podem existir ou não)
+  document.querySelectorAll('[id="hist-shows-count"]').forEach(function(el) {
+    el.textContent = hist.length ? '(' + hist.length + ')' : '';
+  });
   var countEl = document.getElementById('hist-shows-count');
   if (countEl) countEl.textContent = hist.length ? '(' + hist.length + ')' : '';
   var modalCount = document.getElementById('hist-modal-count');
@@ -9951,11 +9744,9 @@ async function criarSala() {
     if (window._DEBUG) console.error('criarSala exception:', e);
   }
   if (!ok) {
-    const msg = !navigator.onLine
-      ? 'Sem internet. Verifique sua conexão.'
-      : window.location.protocol === 'file:'
-        ? 'Erro: abra via servidor HTTP, não como arquivo local.'
-        : 'Erro ao criar sala. Tente novamente.';
+    const msg = navigator.onLine
+      ? 'Erro Firestore. Vê o console para detalhes.'
+      : 'Sem internet. Liga a rede e tenta novamente.';
     document.getElementById('criar-status').innerText = msg;
     showToast(msg);
     el.classList.remove('loading');
@@ -10012,36 +9803,22 @@ async function criarSala() {
 }
 
 function copiarCodigo() {
-  if (!myRoomCode) return;
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(myRoomCode)
-      .then(function() { showToast('Código copiado: ' + myRoomCode); })
-      .catch(function() { _copiarCodigoFallback(); });
-  } else {
-    _copiarCodigoFallback();
-  }
-}
-function _copiarCodigoFallback() {
-  try {
-    var ta = document.createElement('textarea');
-    ta.value = myRoomCode;
-    ta.style.cssText = 'position:fixed;top:-999px;left:-999px;opacity:0;';
-    document.body.appendChild(ta);
-    ta.select();
-    document.execCommand('copy');
-    ta.remove();
-    showToast('Código copiado: ' + myRoomCode);
-  } catch(e) {
-    showToast('Código: ' + myRoomCode);
-  }
+  navigator.clipboard.writeText(myRoomCode).then(() => showToast('Código copiado: ' + myRoomCode)).catch(function() { showToast('Não foi possível copiar automaticamente.'); });
 }
 
 // ── HOST: Broadcast de Estado ────────────────────────────────────────────────
 function broadcastEstado() {
   if (!isHost || syncPaused) return;
   const estado = capturarEstado();
-  // Log apenas em modo debug
-  // debug: window._DEBUG && console.log('[MAP HOST] broadcastEstado:', estado.currentSongName);
+  // LOG SEMPRE para diagnóstico
+  console.log('[MAP HOST] broadcastEstado:', JSON.stringify({
+    currentSongName: estado.currentSongName,
+    currentSongIndex: estado.currentSongIndex,
+    setlistPos: estado.setlistPos,
+    songTotal: estado.songTotal,
+    setlistNomes: estado.setlistNomes,
+    perfMode: estado.perfMode
+  }));
   if (_fbReady && window._fb && myRoomCode) {
     const onlineUids = Object.keys(_viewersOnline || {});
     // FIX: inclui ultimoAviso no payload principal para que viewers recebam aviso via ouvirSala
@@ -10063,8 +9840,7 @@ function enviarAvisoSala() {
   var input = document.getElementById('sala-chat-input');
   if (!input) return;
   var texto = (input ? input.value || '' : '').trim();
-  if (!isHost || !myRoomCode) return;
-  if (!texto) { showToast('Digite um aviso antes de enviar'); input.focus(); return; }
+  if (!texto || !isHost || !myRoomCode) return;
   var perfil = _getPerfilLocal();
   var uid    = _getUid();
   var hora   = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
@@ -10103,8 +9879,17 @@ function _renderAvisosChat() {
 }
 
 function _mostrarAvisoBanner(nomeHost, texto) {
-  // Banner removido — mostra como toast em vez disso
-  if (texto) showToast((nomeHost ? nomeHost + ': ' : '') + texto, 'info');
+  var banner = document.getElementById('sala-aviso-banner');
+  var nomeEl = document.getElementById('sala-aviso-nome');
+  var textoEl = document.getElementById('sala-aviso-texto');
+  if (!banner || !nomeEl || !textoEl) return;
+  nomeEl.innerText = nomeHost || 'Host';
+  textoEl.innerText = texto;
+  banner.classList.add('show');
+  if (_avisoTimer) clearTimeout(_avisoTimer);
+  _avisoTimer = setTimeout(function() {
+    banner.classList.remove('show');
+  }, 5000);
 }
 
 // ── HOST: Escuta mensagens dos viewers ───────────────────────────────────────
@@ -10157,7 +9942,7 @@ async function diagnosticarSala() {
   var pingOk = false, pingStatus = 0, pingMsg = '';
   try {
     var r1 = await Promise.race([
-      window._fb._ft(BASE + '?pageSize=1&key=' + API_KEY),
+      fetch(BASE + '?pageSize=1&key=' + API_KEY),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
     ]);
     pingStatus = r1.status;
@@ -10175,7 +9960,7 @@ async function diagnosticarSala() {
   var salaStatus = 0, salaBody = null;
   try {
     var r2 = await Promise.race([
-      window._fb._ft(BASE + '/salas/' + code + '?key=' + API_KEY),
+      fetch(BASE + '/salas/' + code + '?key=' + API_KEY),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
     ]);
     salaStatus = r2.status;
@@ -10186,7 +9971,7 @@ async function diagnosticarSala() {
   }
 
   if (salaStatus === 403 || salaStatus === 401) {
-    setConnStatus('ACESSO NEGADO PELAS REGRAS (HTTP ' + salaStatus + ')\n\nSolucao:\n1. Acesse console.firebase.google.com\n2. Projeto "map-music-eb8aa"\n3. Authentication > Sign-in method > ative "Anonimo"\n4. Firestore Database > Regras > confirme que exigem apenas request.auth != null', 'error');
+    setConnStatus('REGRAS DO FIRESTORE BLOQUEIAM (HTTP ' + salaStatus + ')\n\nSolucao:\n1. Acesse console.firebase.google.com\n2. Projeto "map-music-eb8aa"\n3. Firestore Database > Regras\n4. Mude para: allow read, write: if true;', 'error');
     return;
   }
   if (salaStatus === 404 || (salaBody && salaBody.error && salaBody.error.code === 404)) {
@@ -10215,9 +10000,9 @@ async function diagnosticarSala() {
 // ── VIEWER: Entrar na Sala ───────────────────────────────────────────────────
 async function entrarNaSala() {
   const code = ['d0','d1','d2','d3']
-    .map(id => (document.getElementById(id).value || '').replace(/\D/g,'')).join('').trim();
+    .map(id => document.getElementById(id).value).join('').trim().toUpperCase();
 
-  if (code.length !== 4 || !/^\d{4}$/.test(code)) { showToast('Código deve ter 4 dígitos numéricos'); return; }
+  if (code.length !== 4) { showToast('Código inválido'); return; }
   // Verifica Firebase
   if (!_fbReady && window._fbReady && window._fb) _fbReady = true;
   if (!window._fb) { showToast('Firebase indisponivel. Verifique conexao.'); return; }
@@ -10246,7 +10031,6 @@ async function entrarNaSala() {
     let msg;
     if (tipo === 'nao_encontrada') msg = 'Sala não encontrada. Verifique o código.';
     else if (tipo === 'encerrada')  msg = 'Esta sala foi encerrada pelo host.';
-    else if (tipo === 'lotada')     msg = 'Sala cheia (máximo 10 pessoas).';
     else if (tipo === 'permissao')  msg = 'Sem permissão no Firestore (403). Verifique as Regras no Firebase Console.';
     else                            msg = 'Erro de rede. Verifique sua internet e tente novamente.';
     setConnStatus(msg, 'error');
@@ -10288,8 +10072,7 @@ async function entrarNaSala() {
       var _freshData = await window._fb._get('salas/' + code);
       if (_freshData && _freshData.estado) {
         var _freshEstado = JSON.parse(_freshData.estado);
-        if (_freshEstado && Object.keys(_freshEstado).length > 0) {
-          // FIX: sempre aplica o estado fresco — garante nome e setlist atualizados
+        if (_freshEstado && _freshEstado.currentSongName && !window._viewerUltimoNomeMusica) {
           aplicarEstado(_freshEstado);
         }
       }
@@ -10308,25 +10091,12 @@ async function entrarNaSala() {
     }
     document.getElementById('perf-song-name').innerText = window._viewerUltimoNomeMusica;
   }
-  // FIX Bug contador: força re-leitura após 2s para pegar contagem atualizada
-  // (entrarSalaFb já incrementou o onlineCount, mas salaData veio antes do update)
+  // FIX Bug contador: usa onlineCount do Firestore (fonte de verdade) ao entrar,
+  // não o valor do estado JSON que pode estar desatualizado (só conta host=1).
   var _joinOnlineCount = salaData.onlineCount || 1;
   window._onlineCountCache = _joinOnlineCount;
   var _scJoin = document.getElementById('sync-guests-count');
   if (_scJoin) _scJoin.innerText = _joinOnlineCount + ' online';
-  // Re-lê após 2s para pegar contagem atualizada (após nosso próprio join ser processado)
-  setTimeout(async function() {
-    if (!isViewer || !window._fb) return;
-    try {
-      var _freshSala = await window._fb._get('salas/' + code);
-      if (_freshSala && _freshSala.onlineCount) {
-        window._onlineCountCache = _freshSala.onlineCount;
-        var _sc2 = document.getElementById('sync-guests-count');
-        if (_sc2) _sc2.innerText = _freshSala.onlineCount + ' online';
-        atualizarSyncBar(code);
-      }
-    } catch(e) {}
-  }, 2000);
   atualizarLetreiroDrumCam();
   setConnStatus('Conectado!', 'success');
   // Disparar evento para solicitar permissão de notificação
@@ -10349,7 +10119,15 @@ async function entrarNaSala() {
     }
     try {
       const estado = JSON.parse(data.estado || '{}');
-      // debug: window._DEBUG && console.log('[MAP VIEWER] estado:', estado.currentSongName);
+      // LOG SEMPRE (não só em _DEBUG) para diagnóstico
+      console.log('[MAP VIEWER] estado recebido:', JSON.stringify({
+        currentSongName: estado.currentSongName,
+        currentSongIndex: estado.currentSongIndex,
+        setlistPos: estado.setlistPos,
+        setlistNomes: estado.setlistNomes,
+        songTotal: estado.songTotal,
+        perfMode: estado.perfMode
+      }));
       if (estado && Object.keys(estado).length > 0) aplicarEstado(estado);
       // Atualiza contagem online (lê onlineCount do Firestore)
       const total = data.onlineCount || (data.online || []).length || 1;
@@ -10394,16 +10172,7 @@ async function _sairDaSala() {
 
   isViewer = false;
   window._emSala = false;
-  window._viewerUltimoNomeMusica = null; // FIX: limpa nome da música ao sair
   document.getElementById('app-body').classList.remove('viewer-mode');
-  // FIX: reset sync-bar song name
-  var _sbSair = document.getElementById('sync-bar-song-name');
-  if (_sbSair) _sbSair.style.display = 'none';
-  // FIX: reset connect-status e btn-entrar para próxima vez
-  var _csEl = document.getElementById('connect-status');
-  if (_csEl) { _csEl.textContent = ''; _csEl.className = 'connect-status'; }
-  var _btnE = document.getElementById('btn-entrar');
-  if (_btnE) _btnE.disabled = false;
   atualizarSyncBar();
   atualizarLetreiroDrumCam();
   // Recarrega música local para restaurar acordes do usuário
@@ -10422,13 +10191,8 @@ async function encerrarSala() {
   if (!isHost) return;
   if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
   clearInterval(_salaOnlineTimer);
-  _salaOnlineTimer = null;
-  try {
-    if (myRoomCode && _fbReady && window._fb) {
-      await window._fb.encerrarSala(myRoomCode);
-    }
-  } catch(e2) {
-    if (window._DEBUG) console.error('encerrarSala Firebase:', e2);
+  if (myRoomCode && _fbReady && window._fb) {
+    await window._fb.encerrarSala(myRoomCode);
   }
   isHost = false;
   window._emSala = false;
@@ -10442,11 +10206,7 @@ async function encerrarSala() {
   showToast('Sala encerrada');
 
   } catch(e) {
-    // Garante limpeza local mesmo com erro
-    isHost = false; window._emSala = false; myRoomCode = null;
-    clearInterval(_salaOnlineTimer); _salaOnlineTimer = null;
-    atualizarSyncBar();
-    showToast('Sala encerrada (com erro).');
+    showToast('Erro ao encerrar sala.');
   }
 }
 
@@ -10463,7 +10223,6 @@ function atualizarSyncBar(code) {
     bar.classList.remove('viewer');
     label.innerText = 'HOST';
     codeEl.innerText = myRoomCode || code || '';
-    // FIX: usa Firestore como fonte de verdade; fallback para contagem local
     const total = window._onlineCountCache || (1 + Object.keys(_viewersOnline || {}).length);
     guests.style.display = 'flex';
     guests.querySelector('#sync-guests-count').innerText = total + ' online';
@@ -10612,8 +10371,6 @@ function _ativarModoShow() {
     }
   }
   _showIniciadoEm = Date.now(); // marca início para calcular duração
-  // Re-adquire wake lock (pode ter sido liberado se app ficou em background)
-  if (!_wakeLock) ativarWakeLock();
   setTimeout(atualizarLetreiroDrumCam, 50);
   document.getElementById('app-body').classList.add('performance-mode');
   _perfFontCarregar(); // aplica fonte da música atual no show
@@ -10716,23 +10473,12 @@ function atualizarIndicador() {
   if (lista.length === 0 || !currentSong || posLista === -1) {
     document.getElementById('perf-song-pos').innerText = '—';
     document.getElementById('perf-song-name').innerText = 'Nenhuma musica';
-    var _dcNE = document.getElementById('dc-song-name');
-    if (_dcNE && _dcNE.textContent !== '—') _dcNE.textContent = '—';
-    var _sbE = document.getElementById('sync-bar-song-name');
-    if (_sbE) _sbE.style.display = 'none';
+    // Mostra/esconde badge do evento
     _atualizarBadgeEvento();
     return;
   }
   document.getElementById('perf-song-pos').innerText = (posLista + 1) + '/' + lista.length;
   document.getElementById('perf-song-name').innerText = currentSong.name;
-  // FIX: sync dc-song-name com o indicador
-  var _dcN = document.getElementById('dc-song-name');
-  if (_dcN) _dcN.textContent = currentSong.name;
-  // FIX: sync sync-bar-song-name para o host também
-  if (isHost) {
-    var _sbH = document.getElementById('sync-bar-song-name');
-    if (_sbH) { _sbH.innerText = '♪ ' + currentSong.name; _sbH.style.display = 'inline-block'; }
-  }
   _atualizarBadgeEvento();
 }
 
@@ -11027,25 +10773,11 @@ function switchTab(tab) {
 
 // Inputs do código — navegar entre campos
 function nextDigit(el, nextIdx) {
-  // FIX: remove TODOS os não-dígitos (replace global)
-  el.value = el.value.replace(/\D/g,'').slice(0,1);
-  if (el.value) {
-    if (nextIdx >= 0) {
-      document.getElementById('d'+nextIdx).focus();
-    } else {
-      // Último dígito preenchido — tenta entrar automaticamente
-      var allFilled = ['d0','d1','d2','d3'].every(function(id) {
-        return document.getElementById(id).value.length === 1;
-      });
-      if (allFilled) entrarNaSala();
-    }
-  }
+  el.value = el.value.replace(/\D/,'');
+  if (el.value && nextIdx >= 0) document.getElementById('d'+nextIdx).focus();
 }
 function prevDigit(e, idx) {
-  if (e.key === 'Backspace' && !e.target.value && idx > 0) {
-    document.getElementById('d'+(idx-1)).focus();
-  }
-  if (e.key === 'Enter') { e.preventDefault(); entrarNaSala(); }
+  if (e.key === 'Backspace' && !e.target.value && idx > 0) document.getElementById('d'+(idx-1)).focus();
 }
 
 // ─── UI ───────────────────────────────────────────────────────────────────
@@ -11120,21 +10852,13 @@ function resetSection() {
 var _tapBtn = document.getElementById('tap-btn');
 if (_tapBtn) _tapBtn.addEventListener('click', function() {
   const now = performance.now();
-  // FIX: reset taps se ficou inativo mais de 2.5s (usuário recomeçou o tap)
-  if (tapTimes.length > 0 && now - tapTimes[tapTimes.length - 1] > 2500) {
-    tapTimes = [];
-  }
   tapTimes.push(now);
-  if (tapTimes.length > 6) tapTimes.shift(); // usa até 6 taps para melhor média
+  if (tapTimes.length > 4) tapTimes.shift();
   if (tapTimes.length > 1) {
     let sum = 0;
     for (let i = 1; i < tapTimes.length; i++) sum += tapTimes[i] - tapTimes[i-1];
-    bpm = Math.min(Math.max(Math.round(60000 / (sum / (tapTimes.length - 1))), 40), 300);
+    bpm = Math.min(Math.max(Math.round(60000 / (sum / (tapTimes.length - 1))), 40), 860);
     document.getElementById('bpm-display').innerText = bpm;
-    var dcBpm = document.getElementById('dc-bpm');
-    if (dcBpm) dcBpm.textContent = bpm;
-    // FIX: se metrônomo está tocando, a mudança de bpm é aplicada imediatamente
-    // (scheduler já usa a variável global bpm)
     broadcastEstado();
   }
 });
@@ -11191,10 +10915,7 @@ function scheduler() {
   var actx = _getAudioCtx(); if (!actx) return;
   if (timerID) { clearTimeout(timerID); timerID = null; }
   if (!isPlaying) return;
-  // FIX: não pausa em background se estiver no modo show (iOS precisa continuar)
-  var _emShow = document.getElementById('app-body') &&
-    document.getElementById('app-body').classList.contains('performance-mode');
-  if (document.hidden && !_emShow) { timerID = setTimeout(scheduler, 200); return; }
+  if (document.hidden) { timerID = setTimeout(scheduler, 200); return; }
   if (nextNoteTime < actx.currentTime - 0.5) { nextNoteTime = actx.currentTime; metroBeatIndex = 0; metroSubIndex = 0; }
   var secondsPerBeat = 60.0 / bpm;
   var secondsPerSub  = secondsPerBeat / metroSubdivision;
@@ -11236,9 +10957,6 @@ function togglePlay() {
     btn.innerText = "PARAR"; btn.style.background = "#ff3e3e";
     if (fab) fab.classList.add('metro-ativo');
     if (badge) badge.innerText = bpm + ' BPM';
-    // FIX: sync dc-bpm ao iniciar
-    var _dcBpmEl = document.getElementById('dc-bpm');
-    if (_dcBpmEl) _dcBpmEl.textContent = bpm;
   } else {
     clearTimeout(timerID); timerID = null;
     btn.innerText = "INICIAR"; btn.style.background = "var(--accent-primary)";
@@ -11248,11 +10966,8 @@ function togglePlay() {
   atualizarBtnMetroDC();
 }
 function adj(v) {
-  bpm = Math.min(Math.max(bpm + v, 40), 300);
+  bpm = Math.min(Math.max(bpm + v, 40), 860);
   document.getElementById('bpm-display').innerText = bpm;
-  var dcBpm = document.getElementById('dc-bpm');
-  if (dcBpm) dcBpm.textContent = bpm;
-  if (isPlaying) { /* scheduler já usa bpm atualizado */ }
   broadcastEstado();
 }
 
@@ -11475,28 +11190,50 @@ function mostrarHarmonic(textarea, acordes) {
   popup.classList.add('visible');
   activeTextarea = textarea;
 
-  // FIX: posição agora é controlada pelo CSS (bottom fixo) — JS não precisa calcular
+  const posicionarPopup = function() {
+    // Usa a seção pai (.song-part) como referência — mais estável que o textarea
+    var refEl = textarea.closest('.song-part') || textarea;
+    const rect    = refEl.getBoundingClientRect();
+    const popupH  = popup.offsetHeight || 170;
+    const popupW  = popup.offsetWidth  || 280;
+    const margin  = 8;
+    const visH    = window.innerHeight; // já considera teclado no iOS
+
+    // Sempre tenta acima da seção
+    var top = rect.top - popupH - margin;
+
+    // Se não couber acima (muito perto do topo), coloca abaixo mas só se houver espaço
+    if (top < 60) {
+      var topAbaixo = rect.bottom + margin;
+      // Só vai abaixo se houver espaço suficiente antes do teclado
+      if (topAbaixo + popupH < visH * 0.6) {
+        top = topAbaixo;
+      } else {
+        // Não cabe nem acima nem abaixo — ancora no topo seguro
+        top = Math.max(60, rect.top - popupH - margin);
+      }
+    }
+
+    // Garante limites verticais
+    top = Math.max(60, Math.min(top, visH - popupH - margin));
+
+    // Posição horizontal — alinha com a seção
+    var left = rect.left;
+    if (left + popupW > window.innerWidth - 10) left = window.innerWidth - popupW - 10;
+    left = Math.max(10, left);
+
+    popup.style.top  = top + 'px';
+    popup.style.left = left + 'px';
+  };
+
+  posicionarPopup();
+  requestAnimationFrame(posicionarPopup);
 }
 
 function fecharHarmonic() {
   document.getElementById('harmonic-popup').classList.remove('visible');
   activeTextarea = null;
 }
-
-// FIX: fecha o popup harmônico ao rolar a página (não bloqueia leitura)
-(function() {
-  var _lastScroll = 0;
-  window.addEventListener('scroll', function() {
-    var popup = document.getElementById('harmonic-popup');
-    if (popup && popup.classList.contains('visible')) {
-      var now = Date.now();
-      if (now - _lastScroll > 300) { // debounce para não fechar ao carregar
-        fecharHarmonic();
-      }
-      _lastScroll = now;
-    }
-  }, { passive: true });
-})();
 
 // Insere o acorde clicado no final da linha atual do textarea
 function inserirAcorde(acorde, e) {
@@ -11604,7 +11341,7 @@ function addPart(title = "PARTE", content = "") {
   div.className = 'song-part';
   var _esc = function(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); };
   div.innerHTML =
-    '<input type="text" value="' + _esc(title) + '" class="part-title-input" style="background:none;border:none;color:var(--accent-primary);font-weight:900;font-size:11px;width:calc(100% - 60px);outline:none;text-transform:uppercase;" oninput="_markDirty();broadcastEstado()">'
+    '<input type="text" value="' + _esc(title) + '" class="part-title-input" style="background:none;border:none;color:var(--accent-primary);font-weight:900;font-size:11px;width:calc(100% - 60px);outline:none;text-transform:uppercase;" oninput="broadcastEstado()">'
     + '<textarea class="chord-area" oninput="onChordInput(this)" placeholder="C G Am F">' + _esc(content) + '</textarea>'
     // Seta ▲ — canto superior direito
     + '<button onclick="_partMover(this,\'up\')" title="Mover para cima" style="position:absolute;top:6px;right:34px;background:none;border:none;color:rgba(255,255,255,0.25);cursor:pointer;padding:5px;touch-action:manipulation;transition:color 0.15s;line-height:1;" onmouseenter="this.style.color=\'#0A9E6E\'" onmouseleave="this.style.color=\'rgba(255,255,255,0.25)\'">'
@@ -11651,7 +11388,6 @@ function _partMover(btn, dir) {
 
 function onChordInput(ta) {
   ta.style.height = ''; ta.style.height = ta.scrollHeight + 'px';
-  _markDirty(); // FIX: editar acordes deve marcar como não salvo
   broadcastEstado();
 
   // Detecção com debounce de 600ms
@@ -11723,7 +11459,7 @@ function saveSong() {
     songs[currentSongIndex].parts = parts;
     updateStorage();
     _markClean();
-    renderSetlist();
+    renderSetlist(); // FIX: atualiza lista lateral com info de partes atualizada
     showToast('Alterações salvas!');
   } else {
     // Nova música — usa modal customizado em vez de prompt() nativo (bloqueado no iOS)
@@ -11731,7 +11467,7 @@ function saveSong() {
     if (_prevSave) _prevSave.remove();
     var overlay = document.createElement('div');
     overlay.setAttribute('data-confirm-modal', '1');
-    overlay.style.cssText = _overlayBg() + 'z-index:999999999;';
+    overlay.style.cssText = _overlayBg();
     // Inicializa tags temporárias para o modal de salvar
     _tagsSelecionadas = [];
     var _inpStyle = 'width:100%;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);color:#fff;font-size:14px;font-family:inherit;outline:none;box-sizing:border-box;';
@@ -11810,17 +11546,8 @@ function saveSong() {
       currentSongIndex = songs.length - 1;
       updateStorage();
       _fbBackupMusicas();
-      // FIX: recarrega o grid com as partes salvas (garante consistência visual)
-      var _gridS = document.getElementById('notes-grid');
-      if (_gridS) {
-        _gridS.innerHTML = '';
-        (parts || []).forEach(function(p) { addPart(p.title || '', p.content || ''); });
-      }
-      _markClean();
-      renderSetlist();
       showToast('Música salva!', 'success');
       atualizarBtnSalvar();
-      document.getElementById('dc-song-name').textContent = name;
     };
     document.getElementById('_save-cancel').onclick  = function(){ overlay.remove(); };
     document.getElementById('_save-confirm').onclick = _doSave;
@@ -11899,7 +11626,6 @@ function loadSong(id) {
   const s = songs[idx];
   bpm = s.bpm || 120;
   document.getElementById('bpm-display').innerText = bpm;
-  document.getElementById('dc-bpm').textContent = bpm;
   document.getElementById('notes-grid').innerHTML = '';
   (s.parts || []).forEach(p => addPart(p.title || '', p.content || ''));
   _perfFontCarregar(); // atualiza fonte show da nova música
@@ -12067,23 +11793,14 @@ function desconectar() {
     // Reset estado
     isHost = false; isViewer = false;
     myRoomCode = null;
-    window._emSala = false;
-    window._onlineCountCache = null;           // FIX: limpa cache do contador
-    window._viewerUltimoNomeMusica = null;     // FIX: limpa nome da música
-    _salaOnlineTimer = null;
     try { _viewersOnline = {}; } catch(e){}
     try { document.getElementById('app-body').classList.remove('viewer-mode'); } catch(e){}
     try { document.getElementById('sync-bar').classList.remove('visible', 'viewer'); } catch(e){}
-    // Limpa nome da música na sync-bar
-    try { var _sb = document.getElementById('sync-bar-song-name'); if (_sb) _sb.style.display = 'none'; } catch(e){}
-    // Reset connect-status e btn-entrar para próxima vez
-    try { var _cs = document.getElementById('connect-status'); if (_cs) { _cs.textContent = ''; _cs.className = 'connect-status'; } } catch(e){}
-    try { var _be = document.getElementById('btn-entrar'); if (_be) _be.disabled = false; } catch(e){}
     // Fecha modal e mostra toast
     try { document.getElementById('modal-sala').classList.remove('show'); } catch(e){}
     try { mostrarEscolhaSala(); } catch(e){}
     try { atualizarSyncBar(''); } catch(e){}
-    showToast('Desconectado da sala.');
+    showToast('Sala encerrada.');
   } catch(e) {
     if (window._DEBUG) console.error('desconectar erro:', e);
     showToast('Sala encerrada.');
@@ -12656,7 +12373,7 @@ function renderPads() {
       return '<div class="pad ' + (black ? 'pad-black' : 'pad-white') + ' ' + playing + '"' +
         ' data-midi="' + midi + '" data-qual="" data-idx="' + i + '"' +
         ' onmousedown="iniciarPad(this)"' +
-        ' ontouchstart="this._padTouchTime=Date.now(); iniciarPad(this); event.preventDefault()">' +
+        ' ontouchstart="iniciarPad(this); event.preventDefault()">' +
         '<span class="pad-chord">' + sharp + '</span>' +
         '<span class="pad-type">' + NOTA_ALT[i] + '</span>' +
         '</div>';
@@ -12668,13 +12385,9 @@ function renderPads() {
   }
 }
 
-var _padLastTouch = {}; // guard: evita mousedown sintético após touchstart no mobile
-
 function iniciarPad(el) {
   if (_getAudioCtx().state === 'suspended') _getAudioCtx().resume();
   const idx = parseInt(el.dataset.idx);
-  // FIX: bloqueia mousedown sintético que o browser emite ~300ms após touchstart
-  if (el._padTouchTime && Date.now() - el._padTouchTime < 500) return;
   if (padNodes[idx]) { pararPad(idx); return; }
   el.classList.add('playing');
 
@@ -13012,9 +12725,8 @@ function abrirBiblioteca() {
   _bibLastSig = null;
   _evLastSig  = null;
   _tagAtiva   = null;
-  // Mantém a aba que estava ativa; se não houver músicas, força eventos
-  var abaInicial = bibTabAtiva || (songs.length > 0 ? 'musicas' : 'eventos');
-  if (!songs.length) abaInicial = 'eventos';
+  // Abre na aba músicas se houver músicas, senão eventos
+  var abaInicial = songs.length > 0 ? 'musicas' : 'eventos';
   bibTabAtiva = abaInicial;
   mostrarBibMain();
   ativarTab(abaInicial);
@@ -13484,7 +13196,7 @@ function renderEventos(filtro = '') {
   const termo = (filtro || '').toLowerCase();
   const lista = eventos.filter(e => (e.nome || '').toLowerCase().includes(termo));
 
-  const sig = filtro + '||' + lista.map(e => e.id + '|' + (e.nome || '') + '|' + (e.data || '') + '|' + (e.musicIds ? e.musicIds.length : 0)).join(',');
+  const sig = filtro + '||' + lista.map(e => e.id + '|' + (e.nome || '') + '|' + (e.data || '') + '|' + (e.musicas ? e.musicas.length : 0)).join(',');
   if (sig === _evLastSig) return;
   _evLastSig = sig;
 
@@ -13984,9 +13696,6 @@ function _initEventoDragDrop(grid) {
   }
 
   grid.querySelectorAll('.album-card[draggable]').forEach(function(card) {
-    // FIX: evita acumulo de listeners no mesmo elemento
-    if (card.dataset.dragInit) return;
-    card.dataset.dragInit = '1';
     card.addEventListener('dragstart',   onDragStart);
     card.addEventListener('dragend',     onDragEnd);
     card.addEventListener('dragover',    onDragOver);
@@ -14554,9 +14263,9 @@ function _dcSynth(ctx, pad, vol, _anyFxActive) {
   var now = ctx.currentTime;
   var t = pad.synth;
 
-  // Master gain → FX chain → master compressor
+  // Master gain — route through FX chain if any effect is active
+  // Saída final vai para o master node (compressor + limiter) em vez de ctx.destination
   var mg = ctx.createGain();
-  mg.gain.value = 1;
   var _masterOut = _getDcMasterNode(ctx);
   if (_anyFxActive === undefined) _anyFxActive = typeof _dcFxEnabled !== 'undefined' && Object.values(_dcFxEnabled).some(Boolean);
   if (_anyFxActive) {
@@ -14566,402 +14275,182 @@ function _dcSynth(ctx, pad, vol, _anyFxActive) {
     mg.connect(_masterOut);
   }
 
-  // Pitch multiplier
-  var _pm = 1.0;
-  if (_dcFxEnabled.pitch) {
-    var _pS = parseFloat(_dcFxParams.pitch.semi || 0);
-    var _pC = parseFloat(_dcFxParams.pitch.cents || 0);
-    _pm = Math.pow(2, (_pS * 100 + _pC) / 1200);
-  }
+  if (t === 'kick' || t === '808') {
+    // Sub kick / 808
+    var osc = ctx.createOscillator();
+    osc.frequency.setValueAtTime(t === '808' ? 55 : 150, now);
+    osc.frequency.exponentialRampToValueAtTime(t === '808' ? 28 : 40, now + (t === '808' ? 1.2 : 0.5));
+    var env = ctx.createGain();
+    env.gain.setValueAtTime(vol * 0.85, now); // reduzido de vol para vol*0.85
+    env.gain.exponentialRampToValueAtTime(0.001, now + (t === '808' ? 1.6 : 0.6));
+    osc.connect(env); env.connect(mg);
+    // Click transient — atenuado para não estourar na saída via cabo
+    var click = ctx.createOscillator(); click.frequency.value = 2400;
+    var cg = ctx.createGain(); cg.gain.setValueAtTime(vol * 0.25, now); cg.gain.exponentialRampToValueAtTime(0.001, now + 0.02);
+    click.connect(cg); cg.connect(mg);
+    osc.start(now); osc.stop(now + (t === '808' ? 1.7 : 0.65));
+    click.start(now); click.stop(now + 0.03);
 
-  // ─── Helper: make noise buffer ───────────────────────────────────────────
-  function noiseBuffer(seconds, channelCount) {
-    var len = Math.ceil(ctx.sampleRate * seconds);
-    var buf = ctx.createBuffer(channelCount || 1, len, ctx.sampleRate);
-    for (var ch = 0; ch < (channelCount || 1); ch++) {
-      var d = buf.getChannelData(ch);
-      // Pink-ish noise via Voss algorithm approximation
-      var b0=0,b1=0,b2=0,b3=0,b4=0,b5=0,b6=0;
-      for (var i = 0; i < len; i++) {
-        var white = Math.random() * 2 - 1;
-        b0=0.99886*b0+white*0.0555179; b1=0.99332*b1+white*0.0750759;
-        b2=0.96900*b2+white*0.1538520; b3=0.86650*b3+white*0.3104856;
-        b4=0.55000*b4+white*0.5329522; b5=-0.7616*b5-white*0.0168980;
-        d[i] = (b0+b1+b2+b3+b4+b5+b6+white*0.5362)*0.11;
-        b6 = white * 0.115926;
-      }
-    }
-    return buf;
-  }
-  function whiteBuffer(seconds) {
-    var len = Math.ceil(ctx.sampleRate * seconds);
-    var buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    var d = buf.getChannelData(0);
-    for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-    return buf;
-  }
-
-  // ─── KICK ────────────────────────────────────────────────────────────────
-  if (t === 'kick') {
-    // Sub: deep sine punch
-    var sub = ctx.createOscillator(); sub.type = 'sine';
-    sub.frequency.setValueAtTime(180 * _pm, now);
-    sub.frequency.exponentialRampToValueAtTime(38 * _pm, now + 0.08);
-    sub.frequency.exponentialRampToValueAtTime(28 * _pm, now + 0.45);
-    var subG = ctx.createGain();
-    subG.gain.setValueAtTime(vol * 1.1, now);
-    subG.gain.exponentialRampToValueAtTime(vol * 0.6, now + 0.06);
-    subG.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
-    sub.connect(subG); subG.connect(mg);
-    sub.start(now); sub.stop(now + 0.6);
-
-    // Click: high noise transient
-    var clkN = ctx.createBufferSource(); clkN.buffer = whiteBuffer(0.02);
-    var clkBp = ctx.createBiquadFilter(); clkBp.type = 'bandpass';
-    clkBp.frequency.value = 4500; clkBp.Q.value = 0.8;
-    var clkG = ctx.createGain();
-    clkG.gain.setValueAtTime(vol * 0.7, now);
-    clkG.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
-    clkN.connect(clkBp); clkBp.connect(clkG); clkG.connect(mg);
-    clkN.start(now); clkN.stop(now + 0.025);
-
-    // Body: mid sine for punch
-    var body = ctx.createOscillator(); body.type = 'sine';
-    body.frequency.setValueAtTime(80 * _pm, now);
-    body.frequency.exponentialRampToValueAtTime(50 * _pm, now + 0.12);
-    var bodyG = ctx.createGain();
-    bodyG.gain.setValueAtTime(vol * 0.5, now);
-    bodyG.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    body.connect(bodyG); bodyG.connect(mg);
-    body.start(now); body.stop(now + 0.22);
-
-  // ─── 808 SUB KICK ────────────────────────────────────────────────────────
-  } else if (t === '808') {
-    var s808 = ctx.createOscillator(); s808.type = 'sine';
-    s808.frequency.setValueAtTime(60 * _pm, now);
-    s808.frequency.exponentialRampToValueAtTime(42 * _pm, now + 0.15);
-    s808.frequency.exponentialRampToValueAtTime(28 * _pm, now + 1.4);
-    var g808 = ctx.createGain();
-    g808.gain.setValueAtTime(vol * 1.2, now);
-    g808.gain.linearRampToValueAtTime(vol * 0.9, now + 0.08);
-    g808.gain.exponentialRampToValueAtTime(0.001, now + 1.6);
-    // Soft clip via WaveShaper for warmth
-    var ws808 = ctx.createWaveShaper();
-    var wc = new Float32Array(256);
-    for (var wci = 0; wci < 256; wci++) {
-      var wx = (wci * 2 / 255) - 1;
-      wc[wci] = (Math.PI + 300) * wx / (Math.PI + 300 * Math.abs(wx));
-    }
-    ws808.curve = wc;
-    s808.connect(ws808); ws808.connect(g808); g808.connect(mg);
-    s808.start(now); s808.stop(now + 1.7);
-    // Click
-    var c808 = ctx.createBufferSource(); c808.buffer = whiteBuffer(0.015);
-    var cb808 = ctx.createBiquadFilter(); cb808.type = 'highpass'; cb808.frequency.value = 3000;
-    var cg808 = ctx.createGain(); cg808.gain.setValueAtTime(vol * 0.4, now); cg808.gain.exponentialRampToValueAtTime(0.001, now + 0.012);
-    c808.connect(cb808); cb808.connect(cg808); cg808.connect(mg);
-    c808.start(now); c808.stop(now + 0.02);
-
-  // ─── SNARE ───────────────────────────────────────────────────────────────
   } else if (t === 'snare' || t === 'snare2') {
-    var isSnare2 = t === 'snare2';
-    // Tonal body: two detuned sines (fundamental + overtone)
-    [[190, 0.5], [330, 0.3]].forEach(function(pair) {
-      var so = ctx.createOscillator(); so.type = 'triangle';
-      so.frequency.setValueAtTime(pair[0] * _pm, now);
-      so.frequency.exponentialRampToValueAtTime(pair[0] * _pm * 0.7, now + 0.12);
-      var sg = ctx.createGain();
-      sg.gain.setValueAtTime(vol * pair[1], now);
-      sg.gain.exponentialRampToValueAtTime(0.001, now + (isSnare2 ? 0.09 : 0.13));
-      so.connect(sg); sg.connect(mg);
-      so.start(now); so.stop(now + 0.18);
-    });
-    // Snare noise — filtered pink noise for wire rattle
-    var snN = ctx.createBufferSource(); snN.buffer = noiseBuffer(0.3);
-    var snHp = ctx.createBiquadFilter(); snHp.type = 'highpass'; snHp.frequency.value = 1800;
-    var snBp = ctx.createBiquadFilter(); snBp.type = 'peaking'; snBp.frequency.value = 3500; snBp.gain.value = 8;
-    var snG = ctx.createGain();
-    snG.gain.setValueAtTime(vol * (isSnare2 ? 1.1 : 0.9), now);
-    snG.gain.exponentialRampToValueAtTime(vol * 0.3, now + 0.02);
-    snG.gain.exponentialRampToValueAtTime(0.001, now + (isSnare2 ? 0.18 : 0.25));
-    snN.connect(snHp); snHp.connect(snBp); snBp.connect(snG); snG.connect(mg);
-    snN.start(now); snN.stop(now + 0.3);
-    // Attack crack — very short bright noise
-    var crN = ctx.createBufferSource(); crN.buffer = whiteBuffer(0.008);
-    var crBp = ctx.createBiquadFilter(); crBp.type = 'bandpass'; crBp.frequency.value = 5500; crBp.Q.value = 0.5;
-    var crG = ctx.createGain(); crG.gain.setValueAtTime(vol * 0.7, now); crG.gain.exponentialRampToValueAtTime(0.001, now + 0.006);
-    crN.connect(crBp); crBp.connect(crG); crG.connect(mg);
-    crN.start(now); crN.stop(now + 0.01);
+    // Snare: tonal body + noise
+    var osc2 = ctx.createOscillator(); osc2.frequency.value = t === 'snare2' ? 220 : 200;
+    var env2 = ctx.createGain();
+    env2.gain.setValueAtTime(vol * 0.4, now); env2.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc2.connect(env2); env2.connect(mg);
+    var buf = ctx.createBuffer(1, ctx.sampleRate * 0.25, ctx.sampleRate);
+    var data = buf.getChannelData(0);
+    for (var k = 0; k < data.length; k++) data[k] = (Math.random() * 2 - 1);
+    var noise = ctx.createBufferSource(); noise.buffer = buf;
+    var hpf = ctx.createBiquadFilter(); hpf.type = 'highpass'; hpf.frequency.value = 1200;
+    var ng = ctx.createGain(); ng.gain.setValueAtTime(vol, now); ng.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    noise.connect(hpf); hpf.connect(ng); ng.connect(mg);
+    osc2.start(now); osc2.stop(now + 0.2);
+    noise.start(now); noise.stop(now + 0.25);
 
-  // ─── HI-HAT FECHADO ──────────────────────────────────────────────────────
   } else if (t === 'hihat' || t === 'hihat2') {
-    var hhDur = t === 'hihat2' ? 0.045 : 0.065;
-    // Principal: ruído branco filtrado — coração do chimbal real
-    var hhN = ctx.createBufferSource(); hhN.buffer = whiteBuffer(hhDur + 0.02);
-    // Highpass agressivo corta tudo abaixo de 7kHz (som metálico de prato)
-    var hhHp = ctx.createBiquadFilter(); hhHp.type = 'highpass'; hhHp.frequency.value = 7000;
-    // Shelf de alta frequência para brilho sem buzziness
-    var hhSh = ctx.createBiquadFilter(); hhSh.type = 'highshelf'; hhSh.frequency.value = 10000; hhSh.gain.value = 4;
-    var hhG = ctx.createGain();
-    hhG.gain.setValueAtTime(vol * 0.7, now);
-    hhG.gain.exponentialRampToValueAtTime(0.001, now + hhDur);
-    hhN.connect(hhHp); hhHp.connect(hhSh); hhSh.connect(hhG); hhG.connect(mg);
-    hhN.start(now); hhN.stop(now + hhDur + 0.02);
-    // Pequeno ping metálico (sine curto, não square) para ataque
-    var hhPing = ctx.createOscillator(); hhPing.type = 'sine';
-    hhPing.frequency.value = 9000 * _pm;
-    var hhPG = ctx.createGain(); hhPG.gain.setValueAtTime(vol * 0.12, now); hhPG.gain.exponentialRampToValueAtTime(0.001, now + 0.008);
-    hhPing.connect(hhPG); hhPG.connect(mg); hhPing.start(now); hhPing.stop(now + 0.01);
+    var buf2 = ctx.createBuffer(1, ctx.sampleRate * 0.08, ctx.sampleRate);
+    var d2 = buf2.getChannelData(0);
+    for (var k2 = 0; k2 < d2.length; k2++) d2[k2] = Math.random() * 2 - 1;
+    var hn = ctx.createBufferSource(); hn.buffer = buf2;
+    var hhpf = ctx.createBiquadFilter(); hhpf.type = 'highpass'; hhpf.frequency.value = 8000;
+    var hg = ctx.createGain(); hg.gain.setValueAtTime(vol * 0.7, now); hg.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    hn.connect(hhpf); hhpf.connect(hg); hg.connect(mg);
+    hn.start(now); hn.stop(now + 0.1);
 
-  // ─── HI-HAT ABERTO ───────────────────────────────────────────────────────
   } else if (t === 'openhat' || t === 'openhat2') {
-    var ohDur = 0.5;
-    // Ruído filtrado com decay longo — chimbal aberto real
-    var ohN = ctx.createBufferSource(); ohN.buffer = whiteBuffer(ohDur + 0.1);
-    var ohHp = ctx.createBiquadFilter(); ohHp.type = 'highpass'; ohHp.frequency.value = 6000;
-    var ohSh = ctx.createBiquadFilter(); ohSh.type = 'highshelf'; ohSh.frequency.value = 9000; ohSh.gain.value = 5;
-    var ohG = ctx.createGain();
-    ohG.gain.setValueAtTime(vol * 0.65, now);
-    ohG.gain.exponentialRampToValueAtTime(vol * 0.4, now + 0.04);
-    ohG.gain.exponentialRampToValueAtTime(0.001, now + ohDur);
-    ohN.connect(ohHp); ohHp.connect(ohSh); ohSh.connect(ohG); ohG.connect(mg);
-    ohN.start(now); ohN.stop(now + ohDur + 0.1);
-    // Ping de ataque
-    var ohPing = ctx.createOscillator(); ohPing.type = 'sine'; ohPing.frequency.value = 8500 * _pm;
-    var ohPG = ctx.createGain(); ohPG.gain.setValueAtTime(vol * 0.15, now); ohPG.gain.exponentialRampToValueAtTime(0.001, now + 0.01);
-    ohPing.connect(ohPG); ohPG.connect(mg); ohPing.start(now); ohPing.stop(now + 0.015);
+    var buf3 = ctx.createBuffer(1, ctx.sampleRate * 0.4, ctx.sampleRate);
+    var d3 = buf3.getChannelData(0);
+    for (var k3 = 0; k3 < d3.length; k3++) d3[k3] = Math.random() * 2 - 1;
+    var on2 = ctx.createBufferSource(); on2.buffer = buf3;
+    var ohpf = ctx.createBiquadFilter(); ohpf.type = 'highpass'; ohpf.frequency.value = 6000;
+    var og = ctx.createGain(); og.gain.setValueAtTime(vol * 0.6, now); og.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    on2.connect(ohpf); ohpf.connect(og); og.connect(mg);
+    on2.start(now); on2.stop(now + 0.42);
 
-  // ─── TOMS ────────────────────────────────────────────────────────────────
   } else if (t === 'tomh' || t === 'tomm' || t === 'toml' || t === 'tom1' || t === 'tom2') {
-    var tomFreqs = { tomh:230, tomm:155, toml:85, tom1:200, tom2:125 };
-    var tf = (tomFreqs[t] || 140) * _pm;
-    var tdur = t === 'toml' ? 0.5 : (t === 'tomm' || t === 'tom2') ? 0.4 : 0.32;
-    // Main pitch envelope
-    var tMain = ctx.createOscillator(); tMain.type = 'sine';
-    tMain.frequency.setValueAtTime(tf * 1.8, now);
-    tMain.frequency.exponentialRampToValueAtTime(tf, now + 0.015);
-    tMain.frequency.exponentialRampToValueAtTime(tf * 0.55, now + tdur);
-    var tMainG = ctx.createGain();
-    tMainG.gain.setValueAtTime(vol * 0.9, now);
-    tMainG.gain.exponentialRampToValueAtTime(0.001, now + tdur + 0.05);
-    tMain.connect(tMainG); tMainG.connect(mg);
-    tMain.start(now); tMain.stop(now + tdur + 0.1);
-    // Shell resonance — 2nd harmonic, shorter
-    var tHarm = ctx.createOscillator(); tHarm.type = 'sine';
-    tHarm.frequency.setValueAtTime(tf * 3.5, now);
-    tHarm.frequency.exponentialRampToValueAtTime(tf * 1.8, now + 0.04);
-    var tHarmG = ctx.createGain();
-    tHarmG.gain.setValueAtTime(vol * 0.2, now);
-    tHarmG.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-    tHarm.connect(tHarmG); tHarmG.connect(mg);
-    tHarm.start(now); tHarm.stop(now + 0.08);
-    // Stick attack noise
-    var tN = ctx.createBufferSource(); tN.buffer = whiteBuffer(0.02);
-    var tNBp = ctx.createBiquadFilter(); tNBp.type = 'bandpass'; tNBp.frequency.value = 2500; tNBp.Q.value = 1;
-    var tNG = ctx.createGain(); tNG.gain.setValueAtTime(vol * 0.4, now); tNG.gain.exponentialRampToValueAtTime(0.001, now + 0.015);
-    tN.connect(tNBp); tNBp.connect(tNG); tNG.connect(mg);
-    tN.start(now); tN.stop(now + 0.025);
+    var freqs = { tomh:200, tomm:130, toml:80, tom1:180, tom2:110 };
+    var to = ctx.createOscillator(); to.frequency.setValueAtTime(freqs[t] || 140, now);
+    to.frequency.exponentialRampToValueAtTime((freqs[t] || 140) * 0.4, now + 0.3);
+    var tg = ctx.createGain(); tg.gain.setValueAtTime(vol, now); tg.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    to.connect(tg); tg.connect(mg);
+    to.start(now); to.stop(now + 0.4);
 
-  // ─── CRASH ───────────────────────────────────────────────────────────────
   } else if (t === 'crash' || t === 'crash2') {
-    var cDur = t === 'crash2' ? 1.2 : 1.8;
-    // Metallic partials
-    // Crash: ruído + ping inicial (sem osciladores sawtooth que soam sintéticos)
-    var cPing = ctx.createOscillator(); cPing.type = 'sine'; cPing.frequency.value = 5200 * _pm;
-    var cPingG = ctx.createGain(); cPingG.gain.setValueAtTime(vol * 0.3, now); cPingG.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-    cPing.connect(cPingG); cPingG.connect(mg); cPing.start(now); cPing.stop(now + 0.1);
-    // Noise wash — shimmer
-    var cN = ctx.createBufferSource(); cN.buffer = whiteBuffer(cDur + 0.2);
-    var cHp = ctx.createBiquadFilter(); cHp.type = 'highpass'; cHp.frequency.value = 5000;
-    var cPk = ctx.createBiquadFilter(); cPk.type = 'peaking'; cPk.frequency.value = 8500; cPk.gain.value = 7;
-    var cNG = ctx.createGain();
-    cNG.gain.setValueAtTime(vol * 0.55, now);
-    cNG.gain.exponentialRampToValueAtTime(vol * 0.2, now + 0.12);
-    cNG.gain.exponentialRampToValueAtTime(0.001, now + cDur * 0.9);
-    cN.connect(cHp); cHp.connect(cPk); cPk.connect(cNG); cNG.connect(mg);
-    cN.start(now); cN.stop(now + cDur + 0.1);
+    var cBuf = ctx.createBuffer(1, ctx.sampleRate * 1.5, ctx.sampleRate);
+    var cData = cBuf.getChannelData(0);
+    for (var ci = 0; ci < cData.length; ci++) cData[ci] = Math.random() * 2 - 1;
+    var cs = ctx.createBufferSource(); cs.buffer = cBuf;
+    var cbpf = ctx.createBiquadFilter(); cbpf.type = 'bandpass'; cbpf.frequency.value = 5000; cbpf.Q.value = 0.5;
+    var cGain = ctx.createGain(); cGain.gain.setValueAtTime(vol * 0.5, now); cGain.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
+    cs.connect(cbpf); cbpf.connect(cGain); cGain.connect(mg);
+    cs.start(now); cs.stop(now + 1.55);
 
-  // ─── RIDE ────────────────────────────────────────────────────────────────
   } else if (t === 'ride') {
-    // Bell ping
-    var rBell = ctx.createOscillator(); rBell.type = 'sine';
-    rBell.frequency.value = 820 * _pm;
-    var rBellG = ctx.createGain();
-    rBellG.gain.setValueAtTime(vol * 0.6, now);
-    rBellG.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
-    rBell.connect(rBellG); rBellG.connect(mg);
-    rBell.start(now); rBell.stop(now + 1.1);
-    // Shimmer — ruído filtrado curto para shimmer natural
-    var rShim = ctx.createBufferSource(); rShim.buffer = whiteBuffer(0.5);
-    var rShHp = ctx.createBiquadFilter(); rShHp.type = 'highpass'; rShHp.frequency.value = 5000;
-    var rShG = ctx.createGain(); rShG.gain.setValueAtTime(vol * 0.15, now); rShG.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
-    rShim.connect(rShHp); rShHp.connect(rShG); rShG.connect(mg); rShim.start(now); rShim.stop(now + 0.55);
-    // Stick noise
-    var rN = ctx.createBufferSource(); rN.buffer = whiteBuffer(0.04);
-    var rHp = ctx.createBiquadFilter(); rHp.type = 'highpass'; rHp.frequency.value = 6000;
-    var rNG = ctx.createGain(); rNG.gain.setValueAtTime(vol * 0.3, now); rNG.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
-    rN.connect(rHp); rHp.connect(rNG); rNG.connect(mg);
-    rN.start(now); rN.stop(now + 0.05);
+    var rBuf = ctx.createBuffer(1, ctx.sampleRate * 1.0, ctx.sampleRate);
+    var rData = rBuf.getChannelData(0);
+    for (var ri = 0; ri < rData.length; ri++) rData[ri] = Math.random() * 2 - 1;
+    var rs = ctx.createBufferSource(); rs.buffer = rBuf;
+    var rbpf = ctx.createBiquadFilter(); rbpf.type = 'bandpass'; rbpf.frequency.value = 4000; rbpf.Q.value = 2;
+    var rGain = ctx.createGain(); rGain.gain.setValueAtTime(vol * 0.4, now); rGain.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    rs.connect(rbpf); rbpf.connect(rGain); rGain.connect(mg);
+    rs.start(now); rs.stop(now + 1.05);
 
-  // ─── CLAP ────────────────────────────────────────────────────────────────
   } else if (t === 'clap' || t === 'clap2') {
-    var isClap2 = t === 'clap2';
-    // 3 layered bursts + tail — real clap character
-    [0, 0.008, 0.018, 0.032].forEach(function(delay, li) {
-      var cBuf = ctx.createBufferSource();
-      cBuf.buffer = whiteBuffer(li < 3 ? 0.025 : 0.08);
-      var cHp = ctx.createBiquadFilter(); cHp.type = 'highpass'; cHp.frequency.value = 800;
-      var cPk = ctx.createBiquadFilter(); cPk.type = 'peaking'; cPk.frequency.value = isClap2 ? 2500 : 1800; cPk.gain.value = 10;
-      var cGain = ctx.createGain();
-      var amplitude = li < 3 ? vol * 0.75 : vol * 0.3;
-      cGain.gain.setValueAtTime(amplitude, now + delay);
-      cGain.gain.exponentialRampToValueAtTime(0.001, now + delay + (li < 3 ? 0.025 : 0.1));
-      cBuf.connect(cHp); cHp.connect(cPk); cPk.connect(cGain); cGain.connect(mg);
-      cBuf.start(now + delay); cBuf.stop(now + delay + (li < 3 ? 0.03 : 0.12));
+    // Layered clap — gain por camada reduzido de 0.6 para 0.38 (3 camadas: soma máx ~1.14 → ~0.72)
+    [0, 0.01, 0.02].forEach(function(delay) {
+      var cb = ctx.createBuffer(1, ctx.sampleRate * 0.12, ctx.sampleRate);
+      var cd = cb.getChannelData(0);
+      for (var ci2 = 0; ci2 < cd.length; ci2++) cd[ci2] = Math.random() * 2 - 1;
+      var clapS = ctx.createBufferSource(); clapS.buffer = cb;
+      var clapBpf = ctx.createBiquadFilter(); clapBpf.type = 'bandpass'; clapBpf.frequency.value = 1200; clapBpf.Q.value = 0.5;
+      var clapG = ctx.createGain(); clapG.gain.setValueAtTime(vol * 0.38, now + delay); clapG.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.15);
+      clapS.connect(clapBpf); clapBpf.connect(clapG); clapG.connect(mg);
+      clapS.start(now + delay); clapS.stop(now + delay + 0.18);
     });
 
-  // ─── RIMSHOT ─────────────────────────────────────────────────────────────
   } else if (t === 'rimshot' || t === 'rim2') {
-    // Stick on rim: sharp click + ping
-    var rimo = ctx.createOscillator(); rimo.type = 'sine';
-    rimo.frequency.setValueAtTime(1500 * _pm, now);
-    rimo.frequency.exponentialRampToValueAtTime(400 * _pm, now + 0.06);
-    var rimG = ctx.createGain(); rimG.gain.setValueAtTime(vol * 0.8, now); rimG.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
-    rimo.connect(rimG); rimG.connect(mg); rimo.start(now); rimo.stop(now + 0.08);
-    var rimN = ctx.createBufferSource(); rimN.buffer = whiteBuffer(0.01);
-    var rimBp = ctx.createBiquadFilter(); rimBp.type = 'bandpass'; rimBp.frequency.value = 3000; rimBp.Q.value = 2;
-    var rimNG = ctx.createGain(); rimNG.gain.setValueAtTime(vol * 0.6, now); rimNG.gain.exponentialRampToValueAtTime(0.001, now + 0.008);
-    rimN.connect(rimBp); rimBp.connect(rimNG); rimNG.connect(mg);
-    rimN.start(now); rimN.stop(now + 0.015);
+    var ro = ctx.createOscillator(); ro.frequency.value = 1500;
+    var rBuf2 = ctx.createBuffer(1, ctx.sampleRate * 0.04, ctx.sampleRate);
+    var rD2 = rBuf2.getChannelData(0);
+    for (var ri2 = 0; ri2 < rD2.length; ri2++) rD2[ri2] = Math.random() * 2 - 1;
+    var rn = ctx.createBufferSource(); rn.buffer = rBuf2;
+    var rGain2 = ctx.createGain(); rGain2.gain.setValueAtTime(vol * 0.5, now); rGain2.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+    ro.connect(rGain2); rn.connect(rGain2); rGain2.connect(mg);
+    ro.start(now); ro.stop(now + 0.04); rn.start(now); rn.stop(now + 0.05);
 
-  // ─── COWBELL ─────────────────────────────────────────────────────────────
   } else if (t === 'cowbell') {
-    [540, 815, 1095].forEach(function(f, i) {
-      var cwo = ctx.createOscillator(); cwo.type = 'square'; cwo.frequency.value = f * _pm;
-      var cwBp = ctx.createBiquadFilter(); cwBp.type = 'bandpass'; cwBp.frequency.value = f * _pm; cwBp.Q.value = 8;
-      var cwG = ctx.createGain(); cwG.gain.setValueAtTime(vol * (0.4 - i * 0.08), now); cwG.gain.exponentialRampToValueAtTime(0.001, now + 0.55 - i * 0.1);
-      cwo.connect(cwBp); cwBp.connect(cwG); cwG.connect(mg);
-      cwo.start(now); cwo.stop(now + 0.6);
+    [554, 844].forEach(function(freq) {
+      var co = ctx.createOscillator(); co.type = 'square'; co.frequency.value = freq;
+      var cog = ctx.createGain(); cog.gain.setValueAtTime(vol * 0.3, now); cog.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+      co.connect(cog); cog.connect(mg);
+      co.start(now); co.stop(now + 0.55);
     });
 
-  // ─── SHAKER ──────────────────────────────────────────────────────────────
   } else if (t === 'shaker' || t === 'shaker2') {
-    var shN = ctx.createBufferSource(); shN.buffer = whiteBuffer(0.12);
-    var shHp = ctx.createBiquadFilter(); shHp.type = 'highpass'; shHp.frequency.value = 6000;
-    var shBp = ctx.createBiquadFilter(); shBp.type = 'peaking'; shBp.frequency.value = 9000; shBp.gain.value = 8;
-    var shG = ctx.createGain();
-    shG.gain.setValueAtTime(vol * 0.4, now);
-    shG.gain.linearRampToValueAtTime(vol * 0.6, now + 0.01);
-    shG.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-    shN.connect(shHp); shHp.connect(shBp); shBp.connect(shG); shG.connect(mg);
-    shN.start(now); shN.stop(now + 0.14);
+    var shBuf = ctx.createBuffer(1, ctx.sampleRate * 0.1, ctx.sampleRate);
+    var shData = shBuf.getChannelData(0);
+    for (var shi = 0; shi < shData.length; shi++) shData[shi] = Math.random() * 2 - 1;
+    var sh = ctx.createBufferSource(); sh.buffer = shBuf;
+    var shHpf = ctx.createBiquadFilter(); shHpf.type = 'highpass'; shHpf.frequency.value = 5000;
+    var shG = ctx.createGain(); shG.gain.setValueAtTime(vol * 0.5, now); shG.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    sh.connect(shHpf); shHpf.connect(shG); shG.connect(mg);
+    sh.start(now); sh.stop(now + 0.12);
 
-  // ─── TAMBORIM ────────────────────────────────────────────────────────────
   } else if (t === 'tamb') {
-    [0, 0.012, 0.026].forEach(function(d) {
-      var tn = ctx.createBufferSource(); tn.buffer = whiteBuffer(0.06);
-      var tHp = ctx.createBiquadFilter(); tHp.type = 'highpass'; tHp.frequency.value = 4000;
-      var tBp = ctx.createBiquadFilter(); tBp.type = 'peaking'; tBp.frequency.value = 6500; tBp.gain.value = 9;
-      var tG = ctx.createGain(); tG.gain.setValueAtTime(vol * 0.5, now + d); tG.gain.exponentialRampToValueAtTime(0.001, now + d + 0.08);
-      tn.connect(tHp); tHp.connect(tBp); tBp.connect(tG); tG.connect(mg);
-      tn.start(now + d); tn.stop(now + d + 0.1);
+    [0, 0.015, 0.03].forEach(function(d) {
+      var tb = ctx.createBuffer(1, ctx.sampleRate * 0.08, ctx.sampleRate);
+      var td = tb.getChannelData(0);
+      for (var ti = 0; ti < td.length; ti++) td[ti] = Math.random() * 2 - 1;
+      var ts = ctx.createBufferSource(); ts.buffer = tb;
+      var tH = ctx.createBiquadFilter(); tH.type = 'bandpass'; tH.frequency.value = 3500;
+      var tg = ctx.createGain(); tg.gain.setValueAtTime(vol * 0.4, now + d); tg.gain.exponentialRampToValueAtTime(0.001, now + d + 0.1);
+      ts.connect(tH); tH.connect(tg); tg.connect(mg);
+      ts.start(now + d); ts.stop(now + d + 0.12);
     });
-    // Tambourine ring ping
-    var tRing = ctx.createOscillator(); tRing.type = 'sine'; tRing.frequency.value = 3200 * _pm;
-    var tRG = ctx.createGain(); tRG.gain.setValueAtTime(vol * 0.2, now); tRG.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    tRing.connect(tRG); tRG.connect(mg); tRing.start(now); tRing.stop(now + 0.18);
 
-  // ─── SNAP ────────────────────────────────────────────────────────────────
   } else if (t === 'snap') {
-    var snapN = ctx.createBufferSource(); snapN.buffer = whiteBuffer(0.015);
-    var snapHp = ctx.createBiquadFilter(); snapHp.type = 'highpass'; snapHp.frequency.value = 3500;
-    var snapBp = ctx.createBiquadFilter(); snapBp.type = 'peaking'; snapBp.frequency.value = 5000; snapBp.gain.value = 12;
-    var snapG = ctx.createGain(); snapG.gain.setValueAtTime(vol * 0.9, now); snapG.gain.exponentialRampToValueAtTime(0.001, now + 0.012);
-    snapN.connect(snapHp); snapHp.connect(snapBp); snapBp.connect(snapG); snapG.connect(mg);
-    snapN.start(now); snapN.stop(now + 0.02);
+    var sno = ctx.createOscillator(); sno.frequency.value = 3200;
+    var sng = ctx.createGain(); sng.gain.setValueAtTime(vol * 0.6, now); sng.gain.exponentialRampToValueAtTime(0.001, now + 0.03);
+    sno.connect(sng); sng.connect(mg);
+    sno.start(now); sno.stop(now + 0.04);
 
-  // ─── PERCUSSÃO / FX ──────────────────────────────────────────────────────
-  } else if (t === 'perc1') {
-    // Conga-like: high pitched tom
-    var p1o = ctx.createOscillator(); p1o.type = 'sine';
-    p1o.frequency.setValueAtTime(450 * _pm, now); p1o.frequency.exponentialRampToValueAtTime(200 * _pm, now + 0.12);
-    var p1G = ctx.createGain(); p1G.gain.setValueAtTime(vol * 0.8, now); p1G.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    p1o.connect(p1G); p1G.connect(mg); p1o.start(now); p1o.stop(now + 0.2);
-    var p1N = ctx.createBufferSource(); p1N.buffer = whiteBuffer(0.015);
-    var p1Bp = ctx.createBiquadFilter(); p1Bp.type = 'bandpass'; p1Bp.frequency.value = 3000; p1Bp.Q.value = 2;
-    var p1NG = ctx.createGain(); p1NG.gain.setValueAtTime(vol * 0.3, now); p1NG.gain.exponentialRampToValueAtTime(0.001, now + 0.012);
-    p1N.connect(p1Bp); p1Bp.connect(p1NG); p1NG.connect(mg); p1N.start(now); p1N.stop(now + 0.02);
-
-  } else if (t === 'perc2' || t === 'percs') {
-    // Bongo-like
-    var p2o = ctx.createOscillator(); p2o.type = 'sine';
-    p2o.frequency.setValueAtTime(320 * _pm, now); p2o.frequency.exponentialRampToValueAtTime(160 * _pm, now + 0.1);
-    var p2G = ctx.createGain(); p2G.gain.setValueAtTime(vol * 0.7, now); p2G.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-    p2o.connect(p2G); p2G.connect(mg); p2o.start(now); p2o.stop(now + 0.18);
-
-  } else if (t === 'sub') {
-    // Sub bass drop
-    var subo = ctx.createOscillator(); subo.type = 'sine';
-    subo.frequency.setValueAtTime(80 * _pm, now); subo.frequency.exponentialRampToValueAtTime(30 * _pm, now + 0.6);
-    var subG2 = ctx.createGain(); subG2.gain.setValueAtTime(vol * 1.0, now); subG2.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
-    subo.connect(subG2); subG2.connect(mg); subo.start(now); subo.stop(now + 0.7);
-
-  } else if (t === 'fx1') {
-    // Sweep up
-    var fxo = ctx.createOscillator(); fxo.type = 'sawtooth';
-    fxo.frequency.setValueAtTime(100 * _pm, now); fxo.frequency.exponentialRampToValueAtTime(2000 * _pm, now + 0.5);
-    var fxLp = ctx.createBiquadFilter(); fxLp.type = 'lowpass'; fxLp.frequency.value = 3000;
-    var fxG = ctx.createGain(); fxG.gain.setValueAtTime(vol * 0.6, now); fxG.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
-    fxo.connect(fxLp); fxLp.connect(fxG); fxG.connect(mg); fxo.start(now); fxo.stop(now + 0.6);
-
-  } else if (t === 'fx2') {
-    // Reverse sweep / riser noise
-    var fx2N = ctx.createBufferSource(); fx2N.buffer = noiseBuffer(0.6);
-    var fx2Hp = ctx.createBiquadFilter(); fx2Hp.type = 'highpass'; fx2Hp.frequency.value = 200;
-    fx2Hp.frequency.exponentialRampToValueAtTime(8000, now + 0.6);
-    var fx2G = ctx.createGain(); fx2G.gain.setValueAtTime(0.001, now); fx2G.gain.exponentialRampToValueAtTime(vol * 0.7, now + 0.55);
-    fx2N.connect(fx2Hp); fx2Hp.connect(fx2G); fx2G.connect(mg); fx2N.start(now); fx2N.stop(now + 0.65);
-
-  } else if (t === 'foley') {
-    // Foley hit — complex noise burst
-    var foN = ctx.createBufferSource(); foN.buffer = noiseBuffer(0.15);
-    var foLp = ctx.createBiquadFilter(); foLp.type = 'lowpass'; foLp.frequency.value = 2000;
-    var foG = ctx.createGain(); foG.gain.setValueAtTime(vol * 0.6, now); foG.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
-    foN.connect(foLp); foLp.connect(foG); foG.connect(mg); foN.start(now); foN.stop(now + 0.18);
-
-  // ─── MELODIC TONE ────────────────────────────────────────────────────────
   } else if (t === 'tone') {
-    var toneFreq = midiToFreq(pad.midi || 60) * _pm;
-    // Sine + slight harmonics for warmth
-    var to2 = ctx.createOscillator(); to2.type = 'sine'; to2.frequency.value = toneFreq;
-    var to2H = ctx.createOscillator(); to2H.type = 'triangle'; to2H.frequency.value = toneFreq * 2;
-    var to2Lp = ctx.createBiquadFilter(); to2Lp.type = 'lowpass'; to2Lp.frequency.value = 4000;
-    var toneG = ctx.createGain(); toneG.gain.setValueAtTime(0, now); toneG.gain.linearRampToValueAtTime(vol * 0.9, now + 0.008);
-    toneG.gain.setValueAtTime(vol * 0.9, now + 0.4); toneG.gain.exponentialRampToValueAtTime(0.001, now + 1.1);
-    var toneH2G = ctx.createGain(); toneH2G.gain.value = 0.12;
-    to2.connect(to2Lp); to2H.connect(toneH2G); toneH2G.connect(to2Lp); to2Lp.connect(toneG); toneG.connect(mg);
-    to2.start(now); to2H.start(now); to2.stop(now + 1.2); to2H.stop(now + 1.2);
+    // Melodic tone (banks 2-3)
+    var freq2 = midiToFreq(pad.midi || 60);
+    var to2 = ctx.createOscillator(); to2.type = 'sine';
+    to2.frequency.setValueAtTime(freq2, now);
+    var lpf2 = ctx.createBiquadFilter(); lpf2.type = 'lowpass'; lpf2.frequency.value = 3000;
+    var tg2 = ctx.createGain(); tg2.gain.setValueAtTime(0, now); tg2.gain.linearRampToValueAtTime(vol, now + 0.01);
+    tg2.gain.setValueAtTime(vol, now + 0.5); tg2.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+    to2.connect(lpf2); lpf2.connect(tg2); tg2.connect(mg);
+    to2.start(now); to2.stop(now + 1.3);
 
-  // ─── CHORD ───────────────────────────────────────────────────────────────
   } else if (t === 'chord') {
+    // Chord (bank 3) — gain por nota reduzido de 0.55 para 0.32 (3 notas: soma máx ~0.96)
     (pad.chord || [pad.midi]).forEach(function(m) {
-      var cf = midiToFreq(m) * _pm;
-      var co2 = ctx.createOscillator(); co2.type = 'sine'; co2.frequency.value = cf;
-      var coH = ctx.createOscillator(); coH.type = 'triangle'; coH.frequency.value = cf * 2;
-      var coLp = ctx.createBiquadFilter(); coLp.type = 'lowpass'; coLp.frequency.value = 3500;
-      var coG = ctx.createGain(); coG.gain.setValueAtTime(0, now); coG.gain.linearRampToValueAtTime(vol * 0.28, now + 0.012);
-      coG.gain.setValueAtTime(vol * 0.28, now + 0.5); coG.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
-      var coHG = ctx.createGain(); coHG.gain.value = 0.1;
-      co2.connect(coLp); coH.connect(coHG); coHG.connect(coLp); coLp.connect(coG); coG.connect(mg);
-      co2.start(now); coH.start(now); co2.stop(now + 1.5); coH.stop(now + 1.5);
+      var cf = midiToFreq(m);
+      var co2 = ctx.createOscillator(); co2.type = 'sine';
+      co2.frequency.value = cf;
+      var clpf = ctx.createBiquadFilter(); clpf.type = 'lowpass'; clpf.frequency.value = 2800;
+      var cg2 = ctx.createGain(); cg2.gain.setValueAtTime(0, now); cg2.gain.linearRampToValueAtTime(vol * 0.32, now + 0.015);
+      cg2.gain.setValueAtTime(vol * 0.32, now + 0.6); cg2.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
+      co2.connect(clpf); clpf.connect(cg2); cg2.connect(mg);
+      co2.start(now); co2.stop(now + 1.6);
     });
 
+  } else if (t === 'fx1' || t === 'fx2' || t === 'sub' || t === 'foley' || t === 'percs' || t === 'perc1' || t === 'perc2') {
+    // Generic percussive FX
+    var fo = ctx.createOscillator(); fo.frequency.value = t === 'sub' ? 40 : 600;
+    fo.frequency.exponentialRampToValueAtTime(t === 'sub' ? 20 : 100, now + 0.3);
+    var fg = ctx.createGain(); fg.gain.setValueAtTime(vol, now); fg.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    fo.connect(fg); fg.connect(mg);
+    fo.start(now); fo.stop(now + 0.4);
   } else {
-    // Generic click fallback
-    var gN = ctx.createBufferSource(); gN.buffer = whiteBuffer(0.015);
-    var gBp = ctx.createBiquadFilter(); gBp.type = 'bandpass'; gBp.frequency.value = 1000; gBp.Q.value = 2;
-    var gG = ctx.createGain(); gG.gain.setValueAtTime(vol * 0.4, now); gG.gain.exponentialRampToValueAtTime(0.001, now + 0.012);
-    gN.connect(gBp); gBp.connect(gG); gG.connect(mg); gN.start(now); gN.stop(now + 0.02);
+    // Fallback: short click
+    var fb = ctx.createOscillator(); fb.frequency.value = 800;
+    var fbg = ctx.createGain(); fbg.gain.setValueAtTime(vol * 0.3, now); fbg.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+    fb.connect(fbg); fbg.connect(mg);
+    fb.start(now); fb.stop(now + 0.05);
   }
 }
 
@@ -14971,7 +14460,7 @@ function _dcSynth(ctx, pad, vol, _anyFxActive) {
 // FX state
 var _dcFxEnabled = {
   reverb: false, delay: false, comp: false,
-  dist: false, filter: false, pitch: false, sidechain: false, eq: false
+  dist: false, filter: false, pitch: false, sidechain: false
 };
 var _dcFxParams = {
   reverb:    { size: 40, mix: 30 },
@@ -14980,8 +14469,7 @@ var _dcFxParams = {
   dist:      { drive: 40, tone: 3000, mix: 50 },
   filter:    { freq: 8000, type: 'lowpass', q: 1 },
   pitch:     { semi: 0, cents: 0 },
-  sidechain: { depth: 70, attack: 5, release: 120, src: 0 },
-  eq:        { sub: 0, low: 0, mid: 0, high: 0 }
+  sidechain: { depth: 70, attack: 5, release: 120, src: 0 }
 };
 var _dcFxPanelOpen = false;
 
@@ -15017,9 +14505,6 @@ function dcFxParam(fx, key, val) {
 
 // Build the FX chain and return final output node
 // source → [dist] → [filter] → [comp] → [reverb+delay wet/dry] → [sidechain] → dest
-// Mantém refs dos nós do FX chain para evitar garbage collection antes do som acabar
-var _dcFxNodeRefs = [];
-
 function _dcBuildFxChain(ctx, dryGain) {
   var nodes = [];
   var chain = dryGain; // current last node
@@ -15100,37 +14585,6 @@ function _dcBuildFxChain(ctx, dryGain) {
     chain = dlOut;
   }
 
-  // ── EQ 4 bandas ──
-  if (_dcFxEnabled.eq) {
-    var eqP = _dcFxParams.eq;
-    // Sub: peaking a 60Hz
-    var eqSub = ctx.createBiquadFilter();
-    eqSub.type = 'peaking';
-    eqSub.frequency.value = 60;
-    eqSub.Q.value = 0.7;
-    eqSub.gain.value = parseFloat(eqP.sub) || 0;
-    // Low: peaking a 200Hz
-    var eqLow = ctx.createBiquadFilter();
-    eqLow.type = 'peaking';
-    eqLow.frequency.value = 200;
-    eqLow.Q.value = 0.9;
-    eqLow.gain.value = parseFloat(eqP.low) || 0;
-    // Mid: peaking a 2kHz
-    var eqMid = ctx.createBiquadFilter();
-    eqMid.type = 'peaking';
-    eqMid.frequency.value = 2000;
-    eqMid.Q.value = 1.0;
-    eqMid.gain.value = parseFloat(eqP.mid) || 0;
-    // High: highshelf a 8kHz
-    var eqHigh = ctx.createBiquadFilter();
-    eqHigh.type = 'highshelf';
-    eqHigh.frequency.value = 8000;
-    eqHigh.gain.value = parseFloat(eqP.high) || 0;
-    chain.connect(eqSub); eqSub.connect(eqLow); eqLow.connect(eqMid); eqMid.connect(eqHigh);
-    nodes.push(eqSub, eqLow, eqMid, eqHigh);
-    chain = eqHigh;
-  }
-
   // ── Sidechain ducker ──
   if (_dcFxEnabled.sidechain) {
     // Uses a gain node that we'll duck when trigger pad is hit
@@ -15141,14 +14595,6 @@ function _dcBuildFxChain(ctx, dryGain) {
     chain = scGain;
     window._dcSidechainGain = scGain; // expose for trigger
   }
-
-  // FIX: manter referência dos nós até o som terminar (evita garbage collection)
-  _dcFxNodeRefs.push(nodes);
-  // Limpa após 6s (mais longo que qualquer cauda de reverb/delay)
-  setTimeout(function() {
-    var idx = _dcFxNodeRefs.indexOf(nodes);
-    if (idx !== -1) _dcFxNodeRefs.splice(idx, 1);
-  }, 6000);
 
   return chain; // caller connects chain → ctx.destination
 }
@@ -15334,7 +14780,7 @@ var _dcPadFx = {};
 // ─── Modal FX Global ─────────────────────────────────────────────────────────
 var _DC_FX_LABELS = {
   reverb:'Reverb', delay:'Delay', comp:'Compressor',
-  dist:'Distortion', filter:'Filter', pitch:'Pitch', sidechain:'Sidechain', eq:'EQ 4 Bandas'
+  dist:'Distortion', filter:'Filter', pitch:'Pitch', sidechain:'Sidechain'
 };
 
 function dcAbrirFxModal() {
@@ -15410,12 +14856,6 @@ function _dcFxKnobsHtml(fx) {
     _dcSliderHtml('Attack',  'sidechain','attack',  1,100,  p.attack||5,   'ms') +
     _dcSliderHtml('Release', 'sidechain','release', 10,500, p.release||120,'ms')
   );
-  if (fx === 'eq') return (
-    _dcSliderHtml('Sub 60Hz',  'eq','sub',  -18,18, p.sub||0,  'dB') +
-    _dcSliderHtml('Low 200Hz', 'eq','low',  -18,18, p.low||0,  'dB') +
-    _dcSliderHtml('Mid 2kHz',  'eq','mid',  -18,18, p.mid||0,  'dB') +
-    _dcSliderHtml('High 8kHz', 'eq','high', -18,18, p.high||0, 'dB')
-  );
   return '';
 }
 
@@ -15437,7 +14877,7 @@ function dcFxModalToggle(fx) {
 
 // ─── Modal FX por pad ────────────────────────────────────────────────────────
 var _dcPadFxTarget = -1;
-var _DC_FX_TYPES = ['reverb','delay','comp','dist','filter','pitch','eq'];
+var _DC_FX_TYPES = ['reverb','delay','comp','dist','filter','pitch'];
 
 function dcAbrirPadFxModal(padIdx) {
   _dcPadFxTarget = padIdx;
@@ -15505,7 +14945,6 @@ function _dcPadFxParamsHtml(fx, p) {
   if (fx === 'dist')   return slider('Drive','drive',0,100,p.drive||40,'%')+slider('Mix','mix',0,100,p.mix||50,'%');
   if (fx === 'filter') return slider('Freq','freq',80,18000,p.freq||8000,'Hz')+slider('Q','q',0.1,20,p.q||1,'',0.1);
   if (fx === 'pitch')  return slider('Semitoms','semi',-12,12,p.semi||0,'')+slider('Cents','cents',-100,100,p.cents||0,'');
-  if (fx === 'eq')     return slider('Sub 60Hz','sub',-18,18,p.sub||0,'dB')+slider('Low 200Hz','low',-18,18,p.low||0,'dB')+slider('Mid 2kHz','mid',-18,18,p.mid||0,'dB')+slider('High 8kHz','high',-18,18,p.high||0,'dB');
   return '';
 }
 
@@ -16037,8 +15476,11 @@ function _lockScroll() {
 }
 
 function _unlockScroll() {
-  // FIX: não aplica estilos que não foram definidos por _lockScroll
-  // (estava limpando body styles desnecessariamente causando flickers)
+  // Desativado — causava conflito com position:fixed em iOS
+  document.body.style.overflow = '';
+  document.body.style.position = '';
+  document.body.style.top      = '';
+  document.body.style.width    = '';
 }
 
 // Garante que o body não tenha estilos residuais que travem modais
@@ -16047,37 +15489,6 @@ function _limparBodyStyles() {
   document.body.style.position = '';
   document.body.style.top      = '';
   document.body.style.width    = '';
-}
-
-// FIX: função de recuperação de estado — chama ao detectar bug
-function _resetarEstadoApp() {
-  try {
-    // Limpa body styles residuais
-    _limparBodyStyles();
-    // Fecha todos os overlays e modais abertos
-    document.querySelectorAll('.modal-overlay.show, .biblioteca-overlay.show').forEach(function(el) {
-      el.classList.remove('show');
-    });
-    document.querySelectorAll('[style*="display: flex"][style*="modal"], [style*="display:flex"][style*="modal"]').forEach(function(el) {
-      if (el.id && el.id.includes('modal')) el.style.display = 'none';
-    });
-    // Limpa pointer-events bloqueados
-    document.querySelectorAll('[style*="pointer-events: none"]').forEach(function(el) {
-      if (!el.classList.contains('harmonic-popup') && !el.classList.contains('tuner-btn-led')) {
-        el.style.pointerEvents = '';
-      }
-    });
-    // Cancela RAF loops perdidos
-    if (window._scrollRafId) { cancelAnimationFrame(window._scrollRafId); window._scrollRafId = null; }
-    scrollInterval = null;
-    // Resume AudioContext se suspenso
-    if (typeof audioCtx !== 'undefined' && audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume().catch(function(){});
-    }
-    showToast('App recuperado', 'success');
-  } catch(e) {
-    if (window._DEBUG) console.error('_resetarEstadoApp:', e);
-  }
 }
 
 // ─── Afinador Cromático — Rack Style ────────────────────────────────────────
@@ -16225,10 +15636,7 @@ function tunerSetString(idx) {
 async function toggleTunerMic() {
   if (_tunerAtivo) { _tunerPararMic(); return; }
   try {
-    // FIX: garante que recursos anteriores foram liberados
-    if (_tunerCtx && _tunerCtx.state !== 'closed') { try { _tunerCtx.close(); } catch(e) {} _tunerCtx = null; }
-    if (_tunerStream) { _tunerStream.getTracks().forEach(function(t){ t.stop(); }); _tunerStream = null; }
-    _tunerStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false });
+    _tunerStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     _tunerCtx    = new (window.AudioContext || window.webkitAudioContext)();
     _tunerAnalyser = _tunerCtx.createAnalyser();
     _tunerAnalyser.fftSize = 4096;
@@ -16285,8 +15693,7 @@ function _tunerLoop(timestamp) {
       _tunerUpdateDisplay(avgFreq);
     }
   } else {
-    // FIX: não zera buffer inteiro em um frame sem sinal — reduz o de buffer gradualmente
-    if (_tunerFreqBuf.length > 2) _tunerFreqBuf.shift();
+    if (_tunerFreqBuf.length > 0) _tunerFreqBuf = [];
   }
   _tunerRaf = requestAnimationFrame(_tunerLoop);
 }
@@ -16324,7 +15731,7 @@ function _tunerACF(buf, sampleRate) {
   // Clarity check: pico deve ser forte em relação ao início da correlação
   // Sinal limpo tem clarity > 0.85; ruído ambiente fica abaixo disso
   var clarity = c[0] > 0 ? maxVal / c[0] : 0;
-  if (clarity < 0.75) return -1; // FIX: 0.85 era muito exigente para uso ao vivo
+  if (clarity < 0.85) return -1;
 
   return sampleRate / T0;
 }
@@ -16362,23 +15769,14 @@ function _tunerUpdateDisplay(freq) {
     if (Math.abs(centsDiff) <= 5) {
       var strEl = document.getElementById('tstr-' + _tunerStringIdx);
       if (strEl) strEl.classList.add('tuned');
-      if (!_tunerAutoNext) { // FIX: não reinicia timer se já está contando
-        var _advIdx = _tunerStringIdx;
-        _tunerAutoNext = setTimeout(function() {
-          _tunerAutoNext = null;
-          // FIX: só avança se a mesma corda ainda está selecionada
-          if (_tunerStringIdx === _advIdx && _tunerStringIdx < strings.length - 1) {
-            _tunerStringIdx++;
-            _tunerRenderStrings();
-            if (navigator.vibrate) navigator.vibrate([30,50,30]);
-          }
-        }, 1500); // aumentado para 1.5s — mais tempo para confirmar afinação
-      }
-    } else {
-      // FIX: cancela avanço se saiu da zona de afinação
-      if (_tunerAutoNext) { clearTimeout(_tunerAutoNext); _tunerAutoNext = null; }
-      var strElUntuned = document.getElementById('tstr-' + _tunerStringIdx);
-      if (strElUntuned) strElUntuned.classList.remove('tuned');
+      clearTimeout(_tunerAutoNext);
+      _tunerAutoNext = setTimeout(function() {
+        if (_tunerStringIdx < strings.length - 1) {
+          _tunerStringIdx++;
+          _tunerRenderStrings();
+          if (navigator.vibrate) navigator.vibrate([30,50,30]);
+        }
+      }, 1200);
     }
   } else {
     _tunerSetLeds(cents);
@@ -16415,15 +15813,12 @@ function _tunerSetLeds(cents) {
 (function _tunerShockLoop() {
   _tunerShockTimer = setTimeout(function() {
     var btn = document.getElementById('tuner-btn');
-    // FIX: animação apenas quando afinador fechado e em modo normal (não show)
-    var emShow = document.getElementById('app-body') &&
-      document.getElementById('app-body').classList.contains('performance-mode');
-    if (btn && !_tunerAberto && !emShow) {
+    if (btn && !_tunerAberto) {
       btn.classList.add('shock');
       setTimeout(function() { btn.classList.remove('shock'); }, 600);
     }
     _tunerShockLoop();
-  }, 8000); // FIX: aumentado de 5s para 8s — menos intrusivo
+  }, 5000);
 })();
 
 // ── Fim Afinador ──────────────────────────────────────────────────────────────
@@ -16542,18 +15937,7 @@ function _dcDrumAtualizarRange() {
 async function dcToggleAfinadorBateria() {
   if (_dcDrumTuner.ativo) { _dcDrumPararMic(); return; }
   try {
-    // FIX: libera recursos anteriores antes de criar novos
-    if (_dcDrumTuner.ctx && _dcDrumTuner.ctx.state !== 'closed') {
-      try { _dcDrumTuner.ctx.close(); } catch(e) {} _dcDrumTuner.ctx = null;
-    }
-    if (_dcDrumTuner.stream) {
-      _dcDrumTuner.stream.getTracks().forEach(function(t){ t.stop(); });
-      _dcDrumTuner.stream = null;
-    }
-    _dcDrumTuner.stream   = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-      video: false
-    });
+    _dcDrumTuner.stream   = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     _dcDrumTuner.ctx      = new (window.AudioContext || window.webkitAudioContext)();
     if (_dcDrumTuner.ctx.state === 'suspended') await _dcDrumTuner.ctx.resume();
     _dcDrumTuner.analyser = _dcDrumTuner.ctx.createAnalyser();
@@ -16625,8 +16009,8 @@ function _dcDrumLoop(timestamp) {
   }
   var media = count > 0 ? soma / count : 0;
 
-  // FIX: limiar 55 (mais compatível com microfones fracos) + dominância 1.3x
-  if (maxVal > 55 && maxIdx > 0 && maxVal > media * 1.3) {
+  // Limiar alto (80) para ambiente de bateria + dominância: pico deve ser 1.5x a média
+  if (maxVal > 80 && maxIdx > 0 && maxVal > media * 1.5) {
     var freq = maxIdx * binHz;
     // Média móvel de frequência
     _dcDrumFreqBuf.push(freq);
@@ -16636,8 +16020,8 @@ function _dcDrumLoop(timestamp) {
       _dcDrumAtualizar(avgFreq);
     }
   } else {
-    // FIX: reduz buffer gradualmente em vez de apagar tudo (mais estável)
-    if (_dcDrumFreqBuf.length > 2) _dcDrumFreqBuf.shift();
+    // Sinal fraco ou ruído difuso — limpa o buffer
+    if (_dcDrumFreqBuf.length > 0) _dcDrumFreqBuf = [];
   }
 
   _dcDrumTuner.raf = requestAnimationFrame(_dcDrumLoop);
@@ -16654,20 +16038,9 @@ function _dcDrumAtualizar(freq) {
   var pct = Math.max(2, Math.min(98, ((freq - FREQ_MIN) / (FREQ_MAX - FREQ_MIN)) * 100));
   if (ind) ind.style.left = pct + '%';
   var status, cor;
-  var diffMin = Math.round(freq - r.min);
-  var diffMax = Math.round(freq - r.max);
-  if (freq < r.min) {
-    status = '▼ ABAIXO  ' + Math.abs(diffMin) + ' Hz';
-    cor = '#f59e0b';
-  } else if (freq > r.max) {
-    status = '▲ ACIMA  +' + diffMax + ' Hz';
-    cor = '#f472b6';
-  } else {
-    // FIX: mostra posição dentro da faixa
-    var pctFaixa = Math.round(((freq - r.min) / (r.max - r.min)) * 100);
-    status = '✓ NO PONTO  (' + pctFaixa + '%)';
-    cor = '#00ff64';
-  }
+  if (freq < r.min)      { status = '▼ ABAIXO';   cor = '#f59e0b'; }
+  else if (freq > r.max) { status = '▲ ACIMA';    cor = '#f472b6'; }
+  else                   { status = 'NO PONTO'; cor = '#00ff64'; }
   if (statusEl) { statusEl.textContent = status; statusEl.style.color = cor; }
   if (freqEl)   freqEl.style.color = cor;
   if (ind)      ind.style.background = cor;
@@ -17266,7 +16639,7 @@ function dcTap() {
   if (tapTimes.length > 1) {
     var sum = 0;
     for (var i = 1; i < tapTimes.length; i++) sum += tapTimes[i] - tapTimes[i-1];
-    bpm = Math.min(Math.max(Math.round(60000 / (sum / (tapTimes.length - 1))), 40), 300);
+    bpm = Math.min(Math.max(Math.round(60000 / (sum / (tapTimes.length - 1))), 40), 860);
     document.getElementById('bpm-display').innerText = bpm;
     document.getElementById('dc-bpm').textContent = bpm;
     var btn = document.getElementById('dc-tap-btn');
@@ -19020,8 +18393,6 @@ let _wakeLockTimer = null;
 let _noSleepVideo = null; // fallback para Safari/iOS
 
 function ativarWakeLock() {
-  // FIX: evita chamadas múltiplas
-  if (_wakeLock) return;
   // ── Método 1: Screen Wake Lock API (Chrome, Edge, Android) ──
   if ('wakeLock' in navigator && navigator.wakeLock) {
     try {
@@ -19133,40 +18504,14 @@ document.addEventListener('visibilitychange', function() {
     if (_audioWakeLockCtx && _audioWakeLockCtx.state === 'suspended') {
       _audioWakeLockCtx.resume().catch(function() {});
     }
-    // Re-adquire Screen Wake Lock se estava no show e o sistema revogou
-    var _emShow = document.getElementById('app-body') &&
-      document.getElementById('app-body').classList.contains('performance-mode');
-    if (_emShow && !_wakeLock && 'wakeLock' in navigator && navigator.wakeLock) {
-      navigator.wakeLock.request('screen').then(function(lock) {
-        _wakeLock = lock;
-        lock.addEventListener('release', function() { _wakeLock = null; });
-      }).catch(function() {});
-    }
-    // Fallback completamente destruído E está no show — relança tudo
-    if (_emShow && !_wakeLock && !_noSleepVideo && !_audioWakeLockCtx && !_wakeLockTimer) {
+    // Fallback completamente destruído (ex: saiu do show) — relança tudo
+    if (!_wakeLock && !_noSleepVideo && !_audioWakeLockCtx && !_wakeLockTimer) {
       ativarWakeLock();
     }
   }
 });
 
 window.addEventListener('load', function() {
-  // FIX: health check periódico a cada 60s — limpa estados órfãos
-  setInterval(function() {
-    // Limpa body styles residuais que travam o scroll
-    if (document.body.style.overflow === 'hidden' && 
-        !document.querySelector('.modal-overlay.show, .biblioteca-overlay.show')) {
-      document.body.style.overflow = '';
-      document.body.style.position = '';
-      document.body.style.top = '';
-    }
-    // Resume AudioContext se suspenso sem estar no show
-    if (typeof audioCtx !== 'undefined' && audioCtx && audioCtx.state === 'suspended') {
-      var emShow = document.getElementById('app-body') &&
-        document.getElementById('app-body').classList.contains('performance-mode');
-      if (emShow) audioCtx.resume().catch(function(){});
-    }
-  }, 60000);
-
   // Activa Wake Lock ao abrir o app
   ativarWakeLock();
   renderNotifPanel();
@@ -19247,35 +18592,16 @@ function capturarEstado() {
           return _melhorMusica.name;
         }
       }
-      // 4. Fallback: lê do dc-song-name
-      var _dcEl = document.getElementById('dc-song-name');
-      var _dcTxt = _dcEl ? (_dcEl.textContent || '').trim() : '';
-      if (_dcTxt && _dcTxt !== '—' && _dcTxt !== '-' && _dcTxt !== '') return _dcTxt;
-      // 5. Fallback final: lê do perf-song-name
-      var _perfEl = document.getElementById('perf-song-name');
-      var _perfTxt = _perfEl ? (_perfEl.innerText || '').trim() : '';
-      if (_perfTxt && _perfTxt !== 'Nenhuma musica' && _perfTxt !== '—' && _perfTxt !== '-') return _perfTxt;
-      // 6. Fallback: usa setlistNomes[setlistPos] diretamente
-      if (showSetlist && showSetlist.length > 0) {
-        var _lista2 = _getShowSongs();
-        var _cur2 = null;
-        if (_lista2 && _lista2.length > 0) {
-          // tenta achar pelo dc-song-name
-          var _n2 = _lista2[Math.max(0, showSetlistPos || 0)];
-          if (_n2) return _n2.name;
-          return _lista2[0].name;
-        }
-      }
-      return null;
+      // 4. Fallback final: lê do elemento visual do indicador
+      var _el = document.getElementById('perf-song-name');
+      var _n = _el ? _el.innerText : '';
+      return (_n && _n !== 'Nenhuma musica' && _n !== '—' && _n !== '-') ? _n : null;
     })(),
     setlistPos: (function() {
-      // FIX: usa showSetlistPos como fonte primária (mais confiável)
-      if (typeof showSetlistPos !== 'undefined' && showSetlistPos >= 0) return showSetlistPos;
       var lista = _getShowSongs();
       var cur = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
-      if (!cur || !lista.length) return 0; // FIX: retorna 0 em vez de -1 para evitar fallback quebrar
-      var pos = lista.findIndex(function(s) { return s.id === cur.id; });
-      return pos >= 0 ? pos : 0;
+      if (!cur || !lista.length) return -1;
+      return lista.findIndex(function(s) { return s.id === cur.id; });
     })(),
     songTotal: songs.length,
     setlistNomes: (showSetlist && showSetlist.length)
@@ -19380,17 +18706,15 @@ function aplicarEstado(estado) {
   }
 
   // Nome e posição da música
-  // debug: window._DEBUG && console.log('[MAP] aplicarEstado', estado.currentSongName);
+  if (window._DEBUG && isViewer) console.log('[MAP] aplicarEstado currentSongName=', estado.currentSongName, 'setlistPos=', estado.setlistPos, 'setlistNomes=', estado.setlistNomes, 'currentSongIndex=', estado.currentSongIndex);
   // FIX: usa setlistPos (posição na setlist ativa) para fallback, não currentSongIndex (índice no songs[] do host)
   var _setlistPosViewer = (estado.setlistPos !== undefined && estado.setlistPos >= 0)
     ? estado.setlistPos
     : (estado.currentSongIndex >= 0 ? estado.currentSongIndex : -1);
-  // FIX: resolve nome com múltiplos fallbacks
-  var _resolvedSongName = estado.currentSongName
-    || (estado.setlistNomes && estado.setlistNomes.length > 0
-        ? (estado.setlistNomes[Math.max(0, _setlistPosViewer)] || estado.setlistNomes[0] || null)
-        : null)
-    || (isViewer ? (window._viewerUltimoNomeMusica || null) : null);
+  var _resolvedSongName = estado.currentSongName ||
+    (estado.setlistNomes && _setlistPosViewer >= 0
+      ? (estado.setlistNomes[_setlistPosViewer] || null)
+      : null);
   if (_resolvedSongName) {
     estado.currentSongName = _resolvedSongName; // normaliza para o restante do bloco
     // Para o viewer (sem songs locais), usa a variável de controle própria
@@ -19408,16 +18732,7 @@ function aplicarEstado(estado) {
     document.getElementById('perf-song-pos').innerText =
       (_posDisplay + 1) + '/' + _totalDisplay;
     document.getElementById('dc-song-name').textContent = estado.currentSongName;
-    if (isViewer) {
-      window._viewerUltimoNomeMusica = estado.currentSongName;
-      // FIX: atualiza sync-bar e mostra nome da música
-      var _sbSong = document.getElementById('sync-bar-song-name');
-      if (_sbSong) {
-        _sbSong.innerText = '♪ ' + estado.currentSongName;
-        _sbSong.style.display = 'inline-block';
-      }
-      atualizarSyncBar();
-    }
+    if (isViewer) { window._viewerUltimoNomeMusica = estado.currentSongName; atualizarSyncBar(); } // atualiza nome na sync-bar do viewer
     // Notificar mudança de música (apenas se mudou de fato)
     // FIX: _nomeAnterior pode ser null na primeira recepção do viewer — ainda assim notifica
     var _musicaMudou = _nomeAnterior !== null && _nomeAnterior !== undefined
@@ -19447,18 +18762,9 @@ function aplicarEstado(estado) {
       }
     }
   } else {
-    // FIX: se tem setlistNomes, mostra a posição mesmo sem nome resolvido
-    if (estado.setlistNomes && estado.setlistNomes.length > 0 && _setlistPosViewer >= 0) {
-      var _nomeFallback = estado.setlistNomes[_setlistPosViewer] || '—';
-      document.getElementById('perf-song-name').innerText = _nomeFallback;
-      document.getElementById('perf-song-pos').innerText = (_setlistPosViewer + 1) + '/' + estado.setlistNomes.length;
-      document.getElementById('dc-song-name').textContent = _nomeFallback;
-      if (isViewer) window._viewerUltimoNomeMusica = _nomeFallback;
-    } else {
-      document.getElementById('perf-song-name').innerText = '—';
-      document.getElementById('perf-song-pos').innerText = '—';
-      document.getElementById('dc-song-name').textContent = '—';
-    }
+    document.getElementById('perf-song-name').innerText = 'Nenhuma musica';
+    document.getElementById('perf-song-pos').innerText = '—';
+    document.getElementById('dc-song-name').textContent = '—';
   }
   atualizarLetreiroDrumCam();
 
@@ -20099,9 +19405,6 @@ function fecharBpmMic() {
   const modal = document.getElementById('modal-bpm-mic');
   if (modal) modal.style.display = 'none';
   _bpmMicPararVoz();
-  // FIX: limpa status e resultados ao fechar
-  var statusEl = document.getElementById('bpm-mic-status');
-  if (statusEl) statusEl.textContent = '';
 }
 
 function _bpmMicValidar() {
@@ -20121,8 +19424,6 @@ function _bpmMicVoz() {
     return;
   }
   if (_bpmVozAtiva) { _bpmMicPararVoz(); return; }
-  // FIX: para qualquer reconhecimento anterior antes de iniciar novo
-  if (_bpmSpeechRecog) { try { _bpmSpeechRecog.abort(); } catch(e) {} _bpmSpeechRecog = null; }
   _bpmVozAtiva = true;
   const btn = document.getElementById('bpm-mic-voice-btn');
   if (btn) { btn.style.background = 'rgba(255,80,80,0.2)'; btn.style.borderColor = '#ff5050'; btn.style.color = '#ff5050'; }
@@ -21734,7 +21035,7 @@ async function _bpmMicBuscar() {
   try {
 
   var termo = ((document.getElementById('bpm-mic-input') || {}).value || '').trim();
-  if (termo.length < 2) { _bpmMicValidar(); return; }
+  if (termo.length < 2) return;
 
   var statusEl  = document.getElementById('bpm-mic-status');
   var resultsEl = document.getElementById('bpm-mic-results');
@@ -21890,25 +21191,14 @@ function _bpmMicAplicar(bpmVal, titulo) {
     if (typeof updateStorage === 'function') updateStorage();
   }
 
-  // 2b. Atualiza dc-bpm também
-  var dcBpmEl = document.getElementById('dc-bpm');
-  if (dcBpmEl) dcBpmEl.textContent = bpmVal;
-
-  // 3. Se metrônomo tocando, apenas atualiza o BPM sem reiniciar
-  // (o scheduler já lê a variável global bpm a cada tick)
-  if (typeof isPlaying !== 'undefined' && isPlaying) {
-    var badge = document.getElementById('metro-fab-bpm-badge');
-    if (badge) badge.innerText = bpmVal + ' BPM';
+  // 3. Reiniciar metrônomo se estiver tocando
+  if (typeof isPlaying !== 'undefined' && isPlaying && typeof togglePlay === 'function') {
+    togglePlay();
+    setTimeout(togglePlay, 80);
   }
 
-  // 4. Atualiza badge do metrônomo FAB
-  var bpmBadge = document.getElementById('metro-fab-bpm-badge');
-  if (bpmBadge && typeof isPlaying !== 'undefined' && isPlaying) bpmBadge.innerText = bpmVal + ' BPM';
-
-  if (typeof broadcastEstado === 'function') broadcastEstado();
-
   fecharBpmMic();
-  if (typeof showToast === 'function') showToast(bpmVal + ' BPM aplicado — ' + (titulo || ''), 'success');
+  if (typeof showToast === 'function') showToast(bpmVal + ' BPM aplicado — ' + titulo);
 }
 
 // ─── CONFIGURAÇÕES DE ÁUDIO ───────────────────────────────────────────────────
@@ -24159,7 +23449,7 @@ async function _fbFazerBackupAgora(btn) {
       <div id="pp-inst" style="font-size:12px;color:rgba(255,255,255,0.45);font-weight:600;"></div>
       <div id="pp-id" style="font-size:11px;color:rgba(10,158,110,0.5);font-family:monospace;font-weight:700;letter-spacing:1px;margin-top:2px;"></div>
       <!-- Link social — só aparece para amigos -->
-      <a id="pp-link" href="#" target="_blank" rel="noopener noreferrer" style="display:none;margin-top:8px;padding:10px 14px;border-radius:12px;background:rgba(10,158,110,0.07);border:1px solid rgba(10,158,110,0.2);color:#0A9E6E;font-size:12px;font-weight:800;text-decoration:none;align-items:center;gap:8px;transition:background 0.15s;" onmouseenter="this.style.background='rgba(10,158,110,0.14)'" onmouseleave="this.style.background='rgba(10,158,110,0.07)'">
+      <a id="pp-link" href="#" target="_blank" rel="noopener noreferrer" style="display:none;margin-top:8px;padding:10px 14px;border-radius:12px;background:rgba(10,158,110,0.07);border:1px solid rgba(10,158,110,0.2);color:#0A9E6E;font-size:12px;font-weight:800;text-decoration:none;display:none;align-items:center;gap:8px;transition:background 0.15s;" onmouseenter="this.style.background='rgba(10,158,110,0.14)'" onmouseleave="this.style.background='rgba(10,158,110,0.07)'">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
         <span id="pp-link-label">Ver perfil</span>
       </a>
