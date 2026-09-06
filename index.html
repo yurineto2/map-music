@@ -469,26 +469,34 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     // ── Firebase Auth REST ──────────────────────────────────────────
     async registarComEmail(email, senha) {
-      try {
-        const r = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + _API_KEY, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password: senha, returnSecureToken: true })
-        });
-        if (!r.ok) {
-          const d = await r.json().catch(() => ({}));
-          return { ok: false, msg: _authErrLocal((d.error && d.error.message) || 'NETWORK_ERROR') };
+      const MAX_TENTATIVAS = 2;
+      for (let tentativa = 1; tentativa <= MAX_TENTATIVAS; tentativa++) {
+        try {
+          const r = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + _API_KEY, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password: senha, returnSecureToken: true })
+          });
+          if (!r.ok) {
+            const d = await r.json().catch(() => ({}));
+            return { ok: false, msg: _authErrLocal((d.error && d.error.message) || 'NETWORK_ERROR') };
+          }
+          const d = await r.json();
+          if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
+          return { ok: true, uid: d.localId, idToken: d.idToken };
+        } catch(e) {
+          const isTimeout = e.message === 'timeout';
+          const isNetworkErr = isTimeout || /load failed|failed to fetch|networkerror|network request failed/i.test(e.message || '');
+          if (isNetworkErr && tentativa < MAX_TENTATIVAS) {
+            await new Promise(function(r){ setTimeout(r, 2000); });
+            continue;
+          }
+          const msg = isTimeout ? 'Tempo esgotado. Tente novamente.'
+                    : isNetworkErr ? 'Erro de rede ao criar conta. Verifique sua conexão e tente novamente.'
+                    : 'Sem conexão com a internet.';
+          return { ok: false, msg };
         }
-        const d = await r.json();
-        if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-        return { ok: true, uid: d.localId, idToken: d.idToken };
-      } catch(e) {
-        const isTimeout = e.message === 'timeout';
-        const isLoadFailed = /load failed|failed to fetch|networkerror|network request failed/i.test(e.message || '');
-        const msg = isTimeout ? 'Tempo esgotado. Tente novamente.' 
-                  : isLoadFailed ? 'Erro de rede ao criar conta. Verifique sua conexão e tente novamente.'
-                  : 'Sem conexão com a internet.';
-        return { ok: false, msg };
       }
+      return { ok: false, msg: 'Não foi possível criar conta. Tente novamente.' };
     },
 
     async loginComEmail(email, senha) {
@@ -1298,6 +1306,44 @@ async function terminarOnboarding() {
     }
     if (ov) ov.remove();
   }, 500);
+}
+
+// ── Tela Pendente (conta aguardando aprovação) ────────────────────────────────
+function _mostrarTelaPendente(nome) {
+  // Remove onboarding overlay se ainda existir
+  var ov = document.getElementById('onboarding-overlay');
+  if (ov) { ov.classList.add('done'); setTimeout(function(){ if(ov.parentNode) ov.remove(); }, 400); }
+
+  // Remove tela pendente anterior se existir (evita duplicatas)
+  var existing = document.getElementById('_tela-pendente-overlay');
+  if (existing) existing.remove();
+
+  var overlay = document.createElement('div');
+  overlay.id = '_tela-pendente-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:9999999;background:#06060c;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;';
+
+  overlay.innerHTML = ''
+    + '<div style="background:rgba(13,13,26,0.95);border:1px solid rgba(251,191,36,0.25);border-radius:24px;padding:36px 28px;width:100%;max-width:360px;display:flex;flex-direction:column;align-items:center;gap:20px;text-align:center;">'
+    +   '<div style="width:72px;height:72px;border-radius:50%;background:rgba(251,191,36,0.12);border:2px solid rgba(251,191,36,0.35);display:flex;align-items:center;justify-content:center;">'
+    +     '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
+    +   '</div>'
+    +   '<div style="font-size:20px;font-weight:900;color:#fff;">Conta em análise</div>'
+    +   '<div style="font-size:14px;color:rgba(255,255,255,0.55);line-height:1.7;">'
+    +     'Olá, <b style="color:#fff;">' + (nome || 'músico') + '</b>! 👋<br>'
+    +     'Sua conta foi criada e está aguardando <b style="color:#fbbf24;">aprovação do administrador</b>.<br>'
+    +     'Você receberá acesso em breve.'
+    +   '</div>'
+    +   '<div style="background:rgba(251,191,36,0.08);border:1px solid rgba(251,191,36,0.18);border-radius:14px;padding:14px 18px;width:100%;font-size:12px;color:rgba(255,255,255,0.45);line-height:1.8;">'
+    +     '⏳ <b style="color:rgba(251,191,36,0.8);">Enquanto aguarda:</b><br>'
+    +     'O admin irá aprovar seu acesso no painel. Assim que aprovado, entre com seu email e senha normalmente.'
+    +   '</div>'
+    +   '<button onclick="(function(){var el=document.getElementById(\'_tela-pendente-overlay\');if(el)el.remove();location.reload();})()" '
+    +     'style="width:100%;padding:14px;border-radius:14px;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.3);color:#fbbf24;font-size:14px;font-weight:800;cursor:pointer;font-family:inherit;letter-spacing:0.5px;">'
+    +     'Tentar novamente'
+    +   '</button>'
+    + '</div>';
+
+  document.body.appendChild(overlay);
 }
 
 // ── PIN lock screen ───────────────────────────────────────────────────────────
