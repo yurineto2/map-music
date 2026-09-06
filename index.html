@@ -742,17 +742,17 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     ouvirSala(codigo, callback) {
       // NOTA: poll de sala NÃO usa _appPaused — precisa manter presença mesmo em background
-      var ms = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
       var stopped = false;
       var _nextTimer = null;
-      var _lastEstado = null; // compara só o campo estado (string JSON) para detectar mudança
+      var _lastEstado = null;
+      var _errCount = 0; // FIX: backoff exponencial em erros de rede
       async function doCheck() {
         if (stopped) return;
         try {
           const data = await _get('salas/' + codigo);
           if (stopped) return;
+          _errCount = 0; // reset backoff em sucesso
           if (data) {
-            // Detecta mudança comparando campos relevantes (estado, viewers, onlineCount, ultimoAviso, ativa)
             var sig = JSON.stringify([data.estado, data.onlineCount, data.ativa,
               data.ultimoAviso && data.ultimoAviso._t,
               data.viewers ? Object.keys(data.viewers).sort().join(',') : '']);
@@ -761,12 +761,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
               callback(data);
             }
           }
-        } catch(e) {}
-        // Agenda próximo APÓS receber resposta (evita sobreposição com latência alta)
+        } catch(e) {
+          _errCount++; // FIX: acumula erros consecutivos para backoff
+        }
         if (!stopped) {
-          var novoMs = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
-          ms = novoMs;
-          _nextTimer = setTimeout(doCheck, ms);
+          // FIX: backoff exponencial — 800ms base, dobra a cada erro até 30s
+          var baseMs = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
+          var delay = _errCount > 0 ? Math.min(baseMs * Math.pow(2, _errCount - 1), 30000) : baseMs;
+          _nextTimer = setTimeout(doCheck, delay);
         }
       }
       doCheck();
@@ -818,11 +820,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       let _lastOnline = 1;
       let _stopped = false;
       let _timer = null;
+      let _errCount = 0; // FIX 10: backoff exponencial em erros de rede
       async function _check() {
         if (_stopped) return;
         try {
           const data = await _get('salas/' + codigo);
           if (_stopped) return;
+          _errCount = 0; // reset em sucesso
           if (data) {
             const viewers = data.viewers || {};
             const viewersStr = JSON.stringify(viewers);
@@ -845,9 +849,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
               if (msgs.length) callback(msgs, data);
             }
           }
-        } catch(e) {}
-        // Agenda próximo APÓS receber resposta — evita sobreposição com latência alta
-        if (!_stopped) _timer = setTimeout(_check, 1000);
+        } catch(e) {
+          _errCount++; // FIX 10: acumula erros consecutivos para backoff
+        }
+        // FIX 10: backoff exponencial — 1s base, dobra a cada erro consecutivo até 30s
+        if (!_stopped) {
+          var delay = _errCount > 0 ? Math.min(1000 * Math.pow(2, _errCount - 1), 30000) : 1000;
+          _timer = setTimeout(_check, delay);
+        }
       }
       _check();
       return function() { _stopped = true; if (_timer) { clearTimeout(_timer); _timer = null; } };
@@ -9760,6 +9769,8 @@ async function criarSala() {
   el.classList.remove('loading');
   el.innerText = code;
   document.getElementById('criar-status').innerText = 'Sala ativa! Partilha o código.';
+  var _bcBtn = document.getElementById('btn-copiar-codigo');
+  if (_bcBtn) _bcBtn.disabled = false; // FIX 5: habilita botão após sala criada
   atualizarSyncBar(code);
   showToast('Sala criada! Código: ' + code);
   // Mostra painel de chat de avisos
@@ -10172,6 +10183,7 @@ async function _sairDaSala() {
 
   isViewer = false;
   window._emSala = false;
+  window._viewerUltimoNomeMusica = null; // FIX 3: evita nome de música stale ao re-entrar
   document.getElementById('app-body').classList.remove('viewer-mode');
   atualizarSyncBar();
   atualizarLetreiroDrumCam();
@@ -10190,7 +10202,7 @@ async function encerrarSala() {
 
   if (!isHost) return;
   if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
-  clearInterval(_salaOnlineTimer);
+  clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; // FIX: evita referência obsoleta
   if (myRoomCode && _fbReady && window._fb) {
     await window._fb.encerrarSala(myRoomCode);
   }
@@ -10199,6 +10211,7 @@ async function encerrarSala() {
   _viewersOnline = {};
   myRoomCode = null;
   _salaAvisos = [];
+  window._ultimoAvisoHost = null; // FIX 4: limpa aviso ao encerrar sala para não vazar para próxima sessão
   var chatWrap = document.getElementById('sala-chat-host-wrap');
   if (chatWrap) chatWrap.style.display = 'none';
   atualizarSyncBar();
@@ -10259,6 +10272,26 @@ document.addEventListener('visibilitychange', function() {
       var sc = document.querySelector('#sync-guests-count');
       if (sc) sc.innerText = total + ' online';
     }).catch(function() {});
+  }
+  // FIX 7: Viewer — reinicia listener ouvirSala se parou (ex: app em background por muito tempo)
+  if (isViewer && !_salaListener && window._fb && window._fbReady) {
+    var _code = (document.getElementById('sync-code-display') || {}).innerText || myRoomCode || '';
+    _code = (_code + '').trim();
+    if (_code.length === 4) {
+      _salaListener = window._fb.ouvirSala(_code, function(data) {
+        if (!isViewer) return;
+        if (!data.ativa) { _sairDaSala(); showToast('A sala foi encerrada pelo host'); return; }
+        try {
+          var estado = JSON.parse(data.estado || '{}');
+          if (estado && Object.keys(estado).length > 0) aplicarEstado(estado);
+          var total = data.onlineCount || 1;
+          window._onlineCountCache = total;
+          var sc = document.querySelector('#sync-guests-count');
+          if (sc) sc.innerText = total + ' online';
+          atualizarSyncBar();
+        } catch(e) {}
+      });
+    }
   }
 });
 
@@ -10756,6 +10789,9 @@ function fecharModal() {
   var _ms = document.getElementById('modal-sala');
   _ms.classList.remove('show');
   _ms.style.pointerEvents = '';
+  // FIX 8: garante que btn-entrar nunca fique preso como disabled ao fechar modal
+  var _btnE = document.getElementById('btn-entrar');
+  if (_btnE) _btnE.disabled = false;
   // Apenas fecha o modal — a sala continua ativa em background
   if (!isHost && !isViewer) mostrarEscolhaSala();
 }
@@ -10778,7 +10814,26 @@ function nextDigit(el, nextIdx) {
 }
 function prevDigit(e, idx) {
   if (e.key === 'Backspace' && !e.target.value && idx > 0) document.getElementById('d'+(idx-1)).focus();
+  // FIX 9: Enter no último dígito dispara entrarNaSala
+  if (e.key === 'Enter') { e.preventDefault(); entrarNaSala(); }
 }
+// FIX 9: Paste handler — colar código de 4 dígitos de uma vez
+(function() {
+  document.addEventListener('paste', function(e) {
+    var active = document.activeElement;
+    if (!active || !['d0','d1','d2','d3'].includes(active.id)) return;
+    var text = (e.clipboardData || window.clipboardData).getData('text').replace(/\D/g,'').slice(0,4);
+    if (!text) return;
+    e.preventDefault();
+    ['d0','d1','d2','d3'].forEach(function(id, i) {
+      var inp = document.getElementById(id);
+      if (inp) inp.value = text[i] || '';
+    });
+    var last = document.getElementById('d' + (text.length < 4 ? text.length - 1 : 3));
+    if (last) last.focus();
+    if (text.length === 4) setTimeout(entrarNaSala, 80);
+  });
+})();
 
 // ─── UI ───────────────────────────────────────────────────────────────────
 var _toastTimer = null;
@@ -11778,7 +11833,7 @@ function desconectar() {
     // Para listeners
     try { if (_salaListener) { _salaListener(); _salaListener = null; } } catch(e){}
     try { if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; } } catch(e){}
-    try { clearInterval(_salaOnlineTimer); } catch(e){}
+    try { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; } catch(e){} // FIX 6: null reset
     // Firebase: encerra sala (host) ou sai (viewer)
     try {
       if (code && window._fb && window._fbReady) {
