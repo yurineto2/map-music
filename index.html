@@ -4226,6 +4226,7 @@ body.performance-mode .side-panel,
 body.performance-mode .metronome-card,
 body.performance-mode #metro-wrap,
 body.performance-mode .toolbar-central { display: none !important; }
+body.performance-mode #titulo-font-ctrl { display: none !important; }
 body.performance-mode .main-layout { grid-template-columns: 1fr; padding: 110px 10% 160px; }
 /* Viewer tem sync-bar extra no topo — precisa de mais padding */
 body.performance-mode.viewer-mode .main-layout { padding-top: 145px; }
@@ -7493,6 +7494,18 @@ body.auth-pending #toast {
       <span class="scroll-speed-val" id="scroll-speed-val">1</span>
     </div>
     <div class="tp-header" style="border-top:1px solid rgba(255,255,255,0.05);border-bottom:none;">
+      <span class="tp-label">Fonte dos títulos</span>
+    </div>
+    <div class="tp-body">
+      <button class="tp-adj-btn" onclick="_tituloFontAjustar(-1)" title="Diminuir">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+      <span class="scroll-speed-val" id="titulo-font-val-show" style="flex:1;text-align:center;"></span>
+      <button class="tp-adj-btn" onclick="_tituloFontAjustar(1)" title="Aumentar">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      </button>
+    </div>
+    <div class="tp-header" style="border-top:1px solid rgba(255,255,255,0.05);border-bottom:none;">
       <span class="tp-label">Layout das seções</span>
     </div>
     <div class="tp-body">
@@ -8511,9 +8524,10 @@ function _setScroll(speed) {
   _scrollAccum = 0;
   if (speed <= 0) return;
   // Converte speed (1-100) para px/frame a 60fps
-  // Faixa pensada pra hinos/músicas congregacionais mais lentas:
-  // speed=1 → ~1.2px/s (bem devagar), speed=50 → ~75px/s (leitura confortável), speed=100 → ~150px/s (rápido, mas ainda legível)
-  var pxPerFrame = 0.02 + (speed - 1) * (2.5 - 0.02) / 99;
+  // Curva exponencial (não linear): a maior parte do controle fica na faixa
+  // bem devagar, ideal pra hinos congregacionais — só o topo da escala acelera de verdade.
+  // speed=1 → ~1px/s (quase parado), speed=50 → ~11px/s, speed=80 → ~40px/s, speed=100 → ~120px/s
+  var pxPerFrame = (1/60) * Math.exp(0.0483 * (speed - 1));
   var _lastTime = null;
   function _rafStep(ts) {
     if (!window._scrollRafId) return;
@@ -9201,9 +9215,12 @@ function togglePerf() {
   overlay.appendChild(box);
   document.body.appendChild(overlay);
 
-  // Toque fora cancela
-  overlay.addEventListener('click', function(e) { if (e.target === overlay) overlay.remove(); });
-  overlay.addEventListener('touchend', function(e) { if (e.target === overlay) { e.preventDefault(); overlay.remove(); } });
+  // Toque fora cancela — só arma depois de um instante, pra não fechar
+  // sozinho com o touchend do MESMO toque que abriu o diálogo
+  setTimeout(function() {
+    overlay.addEventListener('click', function(e) { if (e.target === overlay) overlay.remove(); });
+    overlay.addEventListener('touchend', function(e) { if (e.target === overlay) { e.preventDefault(); overlay.remove(); } });
+  }, 350);
 }
 
 function _ativarModoShow() {
@@ -10199,6 +10216,8 @@ function _tituloFontAjustar(delta) {
 function _tituloFontSincLabel() {
   var lbl = document.getElementById('titulo-font-val');
   if (lbl) lbl.textContent = _tituloFonte + 'px';
+  var lbl2 = document.getElementById('titulo-font-val-show');
+  if (lbl2) lbl2.textContent = _tituloFonte + 'px';
 }
 
 function _perfFontCarregar() {
@@ -10206,6 +10225,7 @@ function _perfFontCarregar() {
   var size = _perfFontAtual();
   _perfFontAplicar(size);
   if (typeof _aplicarLayoutSecoes === 'function') _aplicarLayoutSecoes();
+  if (typeof _tituloFontSincLabel === 'function') _tituloFontSincLabel();
 }
 
 // ─── PARTES ───────────────────────────────────────────────────────────────
