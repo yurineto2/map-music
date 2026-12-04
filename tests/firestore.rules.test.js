@@ -203,6 +203,22 @@ test('cadastro só pode criar perfil próprio pendente e não pode se ativar', a
   }));
 });
 
+test('administrador pode restaurar conta expirada removendo a validade antiga', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'usuarios/expirada'), {
+      uid: 'expirada', status: 'ativo', acessoExpiraEm: 1
+    });
+    await setDoc(doc(ctx.firestore(), 'perfis_publicos/expirada'), {
+      uid: 'expirada', nome: 'Conta restaurada'
+    });
+  });
+  const adminDb = db('moderador', { admin: true });
+  await assertSucceeds(updateDoc(doc(adminDb, 'usuarios/expirada'), {
+    status: 'ativo', statusEm: Date.now(), acessoExpiraEm: null
+  }));
+  await assertSucceeds(getDoc(doc(adminDb, 'perfis_publicos/expirada')));
+});
+
 test('custom claim administrativa autoriza operações administrativas', async () => {
   const adminDb = db('moderador', { admin: true });
   await assertSucceeds(updateDoc(doc(adminDb, 'usuarios/bob'), { status: 'bloqueado' }));
