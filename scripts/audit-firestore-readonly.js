@@ -1,0 +1,159 @@
+/**
+ * Map Music Pro — auditoria Firestore estritamente somente leitura.
+ *
+ * Este arquivo contém somente operações de consulta (.get()).
+ * Não importa nem chama batch, set, create, update, delete ou operações de migração.
+ *
+ * Executar em ambiente confiável com Application Default Credentials:
+ *   node scripts/audit-firestore-readonly.js --project map-music-eb8aa
+ *
+ * Recomendação IAM: usar identidade dedicada com permissão somente leitura
+ * no Firestore (por exemplo, roles/datastore.viewer), sem permissões de escrita.
+ */
+
+'use strict';
+
+const TARGET_PROJECT = 'map-music-eb8aa';
+const PAGE_SIZE = 400;
+
+function parseArgs(argv) {
+  const options = { project: null, help: false };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--help' || arg === '-h') options.help = true;
+    else if (arg === '--project') options.project = argv[++i] || null;
+    else if (arg.startsWith('--project=')) options.project = arg.slice('--project='.length);
+    else throw new Error('Argumento desconhecido ou incompleto: ' + arg);
+  }
+  return options;
+}
+
+function printHelp() {
+  console.log('Auditoria Firestore somente leitura — Map Music Pro');
+  console.log('Uso: node scripts/audit-firestore-readonly.js --project ' + TARGET_PROJECT);
+  console.log('Coleções consultadas: usuarios, shows_voc e letras_voc.');
+  console.log('O relatório contém somente totais e categorias, sem dados pessoais.');
+  console.log('Nenhuma gravação, atualização ou exclusão é executada por este script.');
+}
+
+function validateEnvironment(options) {
+  if (options.project !== TARGET_PROJECT) {
+    throw new Error('Informe explicitamente --project ' + TARGET_PROJECT + '.');
+  }
+  for (const envName of ['GCLOUD_PROJECT', 'GOOGLE_CLOUD_PROJECT']) {
+    const envProject = process.env[envName];
+    if (envProject && envProject !== TARGET_PROJECT) {
+      throw new Error('Projeto do ambiente diverge do projeto permitido. Execução bloqueada.');
+    }
+  }
+  if (process.env.FIRESTORE_EMULATOR_HOST) {
+    throw new Error('FIRESTORE_EMULATOR_HOST está definido. Remova-o para auditar o projeto real.');
+  }
+}
+
+async function scanCollection(db, admin, collectionName, onDocument) {
+  let lastDoc = null;
+  let scanned = 0;
+  while (true) {
+    let query = db.collection(collectionName)
+      .orderBy(admin.firestore.FieldPath.documentId())
+      .limit(PAGE_SIZE);
+    if (lastDoc) query = query.startAfter(lastDoc);
+    const page = await query.get();
+    if (page.empty) break;
+    for (const doc of page.docs) {
+      scanned++;
+      onDocument(doc.id, doc.data() || {});
+    }
+    lastDoc = page.docs[page.docs.length - 1];
+    if (page.size < PAGE_SIZE) break;
+  }
+  return scanned;
+}
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2));
+  if (options.help) return printHelp();
+  validateEnvironment(options);
+
+  const {
+    validatePublicProfileSource,
+    createProfileAuditAccumulator,
+    createOwnedCollectionAuditAccumulator
+  } = require('./migration-helpers');
+
+  const admin = require('firebase-admin');
+  if (!admin.apps.length) {
+    admin.initializeApp({
+      credential: admin.credential.applicationDefault(),
+      projectId: TARGET_PROJECT
+    });
+  }
+
+  const appProject = admin.app().options.projectId;
+  if (appProject !== TARGET_PROJECT) {
+    throw new Error('Projeto Firebase efetivo não corresponde ao destino permitido.');
+  }
+
+  const db = admin.firestore();
+  const validUserIds = new Set();
+  const profileAudit = createProfileAuditAccumulator();
+  let userDocumentsScanned = 0;
+  let invalidUserDocumentIds = 0;
+
+  console.log('MODO: AUDITORIA SOMENTE LEITURA');
+  console.log('Projeto: ' + TARGET_PROJECT);
+  console.log('Nenhuma operação de gravação será executada.');
+
+  await scanCollection(db, admin, 'usuarios', (uid, source) => {
+    userDocumentsScanned++;
+    if (!uid || uid.includes('/') || uid === 'admin' || uid === 'admin_local') {
+      invalidUserDocumentIds++;
+      return;
+    }
+    validUserIds.add(uid);
+    profileAudit.add(uid, source);
+  });
+
+  const showsAudit = createOwnedCollectionAuditAccumulator();
+  const letrasAudit = createOwnedCollectionAuditAccumulator();
+
+  const showsScanned = await scanCollection(db, admin, 'shows_voc',
+    (id, source) => showsAudit.add(id, source, validUserIds));
+  const letrasScanned = await scanCollection(db, admin, 'letras_voc',
+    (id, source) => letrasAudit.add(id, source, validUserIds));
+
+  const profileReport = profileAudit.report();
+  const showsReport = showsAudit.report();
+  const letrasReport = letrasAudit.report();
+
+  console.log('');
+  console.log('RELATÓRIO AGREGADO — sem nomes, UIDs, IDs de documentos ou links');
+  console.log('usuarios: examinados=' + userDocumentsScanned
+    + '; IDs de documento inválidos/reservados=' + invalidUserDocumentIds);
+  console.log('perfis: elegíveis=' + profileReport.eligible
+    + '; inválidos=' + profileReport.invalid
+    + '; links HTTPS válidos=' + profileReport.linksValid
+    + '; links inválidos=' + profileReport.linksInvalid
+    + '; profileIds duplicados=' + profileReport.duplicateProfileIds
+    + '; nomes de usuário duplicados=' + profileReport.duplicateUsernames);
+  console.log('perfis — categorias: ' + JSON.stringify(profileReport.issueCounts));
+  console.log('shows_voc: examinados=' + showsScanned
+    + '; proprietários explícitos=' + showsReport.explicit
+    + '; inferidos sem ambiguidade=' + showsReport.inferred
+    + '; para revisão=' + showsReport.skipped);
+  console.log('shows_voc — categorias: ' + JSON.stringify(showsReport.issueCounts));
+  console.log('letras_voc: examinados=' + letrasScanned
+    + '; proprietários explícitos=' + letrasReport.explicit
+    + '; inferidos sem ambiguidade=' + letrasReport.inferred
+    + '; para revisão=' + letrasReport.skipped);
+  console.log('letras_voc — categorias: ' + JSON.stringify(letrasReport.issueCounts));
+  console.log('');
+  console.log('AUDITORIA CONCLUÍDA. Nenhum documento foi criado, alterado ou apagado.');
+}
+
+main().catch(error => {
+  console.error('AUDITORIA INTERROMPIDA. Nenhuma gravação foi executada.');
+  console.error(error && error.message ? error.message : 'Erro desconhecido');
+  process.exitCode = 1;
+});
