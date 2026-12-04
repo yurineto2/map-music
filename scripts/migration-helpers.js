@@ -143,7 +143,7 @@ function auditOwnedDocument(documentId, source, validUserIds) {
   const data = source && typeof source === 'object' && !Array.isArray(source) ? source : {};
   const hasOwnerField = Object.prototype.hasOwnProperty.call(data, 'ownerUid');
   const ownerUid = typeof data.ownerUid === 'string' ? data.ownerUid.trim() : '';
-  if (hasOwnerField && !ownerUid) {
+  if (hasOwnerField && (!ownerUid || data.ownerUid !== ownerUid)) {
     return { eligible: false, ownerUid: '', method: 'none', issue: 'invalid_owner_uid' };
   }
   if (ownerUid) {
