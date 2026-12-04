@@ -2017,25 +2017,8 @@ document.addEventListener('DOMContentLoaded', async function() {
     setTimeout(function() { _splashStep('Pronto!', 100); }, 1500);
   })();
 
-  // Admin com sessao activa: pula splash e PIN completamente
-  if (perfil.isAdmin && perfil.uid === 'admin_local') {
-    if (splash) splash.remove();
-    document.body.classList.add('pronto');
-    const ovAdm = document.getElementById('onboarding-overlay');
-    if (ovAdm) ovAdm.remove();
-    // Evita flash: transicao suave ao entrar directo
-    document.body.style.opacity = '0';
-    document.body.style.transition = 'opacity 0.15s';
-    _mostrarApp();
-    admInicializar();
-    requestAnimationFrame(function() {
-      requestAnimationFrame(function() {
-        document.body.style.opacity = '';
-        document.body.style.transition = '';
-      });
-    });
-    return;
-  }
+  // O acesso administrativo é liberado por custom claim após a sessão Firebase.
+
 
   // Helper: mostrar onboarding com animação
   // Usa classe CSS .visible em vez de inline styles — mais confiável no Safari iOS
@@ -2165,125 +2148,12 @@ if (!localStorage.getItem('map_autofocus_done_v1')) {
 }
 
 // ─── ADMIN ACCESS ─────────────────────────────────────────────────────────────
-var _adminBuf = '';
-// PIN ofuscado: não fica em texto puro no fonte
-var _ADMIN_PIN = (function(){ var p=[53,48,54,49]; return p.map(function(c){return String.fromCharCode(c);}).join(''); })();
-
-function _adminTrigger() {
-  _adminBuf = '';
-  _adminAtualizarDots();
-  const err = document.getElementById('admin-err');
-  if (err) err.textContent = '';
-  const modal = document.getElementById('modal-admin');
-  if (modal) {
-    modal.style.display = 'flex';
-    // Foco no primeiro dot para feedback imediato
-    setTimeout(function() {
-      const firstBtn = modal.querySelector('button[onclick*="_adminTecla"]');
-      if (firstBtn) firstBtn.focus();
-    }, 100);
-  }
-}
-
-function _fecharAdmin() {
-  _adminBuf = '';
-  _adminAtualizarDots();
-  const modal = document.getElementById('modal-admin');
-  if (modal) modal.style.display = 'none';
-}
-
-function _adminTecla(d) {
-  if (_adminBuf.length >= 4) return;
-  _adminBuf += d;
-  _adminAtualizarDots();
-  if (_adminBuf.length === 4) _adminVerificar();
-}
-
-function _adminApagar() {
-  _adminBuf = _adminBuf.slice(0, -1);
-  _adminAtualizarDots();
-  const err = document.getElementById('admin-err');
-  if (err) err.textContent = '';
-}
-
-function _adminAtualizarDots() {
-  for (let i = 0; i < 4; i++) {
-    const d = document.getElementById('adot-' + i);
-    if (!d) continue;
-    d.style.background = i < _adminBuf.length
-      ? 'rgba(255,255,255,0.7)'
-      : 'rgba(255,255,255,0.1)';
-    d.style.transform = i < _adminBuf.length ? 'scale(1.15)' : 'scale(1)';
-  }
-}
-
-function _adminVerificar() {
-  if (_adminBuf === _ADMIN_PIN) {
-    _fecharAdmin();
-    _adminEntrar();
-  } else {
-    const err = document.getElementById('admin-err');
-    if (err) err.textContent = 'Código incorreto';
-    // shake dots
-    for (let i = 0; i < 4; i++) {
-      const d = document.getElementById('adot-' + i);
-      if (d) { d.style.background = '#ff5555'; d.style.transform = 'scale(1)'; }
-    }
-    setTimeout(function() {
-      _adminBuf = '';
-      _adminAtualizarDots();
-      const err2 = document.getElementById('admin-err');
-      if (err2) err2.textContent = '';
-    }, 700);
-  }
-}
-
-function _adminEntrar() {
-  // Salva perfil admin no localStorage
-  const adminPerfil = {
-    nome: 'Admin',
-    nomeUsuario: 'admin',
-    email: 'admin@mapmusic.app',
-    instrumento: null,
-    criadoEm: Date.now(),
-    uid: 'admin_local',
-    profileId: '00000000',
-    isAdmin: true
-  };
-  _lsSet('map_perfil_v1', adminPerfil);
-  localStorage.setItem('map_uid_v1', 'admin_local');
-
-  // Fecha o modal do PIN
-  const modalPin = document.getElementById('modal-admin');
-  if (modalPin) modalPin.style.display = 'none';
-
-  // Remove auth-pending para a tela de escolha ficar visivel
-  document.body.classList.remove('auth-pending');
-
-  // Abre a tela de escolha (APP ou ADMIN)
-  const escolha = document.getElementById('admin-escolha');
-  if (escolha) escolha.style.display = 'flex';
-}
-
-function adminEscolherModo(modo) {
-  var escolha = document.getElementById('admin-escolha');
-  if (escolha) escolha.style.display = 'none';
-
-  // Remove onboarding se ainda estiver visivel (caso venha do login)
-  var ov = document.getElementById('onboarding-overlay');
-  if (ov) { ov.classList.add('done'); setTimeout(function() { ov.remove(); }, 400); }
-
-  // Sempre garantir que o app esta visivel e admin inicializado
-  _mostrarApp();
-  admInicializar();
-
-  if (modo === 'painel') {
-    adminMostrarAba('painel');
-    showToast('Painel Admin');
-  } else {
-    adminMostrarAba('app');
-    showToast('Bem-vindo, Admin');
-  }
+// A custom claim do token Firebase é a única fonte de autorização administrativa.
+// Perfil local, UID especial ou PIN digitado não concedem privilégios.
+async function _adminAutorizado() {
+  if (!window._fb || !window._fb.sessaoEhAdmin || !window._fb.sessaoUid()) return false;
+  try { return await window._fb.sessaoEhAdmin(); }
+  catch(e) { return false; }
 }
 
 </script>
@@ -6096,7 +5966,7 @@ body.viewer-mode input[type="text"] { pointer-events: none; }
 .ob-pin-input:focus { border-color: rgba(10,158,110,0.5); }
 
 /* ── Auth pending: esconde app até login confirmado ── */
-body.auth-pending > *:not(#ob-splash):not(#onboarding-overlay):not(#toast):not(#modal-esqueci-senha):not(#modal-formalizar-conta):not(#modal-alterar-senha):not(#pin-lock-screen):not(#modal-admin):not(#admin-escolha):not(#proto-warn-overlay):not(script):not(style) {
+body.auth-pending > *:not(#ob-splash):not(#onboarding-overlay):not(#toast):not(#modal-esqueci-senha):not(#modal-formalizar-conta):not(#modal-alterar-senha):not(#pin-lock-screen):not(#proto-warn-overlay):not(script):not(style) {
   visibility: hidden !important;
   pointer-events: none !important;
 }
@@ -6294,14 +6164,6 @@ body.auth-pending #toast {
             <div style="font-size:10px;color:rgba(255,255,255,0.35);">Latinoamérica</div>
           </div>
         </button>
-      </div>
-    </div>
-
-    <!-- ── ACESSO ADMIN (discreto) ──────────────────── -->
-    <div style="display:flex;justify-content:flex-end;padding:0 4px 2px;height:10px;">
-      <div id="admin-trigger" onclick="_adminTrigger()"
-        style="width:6px;height:6px;border-radius:50%;background:rgba(255,255,255,0.07);cursor:pointer;touch-action:manipulation;"
-        title="">
       </div>
     </div>
 
@@ -7629,8 +7491,7 @@ let perfilFotoBase64 = null; // foto atual em edição
     _checarStatusEmAndamento = true;
     try {
       var uid = localStorage.getItem('map_uid_v1');
-      var perfil = _lsGet('map_perfil_v1', {});
-      if (!uid || perfil.isAdmin) return; // admin nunca é bloqueado
+      if (!uid) return;
       if (!window._fb) return;
       var pf = await window._fb.carregarPerfilPorUid(uid);
       if (!pf) return;
@@ -18453,13 +18314,16 @@ function _audioAplicarChain() {
 var _admCache    = [];
 var _admSelected = null;
 
-function admInicializar() {
-  try {
-    var p = _lsGet('map_perfil_v1', {});
-    if (!p.isAdmin) return;
-    var tabs = document.getElementById('admin-tabs');
-    if (tabs) tabs.style.display = 'flex';
-  } catch(e) {}
+async function admInicializar() {
+  var tabs = document.getElementById('admin-tabs');
+  if (tabs) tabs.style.display = 'none';
+  if (!(await _adminAutorizado())) {
+    var painel = document.getElementById('admin-painel');
+    if (painel) painel.style.display = 'none';
+    return false;
+  }
+  if (tabs) tabs.style.display = 'flex';
+  return true;
 }
 
 // Destaca aba ativa na tab bar inferior do admin
@@ -18506,7 +18370,7 @@ function admTabSel(id) { admNavSel(id); }
 
 // ── Mensagem global inline ────────────────────────────────────────────────────
 async function admEnviarMsgInline() {
-  if (!(_lsGet('map_perfil_v1', {}).isAdmin)) return; // guard de segurança
+  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
   try {
   var titulo = (document.getElementById('adm-msg-titulo') || {}).value || '';
   var texto  = ((document.getElementById('adm-msg-texto') || {}).value || '').trim();
@@ -18569,7 +18433,7 @@ function admGerarCodigoAleatorio2() {
 }
 
 async function admGerarLinkInline() {
-  if (!(_lsGet('map_perfil_v1', {}).isAdmin)) return; // guard de segurança
+  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
   var inp = document.getElementById('adm-link-codigo');
   var codigo = (inp ? inp.value.trim() : '');
   if (codigo.length < 3) { showToast('Mínimo 3 caracteres no código.'); return; }
@@ -18614,7 +18478,7 @@ function admNovoLink2() {
 var _admLibUID = null;
 
 async function admLibBuscarInline() {
-  if (!(_lsGet('map_perfil_v1', {}).isAdmin)) return; // guard de segurança
+  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
   var inp = document.getElementById('adm-lib-email');
   var email = (inp ? inp.value.trim() : '');
   var res   = document.getElementById('adm-lib-resultado');
@@ -18635,7 +18499,7 @@ async function admLibBuscarInline() {
 }
 
 async function admLibRemoverInline() {
-  if (!(_lsGet('map_perfil_v1', {}).isAdmin)) return; // guard de segurança
+  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
   if (!_admLibUID) return;
   var res = document.getElementById('adm-lib-resultado');
   if (!window._fb) return;
@@ -18655,9 +18519,16 @@ async function admLibRemoverInline() {
   } catch(e) { if (res) res.textContent = 'Erro: ' + e.message; }
 }
 
-function adminMostrarAba(aba) {
+async function adminMostrarAba(aba) {
   var painel = document.getElementById('admin-painel');
   if (aba === 'painel') {
+    if (!(await _adminAutorizado())) {
+      if (painel) painel.style.display = 'none';
+      var tabs = document.getElementById('admin-tabs');
+      if (tabs) tabs.style.display = 'none';
+      showToast('Acesso administrativo não autorizado.', 'error');
+      return false;
+    }
     if (painel) painel.style.display = 'flex';
     admTabSel('usuarios');
     var agora = Date.now();
@@ -18665,13 +18536,18 @@ function adminMostrarAba(aba) {
       _admLastLoad = agora;
       admCarregar();
     }
-  } else {
-    // app
-    if (painel) painel.style.display = 'none';
+    return true;
   }
+  if (painel) painel.style.display = 'none';
+  return true;
 }
 
 async function admCarregar() {
+  if (!(await _adminAutorizado())) {
+    var painelNegado = document.getElementById('admin-painel');
+    if (painelNegado) painelNegado.style.display = 'none';
+    return;
+  }
   var list = document.getElementById('adm-user-list');
   var btn  = document.getElementById('adm-reload-btn');
   if (list) list.innerHTML =
@@ -19509,37 +19385,6 @@ async function _fbFazerBackupAgora(btn) {
 </div>
 
 
-<!-- MODAL ADMIN -->
-<div id="modal-admin" style="display:none;position:fixed;inset:0;z-index:9999999;background:rgba(0,0,0,0.92);align-items:center;justify-content:center;">
-  <div style="background:#0e0e15;border:1px solid rgba(255,255,255,0.07);border-radius:20px;padding:32px 28px;width:calc(100% - 64px);max-width:300px;display:flex;flex-direction:column;align-items:center;gap:20px;">
-    <div style="font-size:11px;font-weight:900;letter-spacing:3px;color:rgba(255,255,255,0.2);text-transform:uppercase;">Acesso restrito</div>
-    <!-- Dots indicadores -->
-    <div style="display:flex;gap:14px;margin:4px 0;">
-      <div class="admin-dot" id="adot-0" style="width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.1);transition:background 0.15s;"></div>
-      <div class="admin-dot" id="adot-1" style="width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.1);transition:background 0.15s;"></div>
-      <div class="admin-dot" id="adot-2" style="width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.1);transition:background 0.15s;"></div>
-      <div class="admin-dot" id="adot-3" style="width:12px;height:12px;border-radius:50%;background:rgba(255,255,255,0.1);transition:background 0.15s;"></div>
-    </div>
-    <!-- Teclado numérico -->
-    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;width:100%;">
-      <button onclick="_adminTecla('1')" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);color:#fff;font-size:18px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">1</button>
-      <button onclick="_adminTecla('2')" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);color:#fff;font-size:18px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">2</button>
-      <button onclick="_adminTecla('3')" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);color:#fff;font-size:18px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">3</button>
-      <button onclick="_adminTecla('4')" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);color:#fff;font-size:18px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">4</button>
-      <button onclick="_adminTecla('5')" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);color:#fff;font-size:18px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">5</button>
-      <button onclick="_adminTecla('6')" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);color:#fff;font-size:18px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">6</button>
-      <button onclick="_adminTecla('7')" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);color:#fff;font-size:18px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">7</button>
-      <button onclick="_adminTecla('8')" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);color:#fff;font-size:18px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">8</button>
-      <button onclick="_adminTecla('9')" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);color:#fff;font-size:18px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">9</button>
-      <button onclick="_adminApagar()" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.05);color:rgba(255,255,255,0.3);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;"><svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><path d='M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z'/><line x1='15' y1='9' x2='9' y2='15'/><line x1='9' y1='9' x2='15' y2='15'/></svg></button>
-      <button onclick="_adminTecla('0')" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.07);color:#fff;font-size:18px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">0</button>
-      <button onclick="_fecharAdmin()" style="padding:16px;border-radius:12px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.05);color:rgba(255,255,255,0.2);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">&times;</button>
-    </div>
-    <div id="admin-err" style="font-size:11px;color:#ff5555;min-height:14px;"></div>
-  </div>
-</div>
-
-
 <!-- PAINEL ADMIN -->
 <div id="admin-painel" style="display:none;position:fixed;inset:0;z-index:300800;background:#09090f;flex-direction:column;overflow:hidden;">
 
@@ -19760,64 +19605,6 @@ async function _fbFazerBackupAgora(btn) {
       <div><div>Enviar mensagem</div><div style="font-size:10px;opacity:0.6;">Aparece nas notificações do usuário</div></div>
     </button>
     <button onclick="admFecharAcao()" style="width:100%;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);color:rgba(255,255,255,0.3);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>
-  </div>
-</div>
-
-<!-- TELA DE ESCOLHA ADMIN (aparece após PIN correto) -->
-<div id="admin-escolha" style="display:none;position:fixed;inset:0;z-index:9999999;background:rgba(0,0,0,0.96);align-items:center;justify-content:center;padding:24px;">
-  <div style="width:100%;max-width:340px;display:flex;flex-direction:column;align-items:center;gap:28px;">
-
-    <!-- Título -->
-    <div style="text-align:center;">
-      <div style="font-size:28px;margin-bottom:8px;color:#ffd700;font-weight:900;letter-spacing:2px;">ADM</div>
-      <div style="font-size:18px;font-weight:900;color:#fff;letter-spacing:0.5px;">Bem-vindo</div>
-      <div style="font-size:12px;color:rgba(255,255,255,0.3);margin-top:6px;">Escolha onde deseja entrar</div>
-    </div>
-
-    <!-- Botão Espaço (abre sub-opções) -->
-    <div style="width:100%;display:flex;flex-direction:column;gap:12px;">
-
-      <!-- Botão principal ESPAÇO -->
-      <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);border-radius:20px;overflow:hidden;">
-        <div style="padding:18px 20px 14px;display:flex;align-items:center;gap:14px;">
-          <div style="width:44px;height:44px;border-radius:13px;background:linear-gradient(135deg,rgba(255,215,0,0.15),rgba(138,92,246,0.15));border:1px solid rgba(255,255,255,0.1);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffd700" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
-          </div>
-          <div>
-            <div style="font-size:16px;font-weight:900;color:#fff;letter-spacing:0.3px;">Espaço</div>
-            <div style="font-size:11px;color:rgba(255,255,255,0.35);margin-top:2px;">Selecione o ambiente</div>
-          </div>
-        </div>
-
-        <!-- Sub-opções -->
-        <div style="border-top:1px solid rgba(255,255,255,0.06);display:flex;flex-direction:column;">
-
-          <!-- Painel Admin -->
-          <button onclick="adminEscolherModo('painel')"
-            style="width:100%;padding:16px 20px;background:transparent;border:none;border-bottom:1px solid rgba(255,255,255,0.04);cursor:pointer;font-family:inherit;touch-action:manipulation;display:flex;align-items:center;gap:14px;text-align:left;transition:background 0.15s;"
-            onmouseover="this.style.background='rgba(255,200,0,0.07)'"
-            onmouseout="this.style.background='transparent'">
-            <div style="width:36px;height:36px;border-radius:10px;background:rgba(255,200,0,0.1);border:1px solid rgba(255,200,0,0.2);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffd700" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-            </div>
-            <div style="flex:1;">
-              <div style="font-size:14px;font-weight:800;color:#fff;">Painel Admin</div>
-              <div style="font-size:11px;color:rgba(255,255,255,0.35);margin-top:1px;">Gestão de usuários e plataforma</div>
-            </div>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="rgba(255,200,0,0.4)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-          </button>
-
-        </div>
-      </div>
-
-    </div>
-
-    <button onclick="adminEscolherModo('app')"
-      style="background:none;border:none;color:rgba(255,255,255,0.2);font-size:12px;font-family:inherit;cursor:pointer;padding:8px;touch-action:manipulation;display:flex;align-items:center;gap:6px;">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-      Ir para o App
-    </button>
-
   </div>
 </div>
 
