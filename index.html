@@ -259,8 +259,19 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       // de um documento específico. Listagem e qualquer escrita exigem autenticação.
       var leituraPublica = metodo === 'GET' &&
         /\/documents\/(setlists_publicos|musicas_publicas)\/[^/]+$/.test(urlSemQuery);
+      // A tela de cadastro verifica disponibilidade de nome antes da criação da conta.
+      // Só permite consultas runQuery na coleção pública de perfis, nunca em coleções privadas.
+      var consultaDiretorioPublico = false;
+      if (metodo === 'POST' && /\/documents:runQuery$/.test(urlSemQuery)) {
+        try {
+          var queryBody = typeof reqOpts.body === 'string' ? JSON.parse(reqOpts.body) : {};
+          var fontes = queryBody.structuredQuery && queryBody.structuredQuery.from || [];
+          consultaDiretorioPublico = fontes.length === 1 &&
+            fontes[0].collectionId === 'usuarios_publicos';
+        } catch(e) {}
+      }
       var token = await _authObterIdToken(false);
-      if (!token && !leituraPublica) {
+      if (!token && !leituraPublica && !consultaDiretorioPublico) {
         return {
           ok: false,
           status: 401,
