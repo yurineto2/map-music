@@ -331,3 +331,14 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - O relatório apresenta somente totais e categorias; não imprime UIDs, IDs de documentos nem conteúdo pessoal. Nenhum proprietário é inferido por aproximação e nenhum documento é corrigido nesta etapa.
 - Foram adicionados testes unitários para os caminhos explícito, inferido, ambíguo, sem correspondência, malformado e para o relatório agregado. A validação CI desta alteração está pendente.
 - Esta etapa apenas implementa a lógica de auditoria. Nenhuma simulação com credenciais ADC foi executada contra o Firestore real; nenhum documento de produção foi lido ou escrito nesta sessão. APPLY continua bloqueado.
+
+### Auditoria real estritamente somente leitura — ferramenta preparada (04/12/2026)
+
+- Criado `scripts/audit-firestore-readonly.js`, separado do script de migração. A ferramenta só contém consultas paginadas `.get()` às coleções `usuarios`, `shows_voc` e `letras_voc`; não possui operações de criação, gravação, atualização, lote ou exclusão.
+- A execução exige `--project map-music-eb8aa`, recusa divergência nas variáveis de projeto e interrompe se `FIRESTORE_EMULATOR_HOST` estiver definido, evitando confundir a auditoria real com o emulador.
+- O relatório contém apenas totais e categorias agregadas, sem nomes, UIDs, links ou IDs de documentos.
+- Adicionada dependência direta `firebase-admin` e comando `npm run audit:firestore:readonly`.
+- Foram adicionados três testes estáticos de proteção da ferramenta: ausência de chamadas de gravação/exclusão, exigência do projeto correto e consulta exclusiva às três coleções previstas.
+- GitHub Actions executou a versão atual no commit `274ac121d277ae0166fd7338fbd4b133afe6fb7c`: **48 testes passaram, 0 falharam** (24 testes de regras Firestore, 21 testes de helpers de migração e 3 testes estáticos da ferramenta).
+- A ferramenta está preparada, mas a auditoria dos documentos reais ainda não foi executada. Para isso, será necessária uma identidade autorizada com permissão somente leitura no projeto, preferencialmente uma conta de serviço dedicada com `roles/datastore.viewer`. Não compartilhar chaves ou tokens no chat.
+- Nenhuma leitura de dados reais, gravação, alteração de regras, migração ou publicação ocorreu nesta etapa. O APPLY do script de migração continua bloqueado.
