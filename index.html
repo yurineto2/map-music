@@ -577,6 +577,20 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return 'Erro: ' + code;
   }
 
+  async function _listarParticipantesSala(codigo) {
+    if (typeof codigo !== 'string' || !/^\\d{4}$/.test(codigo)) return [];
+    try {
+      const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
+        + '/databases/(default)/documents/salas/' + codigo + '/participantes?pageSize=100&key=' + _API_KEY;
+      const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+      if (!r.ok) return [];
+      const data = await r.json();
+      return (data.documents || []).map(function(doc) {
+        return Object.assign({ id: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
+      }).filter(function(p) { return p.uid && p.uid === p.id; });
+    } catch(e) { return []; }
+  }
+
   window._fb = {
     sessaoIniciar: _sessionIniciar,
     sessaoRestaurar: _sessionRestaurar,
@@ -997,33 +1011,34 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async criarSalaFb(codigo, hostUid, hostNome, estado) {
       try {
-        // A própria gravação autenticada confirma conectividade e permissão.
-        // Evita uma consulta extra à raiz do Firestore sem necessidade.
-        const result = await _set('salas/' + codigo, {
-          codigo, hostUid, hostNome,
-          estado: JSON.stringify(estado),
-          onlineCount: 1,
-          ativa: true
-        }, true);
-        return result;
-      } catch(e) {
-        if (window._DEBUG) console.error('criarSalaFb erro:', e.message, e);
-        return false;
-      }
+        const uid = _authSession && _authSession.uid;
+        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\\d{4}$/.test(codigo)) return false;
+        const existente = await _getComRetry('salas/' + codigo, 2);
+        if (existente.encontrado && (!existente.data || existente.data.hostUid !== uid)) return false;
+        const dados = { codigo, hostUid: uid, hostNome: String(hostNome || 'Host').slice(0, 80), estado: JSON.stringify(estado || {}), ativa: true };
+        if (!existente.encontrado) dados.onlineCount = 1;
+        return await _set('salas/' + codigo, dados, true);
+      } catch(e) { if (window._DEBUG) console.error('criarSalaFb erro:', e.message, e); return false; }
     },
-    async atualizarEstadoSala(codigo, estado, online) {
+    async atualizarEstadoSala(codigo, estado, online, ultimoAviso) {
       try {
-        // Não sobrescreve onlineCount aqui — é controlado exclusivamente por
-        // entrarSalaFb/sairSalaFb para evitar race condition entre viewers
-        await _set('salas/' + codigo, {
-          estado: JSON.stringify(estado),
-          online: online || []
-        }, true);
-      } catch(e) {}
+        const uid = _authSession && _authSession.uid;
+        const sala = await _get('salas/' + codigo);
+        if (!uid || !sala || sala.hostUid !== uid || sala.ativa === false) return false;
+        const dados = { estado: JSON.stringify(estado || {}) };
+        if (ultimoAviso) dados.ultimoAviso = ultimoAviso;
+        return await _set('salas/' + codigo, dados, true);
+      } catch(e) { return false; }
     },
     async getSala(codigo) {
       try {
         var res = await _getComRetry('salas/' + codigo, 3);
+        if (!res.encontrado || !res.data) return null;
+        const participantes = await _listarParticipantesSala(codigo);
+        const viewers = {};
+        participantes.forEach(p => { viewers[p.uid] = p.nome || 'Músico'; });
+        res.data.viewers = viewers;
+        res.data.onlineCount = participantes.length + 1;
         return res.data;
       } catch(e) { return null; }
     },
@@ -1036,34 +1051,32 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return null; }
     },
         async encerrarSala(codigo) {
-      try { await _set('salas/' + codigo, { ativa: false }, true); } catch(e) {}
+      try {
+        const uid = _authSession && _authSession.uid;
+        const sala = await _get('salas/' + codigo);
+        if (!uid || !sala || sala.hostUid !== uid) return false;
+        return await _set('salas/' + codigo, { ativa: false }, true);
+      } catch(e) { return false; }
     },
     ouvirSala(codigo, callback) {
-      // NOTA: poll de sala NÃO usa _appPaused — precisa manter presença mesmo em background
       var ms = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
-      var stopped = false;
-      var _nextTimer = null;
-      var _lastEstado = null; // compara só o campo estado (string JSON) para detectar mudança
+      var stopped = false, _nextTimer = null, _lastEstado = null;
       async function doCheck() {
         if (stopped) return;
         try {
           const data = await _get('salas/' + codigo);
           if (stopped) return;
           if (data) {
-            // Detecta mudança comparando campos relevantes (estado, viewers, onlineCount, ultimoAviso, ativa)
-            var sig = JSON.stringify([data.estado, data.onlineCount, data.ativa,
-              data.ultimoAviso && data.ultimoAviso._t,
-              data.viewers ? Object.keys(data.viewers).sort().join(',') : '']);
-            if (sig !== _lastEstado) {
-              _lastEstado = sig;
-              callback(data);
-            }
+            const participantes = await _listarParticipantesSala(codigo);
+            data.viewers = {};
+            participantes.forEach(p => { data.viewers[p.uid] = p.nome || 'Músico'; });
+            data.onlineCount = participantes.length + 1;
+            const sig = JSON.stringify([data.estado, data.onlineCount, data.ativa, data.ultimoAviso && data.ultimoAviso._t, Object.keys(data.viewers).sort().join(',')]);
+            if (sig !== _lastEstado) { _lastEstado = sig; callback(data); }
           }
         } catch(e) {}
-        // Agenda próximo APÓS receber resposta (evita sobreposição com latência alta)
         if (!stopped) {
-          var novoMs = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
-          ms = novoMs;
+          ms = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
           _nextTimer = setTimeout(doCheck, ms);
         }
       }
@@ -1072,18 +1085,22 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
       try {
-        var res = await _getComRetry('salas/' + codigo, 4);
-        if (!res.encontrado) return { erro: 'nao_encontrada' };
-        var data = res.data;
-        if (!data || Object.keys(data).length === 0) return { erro: 'nao_encontrada' };
+        const uid = _authSession && _authSession.uid;
+        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\\d{4}$/.test(codigo)) return { erro: 'permissao' };
+        const res = await _getComRetry('salas/' + codigo, 4);
+        if (!res.encontrado || !res.data) return { erro: 'nao_encontrada' };
+        const data = res.data;
         if (data.ativa === false) return { erro: 'encerrada' };
-        var viewers = Object.assign({}, data.viewers || {});
-        viewers[viewerUid] = viewerNome;
-        var onlineCount = Object.keys(viewers).length + 1;
-        await _set('salas/' + codigo, { viewers: viewers, onlineCount: onlineCount }, true);
-        return { ok: true, data: data };
+        if (data.hostUid === uid) return { erro: 'host' };
+        const ok = await _set('salas/' + codigo + '/participantes/' + uid, { uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now() }, true);
+        if (!ok) return { erro: 'permissao' };
+        const participantes = await _listarParticipantesSala(codigo);
+        data.viewers = {};
+        participantes.forEach(p => { data.viewers[p.uid] = p.nome || 'Músico'; });
+        data.onlineCount = participantes.length + 1;
+        return { ok: true, data };
       } catch(e) {
-        var status = e && e.status;
+        const status = e && e.status;
         if (status === 403 || status === 401) return { erro: 'permissao' };
         if (status === 404) return { erro: 'nao_encontrada' };
         return { erro: 'rede' };
@@ -1091,54 +1108,37 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async sairSalaFb(codigo, viewerUid) {
       try {
-        const data = await _get('salas/' + codigo);
-        if (!data) return;
-        const viewers = Object.assign({}, data.viewers || {});
-        delete viewers[viewerUid];
-        const onlineCount = Math.max(1, Object.keys(viewers).length + 1);
-        await _set('salas/' + codigo, { viewers, onlineCount }, true);
-      } catch(e) {}
+        const uid = _authSession && _authSession.uid;
+        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\\d{4}$/.test(codigo)) return false;
+        return await _delete('salas/' + codigo + '/participantes/' + uid);
+      } catch(e) { return false; }
     },
     _set, _get, // expostos para setlist público e outras features internas
     async enviarMensagemSala(codigo, msg) {
       try { return await _add('salas/' + codigo + '/mensagens', msg); } catch(e) { return false; }
     },
     ouvirMensagensSala(codigo, callback) {
-      // Poll sala doc — deteta mudanças no campo 'viewers'
-      // NOTA: poll de sala NÃO pausa em background — manter presença dos viewers
-      let _lastViewers = '{}';
-      let _lastOnline = 1;
-      let _stopped = false;
-      let _timer = null;
+      let _lastViewers = '{}', _lastOnline = 1, _stopped = false, _timer = null;
       async function _check() {
         if (_stopped) return;
         try {
-          const data = await _get('salas/' + codigo);
+          const participantes = await _listarParticipantesSala(codigo);
           if (_stopped) return;
-          if (data) {
-            const viewers = data.viewers || {};
-            const viewersStr = JSON.stringify(viewers);
-            if (viewersStr === _lastViewers) {
-              if ((data.onlineCount || 1) !== _lastOnline) {
-                _lastOnline = data.onlineCount || 1;
-                callback([], data);
-              }
-            } else {
-              const oldV = JSON.parse(_lastViewers || '{}');
-              const newV = viewers;
-              const msgs = [];
-              Object.keys(newV).forEach(uid => {
-                if (!oldV[uid]) msgs.push({ tipo: 'join', uid, nome: newV[uid], _t: Date.now() });
-              });
-              Object.keys(oldV).forEach(uid => {
-                if (!newV[uid]) msgs.push({ tipo: 'leave', uid, nome: oldV[uid], _t: Date.now() });
-              });
-              _lastViewers = viewersStr;
-              if (msgs.length) callback(msgs, data);
-            }
+          const viewers = {};
+          participantes.forEach(p => { viewers[p.uid] = p.nome || 'Músico'; });
+          const onlineCount = participantes.length + 1;
+          const data = { viewers, onlineCount };
+          const viewersStr = JSON.stringify(viewers);
+          if (viewersStr === _lastViewers) {
+            if (onlineCount !== _lastOnline) { _lastOnline = onlineCount; callback([], data); }
+          } else {
+            const oldV = JSON.parse(_lastViewers || '{}'), msgs = [];
+            Object.keys(viewers).forEach(uid => { if (!oldV[uid]) msgs.push({ tipo: 'join', uid, nome: viewers[uid], _t: Date.now() }); });
+            Object.keys(oldV).forEach(uid => { if (!viewers[uid]) msgs.push({ tipo: 'leave', uid, nome: oldV[uid], _t: Date.now() }); });
+            _lastViewers = viewersStr; _lastOnline = onlineCount;
+            if (msgs.length) callback(msgs, data);
           }
         } catch(e) {}
-        // Agenda próximo APÓS receber resposta — evita sobreposição com latência alta
         if (!_stopped) _timer = setTimeout(_check, 1000);
       }
       _check();
