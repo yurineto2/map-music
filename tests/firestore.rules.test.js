@@ -69,6 +69,7 @@ test('status pendente e acesso expirado bloqueiam operações do aplicativo', as
   await assertSucceeds(setDoc(doc(db('pendente'), 'links_perfil/pendente'), {
     uid: 'pendente', link: 'https://example.com'
   }));
+  await assertSucceeds(getDoc(doc(db('pendente'), 'links_perfil/pendente')));
   await assertFails(getDoc(doc(db('alice'), 'links_perfil/pendente')));
   await assertFails(getDoc(doc(db('expirado'), 'perfis_publicos/alice')));
 });
