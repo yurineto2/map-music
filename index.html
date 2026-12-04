@@ -183,14 +183,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     if (!_authSession) return;
     const atraso = Math.max(1000, _authSession.expiresAt - Date.now() - 5 * 60 * 1000);
     _authRefreshTimer = setTimeout(function() {
-      _sessionRenovar().catch(function() {
-        // Falha temporária de rede: mantém o refresh token e tenta novamente.
-        if (_authSession) {
-          _authRefreshTimer = setTimeout(function() {
-            _sessionRenovar().catch(function() {});
-          }, 30000);
-        }
-      });
+      _sessionRenovar().catch(function() {});
     }, atraso);
   }
 
@@ -225,7 +218,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       if (/INVALID_REFRESH_TOKEN|TOKEN_EXPIRED|USER_DISABLED|USER_NOT_FOUND/i.test(code)) {
         _sessionEncerrar();
       } else if (_authSession) {
-        _sessionAgendarRenovacao();
+        if (_authRefreshTimer) clearTimeout(_authRefreshTimer);
+        _authRefreshTimer = setTimeout(function() {
+          _sessionRenovar().catch(function() {});
+        }, 30000);
       }
       throw new Error(code || 'Não foi possível renovar a sessão Firebase.');
     }
