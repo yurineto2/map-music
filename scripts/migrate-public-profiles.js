@@ -127,13 +127,14 @@ if (options.help) {
   printHelp();
   process.exit(0);
 }
+const { inferLegacyOwnerUid, validatePublicProfileSource, validateSocialLink, validateApplyGate } = require('./migration-helpers');
+
 validateOptions(options);
 const applyGate = validateApplyGate(options);
 if (!applyGate.allowed) throw new Error('APPLY bloqueado pela proteção adicional: ' + applyGate.reason + '.');
 
 const APPLY = options.apply;
 const admin = require('firebase-admin');
-const { inferLegacyOwnerUid, validatePublicProfileSource, validateSocialLink, validateApplyGate } = require('./migration-helpers');
 
 if (!admin.apps.length) {
   admin.initializeApp({ projectId: TARGET_PROJECT });
