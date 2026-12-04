@@ -82,3 +82,7 @@ test('pré-auditoria identifica nomes de usuário duplicados e links inválidos'
   assert.equal(report.linksValid, 1);
   assert.equal(report.linksInvalid, 1);
 });
+
+test('link social com espaços internos é rejeitado', () => {
+  assert.equal(validateSocialLink('https://example.com/perfil com espaço').valid, false);
+});
