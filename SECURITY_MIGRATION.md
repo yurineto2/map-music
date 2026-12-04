@@ -42,10 +42,12 @@ npm run test:all
 O primeiro comando instala Firebase CLI e bibliotecas de teste. O segundo inicia o emulador Firestore temporário e executa os testes. Nenhum deploy é executado.
 
 Para testar manualmente o app sem tocar no Firebase de produção:
-1. Execute `npm run emulator:start` para iniciar Auth e Firestore locais.
+1. Execute `npm run emulator:start` para iniciar Auth, Firestore e a interface local dos emuladores.
 2. Em outro terminal, inicie o servidor web: `npx -y http-server -p 8080`.
 3. Abra `http://127.0.0.1:8080/?emulator=1`. O parâmetro só ativa os emuladores quando o host é localhost/127.0.0.1.
-4. Cadastre contas de teste no emulador; elas não existem no Firebase de produção.
+4. Cadastre uma conta de teste no app. Ela existe somente no Auth Emulator.
+5. Abra `http://127.0.0.1:4000/auth`, copie o UID da conta e execute `npm run emulator:activate -- UID` para ativar um usuário comum de teste ou `npm run emulator:activate -- UID --admin` para testar o painel administrativo. Esse script fixa os endpoints em loopback e não acessa produção.
+6. Saia e entre novamente no app para renovar o ID Token.
 
 O servidor web usa a porta 8080 e o emulador Firestore usa 8085 para evitar conflito.
 
