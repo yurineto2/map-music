@@ -128,6 +128,9 @@ test('cadastro só pode criar perfil próprio pendente e não pode se ativar', a
   await assertFails(setDoc(doc(db('dave'), 'usuarios/dave'), {
     uid: 'dave', status: 'ativo', nome: 'Dave'
   }));
+  await assertFails(setDoc(doc(db('frank'), 'usuarios/frank'), {
+    uid: 'frank', nome: 'Frank'
+  }));
   await assertFails(setDoc(doc(db('eve'), 'usuarios/eve'), {
     uid: 'eve', admin: true, status: 'pendente'
   }));
