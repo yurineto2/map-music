@@ -220,3 +220,203 @@ test('Custom Claim admin permite listar usuários; usuário comum não', async (
     statusEm: Date.now()
   }));
 });
+
+test('solicitação de amizade só pode ser criada pelo remetente autenticado', async () => {
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+
+  await assertSucceeds(setDoc(doc(alice, 'solicitacoes/alice_bob'), {
+    de: 'alice',
+    deNome: 'Alice',
+    deInst: 'Voz',
+    para: 'bob',
+    paraNome: 'Bob',
+    paraInst: 'Guitarra',
+    status: 'pendente'
+  }));
+  await assertFails(setDoc(doc(alice, 'solicitacoes/bob_alice'), {
+    de: 'bob',
+    deNome: 'Bob',
+    deInst: 'Guitarra',
+    para: 'alice',
+    paraNome: 'Alice',
+    paraInst: 'Voz',
+    status: 'pendente'
+  }));
+});
+
+test('somente destinatário pode aceitar solicitação pendente', async () => {
+  await seed('solicitacoes/alice_bob', {
+    de: 'alice',
+    deNome: 'Alice',
+    deInst: 'Voz',
+    para: 'bob',
+    paraNome: 'Bob',
+    paraInst: 'Guitarra',
+    status: 'pendente'
+  });
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+
+  await assertFails(updateDoc(doc(alice, 'solicitacoes/alice_bob'), { status: 'aceito' }));
+  await assertSucceeds(updateDoc(doc(bob, 'solicitacoes/alice_bob'), { status: 'aceito' }));
+  await assertFails(updateDoc(doc(bob, 'solicitacoes/alice_bob'), { status: 'pendente' }));
+});
+
+test('notificação só pode ser consultada pelo destinatário', async () => {
+  await seed('notificacoes/alice_notice1', {
+    id: 'notice1',
+    para: 'alice',
+    lida: false,
+    tipo: 'admin_msg',
+    titulo: 'Aviso',
+    desc: 'Mensagem de teste'
+  });
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+  const anonymous = testEnv.unauthenticatedContext().firestore();
+
+  await assertSucceeds(getDoc(doc(alice, 'notificacoes/alice_notice1')));
+  await assertFails(getDoc(doc(bob, 'notificacoes/alice_notice1')));
+  await assertFails(getDoc(doc(anonymous, 'notificacoes/alice_notice1')));
+});
+
+test('usuário só pode marcar sua própria notificação como lida', async () => {
+  await seed('notificacoes/alice_notice2', {
+    id: 'notice2',
+    para: 'alice',
+    lida: false,
+    tipo: 'admin_msg',
+    titulo: 'Aviso',
+    desc: 'Mensagem de teste'
+  });
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+
+  await assertSucceeds(updateDoc(doc(alice, 'notificacoes/alice_notice2'), { lida: true }));
+  await assertFails(updateDoc(doc(bob, 'notificacoes/alice_notice2'), { lida: true }));
+});
+
+test('backup é privado e só pode ser alterado pelo proprietário', async () => {
+  await seed('backups/alice', {
+    musicas: '[]',
+    total: 0,
+    updatedAt: Date.now()
+  });
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+
+  await assertSucceeds(getDoc(doc(alice, 'backups/alice')));
+  await assertFails(getDoc(doc(bob, 'backups/alice')));
+  await assertFails(getDocs(collection(alice, 'backups')));
+  await assertSucceeds(updateDoc(doc(alice, 'backups/alice'), { total: 1 }));
+  await assertFails(updateDoc(doc(bob, 'backups/alice'), { total: 99 }));
+  await assertFails(updateDoc(doc(alice, 'backups/alice'), { segredo: 'não permitido' }));
+});
+
+test('estatística não pode ser lida ou alterada por outro usuário', async () => {
+  await seed('estatisticas/alice', { uid: 'alice', total: 10 });
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+
+  await assertSucceeds(getDoc(doc(alice, 'estatisticas/alice')));
+  await assertFails(getDoc(doc(bob, 'estatisticas/alice')));
+  await assertFails(updateDoc(doc(bob, 'estatisticas/alice'), { total: 999 }));
+  await assertFails(setDoc(doc(alice, 'estatisticas/forged'), { uid: 'alice', total: 1 }));
+});
+
+test('presença só é visível ao dono ou amigo aceito', async () => {
+  await seed('presenca/alice', {
+    uid: 'alice',
+    nome: 'Alice',
+    instrumento: 'Voz',
+    online: true,
+    onlineEm: Date.now()
+  });
+  await seed('solicitacoes/alice_bob', {
+    de: 'alice',
+    para: 'bob',
+    status: 'aceito'
+  });
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+  const carol = dbFor('carol');
+
+  await assertSucceeds(getDoc(doc(alice, 'presenca/alice')));
+  await assertSucceeds(getDoc(doc(bob, 'presenca/alice')));
+  await assertFails(getDoc(doc(carol, 'presenca/alice')));
+  await assertFails(getDocs(collection(bob, 'presenca')));
+});
+
+test('somente anfitrião pode alterar estado ou encerrar sala', async () => {
+  await seed('salas/2468', {
+    codigo: '2468',
+    hostUid: 'alice',
+    hostNome: 'Alice',
+    estado: '{}',
+    ativa: true,
+    onlineCount: 1
+  });
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+
+  await assertSucceeds(getDoc(doc(bob, 'salas/2468')));
+  await assertSucceeds(updateDoc(doc(alice, 'salas/2468'), { estado: '{"song":"x"}' }));
+  await assertFails(updateDoc(doc(bob, 'salas/2468'), { ativa: false }));
+  await assertFails(updateDoc(doc(alice, 'salas/2468'), { hostUid: 'bob' }));
+  await assertFails(getDocs(collection(bob, 'salas')));
+});
+
+test('documentos de letras vocais exigem proprietário imutável', async () => {
+  await seed('letras_voc/alice_song1', { ownerUid: 'alice', letra: 'Texto' });
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+
+  await assertSucceeds(getDoc(doc(alice, 'letras_voc/alice_song1')));
+  await assertFails(getDoc(doc(bob, 'letras_voc/alice_song1')));
+  await assertFails(updateDoc(doc(alice, 'letras_voc/alice_song1'), { ownerUid: 'bob' }));
+});
+
+test('música pública pode ser lida por link, mas só o dono pode editar', async () => {
+  await seed('musicas_publicas/song12345', {
+    uid: 'alice',
+    nome: 'Canção',
+    artista: 'Artista',
+    bpm: 90,
+    parts: [],
+    criadoEm: Date.now()
+  });
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+  const anonymous = testEnv.unauthenticatedContext().firestore();
+
+  await assertSucceeds(getDoc(doc(anonymous, 'musicas_publicas/song12345')));
+  await assertSucceeds(updateDoc(doc(alice, 'musicas_publicas/song12345'), { nome: 'Canção atualizada' }));
+  await assertFails(updateDoc(doc(bob, 'musicas_publicas/song12345'), { nome: 'Alteração indevida' }));
+  await assertFails(getDocs(collection(anonymous, 'musicas_publicas')));
+});
+
+test('coleções legadas desativadas permanecem inacessíveis', async () => {
+  await seed('amigos/alice_bob', { uid: 'alice', amigoUid: 'bob' });
+  await seed('links_seguros/token123', { uid: 'alice', token: 'token123' });
+  const alice = dbFor('alice');
+  const admin = dbFor('root-admin', { admin: true });
+
+  await assertFails(getDoc(doc(alice, 'amigos/alice_bob')));
+  await assertFails(getDoc(doc(alice, 'links_seguros/token123')));
+  await assertFails(getDoc(doc(admin, 'links_seguros/token123')));
+});
+
+test('usuário não pode criar solicitação com campos administrativos extras', async () => {
+  const alice = dbFor('alice');
+  await assertFails(setDoc(doc(alice, 'solicitacoes/alice_bob'), {
+    de: 'alice',
+    deNome: 'Alice',
+    deInst: 'Voz',
+    para: 'bob',
+    paraNome: 'Bob',
+    paraInst: 'Guitarra',
+    status: 'pendente',
+    admin: true
+  }));
+});
