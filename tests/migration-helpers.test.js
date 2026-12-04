@@ -54,3 +54,9 @@ test('APPLY é bloqueado quando projeto do ambiente diverge', () => {
 test('DRY-RUN não exige chave de gravação', () => {
   assert.deepEqual(validateApplyGate({ apply: false }, {}), { allowed: true });
 });
+
+test('APPLY permanece bloqueado mesmo com projeto e backup declarados até existir rollback', () => {
+  const options = { apply: true, project: 'map-music-eb8aa', confirmBackup: true, backupReference: 'gs://backup/1234' };
+  const env = { MAP_MUSIC_ALLOW_PRODUCTION_MIGRATION: 'I_UNDERSTAND_PRODUCTION_WRITES' };
+  assert.deepEqual(validateApplyGate(options, env), { allowed: false, reason: 'apply_temporarily_disabled_until_preflight_and_rollback' });
+});
