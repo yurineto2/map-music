@@ -25,7 +25,7 @@ service cloud.firestore {
         && (
           !get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.keys().hasAny(['acessoExpiraEm'])
           || get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.acessoExpiraEm == null
-          || get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.acessoExpiraEm > request.time.time()
+          || get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.acessoExpiraEm > (request.time.seconds() * 1000)
         );
     }
 
@@ -90,8 +90,7 @@ service cloud.firestore {
     match /links_perfil/{uid} {
       allow get: if isAdmin() || (activeUser() && (owns(uid) || acceptedFriend(uid)));
       allow list: if false;
-      // O dono pode salvar o link enquanto a conta está pendente; a leitura segue restrita a contas ativas.
-      allow create, update: if owns(uid)
+      allow create, update: if activeUser() && owns(uid)
         && request.resource.data.uid == uid
         && request.resource.data.keys().hasOnly(['uid', 'link'])
         && request.resource.data.link is string
