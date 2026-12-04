@@ -303,3 +303,12 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - A coleção amigos aparece somente em tentativas de limpeza de documentos duplicados; a relação funcional é derivada de solicitacoes. As regras mantêm amigos bloqueada. links_seguros também permanece bloqueada porque o cliente atual não tem consumidor funcional validado.
 - Esta auditoria é estática sobre o código da branch e os testes de regras no emulador. Ela não consulta documentos reais de produção, não comprova que dados históricos estejam migrados e não substitui teste integrado da interface com uma conta de teste.
 - Nenhuma leitura ou gravação foi feita no Firestore de produção; nenhuma regra foi publicada e nenhuma migração foi executada.
+
+## Auditoria de migração — validação e bloqueios (04/12/2026)
+
+- A validação estática do script identificou e corrigiu a ordem de inicialização: `migration-helpers` agora é carregado antes de `validateApplyGate` ser chamado. Isso evita erro de referência na inicialização do script.
+- `migration-helpers.js` valida tipos, comprimentos e intervalos de campos públicos; normaliza links sociais para HTTPS e rejeita URLs com credenciais.
+- Os testes de integração contínua no emulador isolado passaram: **38 testes, 0 falhas** na execução concluída antes desta última correção. Uma nova execução será necessária para validar os commits mais recentes.
+- **APPLY está temporariamente bloqueado mesmo com os parâmetros e a variável de ambiente corretos.** Motivo: o script ainda grava em lotes durante a leitura e uma falha posterior pode deixar gravação parcial. O bloqueio só deve ser removido depois de implementar leitura/preflight integral, plano de operações validado, verificação de consistência e estratégia de recuperação/rollback.
+- Nenhuma migração foi executada. Nenhum documento de produção foi lido nesta sessão, escrito, alterado ou apagado. Nenhum backup foi criado ou verificado.
+- O relatório de inconsistências reais depende de uma simulação somente leitura executada em ambiente com credenciais autorizadas; os testes atuais validam funções auxiliares e regras no emulador, não a qualidade dos documentos reais.
