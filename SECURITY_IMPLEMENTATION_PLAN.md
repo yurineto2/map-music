@@ -169,3 +169,13 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - `listarSetlistsShow(uid)` e `listarLetrasVocalista(uid)` fazem GET de toda a coleção e filtram por prefixo do ID no navegador. Isso não é compatível com regras que impeçam listagem de dados de terceiros. A migração precisa adicionar um campo de proprietário validado (por exemplo `ownerUid`) e os leitores devem consultar somente documentos desse proprietário; documentos antigos devem ser migrados sem exclusão.
 - Após a refatoração de presença, os documentos de `salas/{codigo}/mensagens` deixam de ser usados pelo cliente para eventos de entrada/saída. A coleção não foi apagada. As regras futuras podem negar novas gravações nessa subcoleção até que exista um uso validado, preservando os documentos históricos.
 
+
+
+### Consultas de setlists e letras — adaptadas para proprietário
+- `listarSetlistsShow(uid)` e `listarLetrasVocalista(uid)` deixaram de baixar a coleção inteira e filtrar IDs no navegador.
+- Agora exigem que o UID informado seja o UID da sessão autenticada e consultam `ownerUid == uid` via `runQuery`; também conferem o prefixo legado do ID antes de retornar o documento.
+- O script `migrate-public-profiles.js` foi ampliado para adicionar `ownerUid` em documentos existentes de `shows_voc` e `letras_voc`, identificando o proprietário pelo prefixo do ID e cruzando com UIDs reais de `usuarios`. Se o campo já existir, ele só é aceito quando UID e prefixo do documento concordam.
+- A migração continua em dry-run por padrão, usa lotes de até 450 gravações, preserva os documentos originais e não altera a coleção `usuarios`.
+- Não foi localizado, no `index.html`, nenhum ponto de gravação ou chamada desses dois métodos além das próprias definições. Antes de publicar, confirmar se existem consumidores externos/versões antigas do app que ainda dependem do GET amplo.
+- Até executar e conferir a migração, os documentos antigos sem `ownerUid` não serão retornados pelas novas consultas. Não aplicar regras restritivas antes dessa etapa.
+
