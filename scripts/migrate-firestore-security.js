@@ -70,7 +70,12 @@ async function run() {
       writes.push({
         type: 'social-link',
         ref: linkRef,
-        data: { uid: userDoc.id, link: data.link.trim() },
+        data: {
+          uid: userDoc.id,
+          link: /^https?:\\/\\//i.test(data.link.trim())
+            ? data.link.trim()
+            : 'https://' + data.link.trim()
+        },
         merge: false
       });
     }
