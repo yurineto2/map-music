@@ -578,7 +578,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   }
 
   async function _listarParticipantesSala(codigo) {
-    if (typeof codigo !== 'string' || !/^\\d{4}$/.test(codigo)) return [];
+    if (typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return [];
     try {
       const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
         + '/databases/(default)/documents/salas/' + codigo + '/participantes?pageSize=100&key=' + _API_KEY;
@@ -1012,7 +1012,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async criarSalaFb(codigo, hostUid, hostNome, estado) {
       try {
         const uid = _authSession && _authSession.uid;
-        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\\d{4}$/.test(codigo)) return false;
+        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
         const existente = await _getComRetry('salas/' + codigo, 2);
         if (existente.encontrado && (!existente.data || existente.data.hostUid !== uid)) return false;
         const dados = { codigo, hostUid: uid, hostNome: String(hostNome || 'Host').slice(0, 80), estado: JSON.stringify(estado || {}), ativa: true };
@@ -1086,7 +1086,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
       try {
         const uid = _authSession && _authSession.uid;
-        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\\d{4}$/.test(codigo)) return { erro: 'permissao' };
+        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return { erro: 'permissao' };
         const res = await _getComRetry('salas/' + codigo, 4);
         if (!res.encontrado || !res.data) return { erro: 'nao_encontrada' };
         const data = res.data;
@@ -1109,7 +1109,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async sairSalaFb(codigo, viewerUid) {
       try {
         const uid = _authSession && _authSession.uid;
-        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\\d{4}$/.test(codigo)) return false;
+        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
         return await _delete('salas/' + codigo + '/participantes/' + uid);
       } catch(e) { return false; }
     },
@@ -9253,15 +9253,7 @@ function broadcastEstado() {
     perfMode: estado.perfMode
   }));
   if (_fbReady && window._fb && myRoomCode) {
-    const onlineUids = Object.keys(_viewersOnline || {});
-    // FIX: inclui ultimoAviso no payload principal para que viewers recebam aviso via ouvirSala
-    var _bPayload = { estado: JSON.stringify(estado), online: [_getUid(), ...onlineUids] };
-    if (window._ultimoAvisoHost) _bPayload.ultimoAviso = window._ultimoAvisoHost;
-    if (window._fb._set) {
-      window._fb._set('salas/' + myRoomCode, _bPayload, true).catch(function(){});
-    } else {
-      window._fb.atualizarEstadoSala(myRoomCode, estado, [_getUid(), ...onlineUids]).catch(() => {});
-    }
+    window._fb.atualizarEstadoSala(myRoomCode, estado, null, window._ultimoAvisoHost || null).catch(function(){});
   }
 }
 
@@ -9283,12 +9275,7 @@ function enviarAvisoSala() {
   // Persiste estado + ultimoAviso em uma única chamada atômica — sem race condition
   if (window._fb && myRoomCode) {
     var estado = capturarEstado ? capturarEstado() : {};
-    var onlineUids = [uid, ...Object.keys(_viewersOnline || {})];
-    window._fb._set && window._fb._set('salas/' + myRoomCode, {
-      estado: JSON.stringify(estado),
-      online: onlineUids,
-      ultimoAviso: avisoObj
-    }, true).catch(function(){});
+    window._fb.atualizarEstadoSala(myRoomCode, estado, null, avisoObj).catch(function(){});
   }
   // Registra localmente e atualiza lista
   _salaAvisos.unshift({ texto, hora });
@@ -13386,13 +13373,7 @@ function enviarFrasePronta(frase) {
   // Salva estado + ultimoAviso em chamada única — sem race condition
   if (window._fb && myRoomCode) {
     var estado = capturarEstado ? capturarEstado() : {};
-    var onlineUids = [uid, ...Object.keys(_viewersOnline || {})];
-    window._fb._set && window._fb._set('salas/' + myRoomCode, {
-      estado: JSON.stringify(estado),
-      online: onlineUids,
-      // onlineCount NÃO é sobrescrito aqui — gerido por entrar/sairSalaFb
-      ultimoAviso: avisoObj
-    }, true).catch(function(){});
+    window._fb.atualizarEstadoSala(myRoomCode, estado, null, avisoObj).catch(function(){});
   }
   _salaAvisos && _salaAvisos.unshift({ texto: frase, hora: hora });
   _renderAvisosChat && _renderAvisosChat();
