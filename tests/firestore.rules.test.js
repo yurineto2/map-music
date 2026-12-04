@@ -72,6 +72,11 @@ test('links públicos permitem leitura sem login, mas não escrita anônima', as
   await assertSucceeds(setDoc(doc(db('alice'), 'setlists_publicos/novo'), { ownerUid: 'alice', nome: 'Novo' }));
 });
 
+test('dono pode apagar compartilhamento público, mas terceiro não', async () => {
+  await assertFails(deleteDoc(doc(db('bob'), 'setlists_publicos/demo')));
+  await assertSucceeds(deleteDoc(doc(db('alice'), 'setlists_publicos/demo')));
+});
+
 test('chat global exige UID autenticado e impede exclusão de mensagem alheia', async () => {
   await assertFails(addDoc(collection(db('bob'), 'chat_global'), { uid: 'alice', texto: 'falsificação' }));
   await assertFails(deleteDoc(doc(db('bob'), 'chat_global/msg-alice')));
