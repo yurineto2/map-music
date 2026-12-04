@@ -55,7 +55,7 @@ O servidor web usa a porta 8080 e o emulador Firestore usa 8085 para evitar conf
 
 ## Limites antes da publicação
 
-- A bateria automatizada inclui 22 testes de regras Firestore, 4 testes dos bloqueios de segurança dos scripts administrativos/migração, verificação de sintaxe dos scripts, teste de integração Auth + Firestore Emulator e auditoria de dependências sem vulnerabilidades de nível alto ou crítico. A execução mais recente aprovada no GitHub Actions validou a sintaxe de 10 scripts inline, passou nos 22 testes de regras Firestore e aprovou a integração Auth + Firestore Emulator.
+- A bateria automatizada inclui 22 testes de regras Firestore, 5 testes dos bloqueios de segurança dos scripts administrativos/migração, verificação de sintaxe dos scripts, teste de integração Auth + Firestore Emulator e auditoria de dependências sem vulnerabilidades de nível alto ou crítico. A execução mais recente aprovada no GitHub Actions validou a sintaxe de 10 scripts inline, passou nos 22 testes de regras Firestore e aprovou a integração Auth + Firestore Emulator.
 - A migração de documentos existentes precisa ser feita e conferida com backup.
 - A atribuição da custom claim administrativa precisa ser executada em ambiente confiável, após confirmação do UID e da service account.
 - Os fluxos de sala e notificações devem ser validados no emulador e depois em projeto Firebase de homologação separado.
