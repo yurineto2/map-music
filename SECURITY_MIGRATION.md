@@ -13,6 +13,7 @@ Esta branch contém alterações de cliente e regras preparadas para validação
 - Novas contas criadas pelo cliente ficam com status `pendente`; somente a custom claim administrativa pode ativá-las. A formalização de conta local também respeita esse fluxo. As regras do Firestore verificam `status == ativo` e `acessoExpiraEm` em cada operação protegida, não apenas na interface.
 - Documentos públicos de setlists e músicas passam a gravar `ownerUid`.
 - Links sociais foram separados em `links_perfil/{uid}` e só podem ser lidos pelo dono ou por amigos com solicitação aceita; apenas URLs HTTP/HTTPS são aceitas.
+- Novas salas exigem códigos numéricos de 8 dígitos; salas legadas fora desse padrão continuam acessíveis somente ao host e aos participantes já registrados.
 
 ## Pré-requisitos de migração de dados
 
