@@ -33,7 +33,8 @@ while ((match = scriptTag.exec(html)) !== null) {
 
 for (const file of ['scripts/set-admin-claim.js', 'scripts/migrate-firestore-security.js', 'tests/firestore.rules.test.js']) {
   try {
-    new vm.Script(fs.readFileSync(path.join(root, file), 'utf8'), { filename: file });
+    const source = fs.readFileSync(path.join(root, file), 'utf8').replace(/^#!.*(?:\\r?\\n|$)/, '');
+    new vm.Script(source, { filename: file });
   } catch (error) {
     failures.push({ file, message: 'JavaScript inválido: ' + error.message });
   }
