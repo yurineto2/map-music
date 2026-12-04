@@ -229,3 +229,25 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - A autorização efetiva precisa ocorrer no Firestore com `request.auth.token.admin == true`, que valida o token assinado recebido pelo serviço. Nenhuma regra administrativa deve confiar em UID, e-mail, PIN, localStorage ou no resultado do método cliente.
 - Comentários no código foram corrigidos para deixar essa fronteira explícita. A claim `admin` deve ser concedida/revogada por ambiente confiável, nunca pelo próprio app.
 
+
+
+### Auditoria de autorização administrativa — concluída no cliente
+- O acesso ao painel chama `_adminAutorizado()`, que consulta `sessaoEhAdmin()`; esta lê a Custom Claim `admin === true` do Firebase ID Token atual. O e-mail fixo do administrador não concede, sozinho, privilégio.
+- As operações de listar usuários, alterar status/acesso, remover usuários e criar link seguro também verificam a claim no cliente. Isso é somente uma barreira de interface: um cliente modificado pode ignorar essas verificações. As regras Firestore precisam exigir `request.auth.token.admin == true` para toda alteração administrativa, sem exceções baseadas em e-mail, UID local ou PIN.
+- Não foi encontrada no `index.html` rotina que atribua Custom Claims. A atribuição de `admin` deve ocorrer fora do cliente, em ambiente confiável com Firebase Admin SDK. Não inserir chave de serviço no app.
+- `garantirPerfilAdmin` exige simultaneamente UID da sessão, e-mail administrativo esperado e claim assinada `admin`; portanto, o e-mail sozinho não cria o perfil administrativo.
+- **Correção aplicada nesta etapa:** o fluxo de migração de conta não envia mais `status: 'ativo'`; envia `pendente`. O método de gravação de perfil do próprio usuário não aceita mais `status` como campo editável e só define `pendente` quando o documento ainda não existe. Atualizações de perfil existentes preservam o status atual. A ativação/bloqueio deve ser exclusivamente administrativa e validada no servidor.
+- O perfil administrativo criado por `garantirPerfilAdmin` continua recebendo status ativo, mas somente após a checagem da claim admin. As regras devem permitir esse caso apenas para admin.
+- Verificações estáticas: a allowlist do próprio usuário não contém status; a criação inicial usa pendente; a migração de conta não concede ativo; o painel e as rotinas administrativas consultam a claim. Nenhum teste de runtime foi executado.
+
+### Política obrigatória para status de conta
+- Na criação por usuário comum: aceitar apenas `status == 'pendente'` (ou atribuir esse valor no servidor, se o cadastro for migrado para função confiável).
+- Em atualização por usuário comum: impedir qualquer alteração de `status`, `statusEm` e `acessoExpiraEm`.
+- Em operações administrativas: exigir `request.auth.token.admin == true` e limitar campos alteráveis à ação correspondente.
+- Não confiar em `status` salvo no LocalStorage/sessionStorage nem em valores padrão do front-end como prova de ativação.
+
+### Link seguro — decisão de segurança
+- A criação ainda gera token com `Math.random` e grava `codigoHash` usando Base64, que é codificação reversível e não hash criptográfico. Como o consumidor `_verificarLinkSeguro()` não existe no arquivo, o fluxo não pode ser considerado seguro nem funcional.
+- Não criar permissões públicas para `links_seguros` e não utilizar o link gerado para conceder acesso até implementar um endpoint/Cloud Function confiável com token criptograficamente aleatório, hash SHA-256 armazenado, expiração e consumo atômico de uso único.
+- A interface administrativa de geração permanece um bloqueio funcional conhecido; não removê-la sem decisão explícita, para evitar perda silenciosa de recurso.
+
