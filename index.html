@@ -146,20 +146,131 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     });
   }
 
-  function _ft(url, opts) {
+  // Sessão Firebase Auth REST: o ID token expira e é renovado com o refresh token.
+  var _AUTH_SESSION_KEY = 'map_firebase_session_v1';
+  var _authSession = { uid: '', idToken: '', refreshToken: '', expiresAt: 0, refreshPromise: null };
+
+  try {
+    var _savedAuth = JSON.parse(localStorage.getItem(_AUTH_SESSION_KEY) || 'null');
+    if (_savedAuth && _savedAuth.uid && _savedAuth.refreshToken) {
+      _authSession.uid = _savedAuth.uid;
+      _authSession.idToken = _savedAuth.idToken || '';
+      _authSession.refreshToken = _savedAuth.refreshToken;
+      _authSession.expiresAt = Number(_savedAuth.expiresAt) || 0;
+    }
+  } catch(e) {}
+
+  function _authSalvarSessao(dados) {
+    if (!dados || !dados.idToken || !dados.refreshToken) return false;
+    var uid = dados.localId || dados.user_id || _authSession.uid;
+    if (!uid) return false;
+    _authSession.uid = uid;
+    _authSession.idToken = dados.idToken || dados.access_token;
+    _authSession.refreshToken = dados.refreshToken || dados.refresh_token;
+    _authSession.expiresAt = Date.now() + (Math.max(60, Number(dados.expiresIn || dados.expires_in || 3600)) * 1000);
+    _authSession.refreshPromise = null;
+    try {
+      localStorage.setItem(_AUTH_SESSION_KEY, JSON.stringify({
+        uid: _authSession.uid,
+        idToken: _authSession.idToken,
+        refreshToken: _authSession.refreshToken,
+        expiresAt: _authSession.expiresAt
+      }));
+    } catch(e) {}
+    return true;
+  }
+
+  function _authLimparSessao() {
+    _authSession.uid = '';
+    _authSession.idToken = '';
+    _authSession.refreshToken = '';
+    _authSession.expiresAt = 0;
+    _authSession.refreshPromise = null;
+    try { localStorage.removeItem(_AUTH_SESSION_KEY); } catch(e) {}
+  }
+
+  async function _authObterIdToken(forcarAtualizacao) {
+    if (!forcarAtualizacao && _authSession.idToken && _authSession.expiresAt > Date.now() + 60000) {
+      return _authSession.idToken;
+    }
+    if (!_authSession.refreshToken) {
+      return _authSession.idToken && _authSession.expiresAt > Date.now()
+        ? _authSession.idToken : null;
+    }
+    if (_authSession.refreshPromise) return _authSession.refreshPromise;
+
+    _authSession.refreshPromise = (async function() {
+      try {
+        var body = 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(_authSession.refreshToken);
+        var r = await _ftRaw('https://securetoken.googleapis.com/v1/token?key=' + _API_KEY, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body
+        });
+        var d = await r.json().catch(function() { return {}; });
+        if (!r.ok || d.error || !d.id_token) {
+          var erro = (d.error && (d.error.message || d.error.status)) || '';
+          if (/INVALID_REFRESH_TOKEN|USER_DISABLED|USER_NOT_FOUND|INVALID_GRANT/i.test(erro)) {
+            _authLimparSessao();
+          }
+          return null;
+        }
+        _authSalvarSessao({
+          user_id: d.user_id,
+          idToken: d.id_token,
+          refreshToken: d.refresh_token || _authSession.refreshToken,
+          expires_in: d.expires_in
+        });
+        return _authSession.idToken || null;
+      } catch(e) {
+        // Erro de rede não invalida a sessão; uma próxima chamada poderá tentar novamente.
+        return null;
+      } finally {
+        _authSession.refreshPromise = null;
+      }
+    })();
+    return _authSession.refreshPromise;
+  }
+
+  function _ftRaw(url, opts) {
     var reqOpts = Object.assign({}, opts || {});
     delete reqOpts.signal;
-    delete reqOpts.mode; // Remover mode:'cors' — causa preflight que Safari bloqueia
-    // Tenta fetch primeiro; se falhar com erro de rede, usa XHR como fallback
+    delete reqOpts.mode;
     var timeoutMs = 15000;
-    var fetchPromise = fetch(url, reqOpts).catch(function(fetchErr) {
-      // fetch falhou (Load failed, CORS, etc.) — tenta XHR
-      return _xhrFetch(url, opts);
+    var fetchPromise = fetch(url, reqOpts).catch(function() {
+      return _xhrFetch(url, reqOpts);
     });
     var timeoutPromise = new Promise(function(_, reject) {
       setTimeout(function() { reject(new Error('timeout')); }, timeoutMs);
     });
     return Promise.race([fetchPromise, timeoutPromise]);
+  }
+
+  // As chamadas ao Firestore recebem o ID token da sessão autenticada.
+  // Em caso de 401, o token é renovado e a requisição é repetida uma vez.
+  async function _ft(url, opts) {
+    var ehFirestore = typeof url === 'string' &&
+      url.indexOf('https://firestore.googleapis.com/') === 0;
+    var reqOpts = Object.assign({}, opts || {});
+    if (ehFirestore) {
+      var token = await _authObterIdToken(false);
+      if (token) {
+        reqOpts.headers = Object.assign({}, reqOpts.headers || {}, {
+          Authorization: 'Bearer ' + token
+        });
+      }
+    }
+    var response = await _ftRaw(url, reqOpts);
+    if (ehFirestore && response.status === 401 && _authSession.refreshToken) {
+      var tokenNovo = await _authObterIdToken(true);
+      if (tokenNovo) {
+        reqOpts.headers = Object.assign({}, reqOpts.headers || {}, {
+          Authorization: 'Bearer ' + tokenNovo
+        });
+        response = await _ftRaw(url, reqOpts);
+      }
+    }
+    return response;
   }
 
   const _BASE = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents';
@@ -261,8 +372,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const code = err.error && err.error.code;
         // 403 = regras bloqueiam, não adianta tentar novamente
         if (code === 403 || code === 401) {
-          if (window._DEBUG) console.error('Firebase 403: Regras bloqueando. Firebase Console → Firestore → Regras → allow read, write: if true');
-          if (typeof showToast === 'function') showToast('Firestore bloqueado (403). Verifique as Regras no Firebase Console.');
+          if (window._DEBUG) console.error('Firebase recusou a operação. Verifique a sessão autenticada e as regras de segurança do Firestore.');
+          if (typeof showToast === 'function') showToast('Firestore bloqueado. Verifique a autenticação da conta e as regras de segurança.');
           return false;
         }
         if (attempt < retries) await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
@@ -444,6 +555,17 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     _set, _get, _query, _add, _delete, _pollQuery,
 
+    authTemSessao() {
+      return !!(_authSession.uid && _authSession.refreshToken);
+    },
+    authUidAtual() {
+      return _authSession.uid || null;
+    },
+    encerrarSessao() {
+      _authLimparSessao();
+      return true;
+    },
+
     async admCriarLinkSeguro(codigo, expTs) {
       var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
       var token = '';
@@ -483,6 +605,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         }
         const d = await r.json();
         if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
+        _authSalvarSessao(d);
         return { ok: true, uid: d.localId, idToken: d.idToken };
       } catch(e) {
         const isTimeout = e.message === 'timeout';
@@ -508,7 +631,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           }
           const d = await r.json();
           if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-          return { ok: true, uid: d.localId, idToken: d.idToken };
+          _authSalvarSessao(d);
+        return { ok: true, uid: d.localId, idToken: d.idToken };
         } catch(e) {
           const isTimeout = e.message === 'timeout';
           const isNetworkErr = isTimeout || /load failed|failed to fetch|networkerror|network request failed/i.test(e.message || '');
@@ -555,6 +679,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         });
         const d = await r.json();
         if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
+        _authSalvarSessao(d);
         return { ok: true, idToken: d.idToken };
       } catch(e) { return { ok: false, msg: 'Erro de rede' }; }
     },
@@ -7574,6 +7699,11 @@ async function _executarSaida() {
       }
     } catch(e) {}
     _fbMarcarOffline();
+  }
+
+  // Encerrar a sessão Firebase Auth depois de concluir o backup final.
+  if (window._fb && typeof window._fb.encerrarSessao === 'function') {
+    window._fb.encerrarSessao();
   }
 
   // 2. Limpar TODOS os dados locais (incluindo músicas e eventos)
