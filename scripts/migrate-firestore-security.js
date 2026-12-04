@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+'use strict';
+
+// Migração idempotente. Por padrão apenas simula; use --apply após backup verificado.
+const admin = require('firebase-admin');
+
+const apply = process.argv.includes('--apply');
+if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+  console.error('Defina GOOGLE_APPLICATION_CREDENTIALS para uma service account protegida.');
+  process.exit(2);
+}
+admin.initializeApp({ credential: admin.credential.applicationDefault() });
+
+const db = admin.firestore();
+const PUBLIC_FIELDS = [
+  'nome','nomeUsuario','nomeLower','instrumento','foto',
+  'fotoOffX','fotoOffY','fotoZoom','profileId','atualizadoEm'
+];
+
+function projectPublicProfile(uid, data) {
+  const out = { uid };
+  for (const field of PUBLIC_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(data, field)) out[field] = data[field];
+  }
+  if (!out.nomeLower) out.nomeLower = String(out.nomeUsuario || out.nome || '').toLowerCase();
+  if (!out.atualizadoEm) out.atualizadoEm = Date.now();
+  return out;
+}
+
+function ownerFromDocumentId(id, uids) {
+  const matches = uids.filter(uid => id.startsWith(uid + '_'));
+  matches.sort((a, b) => b.length - a.length);
+  return matches[0] || null;
+}
+
+async function run() {
+  const usersSnap = await db.collection('usuarios').get();
+  const users = usersSnap.docs.filter(d => d.id !== 'admin' && d.id !== 'admin_local');
+  const uids = users.map(d => d.id);
+
+  let publicProfilesCreated = 0;
+  let vocalDocsTagged = 0;
+  let vocalDocsSkipped = 0;
+  let conflicts = 0;
+  const writes = [];
+
+  for (const userDoc of users) {
+    const data = userDoc.data() || {};
+    const publicData = projectPublicProfile(userDoc.id, data);
+    const publicRef = db.collection('perfis_publicos').doc(userDoc.id);
+    const existing = await publicRef.get();
+    if (!existing.exists) publicProfilesCreated++;
+    writes.push({ type: 'profile', ref: publicRef, data: publicData, merge: true });
+  }
+
+  for (const collectionName of ['shows_voc', 'letras_voc']) {
+    const snap = await db.collection(collectionName).get();
+    for (const doc of snap.docs) {
+      const data = doc.data() || {};
+      const ownerUid = ownerFromDocumentId(doc.id, uids);
+      if (!ownerUid) {
+        vocalDocsSkipped++;
+        continue;
+      }
+      if (data.ownerUid && data.ownerUid !== ownerUid) {
+        conflicts++;
+        continue;
+      }
+      if (!data.ownerUid) {
+        vocalDocsTagged++;
+        writes.push({
+          type: collectionName,
+          ref: doc.ref,
+          data: { ownerUid },
+          merge: true
+        });
+      }
+    }
+  }
+
+  console.log(JSON.stringify({
+    mode: apply ? 'APPLY' : 'DRY_RUN',
+    privateUsersRead: users.length,
+    publicProfilesToCreateOrRefresh: publicProfilesCreated,
+    vocalDocumentsToTag: vocalDocsTagged,
+    vocalDocumentsSkippedWithoutMatchingUidPrefix: vocalDocsSkipped,
+    ownershipConflicts: conflicts,
+    writesPlanned: writes.length
+  }, null, 2));
+
+  if (conflicts) {
+    throw new Error('Há conflitos de ownerUid. Nenhuma gravação foi realizada.');
+  }
+  if (!apply) {
+    console.log('Simulação concluída. Nenhum documento foi alterado. Revise os números e faça backup antes de usar --apply.');
+    return;
+  }
+
+  for (let i = 0; i < writes.length; i += 400) {
+    const batch = db.batch();
+    for (const item of writes.slice(i, i + 400)) {
+      batch.set(item.ref, item.data, { merge: item.merge });
+    }
+    await batch.commit();
+  }
+  console.log('Migração concluída. Documentos públicos e ownerUid foram atualizados.');
+}
+
+run()
+  .catch(error => {
+    console.error('Migração interrompida:', error.message);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await admin.app().delete();
+  });
