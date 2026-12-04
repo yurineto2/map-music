@@ -1,0 +1,96 @@
+# Map Music Pro — Plano de implementação de segurança
+
+Branch: `security/firestore-hardening`
+
+Status: preparação técnica; **não publicar regras nem mesclar esta branch ainda**.
+
+## Objetivo
+
+Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autenticado e pela função do usuário, preservar os documentos existentes e manter os fluxos atuais do aplicativo.
+
+## Constatações confirmadas no código
+
+1. O aplicativo usa Firebase Authentication REST. O wrapper `_ftFirestore` envia `Authorization: Bearer <Firebase ID Token>` nas operações autenticadas e permite explicitamente chamadas sem token quando recebe `auth === false`.
+2. A sessão guarda o UID retornado pelo Firebase Auth. O fluxo de onboarding cria/usa um UID formal e grava o perfil em `usuarios/{uid}`; há também identificadores locais temporários com prefixo `u_` antes da formalização.
+3. `usuarios` contém dados privados (incluindo e-mail e status) e campos usados em busca/perfil público (nome, nome de usuário, instrumento, profileId, foto, metadados da foto e link social). As buscas atuais consultam diretamente `usuarios`. Firestore Rules não filtram campos de um documento.
+4. `salvarPerfilCompleto` grava dados fornecidos pelo cliente em `usuarios/{uid}`; a regra precisa exigir `request.auth.uid == uid` e impedir que o usuário altere campos administrativos, como `status`, ou acrescente privilégios.
+5. A autorização administrativa no cliente verifica a Custom Claim `admin === true`. A regra do servidor deve usar `request.auth.token.admin == true`; o e-mail administrativo escrito no código não é prova suficiente de privilégio.
+6. As solicitações são armazenadas em `solicitacoes/{deUid}_{paraUid}`, com `de`, `para`, nomes/instrumentos e `status`. Aceitação/recusa atualiza o status. As regras devem validar os participantes e as transições permitidas.
+7. Notificações usam `notificacoes/{paraUid}_{id}`, com `para` e `lida`. O fluxo atual inclui envio administrativo e marcação como lida pelo destinatário; a criação deve ser limitada a admin ou a remetentes explicitamente autorizados.
+8. Backups usam `backups/{uid}` e guardam músicas/eventos serializados. Estatísticas usam `estatisticas/{uid}`.
+9. Presença usa `presenca/{uid}`; o cliente fornece UID e nome/instrumento/profileId. Escrita deve ser do próprio UID; leitura deve ser limitada ao necessário para presença.
+10. Salas usam `salas/{codigo}`, com `hostUid`, `estado`, `viewers`, `onlineCount`, `ativa` e mensagens em `salas/{codigo}/mensagens`. O cliente atual atualiza o mapa inteiro de viewers; isso precisa ser ajustado para operações que não permitam alterar host/estado/participantes de terceiros.
+11. `setlists_publicos` e `musicas_publicas` incluem `uid` nos novos documentos e são lidos sem autenticação pelo link compartilhado. O comportamento esperado é leitura pública por documento (get), sem listagem pública; escrita apenas pelo proprietário autenticado.
+12. O consumo de `links_seguros` ainda não foi mapeado de ponta a ponta. Não definir permissão pública para esta coleção até confirmar leitura/atualização de token, expiração e uso único.
+13. `shows_voc` e `letras_voc` ainda precisam de confirmação do formato dos IDs/documentos e dos campos de proprietário para construir regras que não abram dados de terceiros nem interrompam as consultas existentes.
+14. `verificarNomeDisponivel` atualmente retorna `true` quando a consulta falha. Esse comportamento é fail-open e precisa ser alterado para erro/indisponibilidade (fail-closed).
+15. A exclusão de mensagens do chat global deve ser limitada ao autor ou admin. Criação deve conferir UID, campos permitidos e tamanho do texto.
+16. A branch contém commits de correção parcial de autenticação em gravações de links, solicitações, salas e conteúdo público. Isso não substitui as regras do servidor.
+
+## Coleções e política-alvo
+
+| Coleção | Política-alvo |
+| --- | --- |
+| `usuarios/{uid}` | leitura pelo dono/admin; criação pelo dono; atualização do próprio perfil apenas em campos de perfil permitidos; campos de status/admin reservados ao admin |
+| `perfis_publicos/{uid}` | leitura pública somente dos campos públicos; escrita sincronizada pelo dono autenticado; sem e-mail, status, PIN ou dados de conta |
+| `estatisticas/{uid}` | dono/admin |
+| `presenca/{uid}` | leitura autenticada limitada à necessidade do recurso; escrita pelo próprio UID |
+| `backups/{uid}` | dono/admin |
+| `shows_voc/{id}`, `letras_voc/{id}` | proprietário/admin, após confirmar campo/ID de proprietário e filtros de consulta |
+| `solicitacoes/{id}` | leitura pelos dois participantes; criação com remetente igual ao UID autenticado; destinatário pode aceitar/recusar; transições e exclusão validadas |
+| `notificacoes/{id}` | leitura/atualização pelo destinatário; criação por admin ou remetente explicitamente autorizado |
+| `chat_global/{id}` | leitura autenticada; criação com autor igual ao UID; exclusão pelo autor/admin; validação de campos e limites |
+| `salas/{codigo}` | leitura pública somente se necessária ao fluxo de entrada por código; criação/encerramento pelo host; atualizações separadas por host e participante |
+| `salas/{codigo}/mensagens/{id}` | leitura por participantes; criação por participante autenticado com UID de autor igual ao token; exclusão por autor/host/admin |
+| `setlists_publicos/{slug}`, `musicas_publicas/{slug}` | get público; list bloqueado; create/update/delete pelo UID proprietário |
+| `links_seguros/{token}` | pendente de auditoria do fluxo; sem acesso público amplo |
+
+## Adaptações obrigatórias no aplicativo
+
+### 1. Separar perfil privado e perfil público
+- Manter `usuarios/{uid}` como perfil privado.
+- Criar `perfis_publicos/{uid}` com allowlist: `uid`, `nome`, `nomeUsuario`, `nomeLower`, `instrumento`, `profileId`, `foto` e metadados de posicionamento da foto, além de `link` apenas se o usuário optou por torná-lo público.
+- Nunca copiar `email`, `status`, PIN, dados de autenticação ou campos administrativos.
+- Alterar busca por nome, sugestões, busca por profileId e montagem de lista de amigos para consultar `perfis_publicos`.
+- Manter leitura do próprio `usuarios/{uid}` para status, e-mail e gestão da conta.
+
+### 2. Migração sem perda
+- Fazer export/backup integral antes da migração.
+- Usar script temporário com Firebase Admin SDK em ambiente confiável (não no navegador) para ler os documentos antigos de `usuarios` e criar `perfis_publicos/{uid}` com allowlist.
+- Não sobrescrever nem apagar `usuarios`, backups, músicas, eventos ou solicitações.
+- Produzir relatório de contagem, erros e documentos sem UID válido.
+- Só depois de validar a migração ativar regras privadas para `usuarios`.
+- Não executar migração com credenciais administrativas dentro do HTML ou no dispositivo do usuário.
+
+### 3. Corrigir autoria e operações de sala
+- Derivar o UID de autoria sempre de `_authSession.uid`, não confiar em UID recebido em argumentos do cliente.
+- Nas operações de amizade, exigir UID autenticado igual a `deUid`; não permitir aceitar/recusar solicitações que não tenham `para == request.auth.uid`.
+- Na sala, separar atualização de estado (host) de entrada/saída (participante). Usar atualização atômica/transaction ou endpoint confiável para evitar corrida e alteração do mapa inteiro de viewers por um cliente.
+- Validar mensagens com autor igual ao UID autenticado, texto limitado e campos permitidos.
+- Restringir notificações e exclusões de chat por autor/destinatário.
+
+### 4. Corrigir fail-open e superfícies administrativas
+- Fazer `verificarNomeDisponivel` retornar erro/indisponibilidade quando Firestore falhar; nunca declarar nome disponível por falha.
+- Não usar e-mail fixo nem lógica do navegador para conceder admin. A Custom Claim deve ser atribuída exclusivamente por ambiente confiável com Admin SDK.
+- Revisar as funções de alteração de status, remoção de usuário e link seguro; validar no servidor por Custom Claim.
+
+## Ordem segura de implantação
+
+1. Confirmar estrutura de `shows_voc`, `letras_voc`, `links_seguros`, `chat_global` e mensagens de sala.
+2. Implementar a coleção `perfis_publicos` e atualizar todos os leitores/escritores no app.
+3. Criar e executar migração Admin SDK em modo relatório, depois aplicar migração e conferir contagens.
+4. Ajustar operações de sala, amizade, notificação, chat e fail-closed.
+5. Criar `firestore.rules` com regras específicas e negar acesso por padrão.
+6. Testar no Firebase Emulator Suite: usuário A, usuário B, admin, não autenticado; testar operações permitidas e proibidas, queries e transições.
+7. Fazer backup e janela de implantação; publicar regras e app em ordem coordenada, com plano de rollback.
+8. Monitorar erros 401/403 e verificar fluxos de login, busca, amigos, chat, sala, backup, compartilhamento e administração.
+
+## Bloqueios para declarar as regras definitivas
+
+- Não há no repositório verificado `firebase.json`, `firestore.rules` ou configuração do Emulator Suite.
+- O formato dos documentos de `shows_voc` e `letras_voc` não foi confirmado.
+- O fluxo de consumo de `links_seguros` não foi mapeado completamente.
+- Ainda não existe migração de perfis para `perfis_publicos`.
+- Não há evidência de testes executados no Firebase Emulator Suite nem acesso conectado ao projeto Firebase real nesta sessão.
+
+**Conclusão:** não publicar uma regra final antes de resolver os bloqueios acima. Regras excessivamente abertas mantêm a vulnerabilidade; regras restritivas aplicadas antes da migração podem bloquear recursos e tornar dados antigos inacessíveis pela aplicação. A abordagem correta é migrar, testar e então aplicar regras específicas com negação por padrão.
