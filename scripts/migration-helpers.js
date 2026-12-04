@@ -82,7 +82,10 @@ function validateApplyGate(options, env = process.env) {
       return { allowed: false, reason: 'environment_project_mismatch' };
     }
   }
-  return { allowed: true };
+  // Bloqueio temporário: o script ainda grava em lotes durante a leitura.
+  // Uma falha tardia pode deixar migração parcial; APPLY só será reativado
+  // após implementar plano completo, verificação de consistência e rollback.
+  return { allowed: false, reason: 'apply_temporarily_disabled_until_preflight_and_rollback' };
 }
 
 module.exports = {
