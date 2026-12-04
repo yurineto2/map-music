@@ -6,10 +6,16 @@
 const admin = require('firebase-admin');
 
 const EXPECTED_EMAIL = 'jurandir.cp2@gmail.com';
+const PROJECT_ID = 'map-music-eb8aa';
 const uid = process.argv[2];
+const confirmedProject = process.argv.includes('--confirm-project=' + PROJECT_ID);
+if (!confirmedProject) {
+  console.error('Confirme o projeto de destino com --confirm-project=' + PROJECT_ID);
+  process.exit(2);
+}
 
 if (!uid || uid.includes('/')) {
-  console.error('Uso: node scripts/set-admin-claim.js <FIREBASE_AUTH_UID>');
+  console.error('Uso: node scripts/set-admin-claim.js <FIREBASE_AUTH_UID> --confirm-project=map-music-eb8aa');
   process.exit(2);
 }
 if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {
@@ -17,7 +23,7 @@ if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {
   process.exit(2);
 }
 
-admin.initializeApp({ credential: admin.credential.applicationDefault() });
+admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: PROJECT_ID });
 
 (async () => {
   try {
