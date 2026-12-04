@@ -366,7 +366,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   // Email, status de acesso e dados administrativos permanecem em usuarios/{uid}.
   function _perfilPublicoDados(uid, dados) {
     dados = dados || {};
-    const permitidos = ['nome','nomeUsuario','nomeLower','instrumento','foto','fotoOffX','fotoOffY','fotoZoom','profileId','atualizadoEm'];
+    const permitidos = [
+      'nome','nomeUsuario','nomeLower','instrumento',
+      'foto','fotoUrl','fotoPerfil','fotoOffX','fotoOffY','fotoZoom','fotoPosX','fotoPosY',
+      'bannerFoto','bannerUrl','banner','bannerPosX','bannerPosY','bannerZoom','bannerOffX','bannerOffY',
+      'profileId','atualizadoEm'
+    ];
     const publico = { uid: uid };
     permitidos.forEach(function(k) {
       if (Object.prototype.hasOwnProperty.call(dados, k)) publico[k] = dados[k];
@@ -687,6 +692,16 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       return baseUrl + '?lseg=' + token;
     },
 
+    async carregarPerfilPublicoPorUid(uid) {
+      if (!uid || uid === 'admin_local' || uid === 'admin') return null;
+      try { return await _get('perfis_publicos/' + uid); }
+      catch(e) { return null; }
+    },
+    async carregarLinkPerfil(uid) {
+      if (!uid) return null;
+      try { return await _get('links_perfil/' + uid); }
+      catch(e) { return null; }
+    },
     async carregarPerfilPorUid(uid) {
       if (uid === 'admin_local' || uid === 'admin') return null;
       try {
@@ -807,7 +822,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         }
         const salvo = await _set('usuarios/' + uid, privado, true);
         const publico = await _salvarPerfilPublico(uid, perfil);
-        return salvo === true && publico === true;
+        let linkOk = true;
+        if (Object.prototype.hasOwnProperty.call(perfil, 'link')) {
+          const link = String(perfil.link || '').trim();
+          if (link) linkOk = await _set('links_perfil/' + uid, { uid, link }, true);
+          else linkOk = await _delete('links_perfil/' + uid);
+        }
+        return salvo === true && publico === true && linkOk === true;
       } catch(e) {
         console.error('Falha ao salvar perfil no Firestore:', e && e.message ? e.message : e);
         return false;
@@ -8908,7 +8929,7 @@ async function verPerfilUsuario(uid) {
   modal.style.display = 'flex';
 
   try {
-    const u = await window._fb.carregarPerfilPorUid(uid);
+    const u = await window._fb.carregarPerfilPublicoPorUid(uid);
     if (!u) { showToast('Perfil nao encontrado'); modal.style.display = 'none'; return; }
 
     const nome = u.nome || u.nomeUsuario || '—';
@@ -8945,6 +8966,10 @@ async function verPerfilUsuario(uid) {
     const meuUid = localStorage.getItem('map_uid_v1');
     const amigosUids = _amigosCache.map(a => a.uid);
     const ehAmigo = amigosUids.includes(uid);
+    if (ehAmigo && window._fb.carregarLinkPerfil) {
+      const linkPrivado = await window._fb.carregarLinkPerfil(uid);
+      if (linkPrivado && typeof linkPrivado.link === 'string') u.link = linkPrivado.link;
+    }
 
     // Link social — só exibe para amigos
     var ppLinkEl = document.getElementById('pp-link');
