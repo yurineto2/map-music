@@ -127,7 +127,7 @@ if (options.help) {
   printHelp();
   process.exit(0);
 }
-const { inferLegacyOwnerUid, validatePublicProfileSource, validateSocialLink, validateApplyGate } = require('./migration-helpers');
+const { inferLegacyOwnerUid, validatePublicProfileSource, validateSocialLink, validateApplyGate, createProfileAuditAccumulator } = require('./migration-helpers');
 
 validateOptions(options);
 const applyGate = validateApplyGate(options);
@@ -239,6 +239,7 @@ async function main() {
   let invalidProfiles = 0;
   let invalidLinks = 0;
   const validUserIds = new Set();
+  const profileAudit = createProfileAuditAccumulator();
   let batch = db.batch();
   let batchWrites = 0;
 
@@ -271,6 +272,7 @@ async function main() {
         continue;
       }
       validUserIds.add(uid);
+      profileAudit.add(uid, source);
 
       const profileValidation = validatePublicProfileSource(source);
       if (!profileValidation.valid) {
@@ -327,6 +329,13 @@ async function main() {
   }
 
   if (APPLY && batchWrites > 0) await batch.commit();
+
+  const audit = profileAudit.report();
+  console.log('Relatório de pré-auditoria (sem dados pessoais):');
+  console.log('Perfis examinados: ' + audit.scanned + '; elegíveis: ' + audit.eligible + '; inválidos: ' + audit.invalid);
+  console.log('Links válidos: ' + audit.linksValid + '; links inválidos: ' + audit.linksInvalid);
+  console.log('IDs públicos duplicados: ' + audit.duplicateProfileIds + '; nomes de usuário duplicados: ' + audit.duplicateUsernames);
+  console.log('Categorias de inconsistência: ' + JSON.stringify(audit.issueCounts));
 
   console.log('Resumo da migração:');
   console.log('Documentos de usuários examinados: ' + scanned);
