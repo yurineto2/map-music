@@ -44,7 +44,7 @@ async function run() {
   let vocalDocsTagged = 0;
   let vocalDocsSkipped = 0;
   let socialLinksToMigrate = 0;
-  let legacyUsersMarkedActive = 0;
+  let legacyUsersMarkedPending = 0;
   let conflicts = 0;
   const skippedVocalDocumentIds = [];
   const ownershipConflictIds = [];
@@ -53,11 +53,11 @@ async function run() {
   for (const userDoc of users) {
     const data = userDoc.data() || {};
     if (!data.status) {
-      legacyUsersMarkedActive++;
+      legacyUsersMarkedPending++;
       writes.push({
         type: 'user-status',
         ref: userDoc.ref,
-        data: { status: 'ativo' },
+        data: { status: 'pendente' },
         merge: true
       });
     }
@@ -117,7 +117,7 @@ async function run() {
     vocalDocumentsToTag: vocalDocsTagged,
     vocalDocumentsSkippedWithoutMatchingUidPrefix: vocalDocsSkipped,
     socialLinksToMigrate,
-    legacyUsersMarkedActive,
+    legacyUsersMarkedPending,
     ownershipConflicts: conflicts,
     ownershipConflictIds: ownershipConflictIds.slice(0, 50),
     skippedVocalDocumentIds: skippedVocalDocumentIds.slice(0, 50),
