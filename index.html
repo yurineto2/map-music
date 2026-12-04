@@ -614,9 +614,17 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async salvarPerfil(uid, dados) {
-      if (!_authSession || _authSession.uid !== uid) return false;
+      if (!_authSession || _authSession.uid !== uid || !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
       try {
-        const salvo = await _set('usuarios/' + uid, { ...dados, uid, nomeLower: (dados.nome || '').toLowerCase() }, true);
+        const campos = ['nome','nomeUsuario','instrumento','profileId','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
+        const privado = { uid, atualizadoEm: Date.now() };
+        campos.forEach(function(k) {
+          if (Object.prototype.hasOwnProperty.call(dados, k)) privado[k] = dados[k];
+        });
+        if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
+          privado.nomeLower = String(privado.nomeUsuario || privado.nome || '').trim().toLowerCase();
+        }
+        const salvo = await _set('usuarios/' + uid, privado, true);
         if (!salvo) return false;
         return await this.salvarPerfilPublico(uid, dados || {});
       } catch(e) { return false; }
@@ -786,10 +794,24 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async salvarPerfilCompleto(uid, dados) {
       if (uid === 'admin_local' || uid === 'admin' || !uid || uid.indexOf('/') !== -1) return false;
       try {
+        if (!dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
         const ehDono = !!(_authSession && _authSession.uid === uid);
         const ehAdmin = !ehDono && await _sessionEhAdmin();
         if (!ehDono && !ehAdmin) return false;
-        const salvo = await _set('usuarios/' + uid, { ...dados, uid, nomeLower: (dados.nomeUsuario || dados.nome || '').toLowerCase() }, true);
+        let privado;
+        if (ehDono) {
+          const campos = ['nome','nomeUsuario','email','instrumento','profileId','criadoEm','status','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
+          privado = { uid, atualizadoEm: Date.now() };
+          campos.forEach(function(k) {
+            if (Object.prototype.hasOwnProperty.call(dados, k)) privado[k] = dados[k];
+          });
+        } else {
+          privado = { ...dados, uid };
+        }
+        if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
+          privado.nomeLower = String(privado.nomeUsuario || privado.nome || '').trim().toLowerCase();
+        }
+        const salvo = await _set('usuarios/' + uid, privado, true);
         if (salvo !== true) return false;
         if (ehDono) {
           if (!(await this.salvarPerfilPublico(uid, dados || {}))) {
