@@ -164,6 +164,135 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
   const _BASE = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents';
 
+  // ── Sessão Firebase (REST) ───────────────────────────────────────────────────
+  // A sessão fica restrita à aba atual. O token nunca é gravado no localStorage.
+  const _AUTH_SESSION_KEY = 'map_firebase_session_v1';
+  let _authSession = null;
+  let _authRefreshTimer = null;
+
+  function _sessionPersistir() {
+    if (!_authSession) {
+      sessionStorage.removeItem(_AUTH_SESSION_KEY);
+      return;
+    }
+    sessionStorage.setItem(_AUTH_SESSION_KEY, JSON.stringify(_authSession));
+  }
+
+  function _sessionAgendarRenovacao() {
+    if (_authRefreshTimer) clearTimeout(_authRefreshTimer);
+    if (!_authSession) return;
+    const atraso = Math.max(1000, _authSession.expiresAt - Date.now() - 5 * 60 * 1000);
+    _authRefreshTimer = setTimeout(function() {
+      _sessionRenovar().catch(function() {
+        // Falha temporária de rede: mantém o refresh token e tenta novamente.
+        if (_authSession) {
+          _authRefreshTimer = setTimeout(function() {
+            _sessionRenovar().catch(function() {});
+          }, 30000);
+        }
+      });
+    }, atraso);
+  }
+
+  function _sessionIniciar(authData) {
+    if (!authData || !authData.idToken || !authData.refreshToken || !authData.localId && !authData.uid) {
+      throw new Error('Resposta de autenticação incompleta.');
+    }
+    const segundos = Math.max(60, parseInt(authData.expiresIn || '3600', 10) || 3600);
+    _authSession = {
+      uid: authData.localId || authData.uid,
+      idToken: authData.idToken,
+      refreshToken: authData.refreshToken,
+      expiresAt: Date.now() + segundos * 1000
+    };
+    _sessionPersistir();
+    _sessionAgendarRenovacao();
+    return { uid: _authSession.uid, expiresAt: _authSession.expiresAt };
+  }
+
+  async function _sessionRenovar() {
+    if (!_authSession || !_authSession.refreshToken) {
+      throw new Error('Sessão Firebase não disponível.');
+    }
+    const r = await _ft('https://securetoken.googleapis.com/v1/token?key=' + _API_KEY, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(_authSession.refreshToken)
+    });
+    const d = await r.json().catch(function() { return {}; });
+    if (!r.ok || !d.id_token || !d.refresh_token) {
+      const code = d.error && (d.error.message || d.error.code) || '';
+      if (/INVALID_REFRESH_TOKEN|TOKEN_EXPIRED|USER_DISABLED|USER_NOT_FOUND/i.test(code)) {
+        _sessionEncerrar();
+      } else if (_authSession) {
+        _sessionAgendarRenovacao();
+      }
+      throw new Error(code || 'Não foi possível renovar a sessão Firebase.');
+    }
+    const segundos = Math.max(60, parseInt(d.expires_in || '3600', 10) || 3600);
+    _authSession = {
+      uid: d.user_id || _authSession.uid,
+      idToken: d.id_token,
+      refreshToken: d.refresh_token,
+      expiresAt: Date.now() + segundos * 1000
+    };
+    _sessionPersistir();
+    _sessionAgendarRenovacao();
+    return _authSession.idToken;
+  }
+
+  async function _sessionObterToken() {
+    if (!_authSession) await _sessionRestaurar();
+    if (!_authSession) throw new Error('Usuário não autenticado.');
+    if (_authSession.expiresAt <= Date.now() + 60 * 1000) {
+      return await _sessionRenovar();
+    }
+    return _authSession.idToken;
+  }
+
+  async function _sessionRestaurar() {
+    if (_authSession) return true;
+    try {
+      const salvo = sessionStorage.getItem(_AUTH_SESSION_KEY);
+      if (!salvo) return false;
+      const dados = JSON.parse(salvo);
+      if (!dados || !dados.uid || !dados.idToken || !dados.refreshToken || !dados.expiresAt) {
+        _sessionEncerrar();
+        return false;
+      }
+      _authSession = dados;
+      if (_authSession.expiresAt <= Date.now() + 60 * 1000) {
+        await _sessionRenovar();
+      } else {
+        _sessionAgendarRenovacao();
+      }
+      return !!_authSession;
+    } catch(e) {
+      return false;
+    }
+  }
+
+  function _sessionClaims(token) {
+    try {
+      const parte = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      return JSON.parse(atob(parte));
+    } catch(e) { return {}; }
+  }
+
+  async function _sessionEhAdmin() {
+    try {
+      const token = await _sessionObterToken();
+      return _sessionClaims(token).admin === true;
+    } catch(e) { return false; }
+  }
+
+  function _sessionEncerrar() {
+    if (_authRefreshTimer) clearTimeout(_authRefreshTimer);
+    _authRefreshTimer = null;
+    _authSession = null;
+    sessionStorage.removeItem(_AUTH_SESSION_KEY);
+  }
+
   // ── Helpers REST ─────────────────────────────────────────────────────────────
   function _url(path, extra) {
     return _BASE + '/' + path + '?key=' + _API_KEY + (extra || '');
@@ -416,6 +545,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   }
 
   window._fb = {
+    sessaoIniciar: _sessionIniciar,
+    sessaoRestaurar: _sessionRestaurar,
+    sessaoObterToken: _sessionObterToken,
+    sessaoRenovar: _sessionRenovar,
+    sessaoEncerrar: _sessionEncerrar,
+    sessaoEhAdmin: _sessionEhAdmin,
+
 
     async salvarPerfil(uid, dados) {
       try {
