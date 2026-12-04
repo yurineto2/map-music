@@ -1126,7 +1126,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async listarTodosUsuarios(limite) {
       try {
-        if (!_sessionEhAdmin()) return [];
+        if (!(await _sessionEhAdmin())) return [];
         const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
           + '/databases/(default)/documents/usuarios?pageSize=' + (limite || 200)
           + '&key=' + _API_KEY;
@@ -1140,21 +1140,41 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async admSetStatus(uid, status) {
       try {
-        await _set('usuarios/' + uid, { status: status, statusEm: Date.now() }, true);
-        return true;
+        if (!(await _sessionEhAdmin())) return false;
+        if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
+            uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
+        if (['ativo', 'pendente', 'bloqueado', 'banido'].indexOf(status) === -1) return false;
+        return await _set('usuarios/' + uid, { status: status, statusEm: Date.now() }, true);
       } catch(e) { return false; }
     },
     async admSetAcesso(uid, status, expiraEm) {
       try {
+        if (!(await _sessionEhAdmin())) return false;
+        if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
+            uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
+        if (['ativo', 'pendente', 'bloqueado', 'banido'].indexOf(status) === -1) return false;
         var dados = { status: status, statusEm: Date.now() };
-        if (expiraEm) dados.acessoExpiraEm = expiraEm;
-        await _set('usuarios/' + uid, dados, true);
-        return true;
+        if (expiraEm !== undefined && expiraEm !== null) {
+          if (typeof expiraEm !== 'number' || !Number.isFinite(expiraEm) || expiraEm <= 0) return false;
+          dados.acessoExpiraEm = expiraEm;
+        }
+        return await _set('usuarios/' + uid, dados, true);
       } catch(e) { return false; }
     },
     async admRemoverConta(uid) {
-      try { await _delete('usuarios/' + uid); return true; }
-      catch(e) { return false; }
+      try {
+        if (!(await _sessionEhAdmin())) return false;
+        if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
+            uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
+        return await _delete('usuarios/' + uid);
+      } catch(e) { return false; }
+    },
+    async removerMeuPerfil(uid) {
+      try {
+        if (!_authSession || typeof uid !== 'string' || uid !== _authSession.uid ||
+            uid.indexOf('/') !== -1) return false;
+        return await _delete('usuarios/' + uid);
+      } catch(e) { return false; }
     },
 
     // Deleta conta do Firebase Auth usando reautenticação (para o próprio usuário)
@@ -1860,13 +1880,11 @@ async function obDiagnosticarConexao() {
   linhas.push('Protocolo: ' + window.location.protocol);
   linhas.push('Online: ' + navigator.onLine);
 
-  try {
-    var r1 = await Promise.race([
-      _ftFirestore('https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents?pageSize=1&key=' + API_KEY, {mode:'cors'}, false),
-      new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
-    ]);
-    linhas.push('Firestore: ' + r1.status);
-  } catch(e) { linhas.push('Firestore ERRO: ' + (e.message || String(e))); }
+  if (_authSession) {
+    linhas.push('Firestore: sessão autenticada disponível; teste de dados omitido para não listar documentos fora de uma operação específica.');
+  } else {
+    linhas.push('Firestore: teste de leitura omitido antes do login; nenhuma consulta sem autenticação foi enviada.');
+  }
 
   try {
     var r2 = await Promise.race([
@@ -19083,8 +19101,22 @@ async function _excluirConfirmar() {
       }
     }
     // 2. Deletar dados do Firestore (perfil + backup)
-    try { await window._fb.admRemoverConta(uid); } catch(e) {}
-    try { await window._fb._delete('backups/' + uid); } catch(e) {}
+    try {
+      var perfilRemovido = await window._fb.removerMeuPerfil(uid);
+      if (!perfilRemovido) throw new Error('Não foi possível remover o perfil do Firestore.');
+    } catch(e) {
+      if (msgEl) { msgEl.textContent = 'Não foi possível remover os dados do perfil. Tente novamente.'; msgEl.style.display = 'block'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Excluir permanentemente'; }
+      return;
+    }
+    try {
+      var backupRemovido = await window._fb._delete('backups/' + uid);
+      if (!backupRemovido) throw new Error('Não foi possível remover o backup.');
+    } catch(e) {
+      if (msgEl) { msgEl.textContent = 'O perfil foi removido, mas o backup não pôde ser excluído. Solicite suporte antes de continuar.'; msgEl.style.display = 'block'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Excluir permanentemente'; }
+      return;
+    }
   }
 
   _fecharExcluirConta();
