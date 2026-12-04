@@ -746,6 +746,40 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       }
     },
 
+    // Cria o perfil inicial somente para a conta explicitamente autorizada
+    // por Custom Claim admin e pelo e-mail administrativo confirmado.
+    async garantirPerfilAdmin(uid, email) {
+      const emailAdmin = 'jurandir.cp2@gmail.com';
+      if (!uid || uid === 'admin_local' || uid === 'admin') return null;
+      if (!_authSession || _authSession.uid !== uid) return null;
+      if (String(email || '').trim().toLowerCase() !== emailAdmin) return null;
+      if (!(await _sessionEhAdmin())) return null;
+
+      try {
+        const existente = await _get('usuarios/' + uid);
+        if (existente) return existente; // nunca sobrescreve perfil existente
+        const agora = Date.now();
+        const dados = {
+          uid: uid,
+          nome: 'Admin',
+          nomeUsuario: 'Admin',
+          nomeLower: 'admin',
+          email: emailAdmin,
+          instrumento: null,
+          profileId: '00000000',
+          criadoEm: agora,
+          atualizadoEm: agora,
+          status: 'ativo'
+        };
+        const salvo = await _set('usuarios/' + uid, dados, true);
+        if (!salvo) return null;
+        return await _get('usuarios/' + uid);
+      } catch(e) {
+        console.error('Falha ao criar perfil administrativo:', e && e.message ? e.message : e);
+        return null;
+      }
+    },
+
     async enviarSolicitacao(deUid, deNome, deInst, paraUid, paraNome, paraInst) {
       try {
         await _set('solicitacoes/' + deUid + '_' + paraUid, {
@@ -1674,6 +1708,12 @@ async function obFazerLogin() {
   const uid = result.uid;
   let perfil = null;
   try { perfil = await window._fb.carregarPerfilPorUid(uid); } catch(e) {}
+
+  // Primeiro acesso administrativo: só cria o perfil se a Custom Claim
+  // admin=true e o e-mail autorizado coincidirem. Perfil existente é preservado.
+  if (!perfil) {
+    try { perfil = await window._fb.garantirPerfilAdmin(uid, email); } catch(e) {}
+  }
 
   if (perfil && perfil.nome) {
     // ── BLOQUEIO: verificar status antes de dar acesso ──
