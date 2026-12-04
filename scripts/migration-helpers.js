@@ -88,7 +88,59 @@ function validateApplyGate(options, env = process.env) {
   return { allowed: false, reason: 'apply_temporarily_disabled_until_preflight_and_rollback' };
 }
 
+
+function createProfileAuditAccumulator() {
+  const state = {
+    scanned: 0, eligible: 0, invalid: 0, linksValid: 0, linksInvalid: 0,
+    issueCounts: Object.create(null),
+    profileIds: new Map(),
+    usernames: new Map()
+  };
+
+  function addCount(map, value) {
+    if (typeof value !== 'string' || !value.trim()) return;
+    const key = value.trim().toLowerCase();
+    map.set(key, (map.get(key) || 0) + 1);
+  }
+
+  return {
+    add(uid, source) {
+      state.scanned++;
+      const validation = validatePublicProfileSource(source);
+      const link = validateSocialLink(source && source.link);
+      if (validation.valid) state.eligible++;
+      else {
+        state.invalid++;
+        for (const issue of validation.issues) {
+          state.issueCounts[issue] = (state.issueCounts[issue] || 0) + 1;
+        }
+      }
+      if (link.valid && link.normalized) state.linksValid++;
+      else if (!link.valid) state.linksInvalid++;
+      if (source && typeof source === 'object') {
+        addCount(state.profileIds, source.profileId);
+        addCount(state.usernames, source.nomeUsuario);
+      }
+      return { valid: validation.valid, issues: validation.issues, link };
+    },
+    report() {
+      const duplicateKeys = map => Array.from(map.values()).filter(count => count > 1).length;
+      return {
+        scanned: state.scanned,
+        eligible: state.eligible,
+        invalid: state.invalid,
+        linksValid: state.linksValid,
+        linksInvalid: state.linksInvalid,
+        duplicateProfileIds: duplicateKeys(state.profileIds),
+        duplicateUsernames: duplicateKeys(state.usernames),
+        issueCounts: { ...state.issueCounts }
+      };
+    }
+  };
+}
+
 module.exports = {
+  createProfileAuditAccumulator,
   inferLegacyOwnerUid,
   validatePublicProfileSource,
   validateSocialLink,
