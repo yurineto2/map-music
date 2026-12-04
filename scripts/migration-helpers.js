@@ -139,8 +139,60 @@ function createProfileAuditAccumulator() {
   };
 }
 
+function auditOwnedDocument(documentId, source, validUserIds) {
+  const data = source && typeof source === 'object' && !Array.isArray(source) ? source : {};
+  const hasOwnerField = Object.prototype.hasOwnProperty.call(data, 'ownerUid');
+  const ownerUid = typeof data.ownerUid === 'string' ? data.ownerUid.trim() : '';
+  if (hasOwnerField && !ownerUid) {
+    return { eligible: false, ownerUid: '', method: 'none', issue: 'invalid_owner_uid' };
+  }
+  if (ownerUid) {
+    if (!validUserIds || !validUserIds.has(ownerUid)) {
+      return { eligible: false, ownerUid: '', method: 'none', issue: 'owner_not_found' };
+    }
+    if (typeof documentId !== 'string' || !documentId.startsWith(ownerUid + '_')) {
+      return { eligible: false, ownerUid: '', method: 'none', issue: 'document_id_owner_mismatch' };
+    }
+    return { eligible: true, ownerUid, method: 'explicit', issue: '' };
+  }
+  if (typeof documentId !== 'string' || !documentId.includes('_')) {
+    return { eligible: false, ownerUid: '', method: 'none', issue: 'malformed_legacy_document_id' };
+  }
+  const inferred = inferLegacyOwnerUid(documentId, validUserIds);
+  if (inferred.ambiguous) {
+    return { eligible: false, ownerUid: '', method: 'none', issue: 'ambiguous_legacy_owner' };
+  }
+  if (!inferred.ownerUid) {
+    return { eligible: false, ownerUid: '', method: 'none', issue: 'legacy_owner_unresolved' };
+  }
+  return { eligible: true, ownerUid: inferred.ownerUid, method: 'inferred', issue: '' };
+}
+
+function createOwnedCollectionAuditAccumulator() {
+  const state = { scanned: 0, eligible: 0, explicit: 0, inferred: 0, skipped: 0, issueCounts: Object.create(null) };
+  return {
+    add(documentId, source, validUserIds) {
+      state.scanned++;
+      const result = auditOwnedDocument(documentId, source, validUserIds);
+      if (result.eligible) {
+        state.eligible++;
+        state[result.method]++;
+      } else {
+        state.skipped++;
+        state.issueCounts[result.issue] = (state.issueCounts[result.issue] || 0) + 1;
+      }
+      return result;
+    },
+    report() {
+      return { ...state, issueCounts: { ...state.issueCounts } };
+    }
+  };
+}
+
 module.exports = {
   createProfileAuditAccumulator,
+  createOwnedCollectionAuditAccumulator,
+  auditOwnedDocument,
   inferLegacyOwnerUid,
   validatePublicProfileSource,
   validateSocialLink,
