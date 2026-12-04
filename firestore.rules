@@ -192,7 +192,876 @@ service cloud.firestore {
     }
 
     match /salas/{codigo} {
-      allow get: if activeOrAdmin();
+      allow get: if activeOrAdmin() && (
+        isAdmin()
+        || codigo.matches('^[0-9]{8}
+      allow list: if false;
+      allow create: if activeUser()
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.codigo == codigo
+        && codigo.matches('^[0-9]{8}
+        && request.resource.data.onlineCount == 1
+        && (!request.resource.data.keys().hasAny(['viewers'])
+          || request.resource.data.viewers is map);
+      allow update: if activeUser() && (
+        (
+          resource.data.hostUid == request.auth.uid
+          && request.resource.data.hostUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'estado', 'online', 'ultimoAviso', 'ativa',
+            'hostNome', 'viewers', 'onlineCount'
+          ])
+        )
+        ||
+        (
+          resource.data.ativa == true
+          && (codigo.matches('^[0-9]{8}
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewers', 'onlineCount'
+          ])
+          && request.resource.data.viewers is map
+          && resource.data.get('viewers', {}) is map
+          && resource.data.get('viewers', {}).diff(request.resource.data.viewers)
+              .affectedKeys().hasOnly([request.auth.uid])
+          && (
+            request.resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+              ? request.resource.data.viewers[request.auth.uid] is string
+              : resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+          )
+          && request.resource.data.onlineCount == request.resource.data.viewers.size() + 1
+        )
+      );
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.hostUid == request.auth.uid);
+
+      match /mensagens/{msgId} {
+        function salaExisteEAtiva() {
+          return exists(/databases/$(database)/documents/salas/$(codigo))
+            && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true;
+        }
+        function participanteDaSala() {
+          let sala = get(/databases/$(database)/documents/salas/$(codigo)).data;
+          return sala.hostUid == request.auth.uid
+            || sala.get('viewers', {}).keys().hasAny([request.auth.uid]);
+        }
+        allow get, list: if activeUser()
+          && exists(/databases/$(database)/documents/salas/$(codigo))
+          && participanteDaSala();
+        allow create: if activeUser()
+          && salaExisteEAtiva()
+          && participanteDaSala()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['tipo', 'uid', 'nome', '_t'])
+          && request.resource.data.tipo == 'leave'
+          && request.resource.data.nome is string
+          && request.resource.data.nome.size() <= 80
+          && request.resource.data._t is number;
+        allow update: if false;
+        allow delete: if isAdmin()
+          || (activeUser() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    // Documentos públicos: leitura por link; escrita sempre autenticada e vinculada ao dono.
+    match /setlists_publicos/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /musicas_publicas/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    // As consultas do app usam ownerUid; leitura de coleções inteiras é proibida.
+    match /shows_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /letras_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /links_seguros/{token} {
+      allow read, write: if isAdmin();
+    }
+
+    // A coleção amigos não possui fluxo de criação no cliente atual.
+    match /amigos/{friendshipId} {
+      allow read, write: if false;
+    }
+
+    // Nenhuma permissão explícita = negado por padrão.
+  }
+}
+)
+        || resource.data.hostUid == request.auth.uid
+        || resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+      );
+      allow list: if false;
+      allow create: if activeUser()
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.codigo == codigo
+        && request.resource.data.ativa == true
+        && request.resource.data.onlineCount == 1
+        && (!request.resource.data.keys().hasAny(['viewers'])
+          || request.resource.data.viewers is map);
+      allow update: if activeUser() && (
+        (
+          resource.data.hostUid == request.auth.uid
+          && request.resource.data.hostUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'estado', 'online', 'ultimoAviso', 'ativa',
+            'hostNome', 'viewers', 'onlineCount'
+          ])
+        )
+        ||
+        (
+          resource.data.ativa == true
+          && request.resource.data.hostUid == resource.data.hostUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewers', 'onlineCount'
+          ])
+          && request.resource.data.viewers is map
+          && resource.data.get('viewers', {}) is map
+          && resource.data.get('viewers', {}).diff(request.resource.data.viewers)
+              .affectedKeys().hasOnly([request.auth.uid])
+          && (
+            request.resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+              ? request.resource.data.viewers[request.auth.uid] is string
+              : resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+          )
+          && request.resource.data.onlineCount == request.resource.data.viewers.size() + 1
+        )
+      );
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.hostUid == request.auth.uid);
+
+      match /mensagens/{msgId} {
+        function salaExisteEAtiva() {
+          return exists(/databases/$(database)/documents/salas/$(codigo))
+            && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true;
+        }
+        function participanteDaSala() {
+          let sala = get(/databases/$(database)/documents/salas/$(codigo)).data;
+          return sala.hostUid == request.auth.uid
+            || sala.get('viewers', {}).keys().hasAny([request.auth.uid]);
+        }
+        allow get, list: if activeUser()
+          && exists(/databases/$(database)/documents/salas/$(codigo))
+          && participanteDaSala();
+        allow create: if activeUser()
+          && salaExisteEAtiva()
+          && participanteDaSala()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['tipo', 'uid', 'nome', '_t'])
+          && request.resource.data.tipo == 'leave'
+          && request.resource.data.nome is string
+          && request.resource.data.nome.size() <= 80
+          && request.resource.data._t is number;
+        allow update: if false;
+        allow delete: if isAdmin()
+          || (activeUser() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    // Documentos públicos: leitura por link; escrita sempre autenticada e vinculada ao dono.
+    match /setlists_publicos/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /musicas_publicas/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    // As consultas do app usam ownerUid; leitura de coleções inteiras é proibida.
+    match /shows_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /letras_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /links_seguros/{token} {
+      allow read, write: if isAdmin();
+    }
+
+    // A coleção amigos não possui fluxo de criação no cliente atual.
+    match /amigos/{friendshipId} {
+      allow read, write: if false;
+    }
+
+    // Nenhuma permissão explícita = negado por padrão.
+  }
+}
+)
+        && request.resource.data.ativa == true
+        && request.resource.data.onlineCount == 1
+        && (!request.resource.data.keys().hasAny(['viewers'])
+          || request.resource.data.viewers is map);
+      allow update: if activeUser() && (
+        (
+          resource.data.hostUid == request.auth.uid
+          && request.resource.data.hostUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'estado', 'online', 'ultimoAviso', 'ativa',
+            'hostNome', 'viewers', 'onlineCount'
+          ])
+        )
+        ||
+        (
+          resource.data.ativa == true
+          && request.resource.data.hostUid == resource.data.hostUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewers', 'onlineCount'
+          ])
+          && request.resource.data.viewers is map
+          && resource.data.get('viewers', {}) is map
+          && resource.data.get('viewers', {}).diff(request.resource.data.viewers)
+              .affectedKeys().hasOnly([request.auth.uid])
+          && (
+            request.resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+              ? request.resource.data.viewers[request.auth.uid] is string
+              : resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+          )
+          && request.resource.data.onlineCount == request.resource.data.viewers.size() + 1
+        )
+      );
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.hostUid == request.auth.uid);
+
+      match /mensagens/{msgId} {
+        function salaExisteEAtiva() {
+          return exists(/databases/$(database)/documents/salas/$(codigo))
+            && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true;
+        }
+        function participanteDaSala() {
+          let sala = get(/databases/$(database)/documents/salas/$(codigo)).data;
+          return sala.hostUid == request.auth.uid
+            || sala.get('viewers', {}).keys().hasAny([request.auth.uid]);
+        }
+        allow get, list: if activeUser()
+          && exists(/databases/$(database)/documents/salas/$(codigo))
+          && participanteDaSala();
+        allow create: if activeUser()
+          && salaExisteEAtiva()
+          && participanteDaSala()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['tipo', 'uid', 'nome', '_t'])
+          && request.resource.data.tipo == 'leave'
+          && request.resource.data.nome is string
+          && request.resource.data.nome.size() <= 80
+          && request.resource.data._t is number;
+        allow update: if false;
+        allow delete: if isAdmin()
+          || (activeUser() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    // Documentos públicos: leitura por link; escrita sempre autenticada e vinculada ao dono.
+    match /setlists_publicos/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /musicas_publicas/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    // As consultas do app usam ownerUid; leitura de coleções inteiras é proibida.
+    match /shows_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /letras_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /links_seguros/{token} {
+      allow read, write: if isAdmin();
+    }
+
+    // A coleção amigos não possui fluxo de criação no cliente atual.
+    match /amigos/{friendshipId} {
+      allow read, write: if false;
+    }
+
+    // Nenhuma permissão explícita = negado por padrão.
+  }
+}
+)
+        || resource.data.hostUid == request.auth.uid
+        || resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+      );
+      allow list: if false;
+      allow create: if activeUser()
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.codigo == codigo
+        && request.resource.data.ativa == true
+        && request.resource.data.onlineCount == 1
+        && (!request.resource.data.keys().hasAny(['viewers'])
+          || request.resource.data.viewers is map);
+      allow update: if activeUser() && (
+        (
+          resource.data.hostUid == request.auth.uid
+          && request.resource.data.hostUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'estado', 'online', 'ultimoAviso', 'ativa',
+            'hostNome', 'viewers', 'onlineCount'
+          ])
+        )
+        ||
+        (
+          resource.data.ativa == true
+          && request.resource.data.hostUid == resource.data.hostUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewers', 'onlineCount'
+          ])
+          && request.resource.data.viewers is map
+          && resource.data.get('viewers', {}) is map
+          && resource.data.get('viewers', {}).diff(request.resource.data.viewers)
+              .affectedKeys().hasOnly([request.auth.uid])
+          && (
+            request.resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+              ? request.resource.data.viewers[request.auth.uid] is string
+              : resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+          )
+          && request.resource.data.onlineCount == request.resource.data.viewers.size() + 1
+        )
+      );
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.hostUid == request.auth.uid);
+
+      match /mensagens/{msgId} {
+        function salaExisteEAtiva() {
+          return exists(/databases/$(database)/documents/salas/$(codigo))
+            && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true;
+        }
+        function participanteDaSala() {
+          let sala = get(/databases/$(database)/documents/salas/$(codigo)).data;
+          return sala.hostUid == request.auth.uid
+            || sala.get('viewers', {}).keys().hasAny([request.auth.uid]);
+        }
+        allow get, list: if activeUser()
+          && exists(/databases/$(database)/documents/salas/$(codigo))
+          && participanteDaSala();
+        allow create: if activeUser()
+          && salaExisteEAtiva()
+          && participanteDaSala()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['tipo', 'uid', 'nome', '_t'])
+          && request.resource.data.tipo == 'leave'
+          && request.resource.data.nome is string
+          && request.resource.data.nome.size() <= 80
+          && request.resource.data._t is number;
+        allow update: if false;
+        allow delete: if isAdmin()
+          || (activeUser() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    // Documentos públicos: leitura por link; escrita sempre autenticada e vinculada ao dono.
+    match /setlists_publicos/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /musicas_publicas/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    // As consultas do app usam ownerUid; leitura de coleções inteiras é proibida.
+    match /shows_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /letras_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /links_seguros/{token} {
+      allow read, write: if isAdmin();
+    }
+
+    // A coleção amigos não possui fluxo de criação no cliente atual.
+    match /amigos/{friendshipId} {
+      allow read, write: if false;
+    }
+
+    // Nenhuma permissão explícita = negado por padrão.
+  }
+}
+)
+            || resource.data.get('viewers', {}).keys().hasAny([request.auth.uid]))
+          && request.resource.data.hostUid == resource.data.hostUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewers', 'onlineCount'
+          ])
+          && request.resource.data.viewers is map
+          && resource.data.get('viewers', {}) is map
+          && resource.data.get('viewers', {}).diff(request.resource.data.viewers)
+              .affectedKeys().hasOnly([request.auth.uid])
+          && (
+            request.resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+              ? request.resource.data.viewers[request.auth.uid] is string
+              : resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+          )
+          && request.resource.data.onlineCount == request.resource.data.viewers.size() + 1
+        )
+      );
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.hostUid == request.auth.uid);
+
+      match /mensagens/{msgId} {
+        function salaExisteEAtiva() {
+          return exists(/databases/$(database)/documents/salas/$(codigo))
+            && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true;
+        }
+        function participanteDaSala() {
+          let sala = get(/databases/$(database)/documents/salas/$(codigo)).data;
+          return sala.hostUid == request.auth.uid
+            || sala.get('viewers', {}).keys().hasAny([request.auth.uid]);
+        }
+        allow get, list: if activeUser()
+          && exists(/databases/$(database)/documents/salas/$(codigo))
+          && participanteDaSala();
+        allow create: if activeUser()
+          && salaExisteEAtiva()
+          && participanteDaSala()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['tipo', 'uid', 'nome', '_t'])
+          && request.resource.data.tipo == 'leave'
+          && request.resource.data.nome is string
+          && request.resource.data.nome.size() <= 80
+          && request.resource.data._t is number;
+        allow update: if false;
+        allow delete: if isAdmin()
+          || (activeUser() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    // Documentos públicos: leitura por link; escrita sempre autenticada e vinculada ao dono.
+    match /setlists_publicos/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /musicas_publicas/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    // As consultas do app usam ownerUid; leitura de coleções inteiras é proibida.
+    match /shows_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /letras_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /links_seguros/{token} {
+      allow read, write: if isAdmin();
+    }
+
+    // A coleção amigos não possui fluxo de criação no cliente atual.
+    match /amigos/{friendshipId} {
+      allow read, write: if false;
+    }
+
+    // Nenhuma permissão explícita = negado por padrão.
+  }
+}
+)
+        || resource.data.hostUid == request.auth.uid
+        || resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+      );
+      allow list: if false;
+      allow create: if activeUser()
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.codigo == codigo
+        && request.resource.data.ativa == true
+        && request.resource.data.onlineCount == 1
+        && (!request.resource.data.keys().hasAny(['viewers'])
+          || request.resource.data.viewers is map);
+      allow update: if activeUser() && (
+        (
+          resource.data.hostUid == request.auth.uid
+          && request.resource.data.hostUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'estado', 'online', 'ultimoAviso', 'ativa',
+            'hostNome', 'viewers', 'onlineCount'
+          ])
+        )
+        ||
+        (
+          resource.data.ativa == true
+          && request.resource.data.hostUid == resource.data.hostUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewers', 'onlineCount'
+          ])
+          && request.resource.data.viewers is map
+          && resource.data.get('viewers', {}) is map
+          && resource.data.get('viewers', {}).diff(request.resource.data.viewers)
+              .affectedKeys().hasOnly([request.auth.uid])
+          && (
+            request.resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+              ? request.resource.data.viewers[request.auth.uid] is string
+              : resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+          )
+          && request.resource.data.onlineCount == request.resource.data.viewers.size() + 1
+        )
+      );
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.hostUid == request.auth.uid);
+
+      match /mensagens/{msgId} {
+        function salaExisteEAtiva() {
+          return exists(/databases/$(database)/documents/salas/$(codigo))
+            && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true;
+        }
+        function participanteDaSala() {
+          let sala = get(/databases/$(database)/documents/salas/$(codigo)).data;
+          return sala.hostUid == request.auth.uid
+            || sala.get('viewers', {}).keys().hasAny([request.auth.uid]);
+        }
+        allow get, list: if activeUser()
+          && exists(/databases/$(database)/documents/salas/$(codigo))
+          && participanteDaSala();
+        allow create: if activeUser()
+          && salaExisteEAtiva()
+          && participanteDaSala()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['tipo', 'uid', 'nome', '_t'])
+          && request.resource.data.tipo == 'leave'
+          && request.resource.data.nome is string
+          && request.resource.data.nome.size() <= 80
+          && request.resource.data._t is number;
+        allow update: if false;
+        allow delete: if isAdmin()
+          || (activeUser() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    // Documentos públicos: leitura por link; escrita sempre autenticada e vinculada ao dono.
+    match /setlists_publicos/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /musicas_publicas/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    // As consultas do app usam ownerUid; leitura de coleções inteiras é proibida.
+    match /shows_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /letras_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /links_seguros/{token} {
+      allow read, write: if isAdmin();
+    }
+
+    // A coleção amigos não possui fluxo de criação no cliente atual.
+    match /amigos/{friendshipId} {
+      allow read, write: if false;
+    }
+
+    // Nenhuma permissão explícita = negado por padrão.
+  }
+}
+)
+        && request.resource.data.ativa == true
+        && request.resource.data.onlineCount == 1
+        && (!request.resource.data.keys().hasAny(['viewers'])
+          || request.resource.data.viewers is map);
+      allow update: if activeUser() && (
+        (
+          resource.data.hostUid == request.auth.uid
+          && request.resource.data.hostUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'estado', 'online', 'ultimoAviso', 'ativa',
+            'hostNome', 'viewers', 'onlineCount'
+          ])
+        )
+        ||
+        (
+          resource.data.ativa == true
+          && request.resource.data.hostUid == resource.data.hostUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewers', 'onlineCount'
+          ])
+          && request.resource.data.viewers is map
+          && resource.data.get('viewers', {}) is map
+          && resource.data.get('viewers', {}).diff(request.resource.data.viewers)
+              .affectedKeys().hasOnly([request.auth.uid])
+          && (
+            request.resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+              ? request.resource.data.viewers[request.auth.uid] is string
+              : resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+          )
+          && request.resource.data.onlineCount == request.resource.data.viewers.size() + 1
+        )
+      );
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.hostUid == request.auth.uid);
+
+      match /mensagens/{msgId} {
+        function salaExisteEAtiva() {
+          return exists(/databases/$(database)/documents/salas/$(codigo))
+            && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true;
+        }
+        function participanteDaSala() {
+          let sala = get(/databases/$(database)/documents/salas/$(codigo)).data;
+          return sala.hostUid == request.auth.uid
+            || sala.get('viewers', {}).keys().hasAny([request.auth.uid]);
+        }
+        allow get, list: if activeUser()
+          && exists(/databases/$(database)/documents/salas/$(codigo))
+          && participanteDaSala();
+        allow create: if activeUser()
+          && salaExisteEAtiva()
+          && participanteDaSala()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['tipo', 'uid', 'nome', '_t'])
+          && request.resource.data.tipo == 'leave'
+          && request.resource.data.nome is string
+          && request.resource.data.nome.size() <= 80
+          && request.resource.data._t is number;
+        allow update: if false;
+        allow delete: if isAdmin()
+          || (activeUser() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    // Documentos públicos: leitura por link; escrita sempre autenticada e vinculada ao dono.
+    match /setlists_publicos/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /musicas_publicas/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    // As consultas do app usam ownerUid; leitura de coleções inteiras é proibida.
+    match /shows_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /letras_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+      allow create: if activeUser() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+      allow delete: if isAdmin()
+        || (activeUser() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /links_seguros/{token} {
+      allow read, write: if isAdmin();
+    }
+
+    // A coleção amigos não possui fluxo de criação no cliente atual.
+    match /amigos/{friendshipId} {
+      allow read, write: if false;
+    }
+
+    // Nenhuma permissão explícita = negado por padrão.
+  }
+}
+)
+        || resource.data.hostUid == request.auth.uid
+        || resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
+      );
       allow list: if false;
       allow create: if activeUser()
         && request.resource.data.hostUid == request.auth.uid
