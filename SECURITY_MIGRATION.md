@@ -18,7 +18,7 @@ Esta branch contém alterações de cliente e regras preparadas para validação
 
 Antes de ativar estas regras em qualquer projeto:
 1. Fazer backup e executar `node scripts/migrate-firestore-security.js` em modo simulação. O script prepara `perfis_publicos/{uid}` com lista de campos permitidos, separa links sociais, identifica os documentos vocais pelo prefixo do UID e marca como `ativo` contas antigas sem status definido, preservando o comportamento atual da interface, que as considera ativas.
-2. Revisar a saída e os conflitos. Somente após backup e conferência, executar `node scripts/migrate-firestore-security.js --apply` em ambiente controlado. O script não altera documentos sem UID correspondente e interrompe diante de conflito de proprietário.
+2. Revisar a saída e os conflitos. Somente após backup e conferência, executar `node scripts/migrate-firestore-security.js --apply` em ambiente controlado. O script lista até 50 documentos vocais sem UID identificável e interrompe a aplicação se houver algum; também interrompe diante de conflito de proprietário. Resolva esses casos antes de aplicar para evitar perda de acesso a conteúdo legado.
 3. Confirmar que todos os documentos de compartilhamento existentes têm proprietário identificável. Os documentos antigos continuam legíveis publicamente, mas somente os que tiverem `ownerUid` poderão ser atualizados ou apagados pelo proprietário.
 4. Confirmar o formato de todas as salas e dos documentos de notificação legados.
 
