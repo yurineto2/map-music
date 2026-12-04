@@ -272,3 +272,9 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - O script de migração agora remove, por FieldValue.delete() e somente no destino `perfis_publicos`, campos antigos que não podem permanecer públicos: e-mail, status, PIN/senha, tokens, papel administrativo, expiração de acesso e link social.
 - O link social continua sendo copiado separadamente para `perfis_links`; os documentos de `usuarios` permanecem somente leitura durante a migração e não são alterados.
 - A limpeza só ocorre com `--apply`; o padrão dry-run continua sem gravações. É necessário revisar o resumo do dry-run antes de executar em ambiente confiável.
+
+### Revisão adicional das regras — endurecimento de propriedade e compartilhamentos
+- Nas coleções `shows_voc` e `letras_voc`, a criação exige `ownerUid` igual ao UID autenticado; a atualização também exige que o proprietário atual seja o usuário autenticado e impede a troca de `ownerUid`. Isso fecha a possibilidade de um usuário assumir um documento de outra pessoa alterando o campo de proprietário.
+- As atualizações de `setlists_publicos` e `musicas_publicas` agora repetem as validações de tipo e tamanho usadas na criação, preservam o UID do proprietário e mantêm allowlist de campos.
+- Verificações estáticas do texto das regras confirmaram as duas políticas de proprietário, validações de atualização e negação padrão. Essas verificações não compilam nem executam as regras.
+- O arquivo continua sendo `firestore.rules.draft`; não foi renomeado para `firestore.rules`, não foi publicado e ainda depende de testes no Firebase Emulator Suite e de validação completa de compatibilidade.
