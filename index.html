@@ -583,12 +583,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
         + '/databases/(default)/documents/salas/' + codigo + '/participantes?pageSize=100&key=' + _API_KEY;
       const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-      if (!r.ok) return [];
+      if (!r.ok) return null;
       const data = await r.json();
       return (data.documents || []).map(function(doc) {
         return Object.assign({ id: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
       }).filter(function(p) { return p.uid && p.uid === p.id; });
-    } catch(e) { return []; }
+    } catch(e) { return null; }
   }
 
   window._fb = {
@@ -1035,6 +1035,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         var res = await _getComRetry('salas/' + codigo, 3);
         if (!res.encontrado || !res.data) return null;
         const participantes = await _listarParticipantesSala(codigo);
+        if (!participantes) return null;
         const viewers = {};
         participantes.forEach(p => { viewers[p.uid] = p.nome || 'Músico'; });
         res.data.viewers = viewers;
@@ -1068,6 +1069,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           if (stopped) return;
           if (data) {
             const participantes = await _listarParticipantesSala(codigo);
+            if (!participantes) throw new Error('Falha ao consultar participantes');
             data.viewers = {};
             participantes.forEach(p => { data.viewers[p.uid] = p.nome || 'Músico'; });
             data.onlineCount = participantes.length + 1;
@@ -1095,6 +1097,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const ok = await _set('salas/' + codigo + '/participantes/' + uid, { uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now() }, true);
         if (!ok) return { erro: 'permissao' };
         const participantes = await _listarParticipantesSala(codigo);
+        if (!participantes) {
+          await _delete('salas/' + codigo + '/participantes/' + uid);
+          return { erro: 'rede' };
+        }
         data.viewers = {};
         participantes.forEach(p => { data.viewers[p.uid] = p.nome || 'Músico'; });
         data.onlineCount = participantes.length + 1;
@@ -1124,6 +1130,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         try {
           const participantes = await _listarParticipantesSala(codigo);
           if (_stopped) return;
+          if (!participantes) throw new Error('Falha ao consultar participantes');
           const viewers = {};
           participantes.forEach(p => { viewers[p.uid] = p.nome || 'Músico'; });
           const onlineCount = participantes.length + 1;
