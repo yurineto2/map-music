@@ -127,7 +127,7 @@ if (options.help) {
   printHelp();
   process.exit(0);
 }
-const { inferLegacyOwnerUid, validatePublicProfileSource, validateSocialLink, validateApplyGate, createProfileAuditAccumulator } = require('./migration-helpers');
+const { validatePublicProfileSource, validateSocialLink, validateApplyGate, createProfileAuditAccumulator, createOwnedCollectionAuditAccumulator } = require('./migration-helpers');
 
 validateOptions(options);
 const applyGate = validateApplyGate(options);
@@ -168,66 +168,17 @@ function buildPublicProfile(uid, source) {
 
 async function migrateOwnedCollection(collectionName, validUserIds) {
   let lastDoc = null;
-  let scanned = 0;
-  let eligible = 0;
-  let skipped = 0;
-  let ambiguous = 0;
-  let batch = db.batch();
-  let batchWrites = 0;
-
+  const audit = createOwnedCollectionAuditAccumulator();
   while (true) {
-    let query = db.collection(collectionName)
-      .orderBy(admin.firestore.FieldPath.documentId())
-      .limit(PAGE_SIZE);
+    let query = db.collection(collectionName).orderBy(admin.firestore.FieldPath.documentId()).limit(PAGE_SIZE);
     if (lastDoc) query = query.startAfter(lastDoc);
-
     const page = await query.get();
     if (page.empty) break;
-
-    for (const doc of page.docs) {
-      scanned++;
-      const source = doc.data() || {};
-      let ownerUid = typeof source.ownerUid === 'string' ? source.ownerUid : '';
-
-      if (ownerUid) {
-        if (!validUserIds.has(ownerUid) || !doc.id.startsWith(ownerUid + '_')) {
-          skipped++;
-          continue;
-        }
-      } else {
-        // IDs legados usam o formato UID_ID. Só inferimos quando há um único
-        // UID possível; prefixos ambíguos nunca recebem proprietário por suposição.
-        const inferred = inferLegacyOwnerUid(doc.id, validUserIds);
-        if (inferred.ambiguous) {
-          ambiguous++;
-          skipped++;
-          continue;
-        }
-        ownerUid = inferred.ownerUid;
-        if (!ownerUid) {
-          skipped++;
-          continue;
-        }
-      }
-
-      eligible++;
-      if (!source.ownerUid && APPLY) {
-        batch.set(doc.ref, { ownerUid }, { merge: true });
-        batchWrites++;
-        if (batchWrites >= MAX_BATCH_WRITES) {
-          await batch.commit();
-          batch = db.batch();
-          batchWrites = 0;
-        }
-      }
-    }
-
+    for (const doc of page.docs) audit.add(doc.id, doc.data() || {}, validUserIds);
     lastDoc = page.docs[page.docs.length - 1];
     if (page.size < PAGE_SIZE) break;
   }
-
-  if (APPLY && batchWrites > 0) await batch.commit();
-  return { collection: collectionName, scanned, eligible, skipped, ambiguous };
+  return { collection: collectionName, ...audit.report() };
 }
 
 async function main() {
@@ -351,9 +302,10 @@ async function main() {
   const letras = await migrateOwnedCollection('letras_voc', validUserIds);
   [shows, letras].forEach(function(result) {
     console.log(result.collection + ' — examinados: ' + result.scanned
-      + '; com proprietário identificado: ' + result.eligible
-      + '; ignorados: ' + result.skipped
-      + '; prefixos ambíguos: ' + result.ambiguous);
+      + '; proprietários explícitos válidos: ' + result.explicit
+      + '; proprietários inferidos sem ambiguidade: ' + result.inferred
+      + '; documentos para revisão: ' + result.skipped);
+    console.log(result.collection + ' — categorias de inconsistência: ' + JSON.stringify(result.issueCounts));
   });
 
   if (!APPLY) {
