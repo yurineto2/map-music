@@ -321,3 +321,13 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - O script imprime esse resumo durante DRY-RUN depois de ler a coleção de usuários. A leitura real ainda não foi executada nesta sessão por ausência de credenciais ADC autorizadas.
 - A identificação de duplicidades é diagnóstica: não escolhe automaticamente qual documento deve prevalecer. Casos duplicados precisam de decisão manual antes de qualquer migração.
 - APPLY permanece bloqueado. A implementação do relatório não é autorização para gravar e não resolve, por si só, o risco de falha parcial.
+
+
+### Auditoria conservadora de propriedade — shows_voc e letras_voc (04/12/2026)
+
+- O DRY-RUN agora classifica cada documento sem gravar: proprietário explícito válido, proprietário legado inferido por prefixo UID_ único ou documento que exige revisão.
+- Proprietário explícito só é aceito quando o UID existe na coleção de usuários examinada e o ID do documento começa exatamente com `ownerUid + '_'`.
+- IDs legados só são associados quando existe uma única correspondência de UID. Prefixos ambíguos, UID inexistente, campo ownerUid malformado, divergência entre UID e ID do documento e IDs legados sem formato reconhecível são contabilizados em categorias separadas.
+- O relatório apresenta somente totais e categorias; não imprime UIDs, IDs de documentos nem conteúdo pessoal. Nenhum proprietário é inferido por aproximação e nenhum documento é corrigido nesta etapa.
+- Foram adicionados testes unitários para os caminhos explícito, inferido, ambíguo, sem correspondência, malformado e para o relatório agregado. A validação CI desta alteração está pendente.
+- Esta etapa apenas implementa a lógica de auditoria. Nenhuma simulação com credenciais ADC foi executada contra o Firestore real; nenhum documento de produção foi lido ou escrito nesta sessão. APPLY continua bloqueado.
