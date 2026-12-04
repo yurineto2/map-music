@@ -72,7 +72,7 @@ async function run() {
         ref: linkRef,
         data: {
           uid: userDoc.id,
-          link: /^https?:\\/\\//i.test(data.link.trim())
+          link: /^https?:\/\//i.test(data.link.trim())
             ? data.link.trim()
             : 'https://' + data.link.trim()
         },
