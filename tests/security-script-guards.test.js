@@ -33,3 +33,10 @@ test('atribuição da custom claim exige confirmação explícita do projeto', (
   assert.equal(result.status, 2);
   assert.match(result.stderr, /--confirm-project=map-music-eb8aa/);
 });
+
+test('códigos de sala novos usam gerador criptográfico e oito campos de entrada', () => {
+  const html = require('node:fs').readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.match(html, /function gerarCodigoSala\\(\\)\\s*\\{\\s*return _tokenSeguro\\(8, '0123456789'\\);/);
+  assert.equal((html.match(/id="d[0-7]"/g) || []).length, 8);
+  assert.doesNotMatch(html, /function gerarCodigo4\\s*\\(/);
+});
