@@ -64,10 +64,11 @@ test('APPLY permanece bloqueado mesmo com projeto e backup declarados até exist
 test('pré-auditoria conta perfis inválidos e categorias sem expor dados', () => {
   const audit = require('../scripts/migration-helpers').createProfileAuditAccumulator();
   audit.add('u1', { nome: 'Ana', profileId: 'ABC123' });
-  audit.add('u2', { instrumento: 'Voz', profileId: 'ABC123' });
+  audit.add('u2', { nome: 'Bia', profileId: 'ABC123' });
+  audit.add('u3', { instrumento: 'Voz' });
   const report = audit.report();
-  assert.equal(report.scanned, 2);
-  assert.equal(report.eligible, 1);
+  assert.equal(report.scanned, 3);
+  assert.equal(report.eligible, 2);
   assert.equal(report.invalid, 1);
   assert.equal(report.duplicateProfileIds, 1);
   assert.equal(report.issueCounts.missing_public_identity, 1);
