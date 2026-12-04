@@ -1142,16 +1142,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async admSetStatus(uid, status) {
       try {
-        await _set('usuarios_privados/' + uid, { status: status, statusEm: Date.now() }, true);
-        return true;
+        return await _set('usuarios_privados/' + uid, { status: status, statusEm: Date.now() }, true);
       } catch(e) { return false; }
     },
     async admSetAcesso(uid, status, expiraEm) {
       try {
         var dados = { status: status, statusEm: Date.now() };
         if (expiraEm) dados.acessoExpiraEm = expiraEm;
-        await _set('usuarios_privados/' + uid, dados, true);
-        return true;
+        return await _set('usuarios_privados/' + uid, dados, true);
       } catch(e) { return false; }
     },
     async admRemoverConta(uid) {
@@ -1167,26 +1165,45 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     // Deleta conta do Firebase Auth usando reautenticação (para o próprio usuário)
+    // Exclui dados do próprio usuário com ID token válido antes de remover a conta Auth.
     async deletarContaAuth(email, senha) {
       try {
-        // 1. Reautenticar para obter idToken fresco
         const r1 = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + _API_KEY, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password: senha, returnSecureToken: true })
         });
         const d1 = await r1.json();
         if (!r1.ok || d1.error) return { ok: false, msg: 'Senha incorreta. Tente novamente.' };
-        // 2. Deletar conta Auth com o idToken fresco
+        if (!_authSalvarSessao(d1)) return { ok: false, msg: 'Não foi possível confirmar a sessão da conta.' };
+
+        const uid = d1.localId;
+        const caminhos = [
+          'usuarios_privados/' + uid,
+          'usuarios_publicos/' + uid,
+          'usuarios_sociais/' + uid,
+          'usuarios/' + uid,
+          'backups/' + uid,
+          'estatisticas/' + uid,
+          'presenca/' + uid
+        ];
+        const exclusoes = await Promise.all(caminhos.map(function(path) { return _delete(path); }));
+        if (!exclusoes.every(Boolean)) {
+          return { ok: false, msg: 'Não foi possível remover todos os dados. A conta Auth foi mantida para evitar uma exclusão incompleta.' };
+        }
+
         const r2 = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:delete?key=' + _API_KEY, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ idToken: d1.idToken })
         });
         const d2 = await r2.json();
-        if (!r2.ok || d2.error) return { ok: false, msg: 'Erro ao deletar conta.' };
+        if (!r2.ok || d2.error) {
+          return { ok: false, msg: 'Os dados do perfil foram removidos, mas a conta de autenticação não foi excluída. Contate o suporte.' };
+        }
+        _authLimparSessao();
         return { ok: true };
       } catch(e) { return { ok: false, msg: 'Erro de rede.' }; }
     },
-    async admBuscarPorEmail(email) {
+        async admBuscarPorEmail(email) {
       try {
         var todos = await this.listarTodosUsuarios(500);
         if (!todos || !todos.length) return null;
@@ -7899,7 +7916,7 @@ async function _executarSaida() {
   [
     'map_perfil_v1', 'map_uid_v1', 'map_notifs_v1', 'map_last_version',
     'map_pro_elite_v1', 'map_pro_eventos_v1', 'map_backup_ts_v1',
-    'map_historico_shows_v1', 'map_pro_elite_fonte_v1'
+    'map_historico_shows_v1', 'map_pro_elite_fonte_v1', 'map_auth_migration_pending_v1'
   ].forEach(function(k) { localStorage.removeItem(k); });
   sessionStorage.removeItem('_sala_last_aviso_t');
 
@@ -19294,9 +19311,7 @@ async function _excluirConfirmar() {
         return; // não prossegue se senha errada
       }
     }
-    // 2. Deletar dados do Firestore (perfil + backup)
-    try { await window._fb.admRemoverConta(uid); } catch(e) {}
-    try { await window._fb._delete('backups/' + uid); } catch(e) {}
+    // Os documentos do usuário são removidos antes da conta Auth, no próprio método de exclusão.
   }
 
   _fecharExcluirConta();
@@ -19309,7 +19324,7 @@ async function _excluirConfirmar() {
   const keysParaLimpar = [
     'map_perfil_v1', 'map_uid_v1', 'map_pro_elite_v1',
     'map_pro_eventos_v1', 'map_notifs_v1', 'map_last_version',
-    'map_backup_ts_v1', 'map_historico_shows_v1', 'map_pro_elite_fonte_v1'
+    'map_backup_ts_v1', 'map_historico_shows_v1', 'map_pro_elite_fonte_v1', 'map_auth_migration_pending_v1'
   ];
   keysParaLimpar.forEach(function(k) { localStorage.removeItem(k); });
 
