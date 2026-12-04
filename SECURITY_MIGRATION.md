@@ -43,6 +43,10 @@ npm run test:all
 
 O primeiro comando instala Firebase CLI e bibliotecas de teste. O segundo valida a sintaxe, testa os bloqueios de confirmação dos scripts privilegiados, executa as regras no emulador Firestore e roda a integração Auth + Firestore (cadastro pendente, bloqueio de autoativação, conta ativa e custom claim administrativa). Nenhum deploy é executado.
 
+No Windows, após baixar e extrair o ZIP desta branch, há dois atalhos:
+- Dê duplo clique em `TESTAR-SEGURANCA.cmd` para instalar as ferramentas, auditar dependências e executar todos os testes.
+- Dê duplo clique em `ABRIR-APP-LOCAL.cmd` para iniciar Auth/Firestore Emulator, servidor local e abrir o app com `?emulator=1`.
+
 Para testar manualmente o app sem tocar no Firebase de produção:
 1. Execute `npm run emulator:start` para iniciar Auth, Firestore e a interface local dos emuladores.
 2. Em outro terminal, inicie o servidor web: `npx -y http-server -p 8080`.
