@@ -29,6 +29,17 @@ service cloud.firestore {
         );
     }
 
+    function activeAccount(uid) {
+      let userPath = /databases/$(database)/documents/usuarios/$(uid);
+      return exists(userPath)
+        && get(userPath).data.status == 'ativo'
+        && (
+          !get(userPath).data.keys().hasAny(['acessoExpiraEm'])
+          || get(userPath).data.acessoExpiraEm == null
+          || get(userPath).data.acessoExpiraEm > (request.time.seconds() * 1000)
+        );
+    }
+
     function activeOrAdmin() {
       return activeUser() || isAdmin();
     }
@@ -88,7 +99,8 @@ service cloud.firestore {
 
     // Link social separado: somente o dono e amigos com solicitação aceita podem ler.
     match /links_perfil/{uid} {
-      allow get: if isAdmin() || (activeUser() && (owns(uid) || acceptedFriend(uid)));
+      allow get: if isAdmin() || owns(uid)
+        || (activeUser() && activeAccount(uid) && acceptedFriend(uid));
       allow list: if false;
       // O dono pode guardar o próprio link antes da ativação; a leitura permanece restrita.
       allow create, update: if owns(uid)
