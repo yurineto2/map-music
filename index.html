@@ -612,7 +612,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         const t = String(termo || '').toLowerCase().trim();
         if (t.length < 1) return [];
-        const rows = await _query('perfis_publicos', [['nomeLower','>=',t],['nomeLower','<=',t+'\\uf8ff']], 'nomeLower', 15);
+        const rows = await _query('perfis_publicos', [['nomeLower','>=',t],['nomeLower','<=',t+'\uf8ff']], 'nomeLower', 15);
         return rows.filter(function(u){ return u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin'; });
       } catch(e) { return []; }
     },
@@ -654,6 +654,20 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) return await _get('usuarios/' + uid);
         return await _get('perfis_publicos/' + uid);
+      } catch(e) { return null; }
+    },
+
+    async carregarLinkPerfilAmigo(uid) {
+      try {
+        const meuUid = _authSession && _authSession.uid;
+        if (!meuUid || !uid || meuUid === uid) return null;
+        const [ida, volta] = await Promise.all([
+          _query('solicitacoes', [['de','==',meuUid],['para','==',uid],['status','==','aceito']], null, 1),
+          _query('solicitacoes', [['de','==',uid],['para','==',meuUid],['status','==','aceito']], null, 1)
+        ]);
+        if (!ida.length && !volta.length) return null;
+        const doc = await _get('perfis_links/' + uid);
+        return doc && typeof doc.link === 'string' ? doc.link : null;
       } catch(e) { return null; }
     },
 
@@ -758,9 +772,21 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (!ehDono && !ehAdmin) return false;
         const salvo = await _set('usuarios/' + uid, { ...dados, uid, nomeLower: (dados.nomeUsuario || dados.nome || '').toLowerCase() }, true);
         if (salvo !== true) return false;
-        if (ehDono && !(await this.salvarPerfilPublico(uid, dados || {}))) {
-          console.warn('Perfil privado salvo; sincronização do perfil público pendente.');
-          return false;
+        if (ehDono) {
+          if (!(await this.salvarPerfilPublico(uid, dados || {}))) {
+            console.warn('Perfil privado salvo; sincronização do perfil público pendente.');
+            return false;
+          }
+          if (Object.prototype.hasOwnProperty.call(dados || {}, 'link')) {
+            const link = String(dados.link || '').trim();
+            const linkSalvo = link
+              ? await _set('perfis_links/' + uid, { uid: uid, link: link, atualizadoEm: Date.now() }, true)
+              : await _delete('perfis_links/' + uid);
+            if (!linkSalvo) {
+              console.warn('Perfil salvo; sincronização do link social pendente.');
+              return false;
+            }
+          }
         }
         return true;
       } catch(e) {
