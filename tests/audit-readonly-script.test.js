@@ -1,0 +1,29 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const auditScript = fs.readFileSync(
+  path.join(__dirname, '..', 'scripts', 'audit-firestore-readonly.js'),
+  'utf8'
+);
+
+test('auditoria Firestore não contém chamadas de gravação ou exclusão', () => {
+  assert.doesNotMatch(auditScript, /\.(?:set|create|update|delete)\s*\(/);
+  assert.doesNotMatch(auditScript, /\.batch\s*\(|runTransaction|FieldValue\.delete/);
+});
+
+test('auditoria exige projeto explícito e recusa emulador acidental', () => {
+  assert.match(auditScript, /options\.project !== TARGET_PROJECT/);
+  assert.match(auditScript, /FIRESTORE_EMULATOR_HOST/);
+  assert.match(auditScript, /map-music-eb8aa/);
+});
+
+test('auditoria consulta somente as três coleções previstas', () => {
+  const collections = [...auditScript.matchAll(/scanCollection\(db,\s*admin,\s*'([^']+)'/g)]
+    .map(match => match[1])
+    .sort();
+  assert.deepEqual(collections, ['letras_voc', 'shows_voc', 'usuarios']);
+});
