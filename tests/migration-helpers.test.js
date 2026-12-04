@@ -6,7 +6,9 @@ const {
   inferLegacyOwnerUid,
   validatePublicProfileSource,
   validateSocialLink,
-  validateApplyGate
+  validateApplyGate,
+  auditOwnedDocument,
+  createOwnedCollectionAuditAccumulator
 } = require('../scripts/migration-helpers');
 
 test('migração infere proprietário quando existe um único prefixo UID_', () => {
@@ -86,4 +88,32 @@ test('pré-auditoria identifica nomes de usuário duplicados e links inválidos'
 
 test('link social com espaços internos é rejeitado', () => {
   assert.equal(validateSocialLink('https://example.com/perfil com espaço').valid, false);
+});
+
+test('auditoria aceita proprietário explícito somente com UID válido e prefixo correspondente', () => {
+  const users = new Set(['uid-a', 'uid-b']);
+  assert.deepEqual(auditOwnedDocument('uid-a_show-1', { ownerUid: 'uid-a' }, users), { eligible: true, ownerUid: 'uid-a', method: 'explicit', issue: '' });
+  assert.equal(auditOwnedDocument('uid-a_show-1', { ownerUid: 'uid-b' }, users).issue, 'document_id_owner_mismatch');
+  assert.equal(auditOwnedDocument('uid-a_show-1', { ownerUid: 'uid-x' }, users).issue, 'owner_not_found');
+});
+test('auditoria classifica IDs legados ambíguos, sem correspondência e malformados', () => {
+  const users = new Set(['abc', 'abc_def']);
+  assert.equal(auditOwnedDocument('abc_def_show-1', {}, users).issue, 'ambiguous_legacy_owner');
+  assert.equal(auditOwnedDocument('unknown_show-1', {}, users).issue, 'legacy_owner_unresolved');
+  assert.equal(auditOwnedDocument('malformed', {}, users).issue, 'malformed_legacy_document_id');
+});
+test('auditoria agregada separa proprietários explícitos, inferidos e documentos para revisão', () => {
+  const audit = createOwnedCollectionAuditAccumulator();
+  const users = new Set(['uid-a', 'uid-b']);
+  audit.add('uid-a_show-1', { ownerUid: 'uid-a' }, users);
+  audit.add('uid-b_show-2', {}, users);
+  audit.add('unknown_show-3', {}, users);
+  const report = audit.report();
+  assert.equal(report.scanned, 3);
+  assert.equal(report.eligible, 2);
+  assert.equal(report.explicit, 1);
+  assert.equal(report.inferred, 1);
+  assert.equal(report.skipped, 1);
+  assert.equal(report.issueCounts.legacy_owner_unresolved, 1);
+  assert.equal(JSON.stringify(report).includes('uid-a'), false);
 });
