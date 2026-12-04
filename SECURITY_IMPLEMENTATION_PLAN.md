@@ -278,3 +278,11 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - As atualizações de `setlists_publicos` e `musicas_publicas` agora repetem as validações de tipo e tamanho usadas na criação, preservam o UID do proprietário e mantêm allowlist de campos.
 - Verificações estáticas do texto das regras confirmaram as duas políticas de proprietário, validações de atualização e negação padrão. Essas verificações não compilam nem executam as regras.
 - O arquivo continua sendo `firestore.rules.draft`; não foi renomeado para `firestore.rules`, não foi publicado e ainda depende de testes no Firebase Emulator Suite e de validação completa de compatibilidade.
+
+### Firebase Emulator Suite — primeira bateria de testes executada
+- Criados `firebase.json` e `.firebaserc` apontando exclusivamente para o projeto fictício `demo-map-music-rules`; o emulador carrega `firestore.rules.draft`, sem usar credenciais nem acessar o projeto de produção.
+- Adicionado conjunto inicial de 11 testes de regras para leitura privada, criação pendente, imutabilidade do status, perfis públicos, links sociais, compartilhamentos públicos, propriedade de `shows_voc`, presença em salas, autoria do chat e Custom Claim administrativa.
+- Pipeline GitHub Actions executou a Firebase Emulator Suite com sucesso no commit `fb6c9bbdd4b05941a39346bd5424b50cb6c66fa1`: **11 testes passaram, 0 falharam**.
+- A primeira execução do workflow falhou antes dos testes porque a ação de Node tentou usar cache npm sem arquivo de lock. A configuração foi corrigida removendo esse cache; a execução seguinte concluiu com sucesso.
+- O resultado valida apenas os 11 cenários cobertos e a sintaxe das regras carregadas pelo emulador. Ainda não é uma auditoria exaustiva de todos os fluxos do aplicativo, nem valida migração, dados reais, build de produção ou regras publicadas.
+- O emulador foi encerrado após os testes. Nenhum dado real foi lido ou alterado; nenhuma regra foi publicada.
