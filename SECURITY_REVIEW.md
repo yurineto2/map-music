@@ -61,3 +61,26 @@ A UI chama `_verificarLinkSeguro()`, mas a função não existe no artefato audi
 ## Limites desta auditoria
 
 Inspeção estática no GitHub. Não houve teste de runtime, Emulator Suite, migração real ou acesso ao Firestore de produção. A branch original e o projeto Firebase permanecem sem alterações.
+
+
+## Atualização da revisão — implementação e rascunho de regras
+
+As observações históricas acima descrevem os achados iniciais. O estado atual da branch inclui as correções e os bloqueios seguintes:
+
+- Perfis públicos e privados foram separados. Busca, sugestões e perfis de terceiros usam `perfis_publicos`; e-mail, status e credenciais permanecem em `usuarios`. Links sociais ficam em `perfis_links`, lidos apenas após confirmação de amizade aceita.
+- Gravações do próprio perfil usam allowlist; usuário comum não deve conseguir alterar status ou campos administrativos. Cadastro e migração de UID criam perfil como `pendente`.
+- Solicitações, notificações, backups, estatísticas, presença e chat passaram a validar UID/sessão no cliente. A autorização real continua dependendo das regras.
+- Presença de salas foi separada em `salas/{codigo}/participantes/{uid}`; somente o host atualiza o estado principal.
+- Setlists e músicas públicas usam métodos de gravação dedicados com UID do proprietário, slug validado e conteúdo escapado ao renderizar.
+- O script de migração continua dry-run por padrão, agora também adiciona `ownerUid` às coleções legadas de shows/letras e remove campos privados antigos de `perfis_publicos` quando executado com `--apply`. Não altera nem apaga documentos de `usuarios`.
+- A geração de links seguros foi desativada na interface até existir uma rotina de resgate/verificação funcional. A coleção `links_seguros` fica negada no rascunho de regras.
+- Existe agora `firestore.rules.draft`, com políticas iniciais e negação padrão. **Não é arquivo ativo nem está pronto para publicação.** Não há `firebase.json`, configuração do Emulator Suite ou testes de regras no repositório.
+- Foram executadas verificações estáticas de estrutura no código e no rascunho. Não houve teste de runtime, compilação das regras, build concluído, migração real ou teste no Firebase.
+
+## Estado de CI e publicação
+
+- GitHub Actions não retornou workflows para o commit consultado.
+- O status Vercel reportou `build-rate-limit`; não há confirmação de build concluído.
+- A branch `security/firestore-hardening` está isolada de `feature/firebase-session`.
+- Nenhuma regra foi publicada e nenhum dado do Firebase de produção foi alterado.
+
