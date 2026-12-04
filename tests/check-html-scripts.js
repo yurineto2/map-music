@@ -31,7 +31,7 @@ while ((match = scriptTag.exec(html)) !== null) {
   }
 }
 
-for (const file of ['scripts/set-admin-claim.js', 'scripts/migrate-firestore-security.js', 'scripts/activate-emulator-user.js', 'tests/firestore.rules.test.js']) {
+for (const file of ['scripts/set-admin-claim.js', 'scripts/migrate-firestore-security.js', 'scripts/activate-emulator-user.js', 'tests/firestore.rules.test.js', 'tests/firebase-emulator.integration.js']) {
   try {
     const source = fs.readFileSync(path.join(root, file), 'utf8').replace(/^#!.*(?:\\r?\\n|$)/, '');
     new vm.Script(source, { filename: file });
