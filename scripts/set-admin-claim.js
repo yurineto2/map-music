@@ -3,7 +3,8 @@
 
 // Execute somente em ambiente confiável com credencial de serviço.
 // Nunca incluir o JSON da service account no repositório.
-const admin = require('firebase-admin');
+const { initializeApp, applicationDefault } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
 
 const EXPECTED_EMAIL = 'jurandir.cp2@gmail.com';
 const PROJECT_ID = 'map-music-eb8aa';
@@ -23,24 +24,25 @@ if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {
   process.exit(2);
 }
 
-admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: PROJECT_ID });
+const app = initializeApp({ credential: applicationDefault(), projectId: PROJECT_ID });
+const auth = getAuth(app);
 
 (async () => {
   try {
-    const user = await admin.auth().getUser(uid);
+    const user = await auth.getUser(uid);
     if (!user.email || user.email.toLowerCase() !== EXPECTED_EMAIL) {
       throw new Error('O UID informado não pertence ao e-mail administrativo autorizado.');
     }
     if (user.disabled) throw new Error('A conta administrativa está desabilitada.');
     if (!user.emailVerified) throw new Error('Verifique o e-mail administrativo antes de conceder a custom claim.');
     const claims = Object.assign({}, user.customClaims || {}, { admin: true });
-    await admin.auth().setCustomUserClaims(uid, claims);
+    await auth.setCustomUserClaims(uid, claims);
     console.log('Custom claim admin=true atribuída ao UID verificado.');
     console.log('O usuário deve renovar a sessão para receber o novo ID Token.');
   } catch (error) {
     console.error('Falha ao atribuir custom claim:', error.message);
     process.exitCode = 1;
   } finally {
-    await admin.app().delete();
+    await app.delete();
   }
 })();
