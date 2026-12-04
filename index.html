@@ -831,19 +831,37 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async enviarSolicitacao(deUid, deNome, deInst, paraUid, paraNome, paraInst) {
       try {
-        await _set('solicitacoes/' + deUid + '_' + paraUid, {
-          de: deUid, deNome, deInst: deInst || '',
-          para: paraUid, paraNome: paraNome || '', paraInst: paraInst || '',
+        const uid = _authSession && _authSession.uid;
+        if (!uid || deUid !== uid || !paraUid || paraUid === uid ||
+            typeof paraUid !== 'string' || paraUid.indexOf('/') !== -1) return false;
+        const id = uid + '_' + paraUid;
+        const existente = await _get('solicitacoes/' + id);
+        if (existente && existente.status === 'pendente') return false;
+        if (existente && existente.status === 'aceito') return false;
+        return await _set('solicitacoes/' + id, {
+          de: uid, deNome: String(deNome || '').slice(0, 80), deInst: String(deInst || '').slice(0, 60),
+          para: paraUid, paraNome: String(paraNome || '').slice(0, 80), paraInst: String(paraInst || '').slice(0, 60),
           status: 'pendente'
         }, true);
-        return true;
       } catch(e) { return false; }
     },
     async aceitarSolicitacao(solId) {
-      try { return await _set('solicitacoes/' + solId, { status: 'aceito' }, true); } catch(e) { return false; }
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof solId !== 'string' || !solId.endsWith('_' + uid)) return false;
+        const atual = await _get('solicitacoes/' + solId);
+        if (!atual || atual.para !== uid || atual.status !== 'pendente') return false;
+        return await _set('solicitacoes/' + solId, { status: 'aceito' }, true);
+      } catch(e) { return false; }
     },
     async recusarSolicitacao(solId) {
-      try { return await _set('solicitacoes/' + solId, { status: 'recusado' }, true); } catch(e) { return false; }
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof solId !== 'string' || !solId.endsWith('_' + uid)) return false;
+        const atual = await _get('solicitacoes/' + solId);
+        if (!atual || atual.para !== uid || atual.status !== 'pendente') return false;
+        return await _set('solicitacoes/' + solId, { status: 'recusado' }, true);
+      } catch(e) { return false; }
     },
     ouvirSolicitacoes(uid, callback) {
       return _pollQuery('solicitacoes', [['para','==',uid],['status','==','pendente']], callback, 20000);
@@ -882,20 +900,47 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async removerAmigo(meuUid, amigoUid) {
       try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || meuUid !== uid || !amigoUid || amigoUid === uid ||
+            typeof amigoUid !== 'string' || amigoUid.indexOf('/') !== -1) return false;
+        const ids = [uid + '_' + amigoUid, amigoUid + '_' + uid];
+        const resultados = await Promise.all(ids.map(id => _delete('solicitacoes/' + id)));
         await Promise.allSettled([
-          _delete('solicitacoes/' + meuUid + '_' + amigoUid),
-          _delete('solicitacoes/' + amigoUid + '_' + meuUid),
-          _delete('amigos/' + meuUid + '_' + amigoUid),
-          _delete('amigos/' + amigoUid + '_' + meuUid)
+          _delete('amigos/' + uid + '_' + amigoUid),
+          _delete('amigos/' + amigoUid + '_' + uid)
         ]);
-        return true;
+        return resultados.some(Boolean);
       } catch(e) { return false; }
     },
     async enviarNotifParaUsuario(paraUid, dados) {
       try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || !paraUid || typeof paraUid !== 'string' || paraUid.indexOf('/') !== -1 ||
+            !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
+        const ehAdmin = await _sessionEhAdmin();
+        const tipo = String(dados.tipo || '');
+        const convite = tipo === 'convite_sala';
+        const avisoAdmin = tipo === 'admin_msg' && (dados.origem === 'admin' || dados.origem === 'admin_global');
+        if (!convite && !avisoAdmin) return false;
+        if (avisoAdmin && !ehAdmin) return false;
+        if (convite && (dados.de && dados.de !== uid || paraUid === uid)) return false;
         const id = Date.now() + '_' + Math.random().toString(36).slice(2,7);
-        await _set('notificacoes/' + paraUid + '_' + id, { ...dados, id, para: paraUid, lida: false });
-        return true;
+        const payload = {
+          id, para: paraUid, lida: false, tipo,
+          titulo: String(dados.titulo || '').slice(0, 120),
+          desc: String(dados.desc || '').slice(0, 500),
+          criadoEm: Number(dados.criadoEm || dados.ts || Date.now())
+        };
+        if (convite) {
+          payload.codigo = String(dados.codigo || '').slice(0, 12);
+          payload.de = uid;
+          payload.deNome = String(dados.deNome || '').slice(0, 80);
+        } else {
+          payload.icone = String(dados.icone || 'msg').slice(0, 24);
+          payload.origem = 'admin';
+          payload.ts = Date.now();
+        }
+        return await _set('notificacoes/' + paraUid + '_' + id, payload, true);
       } catch(e) { return false; }
     },
 
