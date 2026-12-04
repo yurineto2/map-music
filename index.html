@@ -549,7 +549,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async salvarPerfil(uid, dados) {
       try {
-        await _set('usuarios/' + uid, {
+        return await _set('usuarios/' + uid, {
           ...dados, uid,
           nomeLower: (dados.nome || '').toLowerCase()
         }, true);
@@ -579,6 +579,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     authUidAtual() {
       return _authSession.uid || null;
+    },
+    async authValidarSessao(uidEsperado) {
+      var token = await _authObterIdToken(false);
+      return !!token && (!uidEsperado || _authSession.uid === uidEsperado);
     },
     encerrarSessao() {
       _authLimparSessao();
@@ -706,11 +710,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async salvarPerfilCompleto(uid, dados) {
       if (uid === 'admin_local' || uid === 'admin') return true; // admin nunca vai para o Firestore
       try {
-        await _set('usuarios/' + uid, {
+        return await _set('usuarios/' + uid, {
           ...dados, uid,
           nomeLower: (dados.nomeUsuario || dados.nome || '').toLowerCase()
         }, true);
-        return true;
       } catch(e) { return false; }
     },
 
@@ -1650,8 +1653,30 @@ async function obFazerLogin() {
 
   // Login OK — carregar perfil do Firestore
   const uid = result.uid;
+  const _authMigration = localStorage.getItem('map_auth_migration_pending_v1') === '1';
   let perfil = null;
   try { perfil = await window._fb.carregarPerfilPorUid(uid); } catch(e) {}
+
+  // Migração segura de perfil legado: só reaproveita dados locais quando o UID e
+  // o email correspondem exatamente à conta autenticada no Firebase.
+  if (!perfil && _authMigration) {
+    const perfilLocalAntigo = _lsGet('map_perfil_v1', {});
+    const emailLocal = String(perfilLocalAntigo.email || '').trim().toLowerCase();
+    if (perfilLocalAntigo.uid === uid && emailLocal && emailLocal === email.trim().toLowerCase()
+        && perfilLocalAntigo.nome) {
+      const perfilMigrado = {
+        nome: perfilLocalAntigo.nome,
+        nomeUsuario: perfilLocalAntigo.nomeUsuario || perfilLocalAntigo.nome,
+        email: email,
+        instrumento: perfilLocalAntigo.instrumento || null,
+        profileId: perfilLocalAntigo.profileId || '',
+        criadoEm: perfilLocalAntigo.criadoEm || Date.now(),
+        status: perfilLocalAntigo.status || 'ativo'
+      };
+      const migrou = await window._fb.salvarPerfilCompleto(uid, perfilMigrado);
+      if (migrou) perfil = Object.assign({ uid: uid }, perfilMigrado);
+    }
+  }
 
   if (perfil && perfil.nome) {
     // ── BLOQUEIO: verificar status antes de dar acesso ──
@@ -1702,9 +1727,36 @@ async function obFazerLogin() {
       const localMusicas = JSON.parse(localStorage.getItem('map_pro_elite_v1') || '[]');
       const localEventos = _lsGet('map_pro_eventos_v1', []);
       const semDadosLocais = localMusicas.length === 0 && localEventos.length === 0;
-      // Só vai à nuvem se: não há dados locais, OU não há timestamp (primeira vez)
-      // Caso contrário, confia no localStorage e sincroniza em background silenciosamente
-      if (semDadosLocais || localTs === 0) {
+
+      if (_authMigration) {
+        // Primeira autenticação após a atualização: mescla nuvem + dispositivo.
+        // Em caso de conflito de ID, o registro local prevalece para evitar perda de edição.
+        const backupMigracao = await window._fb.restaurarMusicas(uid);
+        const musicasNuvem = (backupMigracao && backupMigracao.musicas) || [];
+        const mapaMusicas = new Map();
+        musicasNuvem.concat(localMusicas).forEach(function(m) {
+          if (!m) return;
+          const chave = m.id !== undefined && m.id !== null
+            ? 'id:' + String(m.id)
+            : 'nome:' + String(m.name || m.nome || '').trim().toLowerCase()
+              + '|artista:' + String(m.artista || '').trim().toLowerCase();
+          mapaMusicas.set(chave, m);
+        });
+        const musicasMescladas = Array.from(mapaMusicas.values());
+        const eventosNuvem = (backupMigracao && backupMigracao.eventos) || [];
+        const eventosMesclados = _mergeEventos(localEventos, eventosNuvem);
+
+        try { localStorage.setItem('map_pro_elite_v1', JSON.stringify(musicasMescladas)); } catch(e) {}
+        _lsSet('map_pro_eventos_v1', eventosMesclados);
+
+        const backupSalvo = await window._fb.salvarBackupCompleto(uid, musicasMescladas, eventosMesclados);
+        if (backupSalvo) {
+          localStorage.setItem('map_backup_ts_v1', String(Date.now()));
+          localStorage.removeItem('map_auth_migration_pending_v1');
+        } else {
+          showToast('Login confirmado. Seus dados locais foram preservados, mas o backup na nuvem precisa ser revisado.', 'error');
+        }
+      } else if (semDadosLocais || localTs === 0) {
         const backup = await window._fb.restaurarMusicas(uid);
         if (backup) {
           const backupTs = backup.updatedAt || 0;
@@ -2016,9 +2068,39 @@ document.addEventListener('DOMContentLoaded', function() {
   }
 
   // Após 1.8s: inicia saída do splash E entrada do próximo ecrã em simultâneo
-  setTimeout(function() {
+  setTimeout(async function() {
     document.body.classList.add('pronto');
     if (splash) splash.classList.add('exit');
+
+    // Perfis antigos sem sessão válida entram no formulário de login, sem apagar
+    // músicas, eventos ou outras informações locais.
+    if (perfil.nome && perfil.uid && perfil.uid !== 'admin_local' && !perfil.isAdmin) {
+      let sessaoValida = false;
+      try {
+        sessaoValida = !!(window._fb && await window._fb.authValidarSessao(perfil.uid));
+      } catch(e) {}
+      if (!sessaoValida) {
+        localStorage.setItem('map_auth_migration_pending_v1', '1');
+        if (splash) splash.remove();
+        _mostrarOnboarding();
+        obMostrarAba('login');
+        const emailInput = document.getElementById('login-email');
+        if (emailInput) emailInput.value = perfil.email || '';
+        obLoginValidar();
+        const cadastroTab = document.getElementById('tab-cadastro');
+        const linkCriar = document.getElementById('ob-link-criar');
+        const adminTrigger = document.getElementById('admin-trigger');
+        if (cadastroTab) cadastroTab.style.display = 'none';
+        if (linkCriar) linkCriar.style.display = 'none';
+        if (adminTrigger) adminTrigger.style.display = 'none';
+        const loginMsg = document.getElementById('login-msg');
+        if (loginMsg) {
+          loginMsg.style.color = 'rgba(138,92,246,0.95)';
+          loginMsg.textContent = 'Entre novamente para ativar a sincronização segura. Seus dados deste dispositivo serão preservados.';
+        }
+        return;
+      }
+    }
 
     if (perfil.nome && perfil.nome.trim().length >= 2) {
       // Utilizador registado — mostra app e aguarda splash terminar antes do PIN
