@@ -33,8 +33,8 @@ beforeEach(async () => {
   await testEnv.clearFirestore();
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
-    await setDoc(doc(db, 'usuarios/alice'), { uid: 'alice', email: 'alice@example.test' });
-    await setDoc(doc(db, 'usuarios/bob'), { uid: 'bob', email: 'bob@example.test' });
+    await setDoc(doc(db, 'usuarios/alice'), { uid: 'alice', email: 'alice@example.test', status: 'ativo' });
+    await setDoc(doc(db, 'usuarios/bob'), { uid: 'bob', email: 'bob@example.test', status: 'ativo' });
     await setDoc(doc(db, 'perfis_publicos/alice'), { uid: 'alice', nome: 'Alice', nomeLower: 'alice' });
     await setDoc(doc(db, 'backups/alice'), { uid: 'alice', musicas: '[]' });
     await setDoc(doc(db, 'setlists_publicos/demo'), { ownerUid: 'alice', nome: 'Setlist público' });
@@ -49,6 +49,23 @@ beforeEach(async () => {
 function db(uid, claims) {
   return testEnv.authenticatedContext(uid, claims || {}).firestore();
 }
+
+test('status pendente e acesso expirado bloqueiam operações do aplicativo', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'usuarios/pendente'), {
+      uid: 'pendente', status: 'pendente'
+    });
+    await setDoc(doc(ctx.firestore(), 'usuarios/expirado'), {
+      uid: 'expirado', status: 'ativo', acessoExpiraEm: 1
+    });
+  });
+  await assertSucceeds(getDoc(doc(db('pendente'), 'usuarios/pendente')));
+  await assertFails(getDoc(doc(db('pendente'), 'perfis_publicos/alice')));
+  await assertFails(addDoc(collection(db('pendente'), 'chat_global'), {
+    uid: 'pendente', texto: 'Não deve publicar'
+  }));
+  await assertFails(getDoc(doc(db('expirado'), 'perfis_publicos/alice')));
+});
 
 test('usuário lê apenas o próprio documento privado', async () => {
   await assertSucceeds(getDoc(doc(db('alice'), 'usuarios/alice')));
