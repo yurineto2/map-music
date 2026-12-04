@@ -152,6 +152,14 @@ test('custom claim administrativa autoriza operações administrativas', async (
   }));
 });
 
+test('histórico de mensagens da sala não é visível a usuários externos', async () => {
+  await assertFails(getDocs(collection(db('bob'), 'salas/SALA1/mensagens')));
+  await updateDoc(doc(db('bob'), 'salas/SALA1'), {
+    viewers: { bob: 'Bob' }, onlineCount: 2
+  });
+  await assertSucceeds(getDocs(collection(db('bob'), 'salas/SALA1/mensagens')));
+});
+
 test('mensagem de sala exige participação e UID próprio', async () => {
   await updateDoc(doc(db('bob'), 'salas/SALA1'), {
     viewers: { bob: 'Bob' }, onlineCount: 2
