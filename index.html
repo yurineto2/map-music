@@ -964,6 +964,33 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
       return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 30000);
     },
+    async enviarChatGlobal(msg) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || !msg || typeof msg.texto !== 'string') return false;
+        const texto = msg.texto.trim();
+        if (!texto || texto.length > 1000) return false;
+        const payload = {
+          uid,
+          nome: String(msg.nome || 'Músico').slice(0, 80),
+          instrumento: String(msg.instrumento || '').slice(0, 60),
+          foto: String(msg.foto || '').slice(0, 3000),
+          texto,
+          hora: String(msg.hora || '').slice(0, 12),
+          _t: String(Date.now())
+        };
+        return await _add('chat_global', payload);
+      } catch(e) { return false; }
+    },
+    async excluirChatGlobalMsg(id) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof id !== 'string' || !id || id.indexOf('/') !== -1) return false;
+        const msg = await _get('chat_global/' + id);
+        if (!msg || (msg.uid !== uid && !(await _sessionEhAdmin()))) return false;
+        return await _delete('chat_global/' + id);
+      } catch(e) { return false; }
+    },
     async sugestoes(uid) {
       try {
         const rows = await _query('perfis_publicos', [], 'atualizadoEm', 20);
@@ -13979,8 +14006,8 @@ function enviarChatGlobal() {
   _chatGlobalAppendMsg(Object.assign({}, msg, { id: tempId }), true);
 
   // Envia para o Firebase
-  if (window._fb && window._fb._add) {
-    window._fb._add(_CHAT_GLOBAL_COL, msg).then(function(ok) {
+  if (window._fb && window._fb.enviarChatGlobal) {
+    window._fb.enviarChatGlobal(msg).then(function(ok) {
       if (!ok) {
         // Falhou — remove a mensagem temporária
         var el = document.querySelector('[data-id="' + tempId + '"]');
@@ -14040,8 +14067,8 @@ function _chatGlobalAppendMsg(msg, isTemp) {
 }
 
 function excluirChatGlobalMsg(id, btnEl) {
-  if (!id || !window._fb || !window._fb._delete) return;
-  window._fb._delete(_CHAT_GLOBAL_COL + '/' + id).then(function(ok) {
+  if (!id || !window._fb || !window._fb.excluirChatGlobalMsg) return;
+  window._fb.excluirChatGlobalMsg(id).then(function(ok) {
     if (ok && btnEl) {
       var msgEl = btnEl.closest('.chat-global-msg');
       if (msgEl) msgEl.remove();
