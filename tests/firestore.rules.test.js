@@ -314,9 +314,10 @@ test('backup é privado e só pode ser alterado pelo proprietário', async () =>
   await assertFails(updateDoc(doc(alice, 'backups/alice'), { segredo: 'não permitido' }));
 });
 
-test('estatística é privada e aceita somente os campos usados pelo aplicativo', async () => {
+test('estatística é privada, preserva campos antigos e restringe novas alterações', async () => {
   await seed('estatisticas/alice', {
     uid: 'alice',
+    total: 10,
     totalMusicas: 10,
     totalEventos: 2,
     bpmMedio: 120,
