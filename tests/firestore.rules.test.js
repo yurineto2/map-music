@@ -199,9 +199,9 @@ test('cadastro só pode criar perfil próprio pendente e não pode se ativar', a
 });
 
 test('custom claim administrativa autoriza operações administrativas', async () => {
-  await assertSucceeds(updateDoc(doc(db('moderador', { admin: true }), 'usuarios/bob'), {
-    status: 'bloqueado'
-  }));
+  const adminDb = db('moderador', { admin: true });
+  await assertSucceeds(updateDoc(doc(adminDb, 'usuarios/bob'), { status: 'bloqueado' }));
+  await assertSucceeds(getDoc(doc(adminDb, 'perfis_publicos/alice')));
 });
 
 test('presença só pode ser gravada pelo UID dono', async () => {
