@@ -545,21 +545,50 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return 'Erro: ' + code;
   }
 
+  // Dados de diretório ficam separados dos dados privados da conta.
+  // Email e status nunca entram na coleção consultável por outros usuários.
+  function _perfilPublicoDados(uid, dados) {
+    dados = dados || {};
+    var campos = [
+      'nome', 'nomeUsuario', 'instrumento', 'profileId',
+      'foto', 'fotoUrl', 'fotoPerfil',
+      'fotoOffX', 'fotoOffY', 'fotoZoom', 'fotoPosX', 'fotoPosY',
+      'bannerOffX', 'bannerOffY', 'bannerZoom', 'bannerPosX', 'bannerPosY'
+    ];
+    var publico = { uid: uid };
+    campos.forEach(function(k) {
+      if (Object.prototype.hasOwnProperty.call(dados, k) && dados[k] !== undefined) {
+        publico[k] = dados[k];
+      }
+    });
+    publico.nomeLower = String(dados.nomeUsuario || dados.nome || '').toLowerCase();
+    publico.atualizadoEm = Date.now();
+    return publico;
+  }
+
+  function _perfilPrivadoDados(uid, dados) {
+    dados = dados || {};
+    var privado = { uid: uid, atualizadoEm: Date.now() };
+    ['email', 'status', 'statusEm', 'acessoExpiraEm', 'criadoEm'].forEach(function(k) {
+      if (Object.prototype.hasOwnProperty.call(dados, k) && dados[k] !== undefined) {
+        privado[k] = dados[k];
+      }
+    });
+    return privado;
+  }
+
   window._fb = {
 
     async salvarPerfil(uid, dados) {
       try {
-        return await _set('usuarios/' + uid, {
-          ...dados, uid,
-          nomeLower: (dados.nome || '').toLowerCase()
-        }, true);
-      } catch(e) {}
+        return await _set('usuarios_publicos/' + uid, _perfilPublicoDados(uid, dados), true);
+      } catch(e) { return false; }
     },
 
     async buscarUsuarios(termo) {
       try {
         const t = termo.toLowerCase().trim();
-        const _res = await _query('usuarios', [['nomeLower','>=',t],['nomeLower','<=',t+'\uf8ff']], 'nomeLower', 15);
+        const _res = await _query('usuarios_publicos', [['nomeLower','>=',t],['nomeLower','<=',t+'\uf8ff']], 'nomeLower', 15);
         return _res.filter(function(u){ return u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin'; });
       } catch(e) { return []; }
     },
@@ -567,7 +596,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async verificarNomeDisponivel(nomeUsuario) {
       try {
         const t = nomeUsuario.toLowerCase().trim();
-        const res = await _query('usuarios', [['nomeLower','==',t]], null, 1);
+        const res = await _query('usuarios_publicos', [['nomeLower','==',t]], null, 1);
         return res.length === 0;
       } catch(e) { return true; }
     },
@@ -607,10 +636,41 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       return baseUrl + '?lseg=' + token;
     },
 
+    async carregarPerfilPublico(uid) {
+      try { return await _get('usuarios_publicos/' + uid); }
+      catch(e) { return null; }
+    },
+    async carregarLinkSocial(uid) {
+      try { return await _get('usuarios_sociais/' + uid); }
+      catch(e) { return null; }
+    },
     async carregarPerfilPorUid(uid) {
       if (uid === 'admin_local' || uid === 'admin') return null;
+      if (_authSession.uid !== uid) return this.carregarPerfilPublico(uid);
       try {
-        return await _get('usuarios/' + uid);
+        let privado = await _get('usuarios_privados/' + uid);
+        let publico = await _get('usuarios_publicos/' + uid);
+        let social = await _get('usuarios_sociais/' + uid);
+
+        // Migração: cada usuário lê seu próprio documento legado e o divide
+        // em coleções privadas, públicas e sociais.
+        if (!privado) {
+          const legado = await _get('usuarios/' + uid);
+          if (legado) {
+            const salvou = await this.salvarPerfilCompleto(uid, legado);
+            if (salvou) {
+              privado = _perfilPrivadoDados(uid, legado);
+              publico = _perfilPublicoDados(uid, legado);
+              if (Object.prototype.hasOwnProperty.call(legado, 'link')) {
+                social = { uid: uid, link: legado.link || null };
+              }
+            } else {
+              return legado;
+            }
+          }
+        }
+        if (!privado) return null;
+        return Object.assign({}, privado, publico || {}, social || {});
       } catch(e) { return null; }
     },
 
@@ -708,12 +768,18 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async salvarPerfilCompleto(uid, dados) {
-      if (uid === 'admin_local' || uid === 'admin') return true; // admin nunca vai para o Firestore
+      if (uid === 'admin_local' || uid === 'admin') return false;
+      if (_authSession.uid !== uid) return false;
       try {
-        return await _set('usuarios/' + uid, {
-          ...dados, uid,
-          nomeLower: (dados.nomeUsuario || dados.nome || '').toLowerCase()
-        }, true);
+        const tarefas = [
+          _set('usuarios_privados/' + uid, _perfilPrivadoDados(uid, dados), true),
+          _set('usuarios_publicos/' + uid, _perfilPublicoDados(uid, dados), true)
+        ];
+        if (Object.prototype.hasOwnProperty.call(dados || {}, 'link')) {
+          tarefas.push(_set('usuarios_sociais/' + uid, { uid: uid, link: dados.link || null }, true));
+        }
+        const resultados = await Promise.all(tarefas);
+        return resultados.every(Boolean);
       } catch(e) { return false; }
     },
 
@@ -752,7 +818,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const vistos = new Set();
         const uniq = amigos.filter(a => { if (vistos.has(a.uid)) return false; vistos.add(a.uid); return true; });
         // Busca perfil real de cada amigo para nome e foto atualizados
-        const perfis = await Promise.all(uniq.map(a => _get('usuarios/' + a.uid).catch(() => null)));
+        const perfis = await Promise.all(uniq.map(a => _get('usuarios_publicos/' + a.uid).catch(() => null)));
         return uniq.map((a, i) => {
           const p = perfis[i];
           return {
@@ -792,7 +858,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async sugestoes(uid) {
       try {
-        const rows = await _query('usuarios', [], 'atualizadoEm', 20);
+        const rows = await _query('usuarios_publicos', [], 'atualizadoEm', 20);
         return rows.filter(u => u.uid !== uid && u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin' && u.nome !== 'Admin');
       } catch(e) { return []; }
     },
@@ -883,7 +949,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async buscarPorProfileId(profileId) {
       try {
         const pid = String(profileId).replace(/[^0-9]/g,'').slice(0,8);
-        const rows = await _query('usuarios', [['profileId','==',pid]], null, 1);
+        const rows = await _query('usuarios_publicos', [['profileId','==',pid]], null, 1);
         return rows && rows.length > 0 ? rows[0] : null;
       } catch(e) { return null; }
     },
@@ -1064,7 +1130,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async listarTodosUsuarios(limite) {
       try {
         const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-          + '/databases/(default)/documents/usuarios?pageSize=' + (limite || 200)
+          + '/databases/(default)/documents/usuarios_privados?pageSize=' + (limite || 200)
           + '&key=' + _API_KEY;
         const r = await _ft(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
         if (!r.ok) return [];
@@ -1076,7 +1142,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async admSetStatus(uid, status) {
       try {
-        await _set('usuarios/' + uid, { status: status, statusEm: Date.now() }, true);
+        await _set('usuarios_privados/' + uid, { status: status, statusEm: Date.now() }, true);
         return true;
       } catch(e) { return false; }
     },
@@ -1084,13 +1150,20 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         var dados = { status: status, statusEm: Date.now() };
         if (expiraEm) dados.acessoExpiraEm = expiraEm;
-        await _set('usuarios/' + uid, dados, true);
+        await _set('usuarios_privados/' + uid, dados, true);
         return true;
       } catch(e) { return false; }
     },
     async admRemoverConta(uid) {
-      try { await _delete('usuarios/' + uid); return true; }
-      catch(e) { return false; }
+      try {
+        const resultados = await Promise.all([
+          _delete('usuarios_privados/' + uid),
+          _delete('usuarios_publicos/' + uid),
+          _delete('usuarios_sociais/' + uid),
+          _delete('usuarios/' + uid)
+        ]);
+        return resultados.every(Boolean);
+      } catch(e) { return false; }
     },
 
     // Deleta conta do Firebase Auth usando reautenticação (para o próprio usuário)
@@ -8483,8 +8556,15 @@ async function verPerfilUsuario(uid) {
   modal.style.display = 'flex';
 
   try {
-    const u = await window._fb.carregarPerfilPorUid(uid);
+    const u = await window._fb.carregarPerfilPublico(uid);
     if (!u) { showToast('Perfil nao encontrado'); modal.style.display = 'none'; return; }
+    const meuUid = localStorage.getItem('map_uid_v1');
+    const amigosUids = _amigosCache.map(a => a.uid);
+    const ehAmigo = amigosUids.includes(uid);
+    if (ehAmigo && window._fb.carregarLinkSocial) {
+      const social = await window._fb.carregarLinkSocial(uid);
+      if (social && social.link) u.link = social.link;
+    }
 
     const nome = u.nome || u.nomeUsuario || '—';
     const inicial = nome.charAt(0).toUpperCase();
@@ -8517,9 +8597,6 @@ async function verPerfilUsuario(uid) {
     document.getElementById('pp-id').textContent = pid.length >= 7 ? pid.slice(0,4) + ' ' + pid.slice(4,8) : pid;
 
     // Botao adicionar (se nao for amigo ja)
-    const meuUid = localStorage.getItem('map_uid_v1');
-    const amigosUids = _amigosCache.map(a => a.uid);
-    const ehAmigo = amigosUids.includes(uid);
 
     // Link social — só exibe para amigos
     var ppLinkEl = document.getElementById('pp-link');
