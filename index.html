@@ -675,10 +675,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (!privado) {
           const legado = await _get('usuarios/' + uid);
           if (legado) {
-            const salvou = await this.salvarPerfilCompleto(uid, legado);
+            // O status legado não é confiável: as regras antigas permitiam escrita pública.
+            // A conta volta para pendente até uma aprovação feita por administrador real.
+            const legadoSeguro = Object.assign({}, legado, { status: 'pendente' });
+            const salvou = await this.salvarPerfilCompleto(uid, legadoSeguro);
             if (salvou) {
-              privado = _perfilPrivadoDados(uid, legado);
-              publico = _perfilPublicoDados(uid, legado);
+              privado = _perfilPrivadoDados(uid, legadoSeguro);
+              publico = _perfilPublicoDados(uid, legadoSeguro);
               if (Object.prototype.hasOwnProperty.call(legado, 'link')) {
                 social = { uid: uid, link: legado.link || null };
               }
@@ -1801,7 +1804,7 @@ async function obFazerLogin() {
       instrumento: perfilLocalMigracao.instrumento || null,
       profileId: perfilLocalMigracao.profileId || '',
       criadoEm: perfilLocalMigracao.criadoEm || Date.now(),
-      status: perfilLocalMigracao.status || 'ativo'
+      status: 'pendente'
     };
     const migrou = await window._fb.salvarPerfilCompleto(uid, perfilMigrado);
     if (migrou) perfil = Object.assign({ uid: uid }, perfilMigrado);
