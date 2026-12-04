@@ -189,3 +189,11 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - `amigosOnline` exige sessão, filtra UIDs válidos, remove o próprio UID e limita a consulta a 50 documentos. A regra do servidor ainda deve exigir amizade aceita para leitura de presença de terceiros.
 - Verificações estáticas de contrato dessas 11 operações passaram. A proteção definitiva continua dependendo de regras Firestore, porque o código cliente não é uma fronteira de segurança.
 
+
+
+### Chat global — autoria e exclusão
+- A criação de mensagem agora passa por método dedicado que deriva `uid` da sessão, monta payload controlado e rejeita texto vazio ou acima de 1.000 caracteres.
+- A exclusão agora lê a mensagem e só permite ao autor ou a administrador removê-la; a interface deixou de chamar o helper genérico `_delete` diretamente.
+- Dados de avatar foram preservados sem truncamento para não quebrar imagens existentes; o limite de tamanho do documento deve ser definido nas regras após verificar os tamanhos reais usados pelo app.
+- Verificações estáticas confirmaram que a UI usa os métodos dedicados e que o envio não chama mais `_add` diretamente. As regras do servidor ainda devem exigir usuário autenticado, UID do autor igual ao token, campos permitidos, limite de texto e exclusão por autor/admin.
+
