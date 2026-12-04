@@ -1053,7 +1053,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
           + '/databases/(default)/documents/shows_voc?pageSize=200'
           + '&key=' + _API_KEY;
-        const r = await _ft(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
         if (!r.ok) return [];
         const data = await r.json();
         return (data.documents || []).filter(function(doc) {
@@ -1071,7 +1071,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
           + '/databases/(default)/documents/letras_voc?pageSize=200'
           + '&key=' + _API_KEY;
-        const r = await _ft(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
         if (!r.ok) return [];
         const data = await r.json();
         return (data.documents || []).filter(function(doc) {
@@ -1086,10 +1086,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async listarTodosUsuarios(limite) {
       try {
+        if (!_sessionEhAdmin()) return [];
         const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
           + '/databases/(default)/documents/usuarios?pageSize=' + (limite || 200)
           + '&key=' + _API_KEY;
-        const r = await _ft(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
         if (!r.ok) return [];
         const data = await r.json();
         return (data.documents || []).map(function(doc) {
@@ -1826,7 +1827,7 @@ async function obDiagnosticarConexao() {
 
   try {
     var r1 = await Promise.race([
-      fetch('https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents?pageSize=1&key=' + API_KEY, {mode:'cors'}),
+      _ftFirestore('https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents?pageSize=1&key=' + API_KEY, {mode:'cors'}),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
     ]);
     linhas.push('Firestore: ' + r1.status);
@@ -8836,16 +8837,14 @@ async function diagnosticarSala() {
     .map(function(id){ return document.getElementById(id).value; }).join('').trim().toUpperCase();
   if (code.length !== 4) { setConnStatus('Digite o codigo de 4 digitos primeiro.', 'error'); return; }
 
-  var PROJECT = 'map-music-eb8aa';
-  var API_KEY = 'AIzaSyBausGqamGuEbxV8NdHfuRY0Tx21LELj-Y';
-  var BASE = 'https://firestore.googleapis.com/v1/projects/' + PROJECT + '/databases/(default)/documents';
+  var BASE = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents';
 
   setConnStatus('Passo 1/3 — Testando conectividade...', 'loading');
 
   var pingOk = false, pingStatus = 0, pingMsg = '';
   try {
     var r1 = await Promise.race([
-      fetch(BASE + '?pageSize=1&key=' + API_KEY),
+      _ftFirestore(BASE + '?pageSize=1&key=' + _API_KEY),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
     ]);
     pingStatus = r1.status;
@@ -8863,7 +8862,7 @@ async function diagnosticarSala() {
   var salaStatus = 0, salaBody = null;
   try {
     var r2 = await Promise.race([
-      fetch(BASE + '/salas/' + code + '?key=' + API_KEY),
+      _ftFirestore(BASE + '/salas/' + code + '?key=' + _API_KEY),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
     ]);
     salaStatus = r2.status;
@@ -8874,7 +8873,7 @@ async function diagnosticarSala() {
   }
 
   if (salaStatus === 403 || salaStatus === 401) {
-    setConnStatus('REGRAS DO FIRESTORE BLOQUEIAM (HTTP ' + salaStatus + ')\n\nSolucao:\n1. Acesse console.firebase.google.com\n2. Projeto "map-music-eb8aa"\n3. Firestore Database > Regras\n4. Mude para: allow read, write: if true;', 'error');
+    setConnStatus('ACESSO NEGADO (HTTP ' + salaStatus + ')\n\nVerifique se você está conectado à sua conta e se as regras do Firestore permitem consultar esta sala.', 'error');
     return;
   }
   if (salaStatus === 404 || (salaBody && salaBody.error && salaBody.error.code === 404)) {
