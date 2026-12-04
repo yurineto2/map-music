@@ -262,6 +262,9 @@ test('criação de sala exige host autenticado e contador inicial coerente', asy
   await assertFails(setDoc(doc(db('alice'), 'salas/87654323'), {
     codigo: '87654323', hostUid: 'alice', ativa: true, onlineCount: 50, estado: '{}'
   }));
+  await assertFails(setDoc(doc(db('alice'), 'salas/1235'), {
+    codigo: '1235', hostUid: 'alice', ativa: true, onlineCount: 1, estado: '{}'
+  }));
 });
 
 test('códigos antigos de quatro dígitos não permitem novas entradas', async () => {
