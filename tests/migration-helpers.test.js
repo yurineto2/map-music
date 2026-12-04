@@ -60,3 +60,25 @@ test('APPLY permanece bloqueado mesmo com projeto e backup declarados até exist
   const env = { MAP_MUSIC_ALLOW_PRODUCTION_MIGRATION: 'I_UNDERSTAND_PRODUCTION_WRITES' };
   assert.deepEqual(validateApplyGate(options, env), { allowed: false, reason: 'apply_temporarily_disabled_until_preflight_and_rollback' });
 });
+
+test('pré-auditoria conta perfis inválidos e categorias sem expor dados', () => {
+  const audit = require('../scripts/migration-helpers').createProfileAuditAccumulator();
+  audit.add('u1', { nome: 'Ana', profileId: 'ABC123' });
+  audit.add('u2', { instrumento: 'Voz', profileId: 'ABC123' });
+  const report = audit.report();
+  assert.equal(report.scanned, 2);
+  assert.equal(report.eligible, 1);
+  assert.equal(report.invalid, 1);
+  assert.equal(report.duplicateProfileIds, 1);
+  assert.equal(report.issueCounts.missing_public_identity, 1);
+  assert.equal(JSON.stringify(report).includes('Ana'), false);
+});
+test('pré-auditoria identifica nomes de usuário duplicados e links inválidos', () => {
+  const audit = require('../scripts/migration-helpers').createProfileAuditAccumulator();
+  audit.add('u1', { nome: 'Ana', nomeUsuario: 'ana', link: 'https://example.com' });
+  audit.add('u2', { nome: 'Bia', nomeUsuario: 'ANA', link: 'https://user:pass@example.com' });
+  const report = audit.report();
+  assert.equal(report.duplicateUsernames, 1);
+  assert.equal(report.linksValid, 1);
+  assert.equal(report.linksInvalid, 1);
+});
