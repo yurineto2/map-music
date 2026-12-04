@@ -44,11 +44,21 @@ async function run() {
   let vocalDocsTagged = 0;
   let vocalDocsSkipped = 0;
   let socialLinksToMigrate = 0;
+  let usersSetToPending = 0;
   let conflicts = 0;
   const writes = [];
 
   for (const userDoc of users) {
     const data = userDoc.data() || {};
+    if (!data.status) {
+      usersSetToPending++;
+      writes.push({
+        type: 'user-status',
+        ref: userDoc.ref,
+        data: { status: 'pendente' },
+        merge: true
+      });
+    }
     const publicData = projectPublicProfile(userDoc.id, data);
     const publicRef = db.collection('perfis_publicos').doc(userDoc.id);
     const existing = await publicRef.get();
@@ -98,6 +108,7 @@ async function run() {
     vocalDocumentsToTag: vocalDocsTagged,
     vocalDocumentsSkippedWithoutMatchingUidPrefix: vocalDocsSkipped,
     socialLinksToMigrate,
+    usersSetToPending,
     ownershipConflicts: conflicts,
     writesPlanned: writes.length
   }, null, 2));
