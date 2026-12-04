@@ -91,7 +91,7 @@ async function migrateOwnedCollection(collectionName, validUserIds) {
       let ownerUid = typeof source.ownerUid === 'string' ? source.ownerUid : '';
 
       if (ownerUid) {
-        if (!validUserIds.has(ownerUid)) {
+        if (!validUserIds.has(ownerUid) || !doc.id.startsWith(ownerUid + '_')) {
           skipped++;
           continue;
         }
