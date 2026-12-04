@@ -442,8 +442,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const code = err.error && err.error.code;
         // 403 = regras bloqueiam, não adianta tentar novamente
         if (code === 403 || code === 401) {
-          if (window._DEBUG) console.error('Firebase 403: Regras bloqueando. Firebase Console → Firestore → Regras → allow read, write: if true');
-          if (typeof showToast === 'function') showToast('Firestore bloqueado (403). Verifique as Regras no Firebase Console.');
+          if (window._DEBUG) console.error('Firebase 403: operação negada pelas regras de segurança. Verifique a sessão e as permissões do usuário.');
+          if (typeof showToast === 'function') showToast('Acesso não autorizado pelo Firebase. Verifique sua conta ou permissão.');
           return false;
         }
         if (attempt < retries) await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
@@ -656,7 +656,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async carregarPerfilPorUid(uid) {
       if (uid === 'admin_local' || uid === 'admin') return null;
       try {
-        return await _get('perfis_publicos/' + uid);
+        return await _get('usuarios/' + uid);
       } catch(e) { return null; }
     },
 
@@ -1177,6 +1177,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (!(await _sessionEhAdmin())) return false;
         if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
             uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
+        await _delete('perfis_publicos/' + uid);
         return await _delete('usuarios/' + uid);
       } catch(e) { return false; }
     },
@@ -1184,6 +1185,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         if (!_authSession || typeof uid !== 'string' || uid !== _authSession.uid ||
             uid.indexOf('/') !== -1) return false;
+        await _delete('perfis_publicos/' + uid);
         return await _delete('usuarios/' + uid);
       } catch(e) { return false; }
     },
