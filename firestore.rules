@@ -78,7 +78,8 @@ service cloud.firestore {
         && request.resource.data.uid == uid
         && request.resource.data.keys().hasOnly(['uid', 'link'])
         && request.resource.data.link is string
-        && request.resource.data.link.matches('^https?://.*
+        && request.resource.data.link.size() > 0
+        && request.resource.data.link.size() <= 500;
       allow delete: if ownerOrAdmin(uid);
     }
 
@@ -163,7 +164,10 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.hostUid == request.auth.uid
         && request.resource.data.codigo == codigo
-        && request.resource.data.ativa == true;
+        && request.resource.data.ativa == true
+        && request.resource.data.onlineCount == 1
+        && (!request.resource.data.keys().hasAny(['viewers'])
+          || request.resource.data.viewers is map);
       allow update: if signedIn() && (
         (
           resource.data.hostUid == request.auth.uid
@@ -187,7 +191,7 @@ service cloud.firestore {
           && (
             request.resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
               ? request.resource.data.viewers[request.auth.uid] is string
-              : resource.data.viewers.keys().hasAny([request.auth.uid])
+              : resource.data.get('viewers', {}).keys().hasAny([request.auth.uid])
           )
           && request.resource.data.onlineCount == request.resource.data.viewers.size() + 1
         )
@@ -212,8 +216,11 @@ service cloud.firestore {
           && salaExisteEAtiva()
           && participanteDaSala()
           && request.resource.data.uid == request.auth.uid
-          && request.resource.data.texto is string
-          && request.resource.data.texto.size() <= 2000;
+          && request.resource.data.keys().hasOnly(['tipo', 'uid', 'nome', '_t'])
+          && request.resource.data.tipo == 'leave'
+          && request.resource.data.nome is string
+          && request.resource.data.nome.size() <= 80
+          && request.resource.data._t is number;
         allow update: if false;
         allow delete: if isAdmin()
           || (signedIn() && resource.data.uid == request.auth.uid);
