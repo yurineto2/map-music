@@ -151,3 +151,14 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - Inspeção estática do código na branch `security/firestore-hardening`; não houve execução do app, teste de runtime, teste no Emulator Suite, migração ou acesso ao Firebase real.
 - Nenhuma regra foi publicada e a branch original permanece intocada.
 - A próxima implementação deve adaptar os contratos do cliente antes de escrever regras finais. Em particular, a presença individual de sala e as consultas de `shows_voc`/`letras_voc` exigem mudanças coordenadas no código e migração compatível com documentos antigos.
+
+
+### Refatoração de presença das salas — aplicada no cliente
+- A presença deixou de ser gravada no mapa compartilhado `salas/{codigo}.viewers`. Cada viewer grava/apaga somente `salas/{codigo}/participantes/{uid}`, e o método confere que o UID informado corresponde à sessão autenticada.
+- O documento principal da sala permanece reservado ao host para estado musical, avisos e encerramento. Criação/reconexão, broadcast e encerramento agora verificam `hostUid == _authSession.uid` antes da gravação.
+- Os listeners reconstroem o mapa de viewers a partir da subcoleção `participantes`; o contador é derivado da quantidade de documentos de participantes mais o host, não de um número enviado por um viewer.
+- Removido o antigo envio de eventos de presença pela subcoleção `mensagens`; entrada/saída agora é detectada pela diferença entre os documentos de participantes. Dados históricos de `mensagens` não foram apagados.
+- A consulta de participantes falha de forma fechada: se a leitura da subcoleção falhar, o cliente não trata a lista como vazia e não exibe um contador inventado.
+- Verificação estática após a refatoração: 10 verificações estruturais passaram (uso de subcoleção, UID da sessão, escrita/exclusão do próprio documento, remoção de gravação do mapa completo, autorização do host e remoção das gravações genéricas da UI).
+- Requisito de regras: adicionar política para `salas/{codigo}/participantes/{uid}`: leitura apenas para usuários autenticados autorizados a visualizar a sala; criação/atualização/exclusão somente pelo próprio UID, com validação de campos/tamanho e sala ativa. A escrita do documento principal deve ficar restrita ao host. Não publicar regras até concluir e testar essa política.
+
