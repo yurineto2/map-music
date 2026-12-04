@@ -128,10 +128,12 @@ if (options.help) {
   process.exit(0);
 }
 validateOptions(options);
+const applyGate = validateApplyGate(options);
+if (!applyGate.allowed) throw new Error('APPLY bloqueado pela proteção adicional: ' + applyGate.reason + '.');
 
 const APPLY = options.apply;
 const admin = require('firebase-admin');
-const { inferLegacyOwnerUid } = require('./migration-helpers');
+const { inferLegacyOwnerUid, validatePublicProfileSource, validateSocialLink, validateApplyGate } = require('./migration-helpers');
 
 if (!admin.apps.length) {
   admin.initializeApp({ projectId: TARGET_PROJECT });
@@ -164,7 +166,6 @@ function buildPublicProfile(uid, source) {
 }
 
 async function migrateOwnedCollection(collectionName, validUserIds) {
-  const owners = Array.from(validUserIds).sort((a, b) => b.length - a.length);
   let lastDoc = null;
   let scanned = 0;
   let eligible = 0;
@@ -234,6 +235,8 @@ async function main() {
   let eligible = 0;
   let links = 0;
   let skipped = 0;
+  let invalidProfiles = 0;
+  let invalidLinks = 0;
   const validUserIds = new Set();
   let batch = db.batch();
   let batchWrites = 0;
@@ -268,14 +271,18 @@ async function main() {
       }
       validUserIds.add(uid);
 
-      const publicProfile = buildPublicProfile(uid, source);
-      if (!publicProfile.nome && !publicProfile.nomeUsuario && !publicProfile.profileId) {
+      const profileValidation = validatePublicProfileSource(source);
+      if (!profileValidation.valid) {
+        invalidProfiles++;
         skipped++;
         continue;
       }
+      const publicProfile = buildPublicProfile(uid, source);
+      const socialLink = validateSocialLink(source.link);
+      if (!socialLink.valid) invalidLinks++;
 
       eligible++;
-      if (typeof source.link === 'string' && source.link.trim()) links++;
+      if (socialLink.valid && socialLink.normalized) links++;
 
       if (APPLY) {
         // Remove campos privados/legados que possam existir em perfis_publicos
@@ -297,10 +304,10 @@ async function main() {
           batchWrites = 0;
         }
 
-        if (typeof source.link === 'string' && source.link.trim()) {
+        if (socialLink.valid && socialLink.normalized) {
           batch.set(db.collection('perfis_links').doc(uid), {
             uid,
-            link: source.link.trim(),
+            link: socialLink.normalized,
             atualizadoEm: Date.now()
           }, { merge: true });
           batchWrites++;
@@ -325,6 +332,8 @@ async function main() {
   console.log('Perfis públicos elegíveis: ' + eligible);
   console.log('Links sociais separados: ' + links);
   console.log('Documentos ignorados: ' + skipped);
+  console.log('Perfis inválidos por tipo/tamanho/identidade: ' + invalidProfiles);
+  console.log('Links sociais inválidos (não serão copiados): ' + invalidLinks);
   console.log('Modo: ' + (APPLY ? 'APPLY' : 'DRY-RUN'));
   console.log('Nenhum documento da coleção usuarios foi apagado ou alterado.');
 
