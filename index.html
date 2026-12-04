@@ -785,12 +785,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async enviarSolicitacao(deUid, deNome, deInst, paraUid, paraNome, paraInst) {
       try {
-        await _set('solicitacoes/' + deUid + '_' + paraUid, {
+        if (_authSession.uid !== deUid || !paraUid || deUid === paraUid) return false;
+        return await _set('solicitacoes/' + deUid + '_' + paraUid, {
           de: deUid, deNome, deInst: deInst || '',
           para: paraUid, paraNome: paraNome || '', paraInst: paraInst || '',
-          status: 'pendente'
+          status: 'pendente', criadoEm: Date.now()
         }, false);
-        return true;
       } catch(e) { return false; }
     },
     async aceitarSolicitacao(solId) {
@@ -847,9 +847,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async enviarNotifParaUsuario(paraUid, dados) {
       try {
+        const remetente = _authSession.uid;
+        if (!remetente || !paraUid || !dados) return false;
         const id = Date.now() + '_' + Math.random().toString(36).slice(2,7);
-        await _set('notificacoes/' + paraUid + '_' + id, { ...dados, id, para: paraUid, lida: false });
-        return true;
+        return await _set('notificacoes/' + paraUid + '_' + id, {
+          ...dados, id, de: remetente, para: paraUid, lida: false, criadoEm: Date.now()
+        }, false);
       } catch(e) { return false; }
     },
 
@@ -1074,7 +1077,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try { 
         await _set('presenca/' + uid, { uid, nome, instrumento: instrumento || '', online: true, onlineEm: Date.now() }, true);
         if (profileId) {
-          await _set('usuarios/' + uid, { uid, nome, nomeLower: nome.toLowerCase(), instrumento: instrumento || null, profileId, atualizadoEm: Date.now() }, true);
+          await _set('usuarios_publicos/' + uid, _perfilPublicoDados(uid, {
+            uid, nome, nomeUsuario: nome, nomeLower: nome.toLowerCase(),
+            instrumento: instrumento || null, profileId, atualizadoEm: Date.now()
+          }), true);
         }
       } catch(e) {}
     },
