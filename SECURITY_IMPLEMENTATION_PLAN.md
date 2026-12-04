@@ -255,3 +255,14 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 
 - **Ajuste complementar:** o método `salvarPerfil`, usado também na sincronização automática ao carregar o Firebase, agora consulta primeiro `usuarios/{uid}`; se não existir, cria o documento com `status: 'pendente'`. Se já existir, não altera status. Assim, os dois caminhos de gravação de perfil do próprio usuário seguem a mesma política de ativação pendente.
 
+
+
+### Rascunho inicial de regras Firestore — NÃO PUBLICAR
+- Foi criado `firestore.rules.draft` somente na branch `security/firestore-hardening`. O arquivo cobre as coleções identificadas e termina com negação padrão para caminhos não mapeados.
+- Políticas previstas: dados privados por proprietário; administração somente por `request.auth.token.admin`; solicitações/notificações por participante; links sociais apenas para amizade aceita; presença de amigos; host controla documento da sala e cada viewer controla apenas o próprio documento; links públicos permitem leitura individual, mas não listagem; coleções antigas sem uso e links seguros ficam bloqueados.
+- Foram incluídos limites de campos e tamanhos para payloads comuns. Ainda é necessário confrontar o rascunho com dados reais e todos os fluxos do app.
+- O arquivo é deliberadamente chamado `.draft`, não está configurado como arquivo ativo e não foi publicado. Não copiar para o Firebase Console antes de executar testes no Emulator Suite e resolver os bloqueios listados.
+- O fluxo administrativo de links seguros foi desativado na interface porque não existe implementação de resgate/verificação. O app agora informa indisponibilidade em vez de apresentar um link que não funcionaria.
+- Validação do código cliente: 19/19 verificações estáticas passaram antes dos últimos ajustes de comentários e links. Não são testes de runtime.
+- GitHub Actions não retornou workflows para o commit consultado. O status Vercel retornou falha por limite de builds do plano (`build-rate-limit`), não por relatório de erro de compilação. Portanto, o build não está validado.
+
