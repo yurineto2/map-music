@@ -39,7 +39,7 @@ npm install
 npm run test:all
 ```
 
-O primeiro comando instala Firebase CLI e bibliotecas de teste. O segundo inicia o emulador Firestore temporário e executa os testes. Nenhum deploy é executado.
+O primeiro comando instala Firebase CLI e bibliotecas de teste. O segundo valida a sintaxe dos scripts, executa os testes de regras no emulador Firestore e roda um teste de integração Auth + Firestore que verifica cadastro pendente, bloqueio de autoativação, acesso de conta ativa e custom claim administrativa. Nenhum deploy é executado.
 
 Para testar manualmente o app sem tocar no Firebase de produção:
 1. Execute `npm run emulator:start` para iniciar Auth, Firestore e a interface local dos emuladores.
@@ -53,7 +53,7 @@ O servidor web usa a porta 8080 e o emulador Firestore usa 8085 para evitar conf
 
 ## Limites antes da publicação
 
-- A bateria automatizada foi executada no GitHub Actions com o emulador Firestore: 20 testes aprovados, 0 falhas; a verificação de sintaxe também validou os 10 scripts inline e os JSON de configuração.
+- A bateria automatizada inclui 21 testes de regras Firestore, verificação de sintaxe dos scripts e teste de integração Auth + Firestore Emulator. A execução mais recente bem-sucedida antes da inclusão do teste de integração aprovou 21 testes de regras; a nova bateria completa está em validação no GitHub Actions.
 - A migração de documentos existentes precisa ser feita e conferida com backup.
 - A atribuição da custom claim administrativa precisa ser executada em ambiente confiável, após confirmação do UID e da service account.
 - Os fluxos de sala e notificações devem ser validados no emulador e depois em projeto Firebase de homologação separado.
