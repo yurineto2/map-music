@@ -62,6 +62,18 @@ test('perfil público é legível por usuário autenticado, mas só o dono o alt
   await assertSucceeds(updateDoc(doc(db('alice'), 'perfis_publicos/alice'), { nome: 'Alice Atualizada' }));
 });
 
+test('perfil público não aceita email, status ou link social privado', async () => {
+  await assertFails(setDoc(doc(db('alice'), 'perfis_publicos/alice2'), {
+    uid: 'alice', nome: 'Alice', email: 'alice@example.test'
+  }));
+  await assertFails(setDoc(doc(db('alice'), 'perfis_publicos/alice2'), {
+    uid: 'alice', nome: 'Alice', link: 'https://instagram.com/alice'
+  }));
+  await assertFails(updateDoc(doc(db('alice'), 'perfis_publicos/alice'), {
+    status: 'admin'
+  }));
+});
+
 test('links sociais só podem ser lidos pelo dono ou por amigo aceito', async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await setDoc(doc(ctx.firestore(), 'links_perfil/alice'), {
