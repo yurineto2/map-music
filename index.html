@@ -656,23 +656,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async admCriarLinkSeguro(codigo, expTs) {
       if (!(await _sessionEhAdmin())) return null;
-      if (typeof codigo !== 'string' || !codigo.trim() ||
-          typeof expTs !== 'number' || !Number.isFinite(expTs) || expTs <= Date.now()) return null;
-      var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-      var token = '';
-      for (var i = 0; i < 20; i++) token += chars[Math.floor(Math.random() * chars.length)];
-      var codigoHash = btoa(codigo + ':' + token.slice(0,6));
-      var dados = {
-        token: token,
-        codigoHash: codigoHash,
-        expiraEm: expTs,
-        usado: false,
-        criadoEm: Date.now(),
-        criadoPor: 'admin'
-      };
-      await _set('links_seguros/' + token, dados, true);
-      var baseUrl = window.location.href.split('?')[0].split('#')[0];
-      return baseUrl + '?lseg=' + token;
+      // Temporarily disabled: this artifact has no verifier/consumer for ?lseg=.
+      // Do not create apparently valid links that cannot be securely redeemed.
+      return null;
     },
 
     async carregarPerfilPorUid(uid) {
@@ -19194,10 +19180,15 @@ async function admGerarLinkInline() {
     var valMs = { '1h':3600000, '6h':21600000, '24h':86400000, '7d':604800000 };
     var expTs = Date.now() + (valMs[_admNavVal2] || 3600000);
     var link  = await window._fb.admCriarLinkSeguro(codigo, expTs);
+    if (!link) {
+      showToast('Links seguros estão temporariamente indisponíveis enquanto o fluxo de validação é implementado.', 'error');
+      if (btn) { btn.textContent = 'Gerar Link'; btn.disabled = false; }
+      return;
+    }
 
     var res = document.getElementById('adm-link-resultado');
     var box = document.getElementById('adm-link-box');
-    if (box) box.textContent = link || ('?' + codigo);
+    if (box) box.textContent = link;
     if (res) res.style.display = 'block';
     window._admLinkGerado = link;
     if (btn) { btn.textContent = 'Gerar Novo'; btn.disabled = false; }
