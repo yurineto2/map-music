@@ -903,17 +903,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async criarSalaFb(codigo, hostUid, hostNome, estado) {
       try {
-        // Testa conectividade primeiro
-        const testUrl = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents?key=' + _API_KEY + '&pageSize=1';
-        try {
-          const testR = await _ft(testUrl);
-          if (!testR.ok) {
-            const testErr = await testR.json().catch(() => ({}));
-            if (window._DEBUG) console.error('Firebase conectividade:', testR.status, JSON.stringify(testErr));
-          } else {
-              }
-        } catch(te) { if (window._DEBUG) console.error('Firebase rede:', te.message); }
-
+        // A própria gravação autenticada confirma conectividade e permissão.
+        // Evita uma consulta extra à raiz do Firestore sem necessidade.
         const result = await _set('salas/' + codigo, {
           codigo, hostUid, hostNome,
           estado: JSON.stringify(estado),
@@ -1231,14 +1222,25 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
   async function _testarConectividade() {
     try {
-      const r = await _ft(
-        'https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents?pageSize=1&key=' + _API_KEY
-      );
-      if (r.status === 403) {
-        if (window._DEBUG) console.warn('Firebase: regras de segurança bloqueiam acesso.');
-      } else {
+      // Sem sessão, não fazemos consultas públicas de teste ao Firestore.
+      // O estado de rede do navegador é suficiente até o usuário autenticar.
+      if (!_authSession) await _sessionRestaurar();
+      if (!_authSession) {
+        _fbOnline = navigator.onLine !== false;
+        return;
+      }
+      // Consulta apenas o próprio perfil, com Firebase ID Token.
+      const url = _url('usuarios/' + encodeURIComponent(_authSession.uid));
+      const r = await _ftFirestore(url);
+      if (r.status === 401 && window._DEBUG) {
+        console.warn('Firebase: sessão recusada; será necessário renovar o login.');
+      }
+      // 2xx, 403 ou 404 confirmam que o servidor respondeu.
+      if (r.status >= 200 && r.status < 500) {
         _fbOnline = true;
         _fbRetryCount = 0;
+      } else {
+        throw new Error('Firestore HTTP ' + r.status);
       }
     } catch(e) {
       _fbOnline = false;
