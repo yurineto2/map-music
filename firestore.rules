@@ -1,0 +1,315 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // RASCUNHO DE SEGURANÇA — NÃO PUBLICAR AINDA.
+    // Depende do Firebase Auth com ID token nas chamadas REST.
+    // A administração exige custom claim admin=true, atribuída por backend confiável.
+    // O main e as regras ativas do Firebase não são alterados por este arquivo.
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.get('admin', false) == true;
+    }
+
+    function isFriend(uid) {
+      let pathForward = /databases/$(database)/documents/solicitacoes/$(request.auth.uid + '_' + uid);
+      let pathReverse = /databases/$(database)/documents/solicitacoes/$(uid + '_' + request.auth.uid);
+      return signedIn() && (
+        (exists(pathForward) && get(pathForward).data.status == 'aceito') ||
+        (exists(pathReverse) && get(pathReverse).data.status == 'aceito')
+      );
+    }
+
+    function publicProfileFieldsValid(uid) {
+      return request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'uid', 'nome', 'nomeUsuario', 'nomeLower', 'instrumento', 'profileId',
+          'foto', 'fotoUrl', 'fotoPerfil',
+          'fotoOffX', 'fotoOffY', 'fotoZoom', 'fotoPosX', 'fotoPosY',
+          'bannerOffX', 'bannerOffY', 'bannerZoom', 'bannerPosX', 'bannerPosY',
+          'atualizadoEm'
+        ])
+        && request.resource.data.nomeLower is string;
+    }
+
+    function viewerMapUpdateIsOwnOnly() {
+      let oldViewers = resource.data.get('viewers', {});
+      let newViewers = request.resource.data.get('viewers', {});
+      let changed = newViewers.diff(oldViewers).affectedKeys();
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['viewers', 'onlineCount'])
+        && newViewers is map
+        && oldViewers is map
+        && changed.hasAny([request.auth.uid])
+        && changed.hasOnly([request.auth.uid])
+        && request.resource.data.onlineCount is int
+        && request.resource.data.onlineCount >= 1
+        && request.resource.data.onlineCount <= 50;
+    }
+
+    // Perfil privado: e-mail, status de conta e dados administrativos.
+    match /usuarios_privados/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+
+      // Cadastro normal só pode criar conta pendente.
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.status == 'pendente'
+        && request.resource.data.keys().hasAll(['uid', 'email', 'status'])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'email', 'status', 'statusEm', 'acessoExpiraEm',
+          'criadoEm', 'atualizadoEm'
+        ]);
+
+      // O próprio usuário não altera status, validade nem campos administrativos.
+      allow update: if isAdmin() || (
+        isOwner(uid)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['email', 'atualizadoEm'])
+      );
+
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // Diretório público de músicos. Não contém e-mail, status ou link social.
+    // A consulta pública é usada na verificação de nome antes do cadastro.
+    match /usuarios_publicos/{uid} {
+      allow get, list: if true;
+      allow create: if isOwner(uid) && publicProfileFieldsValid(uid);
+      allow update: if isOwner(uid) && publicProfileFieldsValid(uid);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // Link social: proprietário ou pessoas com amizade aceita.
+    match /usuarios_sociais/{uid} {
+      allow get: if isOwner(uid) || isAdmin() || isFriend(uid);
+      allow list: if false;
+      allow create, update: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly(['uid', 'link'])
+        && (request.resource.data.get('link', null) == null
+            || request.resource.data.link is string);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // Coleção antiga, somente leitura pelo próprio dono durante a migração.
+    match /usuarios/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if false;
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // Backup privado de músicas, letras e eventos.
+    match /backups/{uid} {
+      allow get, create, update, delete: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+    }
+
+    match /estatisticas/{uid} {
+      allow get, create, update, delete: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+    }
+
+    // Presença visível ao próprio usuário e a amizades aceitas.
+    match /presenca/{uid} {
+      allow get: if isOwner(uid) || isAdmin() || isFriend(uid);
+      allow list: if false;
+      allow create, update: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'uid', 'nome', 'instrumento', 'online', 'onlineEm'
+        ]);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // Solicitações de amizade: quem recebe pode aceitar ou recusar;
+    // apenas quem enviou pode criar a solicitação.
+    match /solicitacoes/{solId} {
+      allow get, list: if isAdmin() || (
+        signedIn() &&
+        (resource.data.de == request.auth.uid || resource.data.para == request.auth.uid)
+      );
+
+      allow create: if signedIn()
+        && request.resource.data.de == request.auth.uid
+        && request.resource.data.para is string
+        && request.resource.data.para != request.auth.uid
+        && solId == request.auth.uid + '_' + request.resource.data.para
+        && request.resource.data.status == 'pendente'
+        && request.resource.data.keys().hasOnly([
+          'de', 'deNome', 'deInst', 'para', 'paraNome', 'paraInst',
+          'status', 'criadoEm'
+        ]);
+
+      allow update: if isAdmin() || (
+        signedIn()
+        && resource.data.para == request.auth.uid
+        && resource.data.status == 'pendente'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['aceito', 'recusado']
+      );
+
+      allow delete: if isAdmin() || (
+        signedIn() &&
+        (resource.data.de == request.auth.uid || resource.data.para == request.auth.uid)
+      );
+    }
+
+    // Notificações: o destinatário lê e marca como lida.
+    match /notificacoes/{notifId} {
+      allow get, list: if isAdmin() || (
+        signedIn() && resource.data.para == request.auth.uid
+      );
+
+      allow create: if isAdmin() || (
+        signedIn()
+        && request.resource.data.de == request.auth.uid
+        && request.resource.data.para is string
+        && request.resource.data.lida == false
+      );
+
+      allow update: if isAdmin() || (
+        signedIn()
+        && resource.data.para == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lida'])
+        && request.resource.data.lida is bool
+      );
+
+      allow delete: if isAdmin() || (
+        signedIn() && resource.data.para == request.auth.uid
+      );
+    }
+
+    // Chat global: leitura para usuários autenticados; cada um publica
+    // e exclui somente as próprias mensagens.
+    match /chat_global/{msgId} {
+      allow get, list: if signedIn();
+
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.texto is string
+        && request.resource.data.texto.size() <= 3000
+        && request.resource.data.keys().hasOnly([
+          'uid', 'nome', 'instrumento', 'foto', 'texto', 'hora', '_t'
+        ]);
+
+      allow update: if false;
+      allow delete: if isAdmin() || (
+        signedIn() && resource.data.uid == request.auth.uid
+      );
+    }
+
+    // Salas ao vivo. O código atual ainda tem apenas quatro dígitos:
+    // autenticamos o acesso e impedimos listagem, mas a entropia do código
+    // precisa ser ampliada numa próxima etapa.
+    match /salas/{roomCode} {
+      allow get: if signedIn();
+      allow list: if false;
+
+      allow create: if signedIn()
+        && roomCode.matches('^[0-9]{4}$')
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.ativa == true
+        && request.resource.data.onlineCount == 1
+        && request.resource.data.keys().hasOnly([
+          'codigo', 'hostUid', 'hostNome', 'estado', 'onlineCount', 'ativa'
+        ]);
+
+      allow update: if isAdmin() || (
+        signedIn()
+        && resource.data.hostUid == request.auth.uid
+        && request.resource.data.hostUid == resource.data.hostUid
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['estado', 'online', 'ativa', 'ultimoAviso', 'viewers', 'onlineCount'])
+      ) || (
+        signedIn()
+        && request.resource.data.hostUid == resource.data.hostUid
+        && viewerMapUpdateIsOwnOnly()
+      );
+
+      allow delete: if isAdmin() || (
+        signedIn() && resource.data.hostUid == request.auth.uid
+      );
+
+      match /mensagens/{msgId} {
+        allow get, list: if false;
+        allow create: if signedIn()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['tipo', 'uid', 'nome', '_t']);
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+    }
+
+    // Links de compartilhamento: leitura pública de um documento específico;
+    // somente o dono pode criar, atualizar ou excluir.
+    match /setlists_publicos/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'ownerUid', 'nome', 'data', 'criadoEm', 'musicas'
+        ]);
+      allow update: if signedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'ownerUid', 'nome', 'data', 'criadoEm', 'musicas'
+        ]);
+      allow delete: if isAdmin() || (
+        signedIn() && resource.data.ownerUid == request.auth.uid
+      );
+    }
+
+    match /musicas_publicas/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'ownerUid', 'nome', 'artista', 'bpm', 'parts', 'criadoEm'
+        ]);
+      allow update: if signedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'ownerUid', 'nome', 'artista', 'bpm', 'parts', 'criadoEm'
+        ]);
+      allow delete: if isAdmin() || (
+        signedIn() && resource.data.ownerUid == request.auth.uid
+      );
+    }
+
+    // Ainda sem campo ownerUid e sem consulta filtrada no cliente.
+    // Ficam bloqueadas até a migração segura do modelo de dados.
+    match /shows_voc/{docId} {
+      allow read, write: if false;
+    }
+
+    match /letras_voc/{docId} {
+      allow read, write: if false;
+    }
+
+    // O fluxo legado de link seguro ainda precisa ser migrado para backend.
+    match /links_seguros/{token} {
+      allow read, write: if isAdmin();
+    }
+
+    // Bloqueio padrão para qualquer coleção não prevista acima.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
