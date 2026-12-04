@@ -22,6 +22,10 @@ Antes de ativar estas regras em qualquer projeto:
 
 ## Administração
 
+O script `scripts/set-admin-claim.js` atribui a custom claim somente após consultar o usuário no Firebase Auth e confirmar o e-mail administrativo autorizado. Ele requer `firebase-admin` e uma service account mantida fora do repositório. Não execute até confirmar que o UID é o da conta correta.
+
+
+
 A regra administrativa exige a custom claim Firebase `admin: true`. Essa claim deve ser atribuída exclusivamente por ambiente confiável com Firebase Admin SDK. O cliente web não pode conceder a própria claim. O e-mail administrativo ou um PIN no navegador não substituem a claim.
 
 ## Testes
