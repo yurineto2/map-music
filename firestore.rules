@@ -1,0 +1,211 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
+    }
+
+    function owns(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function ownerOrAdmin(uid) {
+      return owns(uid) || isAdmin();
+    }
+
+    function safePrivateUser(uid) {
+      return request.resource.data.uid == uid
+        && !request.resource.data.keys().hasAny([
+          'admin', 'isAdmin', 'role', 'claims',
+          'acessoExpiraEm', 'statusEm', 'permissoes'
+        ]);
+    }
+
+    match /usuarios/{uid} {
+      allow get: if ownerOrAdmin(uid);
+      allow list: if isAdmin();
+      allow create: if isAdmin() || (owns(uid) && safePrivateUser(uid));
+      allow update: if isAdmin() || (
+        owns(uid)
+        && request.resource.data.uid == uid
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'admin', 'isAdmin', 'role', 'claims',
+          'acessoExpiraEm', 'status', 'statusEm', 'permissoes'
+        ])
+      );
+      allow delete: if ownerOrAdmin(uid);
+    }
+
+    // Projeção pública separada: não contém email nem controles de acesso.
+    match /perfis_publicos/{uid} {
+      allow get, list: if signedIn();
+      allow create, update: if owns(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'uid', 'nome', 'nomeUsuario', 'nomeLower', 'instrumento',
+          'foto', 'fotoOffX', 'fotoOffY', 'fotoZoom',
+          'profileId', 'atualizadoEm'
+        ]);
+      allow delete: if ownerOrAdmin(uid);
+    }
+
+    match /backups/{uid} {
+      allow read, write: if ownerOrAdmin(uid);
+    }
+
+    match /estatisticas/{uid} {
+      allow read, write: if ownerOrAdmin(uid);
+    }
+
+    // Presença e informações básicas são visíveis apenas a usuários autenticados.
+    match /presenca/{uid} {
+      allow get, list: if signedIn();
+      allow create, update: if owns(uid)
+        && request.resource.data.uid == uid;
+      allow delete: if ownerOrAdmin(uid);
+    }
+
+    match /solicitacoes/{solId} {
+      allow get, list: if signedIn()
+        && (resource.data.de == request.auth.uid || resource.data.para == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.de == request.auth.uid
+        && request.resource.data.para is string
+        && request.resource.data.para != request.auth.uid
+        && request.resource.data.status == 'pendente';
+      allow update: if signedIn()
+        && resource.data.para == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['aceito', 'recusado'];
+      allow delete: if signedIn()
+        && (resource.data.de == request.auth.uid || resource.data.para == request.auth.uid);
+    }
+
+    match /notificacoes/{notifId} {
+      allow get, list: if signedIn() && resource.data.para == request.auth.uid;
+      allow create: if signedIn() && (
+        isAdmin() || request.resource.data.deUid == request.auth.uid
+      ) && request.resource.data.para is string;
+      allow update: if signedIn()
+        && resource.data.para == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lida'])
+        && request.resource.data.lida is bool;
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.para == request.auth.uid);
+    }
+
+    match /chat_global/{msgId} {
+      allow get, list: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.texto is string
+        && request.resource.data.texto.size() > 0
+        && request.resource.data.texto.size() <= 2000;
+      allow update: if false;
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    match /salas/{codigo} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.codigo == codigo
+        && request.resource.data.ativa == true;
+      allow update: if signedIn() && (
+        (
+          resource.data.hostUid == request.auth.uid
+          && request.resource.data.hostUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'estado', 'online', 'ultimoAviso', 'ativa'
+          ])
+        )
+        ||
+        (
+          resource.data.ativa == true
+          && request.resource.data.hostUid == resource.data.hostUid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewers', 'onlineCount'
+          ])
+          && request.resource.data.viewers is map
+          && resource.data.get('viewers', {}) is map
+          && resource.data.viewers.diff(request.resource.data.viewers)
+              .affectedKeys().hasOnly([request.auth.uid])
+          && (
+            request.resource.data.viewers.keys().hasAny([request.auth.uid])
+              ? request.resource.data.viewers[request.auth.uid] is string
+              : resource.data.viewers.keys().hasAny([request.auth.uid])
+          )
+          && request.resource.data.onlineCount == request.resource.data.viewers.size() + 1
+        )
+      );
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.hostUid == request.auth.uid);
+
+      match /mensagens/{msgId} {
+        allow get, list: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.texto is string
+          && request.resource.data.texto.size() <= 2000;
+        allow update: if false;
+        allow delete: if isAdmin()
+          || (signedIn() && resource.data.uid == request.auth.uid);
+      }
+    }
+
+    // Documentos públicos: leitura por link; escrita sempre autenticada e vinculada ao dono.
+    match /setlists_publicos/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isAdmin()
+        || (signedIn() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /musicas_publicas/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isAdmin()
+        || (signedIn() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+    }
+
+    // As consultas do app usam ownerUid; leitura de coleções inteiras é proibida.
+    match /shows_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isAdmin()
+        || (signedIn() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /letras_voc/{docId} {
+      allow get, list: if isAdmin()
+        || (signedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update, delete: if isAdmin()
+        || (signedIn() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /links_seguros/{token} {
+      allow read, write: if isAdmin();
+    }
+
+    // A coleção amigos não possui fluxo de criação no cliente atual.
+    match /amigos/{friendshipId} {
+      allow read, write: if false;
+    }
+
+    // Nenhuma permissão explícita = negado por padrão.
+  }
+}
