@@ -40,6 +40,15 @@ for (const file of ['scripts/set-admin-claim.js', 'scripts/migrate-firestore-sec
   }
 }
 
+const rulesPath = path.join(root, 'firestore.rules');
+const rules = fs.readFileSync(rulesPath, 'utf8');
+if (/allow\\s+(?:read|write):\\s*if\\s+true\\s*;/i.test(rules)) {
+  failures.push({ file: 'firestore.rules', message: 'Permissão ampla allow read/write if true detectada.' });
+}
+if (!rules.includes('function isAdmin()') || !rules.includes('function activeUser()')) {
+  failures.push({ file: 'firestore.rules', message: 'Faltam verificações centrais de administrador ou conta ativa.' });
+}
+
 for (const file of ['firebase.json', 'firestore.indexes.json', 'package.json']) {
   try { JSON.parse(fs.readFileSync(path.join(root, file), 'utf8')); }
   catch (error) { failures.push({ file, message: 'JSON inválido: ' + error.message }); }
