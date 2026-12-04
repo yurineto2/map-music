@@ -39,7 +39,7 @@ npm install
 npm run test:all
 ```
 
-O primeiro comando instala Firebase CLI e bibliotecas de teste. O segundo valida a sintaxe dos scripts, executa os testes de regras no emulador Firestore e roda um teste de integração Auth + Firestore que verifica cadastro pendente, bloqueio de autoativação, acesso de conta ativa e custom claim administrativa. Nenhum deploy é executado.
+O primeiro comando instala Firebase CLI e bibliotecas de teste. O segundo valida a sintaxe, testa os bloqueios de confirmação dos scripts privilegiados, executa as regras no emulador Firestore e roda a integração Auth + Firestore (cadastro pendente, bloqueio de autoativação, conta ativa e custom claim administrativa). Nenhum deploy é executado.
 
 Para testar manualmente o app sem tocar no Firebase de produção:
 1. Execute `npm run emulator:start` para iniciar Auth, Firestore e a interface local dos emuladores.
@@ -53,7 +53,7 @@ O servidor web usa a porta 8080 e o emulador Firestore usa 8085 para evitar conf
 
 ## Limites antes da publicação
 
-- A bateria automatizada inclui 21 testes de regras Firestore, verificação de sintaxe dos scripts e teste de integração Auth + Firestore Emulator. A execução mais recente aprovada no GitHub Actions validou a sintaxe de 10 scripts inline, passou nos 21 testes de regras Firestore e aprovou o teste de integração Auth + Firestore Emulator.
+- A bateria automatizada inclui 21 testes de regras Firestore, 3 testes dos bloqueios de segurança dos scripts administrativos/migração, verificação de sintaxe dos scripts e teste de integração Auth + Firestore Emulator. A execução mais recente aprovada no GitHub Actions validou a sintaxe de 10 scripts inline, passou nos 21 testes de regras Firestore e aprovou o teste de integração Auth + Firestore Emulator.
 - A migração de documentos existentes precisa ser feita e conferida com backup.
 - A atribuição da custom claim administrativa precisa ser executada em ambiente confiável, após confirmação do UID e da service account.
 - Os fluxos de sala e notificações devem ser validados no emulador e depois em projeto Firebase de homologação separado.
