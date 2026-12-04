@@ -578,6 +578,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   window._fb = {
     sessaoIniciar: _sessionIniciar,
     sessaoRestaurar: _sessionRestaurar,
+    sessaoUid: function() { return _authSession ? _authSession.uid : null; },
     sessaoObterToken: _sessionObterToken,
     sessaoRenovar: _sessionRenovar,
     sessaoEncerrar: _sessionEncerrar,
@@ -1870,7 +1871,7 @@ window._setPerfil = function(dados) {
 };
 window._invalidarCachePerfil = function() { window._perfilCache = null; };
 
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener('DOMContentLoaded', async function() {
 
   // ── Link seguro de acesso — verificar antes de qualquer render ───────────────
   (function() {
@@ -1958,6 +1959,30 @@ document.addEventListener('DOMContentLoaded', function() {
       });
     }
   }, 500);
+
+  // Restaurar autenticação antes de permitir a abertura do app.
+  // O perfil local, sozinho, não comprova que o usuário está autenticado.
+  var _sessaoValida = false;
+  try {
+    _sessaoValida = !!(window._fb && await window._fb.sessaoRestaurar());
+  } catch(e) {
+    _sessaoValida = false;
+  }
+
+  var _uidLocalSessao = localStorage.getItem('map_uid_v1');
+  var _uidAutenticado = window._fb && window._fb.sessaoUid
+    ? window._fb.sessaoUid()
+    : null;
+
+  // Se não houver sessão ou ela pertencer a outra conta, exigir novo login.
+  if (!_sessaoValida || !_uidAutenticado || (_uidLocalSessao && _uidLocalSessao !== _uidAutenticado)) {
+    if (_uidLocalSessao || _lsGet('map_perfil_v1', {}).uid) {
+      localStorage.removeItem('map_perfil_v1');
+      localStorage.removeItem('map_uid_v1');
+      window._perfilCache = null;
+    }
+    if (window._fb && window._fb.sessaoEncerrar) window._fb.sessaoEncerrar();
+  }
 
   const perfil = _lsGet('map_perfil_v1', {});
   const splash = document.getElementById('ob-splash');
@@ -7754,6 +7779,7 @@ async function _executarSaida() {
     'map_historico_shows_v1', 'map_pro_elite_fonte_v1'
   ].forEach(function(k) { localStorage.removeItem(k); });
   sessionStorage.removeItem('_sala_last_aviso_t');
+  if (window._fb && window._fb.sessaoEncerrar) window._fb.sessaoEncerrar();
 
   // Encerra sala se estiver ativa como host
   if (typeof isHost !== 'undefined' && isHost && typeof encerrarSala === 'function') {
