@@ -27,6 +27,17 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 15. A exclusão de mensagens do chat global deve ser limitada ao autor ou admin. Criação deve conferir UID, campos permitidos e tamanho do texto.
 16. A branch contém commits de correção parcial de autenticação em gravações de links, solicitações, salas e conteúdo público. Isso não substitui as regras do servidor.
 
+## Estado da adaptação no código da branch
+
+- Criada rotina `salvarPerfilPublico` com allowlist; não replica e-mail, status ou PIN.
+- `salvarPerfilCompleto` mantém o documento privado e sincroniza o documento público somente para o próprio usuário autenticado; operações administrativas continuam privadas.
+- Busca por nome, sugestões e busca por profileId agora consultam `perfis_publicos`.
+- Perfil de terceiros e lista de amigos agora leem `perfis_publicos`; o próprio usuário/admin continua lendo `usuarios` para status e dados privados.
+- Presença atualiza o documento público, não o documento privado.
+- Link social foi separado em `perfis_links`; o cliente verifica solicitação aceita em qualquer direção antes de buscar o link.
+- Migração dos documentos antigos ainda não foi executada. Perfis antigos sem documento público não aparecerão em buscas até a migração Admin SDK.
+- Banner público permanece dependente da existência dos campos no perfil antigo; o fluxo de upload/sincronização de banner ainda precisa de validação.
+
 ## Coleções e política-alvo
 
 | Coleção | Política-alvo |
@@ -49,18 +60,20 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 
 ### 1. Separar perfil privado e perfil público
 - Manter `usuarios/{uid}` como perfil privado.
-- Criar `perfis_publicos/{uid}` com allowlist: `uid`, `nome`, `nomeUsuario`, `nomeLower`, `instrumento`, `profileId`, `foto` e metadados de posicionamento da foto, além de `link` apenas se o usuário optou por torná-lo público.
-- Nunca copiar `email`, `status`, PIN, dados de autenticação ou campos administrativos.
-- Alterar busca por nome, sugestões, busca por profileId e montagem de lista de amigos para consultar `perfis_publicos`.
+- Criar `perfis_publicos/{uid}` com allowlist de UID, nome, nomeLower, instrumento, profileId, foto e metadados de posicionamento de foto/banner.
+- Manter links sociais em `perfis_links/{uid}`, coleção separada, consultada somente após confirmação de amizade aceita. Nunca copiar links sociais para a coleção pública.
+- Nunca copiar `email`, `status`, PIN, dados de autenticação ou campos administrativos para coleções públicas.
+- Alterar busca por nome, sugestões, busca por profileId, perfil de terceiros e montagem de lista de amigos para consultar `perfis_publicos`.
 - Manter leitura do próprio `usuarios/{uid}` para status, e-mail e gestão da conta.
 
 ### 2. Migração sem perda
 - Fazer export/backup integral antes da migração.
-- Usar script temporário com Firebase Admin SDK em ambiente confiável (não no navegador) para ler os documentos antigos de `usuarios` e criar `perfis_publicos/{uid}` com allowlist.
+- Usar script temporário com Firebase Admin SDK em ambiente confiável (não no navegador) para ler os documentos antigos de `usuarios` e criar `perfis_publicos/{uid}` com allowlist e `perfis_links/{uid}` somente para links sociais já existentes.
 - Não sobrescrever nem apagar `usuarios`, backups, músicas, eventos ou solicitações.
 - Produzir relatório de contagem, erros e documentos sem UID válido.
 - Só depois de validar a migração ativar regras privadas para `usuarios`.
 - Não executar migração com credenciais administrativas dentro do HTML ou no dispositivo do usuário.
+- Não apagar os campos antigos de `usuarios` durante a migração; manter cópia original até a validação e rollback.
 
 ### 3. Corrigir autoria e operações de sala
 - Derivar o UID de autoria sempre de `_authSession.uid`, não confiar em UID recebido em argumentos do cliente.
