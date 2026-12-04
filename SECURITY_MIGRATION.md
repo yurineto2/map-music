@@ -17,7 +17,7 @@ Esta branch contém alterações de cliente e regras preparadas para validação
 ## Pré-requisitos de migração de dados
 
 Antes de ativar estas regras em qualquer projeto:
-1. Fazer backup e executar `node scripts/migrate-firestore-security.js` em modo simulação. O script prepara `perfis_publicos/{uid}` com lista de campos permitidos, separa links sociais, identifica os documentos vocais pelo prefixo do UID e marca como `ativo` contas antigas sem status definido, preservando o comportamento atual da interface, que as considera ativas.
+1. Fazer backup e executar `node scripts/migrate-firestore-security.js` em modo simulação. O script prepara `perfis_publicos/{uid}` com lista de campos permitidos, separa links sociais, identifica os documentos vocais pelo prefixo do UID e marca como `pendente` contas antigas sem status definido. Essas contas exigem revisão e ativação explícita por administrador; o script não presume que registros antigos estejam autorizados.
 2. Revisar a saída e os conflitos. Somente após backup e conferência, executar `node scripts/migrate-firestore-security.js --apply` em ambiente controlado. O script lista até 50 documentos vocais sem UID identificável e interrompe a aplicação se houver algum; também interrompe diante de conflito de proprietário. Resolva esses casos antes de aplicar para evitar perda de acesso a conteúdo legado.
 3. Confirmar que todos os documentos de compartilhamento existentes têm proprietário identificável. Os documentos antigos continuam legíveis publicamente, mas somente os que tiverem `ownerUid` poderão ser atualizados ou apagados pelo proprietário.
 4. Confirmar o formato de todas as salas e dos documentos de notificação legados.
@@ -53,7 +53,7 @@ O servidor web usa a porta 8080 e o emulador Firestore usa 8085 para evitar conf
 
 ## Limites antes da publicação
 
-- A bateria automatizada inclui 21 testes de regras Firestore, verificação de sintaxe dos scripts e teste de integração Auth + Firestore Emulator. A execução mais recente bem-sucedida antes da inclusão do teste de integração aprovou 21 testes de regras; a nova bateria completa está em validação no GitHub Actions.
+- A bateria automatizada inclui 21 testes de regras Firestore, verificação de sintaxe dos scripts e teste de integração Auth + Firestore Emulator. A execução mais recente aprovada no GitHub Actions validou a sintaxe de 10 scripts inline, passou nos 21 testes de regras Firestore e aprovou o teste de integração Auth + Firestore Emulator.
 - A migração de documentos existentes precisa ser feita e conferida com backup.
 - A atribuição da custom claim administrativa precisa ser executada em ambiente confiável, após confirmação do UID e da service account.
 - Os fluxos de sala e notificações devem ser validados no emulador e depois em projeto Firebase de homologação separado.
