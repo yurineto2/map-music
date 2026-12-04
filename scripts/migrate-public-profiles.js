@@ -167,7 +167,17 @@ async function main() {
       if (typeof source.link === 'string' && source.link.trim()) links++;
 
       if (APPLY) {
-        batch.set(db.collection('perfis_publicos').doc(uid), publicProfile, { merge: true });
+        // Remove campos privados/legados que possam existir em perfis_publicos
+        // de versões anteriores. O link social passa a viver em perfis_links.
+        const publicUpdate = { ...publicProfile };
+        [
+          'email','status','pin','senha','password','link','idToken',
+          'refreshToken','expiresAt','admin','isAdmin','role',
+          'acessoExpiraEm','statusEm'
+        ].forEach(function(field) {
+          publicUpdate[field] = admin.firestore.FieldValue.delete();
+        });
+        batch.set(db.collection('perfis_publicos').doc(uid), publicUpdate, { merge: true });
         batchWrites++;
 
         if (batchWrites >= 450) {
