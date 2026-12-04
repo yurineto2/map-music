@@ -31,6 +31,14 @@ while ((match = scriptTag.exec(html)) !== null) {
   }
 }
 
+for (const file of ['scripts/set-admin-claim.js', 'scripts/migrate-firestore-security.js', 'tests/firestore.rules.test.js']) {
+  try {
+    new vm.Script(fs.readFileSync(path.join(root, file), 'utf8'), { filename: file });
+  } catch (error) {
+    failures.push({ file, message: 'JavaScript inválido: ' + error.message });
+  }
+}
+
 for (const file of ['firebase.json', 'firestore.indexes.json', 'package.json']) {
   try { JSON.parse(fs.readFileSync(path.join(root, file), 'utf8')); }
   catch (error) { failures.push({ file, message: 'JSON inválido: ' + error.message }); }
