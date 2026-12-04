@@ -62,6 +62,24 @@ test('perfil público é legível por usuário autenticado, mas só o dono o alt
   await assertSucceeds(updateDoc(doc(db('alice'), 'perfis_publicos/alice'), { nome: 'Alice Atualizada' }));
 });
 
+test('links sociais só podem ser lidos pelo dono ou por amigo aceito', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'links_perfil/alice'), {
+      uid: 'alice', link: 'https://instagram.com/alice'
+    });
+    await setDoc(doc(ctx.firestore(), 'solicitacoes/alice_bob'), {
+      de: 'alice', para: 'bob', status: 'aceito'
+    });
+  });
+  await assertSucceeds(getDoc(doc(db('alice'), 'links_perfil/alice')));
+  await assertSucceeds(getDoc(doc(db('bob'), 'links_perfil/alice')));
+  await assertFails(getDoc(doc(db('carol'), 'links_perfil/alice')));
+  await assertFails(getDocs(collection(db('bob'), 'links_perfil')));
+  await assertFails(setDoc(doc(db('bob'), 'links_perfil/alice'), {
+    uid: 'alice', link: 'https://attacker.example'
+  }));
+});
+
 test('backup é privado e isolado por UID', async () => {
   await assertSucceeds(getDoc(doc(db('alice'), 'backups/alice')));
   await assertFails(getDoc(doc(db('bob'), 'backups/alice')));
