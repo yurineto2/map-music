@@ -312,3 +312,12 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - **APPLY está temporariamente bloqueado mesmo com os parâmetros e a variável de ambiente corretos.** Motivo: o script ainda grava em lotes durante a leitura e uma falha posterior pode deixar gravação parcial. O bloqueio só deve ser removido depois de implementar leitura/preflight integral, plano de operações validado, verificação de consistência e estratégia de recuperação/rollback.
 - Nenhuma migração foi executada. Nenhum documento de produção foi lido nesta sessão, escrito, alterado ou apagado. Nenhum backup foi criado ou verificado.
 - O relatório de inconsistências reais depende de uma simulação somente leitura executada em ambiente com credenciais autorizadas; os testes atuais validam funções auxiliares e regras no emulador, não a qualidade dos documentos reais.
+
+
+### Pré-auditoria de migração — relatório agregado (04/12/2026)
+
+- Implementado agregador de pré-auditoria que conta perfis examinados, elegíveis e inválidos; links válidos/inválidos; IDs públicos duplicados; nomes de usuário duplicados; e categorias de validação que falharam.
+- O relatório agregado não imprime nomes, UIDs, links nem outros dados pessoais. Ele permite identificar a quantidade e a classe de inconsistências sem expor valores sensíveis nos logs.
+- O script imprime esse resumo durante DRY-RUN depois de ler a coleção de usuários. A leitura real ainda não foi executada nesta sessão por ausência de credenciais ADC autorizadas.
+- A identificação de duplicidades é diagnóstica: não escolhe automaticamente qual documento deve prevalecer. Casos duplicados precisam de decisão manual antes de qualquer migração.
+- APPLY permanece bloqueado. A implementação do relatório não é autorização para gravar e não resolve, por si só, o risco de falha parcial.
