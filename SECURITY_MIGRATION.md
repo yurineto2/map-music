@@ -1,0 +1,44 @@
+# Map Music Pro — endurecimento de segurança
+
+## Escopo desta branch
+
+Esta branch contém alterações de cliente e regras preparadas para validação local. Ela não publica regras, não altera o projeto Firebase remoto e não contém credenciais administrativas.
+
+## Mudanças já aplicadas no cliente
+
+- Consultas e carregamento de perfis públicos migrados para `perfis_publicos/{uid}`.
+- Campos públicos são projetados por lista de permissões; email e controles administrativos ficam em `usuarios/{uid}`.
+- Consultas de `shows_voc` e `letras_voc` usam `ownerUid == uid`, em vez de baixar toda a coleção.
+- Criação de solicitações, convites de sala e mensagens de sala valida o UID da sessão no cliente; as regras repetem a validação no servidor.
+- Documentos públicos de setlists e músicas passam a gravar `ownerUid`.
+
+## Pré-requisitos de migração de dados
+
+Antes de ativar estas regras em qualquer projeto:
+1. Criar/preencher `perfis_publicos/{uid}` para todos os usuários existentes, copiando apenas os campos públicos permitidos.
+2. Preencher `ownerUid` nos documentos existentes de `shows_voc` e `letras_voc`, usando o UID que já compõe o prefixo do ID do documento. Confirmar cada registro antes de migrar.
+3. Confirmar que todos os documentos de compartilhamento existentes têm proprietário identificável. Os documentos antigos continuam legíveis publicamente, mas somente os que tiverem `ownerUid` poderão ser atualizados ou apagados pelo proprietário.
+4. Confirmar o formato de todas as salas e dos documentos de notificação legados.
+
+## Administração
+
+A regra administrativa exige a custom claim Firebase `admin: true`. Essa claim deve ser atribuída exclusivamente por ambiente confiável com Firebase Admin SDK. O cliente web não pode conceder a própria claim. O e-mail administrativo ou um PIN no navegador não substituem a claim.
+
+## Testes
+
+Os testes automatizados ficam em `tests/firestore.rules.test.js`. Para executá-los localmente:
+
+```sh
+npm install
+npm run test:rules
+```
+
+O primeiro comando instala Firebase CLI e bibliotecas de teste. O segundo inicia o emulador Firestore temporário e executa os testes. Nenhum deploy é executado.
+
+## Limites antes da publicação
+
+- Os testes ainda precisam ser executados no ambiente Node/npm.
+- A migração de documentos existentes precisa ser feita e conferida com backup.
+- A atribuição da custom claim administrativa precisa ser implementada em ambiente confiável.
+- Os fluxos de sala e notificações devem ser validados no emulador e depois em projeto Firebase de homologação separado.
+- Não publicar as regras até concluir esses passos.
