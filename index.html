@@ -299,6 +299,31 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     sessionStorage.removeItem(_AUTH_SESSION_KEY);
   }
 
+  // Todas as operações internas do Firestore passam por este wrapper.
+  // Somente leituras de links compartilhados devem informar { auth: false }.
+  async function _ftFirestore(url, opts, auth) {
+    const usarAuth = auth !== false;
+    const base = Object.assign({}, opts || {});
+    const headersBase = Object.assign({}, base.headers || {});
+    delete base.headers;
+
+    async function enviar(token) {
+      const headers = Object.assign({}, headersBase);
+      if (usarAuth && token) headers.Authorization = 'Bearer ' + token;
+      return await _ft(url, Object.assign({}, base, { headers }));
+    }
+
+    if (!usarAuth) return await enviar(null);
+
+    let token = await _sessionObterToken();
+    let resposta = await enviar(token);
+    if (resposta.status === 401) {
+      token = await _sessionRenovar();
+      resposta = await enviar(token);
+    }
+    return resposta;
+  }
+
   // ── Helpers REST ─────────────────────────────────────────────────────────────
   function _url(path, extra) {
     return _BASE + '/' + path + '?key=' + _API_KEY + (extra || '');
@@ -338,9 +363,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return obj;
   }
 
-  async function _get(path) {
+  async function _get(path, options) {
     try {
-      const r = await _ft(_url(path));
+      const r = await _ftFirestore(_url(path), {}, !(options && options.auth === false));
       if (r.status === 404) return null;
       if (!r.ok) {
         const httpErr = new Error('HTTP ' + r.status);
@@ -360,7 +385,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     maxT = maxT || 3;
     for (var t = 0; t < maxT; t++) {
       try {
-        var r = await _ft(_url(path));
+        var r = await _ftFirestore(_url(path));
         if (r.status === 404) return { encontrado: false, data: null };
         if (r.status === 403 || r.status === 401) {
           var e403 = new Error('HTTP ' + r.status); e403.status = r.status; throw e403;
@@ -386,7 +411,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     const suffix = merge ? '&updateMask.fieldPaths=' + Object.keys(fields).join('&updateMask.fieldPaths=') : '';
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
-        const r = await _ft(_url(path, suffix), {
+        const r = await _ftFirestore(_url(path, suffix), {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ fields })
@@ -411,7 +436,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
   async function _add(path, data) {
     try {
-      const r = await _ft(_url(path), {
+      const r = await _ftFirestore(_url(path), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fields: _toFirestore(data) })
@@ -447,7 +472,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       }
     };
     try {
-      const r = await _ft('https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents:runQuery?key=' + _API_KEY, {
+      const r = await _ftFirestore('https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents:runQuery?key=' + _API_KEY, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
@@ -10939,7 +10964,7 @@ async function _verificarMusicaPublica() {
       tentativas++;
     }
 
-    var dados = window._fb ? await window._fb._get('musicas_publicas/' + slug) : null;
+    var dados = window._fb ? await window._fb._get('musicas_publicas/' + slug, { auth: false }) : null;
     if (!dados) {
       document.getElementById('mr-status').innerText = 'Link expirado';
       document.getElementById('mr-nome').innerText = 'Música não encontrada';
@@ -11050,7 +11075,7 @@ async function _verificarSetlistPublico() {
     tentativas++;
   }
 
-  var dados = window._fb ? await window._fb._get('setlists_publicos/' + slug) : null;
+  var dados = window._fb ? await window._fb._get('setlists_publicos/' + slug, { auth: false }) : null;
   if (!dados) {
     document.getElementById('srv-titulo').innerText = 'Setlist não encontrado';
     document.getElementById('srv-data').innerText = 'Este link pode ter expirado ou sido removido.';
