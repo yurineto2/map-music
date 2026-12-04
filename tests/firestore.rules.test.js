@@ -120,10 +120,11 @@ test('salas permitem ao host atualizar estado e ao participante apenas a própri
 });
 
 
-test('cadastro só pode criar perfil próprio com status pendente', async () => {
+test('cadastro só pode criar perfil próprio pendente e não pode se ativar', async () => {
   await assertSucceeds(setDoc(doc(db('carol'), 'usuarios/carol'), {
     uid: 'carol', status: 'pendente', nome: 'Carol'
   }));
+  await assertFails(updateDoc(doc(db('carol'), 'usuarios/carol'), { status: 'ativo' }));
   await assertFails(setDoc(doc(db('dave'), 'usuarios/dave'), {
     uid: 'dave', status: 'ativo', nome: 'Dave'
   }));
