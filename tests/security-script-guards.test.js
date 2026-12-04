@@ -41,3 +41,11 @@ test('códigos de sala novos usam gerador criptográfico e oito campos de entrad
   assert.equal((html.match(/id="d[0-7]"/g) || []).length, 8);
   assert.equal(html.includes('function gerarCodigo4'), false);
 });
+
+test('regras não contêm permissões globais abertas nem blocos duplicados', () => {
+  const rules = require('node:fs').readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+  assert.equal((rules.match(/rules_version = '2';/g) || []).length, 1);
+  assert.doesNotMatch(rules, /allow\\s+read,\\s*write\\s*:\\s*if\\s+true\\s*;/);
+  assert.ok(rules.includes('function activeUser()'));
+  assert.ok(rules.includes('function isAdmin()'));
+});
