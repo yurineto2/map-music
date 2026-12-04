@@ -5,28 +5,27 @@
  * configuradas em ambiente confiável (por exemplo, Google Cloud Shell).
  *
  * Segurança:
+ * - O projeto de destino é fixado em map-music-eb8aa.
  * - Por padrão, executa somente simulação (dry-run).
- * - Só grava quando recebe explicitamente --apply.
+ * - APPLY exige --project explícito, --confirm-backup e --backup-reference.
+ * - A referência do backup é registrada no log, mas NÃO é validada pelo script.
  * - Nunca apaga nem modifica documentos da coleção usuarios.
  * - Nunca copia e-mail, status, PIN ou campos administrativos.
  * - Não imprime dados pessoais nos logs.
  *
  * Uso:
  *   node scripts/migrate-public-profiles.js
- *   node scripts/migrate-public-profiles.js --apply
+ *   node scripts/migrate-public-profiles.js --help
+ *   node scripts/migrate-public-profiles.js --apply --project map-music-eb8aa \
+ *     --confirm-backup --backup-reference "gs://bucket/caminho-do-backup"
  */
 
 'use strict';
 
-const admin = require('firebase-admin');
-
-if (!admin.apps.length) {
-  admin.initializeApp();
-}
-
-const db = admin.firestore();
-const APPLY = process.argv.includes('--apply');
+const TARGET_PROJECT = 'map-music-eb8aa';
 const PAGE_SIZE = 400;
+const MAX_BATCH_WRITES = 450;
+
 const PUBLIC_FIELDS = [
   'nome',
   'nomeUsuario',
@@ -47,6 +46,102 @@ const PUBLIC_FIELDS = [
   'bannerPosY',
   'bannerZoom'
 ];
+
+function parseArgs(argv) {
+  const options = {
+    apply: false,
+    help: false,
+    project: null,
+    confirmBackup: false,
+    backupReference: null
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+
+    if (arg === '--help' || arg === '-h') {
+      options.help = true;
+    } else if (arg === '--apply') {
+      options.apply = true;
+    } else if (arg === '--confirm-backup') {
+      options.confirmBackup = true;
+    } else if (arg === '--project') {
+      options.project = argv[++i] || null;
+    } else if (arg.startsWith('--project=')) {
+      options.project = arg.slice('--project='.length);
+    } else if (arg === '--backup-reference') {
+      options.backupReference = argv[++i] || null;
+    } else if (arg.startsWith('--backup-reference=')) {
+      options.backupReference = arg.slice('--backup-reference='.length);
+    } else {
+      throw new Error('Argumento desconhecido ou incompleto: ' + arg);
+    }
+  }
+
+  return options;
+}
+
+function printHelp() {
+  console.log('Map Music Pro — migração segura de perfis');
+  console.log('');
+  console.log('DRY-RUN (padrão):');
+  console.log('  node scripts/migrate-public-profiles.js');
+  console.log('');
+  console.log('APPLY (exige backup previamente realizado):');
+  console.log('  node scripts/migrate-public-profiles.js --apply');
+  console.log('    --project ' + TARGET_PROJECT);
+  console.log('    --confirm-backup');
+  console.log('    --backup-reference "IDENTIFICADOR-DO-BACKUP"');
+  console.log('');
+  console.log('A referência é registrada para auditoria, mas o script não');
+  console.log('consegue verificar se o backup existe ou se pode ser restaurado.');
+}
+
+function validateOptions(options) {
+  if (options.project && options.project !== TARGET_PROJECT) {
+    throw new Error('Projeto recusado. O único projeto permitido é ' + TARGET_PROJECT + '.');
+  }
+
+  if (options.apply) {
+    if (options.project !== TARGET_PROJECT) {
+      throw new Error('APPLY bloqueado: informe explicitamente --project ' + TARGET_PROJECT + '.');
+    }
+    if (!options.confirmBackup) {
+      throw new Error('APPLY bloqueado: confirme o backup com --confirm-backup.');
+    }
+    if (!options.backupReference || options.backupReference.trim().length < 8) {
+      throw new Error('APPLY bloqueado: informe uma referência de backup válida com --backup-reference.');
+    }
+  }
+
+  for (const envName of ['GCLOUD_PROJECT', 'GOOGLE_CLOUD_PROJECT']) {
+    const envProject = process.env[envName];
+    if (envProject && envProject !== TARGET_PROJECT) {
+      throw new Error('Projeto do ambiente (' + envName + ') diverge do projeto permitido. Execução bloqueada.');
+    }
+  }
+}
+
+const options = parseArgs(process.argv.slice(2));
+if (options.help) {
+  printHelp();
+  process.exit(0);
+}
+validateOptions(options);
+
+const APPLY = options.apply;
+const admin = require('firebase-admin');
+
+if (!admin.apps.length) {
+  admin.initializeApp({ projectId: TARGET_PROJECT });
+}
+
+const appProject = admin.app().options.projectId;
+if (appProject !== TARGET_PROJECT) {
+  throw new Error('Projeto Firebase efetivo não corresponde ao destino permitido. Execução bloqueada.');
+}
+
+const db = admin.firestore();
 
 function buildPublicProfile(uid, source) {
   const result = {
@@ -108,7 +203,7 @@ async function migrateOwnedCollection(collectionName, validUserIds) {
       if (!source.ownerUid && APPLY) {
         batch.set(doc.ref, { ownerUid }, { merge: true });
         batchWrites++;
-        if (batchWrites >= 450) {
+        if (batchWrites >= MAX_BATCH_WRITES) {
           await batch.commit();
           batch = db.batch();
           batchWrites = 0;
@@ -135,12 +230,19 @@ async function main() {
   let batchWrites = 0;
 
   console.log(APPLY
-    ? 'MODO APPLY: serão gravados apenas os documentos derivados.'
+    ? 'MODO APPLY: serão gravados somente documentos derivados e ownerUid elegíveis.'
     : 'MODO DRY-RUN: nenhuma gravação será realizada.');
+  console.log('Projeto de destino: ' + TARGET_PROJECT);
+  if (APPLY) {
+    console.log('Backup declarado pelo operador: ' + options.backupReference.trim());
+    console.log('ATENÇÃO: a existência e a restaurabilidade do backup não foram verificadas pelo script.');
+  }
   console.log('A coleção usuarios será somente lida e nunca será alterada.');
 
   while (true) {
-    let query = db.collection('usuarios').orderBy(admin.firestore.FieldPath.documentId()).limit(PAGE_SIZE);
+    let query = db.collection('usuarios')
+      .orderBy(admin.firestore.FieldPath.documentId())
+      .limit(PAGE_SIZE);
     if (lastDoc) query = query.startAfter(lastDoc);
 
     const page = await query.get();
@@ -171,16 +273,16 @@ async function main() {
         // de versões anteriores. O link social passa a viver em perfis_links.
         const publicUpdate = { ...publicProfile };
         [
-          'email','status','pin','senha','password','link','idToken',
-          'refreshToken','expiresAt','admin','isAdmin','role',
-          'acessoExpiraEm','statusEm'
+          'email', 'status', 'pin', 'senha', 'password', 'link', 'idToken',
+          'refreshToken', 'expiresAt', 'admin', 'isAdmin', 'role',
+          'acessoExpiraEm', 'statusEm'
         ].forEach(function(field) {
           publicUpdate[field] = admin.firestore.FieldValue.delete();
         });
         batch.set(db.collection('perfis_publicos').doc(uid), publicUpdate, { merge: true });
         batchWrites++;
 
-        if (batchWrites >= 450) {
+        if (batchWrites >= MAX_BATCH_WRITES) {
           await batch.commit();
           batch = db.batch();
           batchWrites = 0;
@@ -195,7 +297,7 @@ async function main() {
           batchWrites++;
         }
 
-        if (batchWrites >= 450) {
+        if (batchWrites >= MAX_BATCH_WRITES) {
           await batch.commit();
           batch = db.batch();
           batchWrites = 0;
@@ -226,7 +328,8 @@ async function main() {
   });
 
   if (!APPLY) {
-    console.log('Para gravar após revisar o resumo, execute novamente com --apply.');
+    console.log('Simulação concluída. Nenhuma gravação foi realizada.');
+    console.log('A execução real permanece bloqueada até informar projeto e confirmação de backup.');
   }
 }
 
