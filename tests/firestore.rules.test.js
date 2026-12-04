@@ -11,7 +11,7 @@ const {
   collection, addDoc, query, where, getDocs
 } = require('firebase/firestore');
 
-const PROJECT_ID = 'map-music-security-tests';
+const PROJECT_ID = 'map-music-eb8aa';
 let testEnv;
 
 before(async () => {
