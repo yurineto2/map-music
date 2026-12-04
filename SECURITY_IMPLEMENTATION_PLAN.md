@@ -35,6 +35,7 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - Perfil de terceiros e lista de amigos agora leem `perfis_publicos`; o próprio usuário/admin continua lendo `usuarios` para status e dados privados.
 - Presença atualiza o documento público, não o documento privado.
 - Link social foi separado em `perfis_links`; o cliente verifica solicitação aceita em qualquer direção antes de buscar o link.
+- Criado `scripts/migrate-public-profiles.js`: usa Firebase Admin SDK com Application Default Credentials, executa dry-run por padrão, exige `--apply` para gravar, usa lotes abaixo do limite de 500 operações e nunca altera/apaga `usuarios`.
 - Migração dos documentos antigos ainda não foi executada. Perfis antigos sem documento público não aparecerão em buscas até a migração Admin SDK.
 - Banner público permanece dependente da existência dos campos no perfil antigo; o fluxo de upload/sincronização de banner ainda precisa de validação.
 
@@ -91,7 +92,7 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 
 1. Confirmar estrutura de `shows_voc`, `letras_voc`, `links_seguros`, `chat_global` e mensagens de sala.
 2. Implementar a coleção `perfis_publicos` e atualizar todos os leitores/escritores no app.
-3. Criar e executar migração Admin SDK em modo relatório, depois aplicar migração e conferir contagens.
+3. Executar `node scripts/migrate-public-profiles.js` em ambiente confiável para simular; revisar contagens; depois, com backup confirmado, executar `node scripts/migrate-public-profiles.js --apply` e conferir as contagens nas coleções novas.
 4. Ajustar operações de sala, amizade, notificação, chat e fail-closed.
 5. Criar `firestore.rules` com regras específicas e negar acesso por padrão.
 6. Testar no Firebase Emulator Suite: usuário A, usuário B, admin, não autenticado; testar operações permitidas e proibidas, queries e transições.
@@ -101,6 +102,7 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 ## Bloqueios para declarar as regras definitivas
 
 - Não há no repositório verificado `firebase.json`, `firestore.rules` ou configuração do Emulator Suite.
+- O script de migração foi criado, mas não foi executado; requer `firebase-admin` e credenciais ADC no ambiente de execução.
 - O formato dos documentos de `shows_voc` e `letras_voc` não foi confirmado.
 - O fluxo de consumo de `links_seguros` não foi mapeado completamente.
 - Ainda não existe migração de perfis para `perfis_publicos`.
