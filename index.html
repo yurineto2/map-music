@@ -253,7 +253,26 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       url.indexOf('https://firestore.googleapis.com/') === 0;
     var reqOpts = Object.assign({}, opts || {});
     if (ehFirestore) {
+      var metodo = String(reqOpts.method || 'GET').toUpperCase();
+      var urlSemQuery = url.split('?')[0];
+      // Links públicos continuam acessíveis sem login, mas somente para leitura
+      // de um documento específico. Listagem e qualquer escrita exigem autenticação.
+      var leituraPublica = metodo === 'GET' &&
+        /\/documents\/(setlists_publicos|musicas_publicas)\/[^/]+$/.test(urlSemQuery);
       var token = await _authObterIdToken(false);
+      if (!token && !leituraPublica) {
+        return {
+          ok: false,
+          status: 401,
+          statusText: 'Authentication required',
+          json: function() {
+            return Promise.resolve({ error: { code: 401, message: 'AUTHENTICATION_REQUIRED' } });
+          },
+          text: function() {
+            return Promise.resolve('AUTHENTICATION_REQUIRED');
+          }
+        };
+      }
       if (token) {
         reqOpts.headers = Object.assign({}, reqOpts.headers || {}, {
           Authorization: 'Bearer ' + token
