@@ -11,6 +11,10 @@ if (apply && !confirmedProject) {
   console.error('Para gravar, confirme explicitamente o projeto com --confirm-project=' + PROJECT_ID);
   process.exit(2);
 }
+if (apply && !process.argv.includes('--backup-verified')) {
+  console.error('Antes de gravar, faça backup e confirme com --backup-verified.');
+  process.exit(2);
+}
 if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {
   console.error('Defina GOOGLE_APPLICATION_CREDENTIALS para uma service account protegida.');
   process.exit(2);
