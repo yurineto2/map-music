@@ -587,29 +587,43 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     sessaoEhAdmin: _sessionEhAdmin,
 
 
+    // Publica somente campos de exibição; dados privados nunca entram aqui.
+    async salvarPerfilPublico(uid, dados) {
+      if (!_authSession || _authSession.uid !== uid || !uid || uid.indexOf('/') !== -1) return false;
+      const campos = ['nome','nomeUsuario','instrumento','profileId','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
+      const publico = { uid: uid, atualizadoEm: Date.now() };
+      campos.forEach(function(k) {
+        if (Object.prototype.hasOwnProperty.call(dados || {}, k)) publico[k] = dados[k];
+      });
+      if (publico.nome !== undefined || publico.nomeUsuario !== undefined) publico.nomeLower = String(publico.nomeUsuario || publico.nome || '').trim().toLowerCase();
+      return await _set('perfis_publicos/' + uid, publico, true);
+    },
+
     async salvarPerfil(uid, dados) {
+      if (!_authSession || _authSession.uid !== uid) return false;
       try {
-        await _set('usuarios/' + uid, {
-          ...dados, uid,
-          nomeLower: (dados.nome || '').toLowerCase()
-        }, true);
-      } catch(e) {}
+        const salvo = await _set('usuarios/' + uid, { ...dados, uid, nomeLower: (dados.nome || '').toLowerCase() }, true);
+        if (!salvo) return false;
+        return await this.salvarPerfilPublico(uid, dados || {});
+      } catch(e) { return false; }
     },
 
     async buscarUsuarios(termo) {
       try {
-        const t = termo.toLowerCase().trim();
-        const _res = await _query('usuarios', [['nomeLower','>=',t],['nomeLower','<=',t+'\uf8ff']], 'nomeLower', 15);
-        return _res.filter(function(u){ return u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin'; });
+        const t = String(termo || '').toLowerCase().trim();
+        if (t.length < 1) return [];
+        const rows = await _query('perfis_publicos', [['nomeLower','>=',t],['nomeLower','<=',t+'\\uf8ff']], 'nomeLower', 15);
+        return rows.filter(function(u){ return u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin'; });
       } catch(e) { return []; }
     },
 
     async verificarNomeDisponivel(nomeUsuario) {
       try {
-        const t = nomeUsuario.toLowerCase().trim();
-        const res = await _query('usuarios', [['nomeLower','==',t]], null, 1);
-        return res.length === 0;
-      } catch(e) { return true; }
+        const t = String(nomeUsuario || '').toLowerCase().trim();
+        if (!t) return false;
+        const rows = await _query('perfis_publicos', [['nomeLower','==',t]], null, 1);
+        return rows.length === 0;
+      } catch(e) { return false; }
     },
 
     _set, _get, _query, _add, _delete, _pollQuery,
@@ -636,9 +650,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async carregarPerfilPorUid(uid) {
-      if (uid === 'admin_local' || uid === 'admin') return null;
+      if (!uid || uid === 'admin_local' || uid === 'admin') return null;
       try {
-        return await _get('usuarios/' + uid);
+        if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) return await _get('usuarios/' + uid);
+        return await _get('perfis_publicos/' + uid);
       } catch(e) { return null; }
     },
 
@@ -736,13 +751,18 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async salvarPerfilCompleto(uid, dados) {
-      if (uid === 'admin_local' || uid === 'admin') return true; // admin nunca vai para o Firestore
+      if (uid === 'admin_local' || uid === 'admin' || !uid || uid.indexOf('/') !== -1) return false;
       try {
-        const salvo = await _set('usuarios/' + uid, {
-          ...dados, uid,
-          nomeLower: (dados.nomeUsuario || dados.nome || '').toLowerCase()
-        }, true);
-        return salvo === true;
+        const ehDono = !!(_authSession && _authSession.uid === uid);
+        const ehAdmin = !ehDono && await _sessionEhAdmin();
+        if (!ehDono && !ehAdmin) return false;
+        const salvo = await _set('usuarios/' + uid, { ...dados, uid, nomeLower: (dados.nomeUsuario || dados.nome || '').toLowerCase() }, true);
+        if (salvo !== true) return false;
+        if (ehDono && !(await this.salvarPerfilPublico(uid, dados || {}))) {
+          console.warn('Perfil privado salvo; sincronização do perfil público pendente.');
+          return false;
+        }
+        return true;
       } catch(e) {
         console.error('Falha ao salvar perfil no Firestore:', e && e.message ? e.message : e);
         return false;
@@ -818,7 +838,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const vistos = new Set();
         const uniq = amigos.filter(a => { if (vistos.has(a.uid)) return false; vistos.add(a.uid); return true; });
         // Busca perfil real de cada amigo para nome e foto atualizados
-        const perfis = await Promise.all(uniq.map(a => _get('usuarios/' + a.uid).catch(() => null)));
+        const perfis = await Promise.all(uniq.map(a => _get('perfis_publicos/' + a.uid).catch(() => null)));
         return uniq.map((a, i) => {
           const p = perfis[i];
           return {
@@ -858,7 +878,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async sugestoes(uid) {
       try {
-        const rows = await _query('usuarios', [], 'atualizadoEm', 20);
+        const rows = await _query('perfis_publicos', [], 'atualizadoEm', 20);
         return rows.filter(u => u.uid !== uid && u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin' && u.nome !== 'Admin');
       } catch(e) { return []; }
     },
@@ -940,7 +960,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async buscarPorProfileId(profileId) {
       try {
         const pid = String(profileId).replace(/[^0-9]/g,'').slice(0,8);
-        const rows = await _query('usuarios', [['profileId','==',pid]], null, 1);
+        const rows = await _query('perfis_publicos', [['profileId','==',pid]], null, 1);
         return rows && rows.length > 0 ? rows[0] : null;
       } catch(e) { return null; }
     },
