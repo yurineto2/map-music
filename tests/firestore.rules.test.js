@@ -39,8 +39,16 @@ beforeEach(async () => {
     await setDoc(doc(db, 'backups/alice'), { uid: 'alice', musicas: '[]' });
     await setDoc(doc(db, 'setlists_publicos/demo'), { ownerUid: 'alice', nome: 'Setlist público' });
     await setDoc(doc(db, 'chat_global/msg-alice'), { uid: 'alice', texto: 'Olá' });
-    await setDoc(doc(db, 'salas/SALA1'), {
-      codigo: 'SALA1', hostUid: 'alice', ativa: true, estado: '{}',
+    await setDoc(doc(db, 'salas/1234'), {
+      codigo: '1234', hostUid: 'alice', ativa: true, estado: '{}',
+      onlineCount: 1, viewers: {}
+    });
+    await setDoc(doc(db, 'salas/5678'), {
+      codigo: '5678', hostUid: 'alice', ativa: true, estado: '{}',
+      onlineCount: 2, viewers: { bob: 'Bob' }
+    });
+    await setDoc(doc(db, 'salas/12345678'), {
+      codigo: '12345678', hostUid: 'alice', ativa: true, estado: '{}',
       onlineCount: 1, viewers: {}
     });
   });
@@ -178,16 +186,16 @@ test('usuário só envia convite de sala a amigo aceito; notificações administ
 });
 
 test('salas permitem ao host atualizar estado e ao participante apenas a própria presença', async () => {
-  await assertSucceeds(updateDoc(doc(db('alice'), 'salas/SALA1'), { estado: '{"song":"x"}' }));
+  await assertSucceeds(updateDoc(doc(db('alice'), 'salas/12345678'), { estado: '{"song":"x"}' }));
   // A reconexão do host regrava o documento e zera viewers/contador.
-  await assertSucceeds(updateDoc(doc(db('alice'), 'salas/SALA1'), {
+  await assertSucceeds(updateDoc(doc(db('alice'), 'salas/12345678'), {
     hostNome: 'Alice', viewers: {}, onlineCount: 1, ativa: true
   }));
-  await assertFails(updateDoc(doc(db('alice'), 'salas/SALA1'), { hostUid: 'bob' }));
-  await assertSucceeds(updateDoc(doc(db('bob'), 'salas/SALA1'), {
+  await assertFails(updateDoc(doc(db('alice'), 'salas/12345678'), { hostUid: 'bob' }));
+  await assertSucceeds(updateDoc(doc(db('bob'), 'salas/12345678'), {
     viewers: { bob: 'Bob' }, onlineCount: 2
   }));
-  await assertFails(updateDoc(doc(db('bob'), 'salas/SALA1'), {
+  await assertFails(updateDoc(doc(db('bob'), 'salas/12345678'), {
     viewers: { alice: 'Intruso' }, onlineCount: 2
   }));
 });
@@ -244,37 +252,50 @@ test('presença só pode ser gravada pelo UID dono', async () => {
 });
 
 test('criação de sala exige host autenticado e contador inicial coerente', async () => {
-  await assertSucceeds(setDoc(doc(db('alice'), 'salas/SALA2'), {
-    codigo: 'SALA2', hostUid: 'alice', hostNome: 'Alice',
+  await assertSucceeds(setDoc(doc(db('alice'), 'salas/87654321'), {
+    codigo: '87654321', hostUid: 'alice', hostNome: 'Alice',
     ativa: true, onlineCount: 1, estado: '{}'
   }));
-  await assertFails(setDoc(doc(db('bob'), 'salas/SALA3'), {
-    codigo: 'SALA3', hostUid: 'alice', ativa: true, onlineCount: 1, estado: '{}'
+  await assertFails(setDoc(doc(db('bob'), 'salas/87654322'), {
+    codigo: '87654322', hostUid: 'alice', ativa: true, onlineCount: 1, estado: '{}'
   }));
-  await assertFails(setDoc(doc(db('alice'), 'salas/SALA4'), {
-    codigo: 'SALA4', hostUid: 'alice', ativa: true, onlineCount: 50, estado: '{}'
+  await assertFails(setDoc(doc(db('alice'), 'salas/87654323'), {
+    codigo: '87654323', hostUid: 'alice', ativa: true, onlineCount: 50, estado: '{}'
+  }));
+});
+
+test('códigos antigos de quatro dígitos não permitem novas entradas', async () => {
+  await assertFails(getDoc(doc(db('carol'), 'salas/1234')));
+  await assertFails(updateDoc(doc(db('carol'), 'salas/1234'), {
+    viewers: { carol: 'Carol' }, onlineCount: 2
+  }));
+  await assertSucceeds(getDoc(doc(db('alice'), 'salas/1234')));
+  await assertSucceeds(updateDoc(doc(db('alice'), 'salas/1234'), { ativa: false }));
+  await assertSucceeds(getDoc(doc(db('bob'), 'salas/5678')));
+  await assertSucceeds(updateDoc(doc(db('bob'), 'salas/5678'), {
+    viewers: { bob: 'Bob atualizado' }, onlineCount: 2
   }));
 });
 
 test('histórico de mensagens da sala não é visível a usuários externos', async () => {
-  await assertFails(getDocs(collection(db('bob'), 'salas/SALA1/mensagens')));
-  await updateDoc(doc(db('bob'), 'salas/SALA1'), {
+  await assertFails(getDocs(collection(db('bob'), 'salas/12345678/mensagens')));
+  await updateDoc(doc(db('bob'), 'salas/12345678'), {
     viewers: { bob: 'Bob' }, onlineCount: 2
   });
-  await assertSucceeds(getDocs(collection(db('bob'), 'salas/SALA1/mensagens')));
+  await assertSucceeds(getDocs(collection(db('bob'), 'salas/12345678/mensagens')));
 });
 
 test('mensagem de sala exige participação e UID próprio', async () => {
-  await updateDoc(doc(db('bob'), 'salas/SALA1'), {
+  await updateDoc(doc(db('bob'), 'salas/12345678'), {
     viewers: { bob: 'Bob' }, onlineCount: 2
   });
-  await assertSucceeds(addDoc(collection(db('bob'), 'salas/SALA1/mensagens'), {
+  await assertSucceeds(addDoc(collection(db('bob'), 'salas/12345678/mensagens'), {
     uid: 'bob', tipo: 'leave', nome: 'Bob', _t: Date.now()
   }));
-  await assertFails(addDoc(collection(db('carol'), 'salas/SALA1/mensagens'), {
+  await assertFails(addDoc(collection(db('carol'), 'salas/12345678/mensagens'), {
     uid: 'bob', tipo: 'leave', nome: 'Bob', _t: Date.now()
   }));
-  await assertFails(addDoc(collection(db('bob'), 'salas/SALA1/mensagens'), {
+  await assertFails(addDoc(collection(db('bob'), 'salas/12345678/mensagens'), {
     uid: 'bob', tipo: 'admin', texto: 'Evento forjado'
   }));
 });
