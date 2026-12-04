@@ -813,10 +813,16 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
             return false;
           }
           if (Object.prototype.hasOwnProperty.call(dados || {}, 'link')) {
-            const link = String(dados.link || '').trim();
-            const linkSalvo = link
-              ? await _set('perfis_links/' + uid, { uid: uid, link: link, atualizadoEm: Date.now() }, true)
-              : await _delete('perfis_links/' + uid);
+            const rawLink = String(dados.link || '').trim();
+            let linkSalvo;
+            if (rawLink) {
+              const normalized = /^https?:\/\//i.test(rawLink) ? rawLink : 'https://' + rawLink;
+              const parsed = new URL(normalized);
+              if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return false;
+              linkSalvo = await _set('perfis_links/' + uid, { uid: uid, link: parsed.href, atualizadoEm: Date.now() }, true);
+            } else {
+              linkSalvo = await _delete('perfis_links/' + uid);
+            }
             if (!linkSalvo) {
               console.warn('Perfil salvo; sincronização do link social pendente.');
               return false;
