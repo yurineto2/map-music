@@ -10,6 +10,7 @@ Esta branch contém alterações de cliente e regras preparadas para validação
 - Campos públicos são projetados por lista de permissões; email e controles administrativos ficam em `usuarios/{uid}`.
 - Consultas de `shows_voc` e `letras_voc` usam `ownerUid == uid`, em vez de baixar toda a coleção.
 - Criação de solicitações, convites de sala e mensagens de sala valida o UID da sessão no cliente; as regras repetem a validação no servidor.
+- Novas contas criadas pelo cliente ficam com status `pendente`; somente a custom claim administrativa pode ativá-las. A formalização de conta local também respeita esse fluxo.
 - Documentos públicos de setlists e músicas passam a gravar `ownerUid`.
 
 ## Pré-requisitos de migração de dados
