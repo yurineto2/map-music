@@ -58,7 +58,7 @@ function validateSocialLink(value) {
     const candidate = /^https:\/\//i.test(value.trim()) ? value.trim() : 'https://' + value.trim();
     const parsed = new URL(candidate);
     if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password ||
-        parsed.href.length > 2048 || /\\s/.test(parsed.href)) {
+        parsed.href.length > 2048 || /\s/.test(value.trim())) {
       return { valid: false, normalized: '' };
     }
     return { valid: true, normalized: parsed.href };
