@@ -197,3 +197,18 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - Dados de avatar foram preservados sem truncamento para não quebrar imagens existentes; o limite de tamanho do documento deve ser definido nas regras após verificar os tamanhos reais usados pelo app.
 - Verificações estáticas confirmaram que a UI usa os métodos dedicados e que o envio não chama mais `_add` diretamente. As regras do servidor ainda devem exigir usuário autenticado, UID do autor igual ao token, campos permitidos, limite de texto e exclusão por autor/admin.
 
+
+
+### Compartilhamentos públicos, links sociais e recibos de notificação
+- Criação de setlists e músicas públicas saiu do uso genérico de `_set` e passou para métodos dedicados. Eles exigem sessão, UID do documento igual ao UID autenticado, slug de 8–32 caracteres alfanuméricos minúsculos, arrays limitados e campos/tamanhos normalizados.
+- Os slugs agora usam `crypto.getRandomValues` quando disponível, mantendo fallback para ambientes sem Web Crypto.
+- As rotas de leitura pública validam o slug antes de construir o caminho Firestore. Conteúdo compartilhado renderizado em HTML (títulos, nomes, tags e BPM/posição) é escapado ou convertido para número para reduzir risco de XSS armazenado.
+- A marcação de notificação como lida agora usa método dedicado que confere sessão, destinatário e documento antes de atualizar o campo.
+- Links sociais de amigos aceitos só são retornados se forem URLs HTTPS válidas, sem credenciais embutidas. A consulta de amizade aceita continua obrigatória.
+- Verificação estática: criação de links públicos autenticada, validação de slug em escrita/leitura, recibo de notificação limitado ao destinatário, validação HTTPS de link social e escape de conteúdo público.
+- Regras do Firestore ainda precisam reforçar: leitura individual pública apenas para os documentos de compartilhamento; negar listagem; criação/atualização só pelo proprietário autenticado; impedir alteração de `uid`; validar estrutura, tamanhos e campos permitidos.
+
+### Link seguro administrativo — ainda bloqueado
+- A UI captura `?lseg=` e chama `_verificarLinkSeguro()`, mas a função não existe no arquivo atual. A criação administrativa grava `links_seguros/{token}`, mas não há consumidor funcional encontrado.
+- Não foi alterado o fluxo nem criada regra para essa coleção. Antes de reativar/publicar o recurso, é necessário especificar a operação pretendida e implementá-la em serviço confiável com consumo único, expiração e validação no servidor. A verificação local de Custom Claim serve apenas para UX; as regras precisam exigir a claim assinada no token.
+
