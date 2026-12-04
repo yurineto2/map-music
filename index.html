@@ -964,6 +964,54 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
       return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 30000);
     },
+    async marcarNotificacaoLida(uid, id) {
+      try {
+        if (!_authSession || uid !== _authSession.uid ||
+            typeof id !== 'string' || !id || id.indexOf('/') !== -1) return false;
+        const doc = await _get('notificacoes/' + uid + '_' + id);
+        if (!doc || doc.para !== uid) return false;
+        return await _set('notificacoes/' + uid + '_' + id, { lida: true }, true);
+      } catch(e) { return false; }
+    },
+    async criarSetlistPublico(slug, dados) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof slug !== 'string' || !/^[a-z0-9]{8,32}$/.test(slug) ||
+            !dados || typeof dados !== 'object' || dados.uid !== uid ||
+            !Array.isArray(dados.musicas) || dados.musicas.length > 100) return false;
+        const musicas = dados.musicas.map(m => ({
+          pos: Number(m.pos) || 0,
+          nome: String(m.nome || '').slice(0, 160),
+          bpm: Math.max(0, Math.min(400, Number(m.bpm) || 0)),
+          tags: String(m.tags || '').slice(0, 300)
+        }));
+        const payload = {
+          uid, nome: String(dados.nome || 'Setlist').slice(0, 160),
+          data: String(dados.data || '').slice(0, 20),
+          criadoEm: Date.now(), musicas
+        };
+        return await _set('setlists_publicos/' + slug, payload, true);
+      } catch(e) { return false; }
+    },
+    async criarMusicaPublica(slug, dados) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof slug !== 'string' || !/^[a-z0-9]{8,32}$/.test(slug) ||
+            !dados || typeof dados !== 'object' || dados.uid !== uid ||
+            !Array.isArray(dados.parts) || dados.parts.length > 100) return false;
+        const parts = dados.parts.map(p => ({
+          title: String(p.title || '').slice(0, 160),
+          content: String(p.content || '').slice(0, 12000)
+        }));
+        const payload = {
+          uid, nome: String(dados.nome || 'Música').slice(0, 160),
+          artista: String(dados.artista || '').slice(0, 160),
+          bpm: Math.max(0, Math.min(400, Number(dados.bpm) || 0)),
+          parts, criadoEm: Date.now()
+        };
+        return await _set('musicas_publicas/' + slug, payload, true);
+      } catch(e) { return false; }
+    },
     async enviarChatGlobal(msg) {
       try {
         const uid = _authSession && _authSession.uid;
@@ -11351,8 +11399,14 @@ var _setlistPubSlug = null;
 
 function _gerarSlug() {
   var chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  var bytes = new Uint8Array(8);
+  if (window.crypto && window.crypto.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (var j = 0; j < bytes.length; j++) bytes[j] = Math.floor(Math.random() * 256);
+  }
   var slug = '';
-  for (var i = 0; i < 8; i++) slug += chars[Math.floor(Math.random() * chars.length)];
+  for (var i = 0; i < bytes.length; i++) slug += chars[bytes[i] % chars.length];
   return slug;
 }
 
@@ -11388,7 +11442,7 @@ async function compartilharSetlist() {
             return { pos: i+1, nome: s.name, bpm: s.bpm || 0, tags: (s.tags||[]).join(', ') };
           })
         };
-        var ok = await window._fb._set('setlists_publicos/' + slug, dados, true);
+        var ok = await window._fb.criarSetlistPublico(slug, dados);
         if (ok) {
           ev._pubSlug = slug;
           _setlistPubSlug = slug;
@@ -11459,7 +11513,7 @@ async function compartilharMusica(id) {
           parts: (s.parts || []).map(function(p) { return { title: p.title || '', content: p.content || '' }; }),
           criadoEm: Date.now()
         };
-        var ok = await window._fb._set('musicas_publicas/' + slug, dados, true);
+        var ok = await window._fb.criarMusicaPublica(slug, dados);
         if (ok) {
           link = window.location.origin + window.location.pathname + '?musica=' + slug;
           textoShare += (link ? '\n\n' + link : '');
@@ -15488,7 +15542,7 @@ function _iniciarListenerSolicitacoes() {
       if (!jaExiste) {
         adicionarNotif(n.tipo || 'event', n.titulo || 'Mensagem do Administrador', n.desc || '', n.id);
         // Marca como lida no Firebase
-        try { _fb._set && _fb._set('notificacoes/' + uid + '_' + n.id, { lida: true }, true); } catch(e) {}
+        try { _fb.marcarNotificacaoLida(uid, n.id).catch(function(){}); } catch(e) {}
       }
     });
   });
