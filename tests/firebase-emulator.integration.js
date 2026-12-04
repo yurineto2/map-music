@@ -1,7 +1,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const admin = require('firebase-admin');
+const { initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getFirestore } = require('firebase-admin/firestore');
 
 const PROJECT_ID = 'map-music-eb8aa';
 const API_KEY = 'fake-api-key';
@@ -46,7 +48,9 @@ async function run() {
     throw new Error('Este teste só pode rodar dentro de firebase emulators:exec (Auth + Firestore).');
   }
 
-  admin.initializeApp({ projectId: PROJECT_ID });
+  const app = initializeApp({ projectId: PROJECT_ID });
+  const auth = getAuth(app);
+  const db = getFirestore(app);
   try {
     const email = 'security-smoke-' + Date.now() + '@example.test';
     const password = 'Local-Test-Only-2026!';
@@ -68,7 +72,6 @@ async function run() {
       session.idToken, 'POST', fields({ uid, texto: 'não deve entrar' }));
     assert.equal(result.status, 403, 'conta pendente não pode publicar no chat');
 
-    const db = admin.firestore();
     await db.collection('usuarios').doc(uid).set({
       uid, status: 'ativo', atualizadoEm: Date.now()
     }, { merge: true });
@@ -80,7 +83,7 @@ async function run() {
     result = await firestoreRequest('/usuarios?pageSize=1', session.idToken, 'GET');
     assert.equal(result.status, 403, 'usuário comum não pode listar todos os usuários');
 
-    await admin.auth().setCustomUserClaims(uid, { admin: true });
+    await auth.setCustomUserClaims(uid, { admin: true });
     session = await authRequest('signInWithPassword', {
       email, password, returnSecureToken: true
     });
@@ -89,7 +92,7 @@ async function run() {
 
     console.log('Integração Auth + Firestore Emulator aprovada: cadastro pendente, bloqueio de autoativação, acesso por status ativo e custom claim administrativa.');
   } finally {
-    await admin.app().delete();
+    await app.delete();
   }
 }
 
