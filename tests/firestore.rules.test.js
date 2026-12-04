@@ -314,15 +314,23 @@ test('backup é privado e só pode ser alterado pelo proprietário', async () =>
   await assertFails(updateDoc(doc(alice, 'backups/alice'), { segredo: 'não permitido' }));
 });
 
-test('estatística não pode ser lida ou alterada por outro usuário', async () => {
-  await seed('estatisticas/alice', { uid: 'alice', total: 10 });
+test('estatística é privada e aceita somente os campos usados pelo aplicativo', async () => {
+  await seed('estatisticas/alice', {
+    uid: 'alice',
+    totalMusicas: 10,
+    totalEventos: 2,
+    bpmMedio: 120,
+    ultimaMusica: null
+  });
   const alice = dbFor('alice');
   const bob = dbFor('bob');
 
   await assertSucceeds(getDoc(doc(alice, 'estatisticas/alice')));
   await assertFails(getDoc(doc(bob, 'estatisticas/alice')));
-  await assertFails(updateDoc(doc(bob, 'estatisticas/alice'), { total: 999 }));
-  await assertFails(setDoc(doc(alice, 'estatisticas/forged'), { uid: 'alice', total: 1 }));
+  await assertFails(updateDoc(doc(bob, 'estatisticas/alice'), { totalMusicas: 999 }));
+  await assertSucceeds(updateDoc(doc(alice, 'estatisticas/alice'), { totalMusicas: 11 }));
+  await assertFails(updateDoc(doc(alice, 'estatisticas/alice'), { campoInjetado: 'não permitido' }));
+  await assertFails(setDoc(doc(alice, 'estatisticas/forged'), { uid: 'alice', campoInjetado: true }));
 });
 
 test('presença só é visível ao dono ou amigo aceito', async () => {
