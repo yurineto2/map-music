@@ -265,9 +265,16 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       if (metodo === 'POST' && /\/documents:runQuery$/.test(urlSemQuery)) {
         try {
           var queryBody = typeof reqOpts.body === 'string' ? JSON.parse(reqOpts.body) : {};
-          var fontes = queryBody.structuredQuery && queryBody.structuredQuery.from || [];
+          var consulta = queryBody.structuredQuery || {};
+          var fontes = consulta.from || [];
+          var filtroNome = consulta.where && consulta.where.fieldFilter;
+          var valorNome = filtroNome && filtroNome.value && filtroNome.value.stringValue;
           consultaDiretorioPublico = fontes.length === 1 &&
-            fontes[0].collectionId === 'usuarios_publicos';
+            fontes[0].collectionId === 'usuarios_publicos' &&
+            !!filtroNome && filtroNome.field && filtroNome.field.fieldPath === 'nomeLower' &&
+            filtroNome.op === 'EQUAL' &&
+            typeof valorNome === 'string' && valorNome.length >= 2 && valorNome.length <= 40 &&
+            consulta.limit === 1;
         } catch(e) {}
       }
       var token = await _authObterIdToken(false);
