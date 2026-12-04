@@ -109,6 +109,13 @@ async function main() {
 
       if (APPLY) {
         batch.set(db.collection('perfis_publicos').doc(uid), publicProfile, { merge: true });
+        batchWrites++;
+
+        if (batchWrites >= 450) {
+          await batch.commit();
+          batch = db.batch();
+          batchWrites = 0;
+        }
 
         if (typeof source.link === 'string' && source.link.trim()) {
           batch.set(db.collection('perfis_links').doc(uid), {
@@ -116,10 +123,10 @@ async function main() {
             link: source.link.trim(),
             atualizadoEm: Date.now()
           }, { merge: true });
+          batchWrites++;
         }
 
-        batchWrites++;
-        if (batchWrites >= 400) {
+        if (batchWrites >= 450) {
           await batch.commit();
           batch = db.batch();
           batchWrites = 0;
