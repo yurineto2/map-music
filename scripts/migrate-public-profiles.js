@@ -131,6 +131,7 @@ validateOptions(options);
 
 const APPLY = options.apply;
 const admin = require('firebase-admin');
+const { inferLegacyOwnerUid } = require('./migration-helpers');
 
 if (!admin.apps.length) {
   admin.initializeApp({ projectId: TARGET_PROJECT });
@@ -194,13 +195,13 @@ async function migrateOwnedCollection(collectionName, validUserIds) {
       } else {
         // IDs legados usam o formato UID_ID. Só inferimos quando há um único
         // UID possível; prefixos ambíguos nunca recebem proprietário por suposição.
-        const ownerCandidates = owners.filter(uid => doc.id.startsWith(uid + '_'));
-        if (ownerCandidates.length > 1) {
+        const inferred = inferLegacyOwnerUid(doc.id, validUserIds);
+        if (inferred.ambiguous) {
           ambiguous++;
           skipped++;
           continue;
         }
-        ownerUid = ownerCandidates[0] || '';
+        ownerUid = inferred.ownerUid;
         if (!ownerUid) {
           skipped++;
           continue;
