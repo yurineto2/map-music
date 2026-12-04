@@ -36,7 +36,7 @@ Os testes automatizados ficam em `tests/firestore.rules.test.js`. Para executá-
 
 ```sh
 npm install
-npm run test:rules
+npm run test:all
 ```
 
 O primeiro comando instala Firebase CLI e bibliotecas de teste. O segundo inicia o emulador Firestore temporário e executa os testes. Nenhum deploy é executado.
@@ -51,8 +51,17 @@ O servidor web usa a porta 8080 e o emulador Firestore usa 8085 para evitar conf
 
 ## Limites antes da publicação
 
-- Os testes ainda precisam ser executados no ambiente Node/npm.
+- A bateria automatizada foi executada no GitHub Actions com o emulador Firestore: 20 testes aprovados, 0 falhas; a verificação de sintaxe também validou os 10 scripts inline e os JSON de configuração.
 - A migração de documentos existentes precisa ser feita e conferida com backup.
 - A atribuição da custom claim administrativa precisa ser executada em ambiente confiável, após confirmação do UID e da service account.
 - Os fluxos de sala e notificações devem ser validados no emulador e depois em projeto Firebase de homologação separado.
 - Não publicar as regras até concluir esses passos.
+
+
+## Itens ainda não liberados para publicação
+
+- A migração de dados de produção não foi executada. Ela exige backup, revisão do modo simulação e autorização explícita.
+- A custom claim `admin: true` ainda precisa ser atribuída à conta administrativa correta em ambiente confiável; o script está preparado, mas não foi executado.
+- O fluxo legado de link seguro `?lseg=` já não possui implementação de `_verificarLinkSeguro()` no código-base. A regra mantém `links_seguros` restrita a administradores; esse fluxo precisa de um endpoint de resgate no servidor antes de ser considerado funcional.
+- Os links públicos antigos permanecem legíveis. Como os documentos antigos de setlists e músicas não têm proprietário identificável, não são alterados pelo script de migração; ao compartilhar novamente, o cliente cria um slug novo quando o antigo não pode ser atualizado.
+- Os testes automatizados não substituem a validação visual e funcional do aplicativo completo em navegador, com contas de teste no emulador Auth/Firestore.
