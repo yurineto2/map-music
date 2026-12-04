@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const root = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
-const scriptTag = /<script\\b([^>]*)>([\\s\\S]*?)<\\/script\\s*>/gi;
+const scriptTag = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
 let match;
 let checked = 0;
 const failures = [];
@@ -14,8 +14,8 @@ const failures = [];
 while ((match = scriptTag.exec(html)) !== null) {
   const attrs = match[1] || '';
   const source = match[2] || '';
-  if (/\\bsrc\\s*=/.test(attrs)) continue;
-  const typeMatch = attrs.match(/\\btype\\s*=\\s*["']?([^"'\\s>]+)/i);
+  if (/\bsrc\s*=/.test(attrs)) continue;
+  const typeMatch = attrs.match(/\btype\s*=\s*["']?([^"'\s>]+)/i);
   const type = typeMatch ? typeMatch[1].toLowerCase() : 'text/javascript';
   if (!['text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript'].includes(type)) continue;
   if (!source.trim()) continue;
@@ -25,7 +25,7 @@ while ((match = scriptTag.exec(html)) !== null) {
   } catch (error) {
     failures.push({
       script: checked + 1,
-      line: html.slice(0, match.index).split('\\n').length,
+      line: html.slice(0, match.index).split('\n').length,
       message: error.message
     });
   }
