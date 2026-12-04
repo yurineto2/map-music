@@ -162,3 +162,10 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - Verificação estática após a refatoração: 10 verificações estruturais passaram (uso de subcoleção, UID da sessão, escrita/exclusão do próprio documento, remoção de gravação do mapa completo, autorização do host e remoção das gravações genéricas da UI).
 - Requisito de regras: adicionar política para `salas/{codigo}/participantes/{uid}`: leitura apenas para usuários autenticados autorizados a visualizar a sala; criação/atualização/exclusão somente pelo próprio UID, com validação de campos/tamanho e sala ativa. A escrita do documento principal deve ficar restrita ao host. Não publicar regras até concluir e testar essa política.
 
+
+
+### Bloqueios adicionais confirmados
+- A função `_verificarLinkSeguro()` é chamada no carregamento quando existe `_lseg_token`, mas não há definição dela no `index.html` da branch. A busca no código disponível também não localizou uma implementação. Portanto, o fluxo de consumo do link seguro está incompleto/indisponível neste artefato; não criar regra pública para `links_seguros` até decidir se o recurso será implementado por serviço confiável ou removido com validação funcional.
+- `listarSetlistsShow(uid)` e `listarLetrasVocalista(uid)` fazem GET de toda a coleção e filtram por prefixo do ID no navegador. Isso não é compatível com regras que impeçam listagem de dados de terceiros. A migração precisa adicionar um campo de proprietário validado (por exemplo `ownerUid`) e os leitores devem consultar somente documentos desse proprietário; documentos antigos devem ser migrados sem exclusão.
+- Após a refatoração de presença, os documentos de `salas/{codigo}/mensagens` deixam de ser usados pelo cliente para eventos de entrada/saída. A coleção não foi apagada. As regras futuras podem negar novas gravações nessa subcoleção até que exista um uso validado, preservando os documentos históricos.
+
