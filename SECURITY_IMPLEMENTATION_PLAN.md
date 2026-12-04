@@ -251,3 +251,7 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - Não criar permissões públicas para `links_seguros` e não utilizar o link gerado para conceder acesso até implementar um endpoint/Cloud Function confiável com token criptograficamente aleatório, hash SHA-256 armazenado, expiração e consumo atômico de uso único.
 - A interface administrativa de geração permanece um bloqueio funcional conhecido; não removê-la sem decisão explícita, para evitar perda silenciosa de recurso.
 
+
+
+- **Ajuste complementar:** o método `salvarPerfil`, usado também na sincronização automática ao carregar o Firebase, agora consulta primeiro `usuarios/{uid}`; se não existir, cria o documento com `status: 'pendente'`. Se já existir, não altera status. Assim, os dois caminhos de gravação de perfil do próprio usuário seguem a mesma política de ativação pendente.
+
