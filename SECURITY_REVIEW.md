@@ -1,0 +1,46 @@
+# Revisão de segurança — Map Music Pro
+
+Data: 04/12/2026
+
+Branch de trabalho: `security/firestore-hardening`
+
+Branch de origem: `feature/firebase-session`
+
+## Alterações já aplicadas nesta branch
+
+- As gravações de links seguros agora usam o Firebase ID Token.
+- O envio de solicitações agora usa autenticação.
+- A criação de salas agora usa autenticação.
+- A publicação de setlists e músicas compartilhadas agora exige autenticação.
+- Os documentos públicos compartilhados passam a registrar o UID do criador, preparando autorização de escrita e exclusão por proprietário.
+
+Commit: `0000f75aeece6b5d589bbc4e528d0b7a29a8c9f4`
+
+## Achados que exigem correção antes de ativar regras restritivas
+
+1. **Perfis:** a coleção `usuarios` é consultada para busca, sugestões, perfil de amigos e painel administrativo. O documento também armazena dados privados, como e-mail. Regras do Firestore não filtram campos individualmente. É necessário migrar os campos públicos para uma coleção `perfis_publicos` e ajustar as consultas antes de restringir a leitura de `usuarios`.
+2. **Solicitações:** aceitar/recusar usa atualização parcial do documento. As regras devem permitir apenas ao destinatário alterar o status para estados válidos, e validar remetente/destinatário na criação.
+3. **Notificações:** a função cliente permite indicar o UID destinatário. É necessário revisar os pontos de chamada e validar o remetente para impedir envio arbitrário ou falsificação.
+4. **Salas:** o documento guarda estado, host, viewers e contagem. As operações de entrada/saída alteram um mapa de participantes. As regras precisam validar alterações de um único participante e impedir que um viewer altere o estado da apresentação ou o host.
+5. **Chat global e mensagens de sala:** validar UID do autor, tamanho e campos permitidos na criação; restringir exclusão ao autor ou administrador.
+6. **Presença e estatísticas:** validar UID do documento e limitar atualização ao proprietário; dados de presença podem ser legíveis apenas para usuários autenticados.
+7. **Backups:** leitura e escrita somente pelo UID proprietário ou administrador.
+8. **Links seguros:** a leitura por token é um fluxo de compartilhamento que ainda precisa ser mapeado integralmente; não liberar listagem pública nem gravação pública.
+9. **Shows e letras:** a listagem atual lê documentos da coleção e filtra pelo prefixo do UID no navegador. É necessário migrar para consultas que permitam às regras comprovar o acesso ao proprietário.
+
+## Limitação de validação
+
+O repositório não contém `firestore.rules`, `firebase.json`, `.firebaserc` nem configuração de testes/emulador nos caminhos verificados. O conector disponível permite editar o GitHub, mas não oferece acesso ao projeto Firebase nem ao Firestore Emulator nesta sessão.
+
+Por isso, este commit contém correções de autenticação no cliente, mas **não contém regras Firestore finais**. Não seria seguro inventar regras sem validar o modelo de dados e os fluxos acima: isso poderia expor dados privados ou bloquear funcionalidades legítimas.
+
+## Próximas etapas obrigatórias
+
+- Criar e migrar `perfis_publicos` sem perder perfis existentes.
+- Corrigir validações de solicitações, notificações, salas e mensagens.
+- Escrever `firestore.rules` e `firebase.json` para o modelo final.
+- Executar testes com Firebase Emulator Suite: usuário A, usuário B, administrador, anônimo, proprietário e não proprietário.
+- Validar fluxos funcionais: cadastro/login, perfil, busca, amigos, notificações, presença, salas, mensagens, backup, setlists e links compartilhados.
+- Só então solicitar autorização separada para publicar as regras em produção.
+
+**Status:** alterações parciais em branch isolada; regras ainda não implantadas; testes locais e de emulador não executados; produção inalterada.
