@@ -42,7 +42,7 @@ for (const file of ['scripts/set-admin-claim.js', 'scripts/migrate-firestore-sec
 
 const rulesPath = path.join(root, 'firestore.rules');
 const rules = fs.readFileSync(rulesPath, 'utf8');
-if (/allow\s+(?:read|write):\s*if\s+true\s*;/i.test(rules)) {
+if (/allow\s+(?:read\s*,\s*write|write|read)\s*:\s*if\s+true\s*;/i.test(rules)) {
   failures.push({ file: 'firestore.rules', message: 'Permissão ampla allow read/write if true detectada.' });
 }
 if (!rules.includes('function isAdmin()') || !rules.includes('function activeUser()')) {
