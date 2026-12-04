@@ -46,6 +46,8 @@ async function run() {
   let socialLinksToMigrate = 0;
   let legacyUsersMarkedActive = 0;
   let conflicts = 0;
+  const skippedVocalDocumentIds = [];
+  const ownershipConflictIds = [];
   const writes = [];
 
   for (const userDoc of users) {
@@ -88,10 +90,12 @@ async function run() {
       const ownerUid = ownerFromDocumentId(doc.id, uids);
       if (!ownerUid) {
         vocalDocsSkipped++;
+        skippedVocalDocumentIds.push(collectionName + '/' + doc.id);
         continue;
       }
       if (data.ownerUid && data.ownerUid !== ownerUid) {
         conflicts++;
+        ownershipConflictIds.push(collectionName + '/' + doc.id);
         continue;
       }
       if (!data.ownerUid) {
@@ -115,11 +119,16 @@ async function run() {
     socialLinksToMigrate,
     legacyUsersMarkedActive,
     ownershipConflicts: conflicts,
+    ownershipConflictIds: ownershipConflictIds.slice(0, 50),
+    skippedVocalDocumentIds: skippedVocalDocumentIds.slice(0, 50),
     writesPlanned: writes.length
   }, null, 2));
 
   if (conflicts) {
     throw new Error('Há conflitos de ownerUid. Nenhuma gravação foi realizada.');
+  }
+  if (apply && vocalDocsSkipped) {
+    throw new Error('Há documentos vocais sem UID identificável. Resolva os IDs listados no modo simulação antes de aplicar; nenhuma gravação foi realizada.');
   }
   if (!apply) {
     console.log('Simulação concluída. Nenhum documento foi alterado. Revise os números e faça backup antes de usar --apply.');
