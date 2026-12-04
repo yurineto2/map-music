@@ -266,3 +266,9 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - Validação do código cliente: 19/19 verificações estáticas passaram antes dos últimos ajustes de comentários e links. Não são testes de runtime.
 - GitHub Actions não retornou workflows para o commit consultado. O status Vercel retornou falha por limite de builds do plano (`build-rate-limit`), não por relatório de erro de compilação. Portanto, o build não está validado.
 
+
+
+### Limpeza de campos privados legados durante a migração
+- O script de migração agora remove, por FieldValue.delete() e somente no destino `perfis_publicos`, campos antigos que não podem permanecer públicos: e-mail, status, PIN/senha, tokens, papel administrativo, expiração de acesso e link social.
+- O link social continua sendo copiado separadamente para `perfis_links`; os documentos de `usuarios` permanecem somente leitura durante a migração e não são alterados.
+- A limpeza só ocorre com `--apply`; o padrão dry-run continua sem gravações. É necessário revisar o resumo do dry-run antes de executar em ambiente confiável.
