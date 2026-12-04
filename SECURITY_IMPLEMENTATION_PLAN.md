@@ -212,3 +212,13 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - A UI captura `?lseg=` e chama `_verificarLinkSeguro()`, mas a função não existe no arquivo atual. A criação administrativa grava `links_seguros/{token}`, mas não há consumidor funcional encontrado.
 - Não foi alterado o fluxo nem criada regra para essa coleção. Antes de reativar/publicar o recurso, é necessário especificar a operação pretendida e implementá-la em serviço confiável com consumo único, expiração e validação no servidor. A verificação local de Custom Claim serve apenas para UX; as regras precisam exigir a claim assinada no token.
 
+
+
+### Perfil privado — allowlist de gravação do próprio usuário
+- `salvarPerfil` e o caminho de autoedição de `salvarPerfilCompleto` deixaram de espalhar `...dados` diretamente em `usuarios/{uid}`.
+- O cliente agora copia somente campos de perfil conhecidos. Campos administrativos e de estado de conta não são aceitos pelo método básico; no método completo, `status` só aparece no payload quando explicitamente enviado no fluxo de criação/recuperação, e a regra do servidor deverá impedir que o próprio usuário altere o status existente ou crie conta já ativa.
+- Links sociais continuam fora de `usuarios`, na coleção `perfis_links`.
+- O ramo administrativo mantém o payload administrativo porque depende de Custom Claim; regras Firestore devem validar a claim assinada e limitar campos permitidos para cada ação.
+- Ponto que exige tratamento na regra e teste de regressão: o fluxo legado de migração de conta em torno de `salvarPerfilCompleto` envia `status: 'ativo'`. Não permitir que esse payload conceda acesso; a migração deverá passar por aprovação administrativa ou por procedimento confiável antes de publicar as regras.
+- Verificações estáticas do allowlist: 9/9 passaram. Nenhum teste de runtime foi executado.
+
