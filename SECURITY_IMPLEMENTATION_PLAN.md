@@ -179,3 +179,13 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - Não foi localizado, no `index.html`, nenhum ponto de gravação ou chamada desses dois métodos além das próprias definições. Antes de publicar, confirmar se existem consumidores externos/versões antigas do app que ainda dependem do GET amplo.
 - Até executar e conferir a migração, os documentos antigos sem `ownerUid` não serão retornados pelas novas consultas. Não aplicar regras restritivas antes dessa etapa.
 
+
+
+### Propriedade de backups, estatísticas, presença e listeners privados
+- Escrita/leitura de `backups/{uid}` agora exige que o UID informado seja o da sessão autenticada; gravações também validam que músicas/eventos sejam arrays.
+- Escrita/leitura de `estatisticas/{uid}` agora exige o UID da sessão.
+- `marcarOnline` e `marcarOffline` só atualizam a presença do próprio usuário autenticado; nomes/instrumentos são limitados no cliente.
+- `ouvirSolicitacoes`, `ouvirNotificacoes` e `listarAmigos` recusam UID diferente do usuário autenticado.
+- `amigosOnline` exige sessão, filtra UIDs válidos, remove o próprio UID e limita a consulta a 50 documentos. A regra do servidor ainda deve exigir amizade aceita para leitura de presença de terceiros.
+- Verificações estáticas de contrato dessas 11 operações passaram. A proteção definitiva continua dependendo de regras Firestore, porque o código cliente não é uma fronteira de segurança.
+
