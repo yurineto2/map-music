@@ -10,14 +10,14 @@ Esta branch contém alterações de cliente e regras preparadas para validação
 - Campos públicos são projetados por lista de permissões; email e controles administrativos ficam em `usuarios/{uid}`.
 - Consultas de `shows_voc` e `letras_voc` usam `ownerUid == uid`, em vez de baixar toda a coleção.
 - Criação de solicitações, convites de sala e mensagens de sala valida o UID da sessão no cliente; as regras repetem a validação no servidor.
-- Novas contas criadas pelo cliente ficam com status `pendente`; somente a custom claim administrativa pode ativá-las. A formalização de conta local também respeita esse fluxo.
+- Novas contas criadas pelo cliente ficam com status `pendente`; somente a custom claim administrativa pode ativá-las. A formalização de conta local também respeita esse fluxo. As regras do Firestore verificam `status == ativo` e `acessoExpiraEm` em cada operação protegida, não apenas na interface.
 - Documentos públicos de setlists e músicas passam a gravar `ownerUid`.
 - Links sociais foram separados em `links_perfil/{uid}` e só podem ser lidos pelo dono ou por amigos com solicitação aceita; apenas URLs HTTP/HTTPS são aceitas.
 
 ## Pré-requisitos de migração de dados
 
 Antes de ativar estas regras em qualquer projeto:
-1. Fazer backup e executar `node scripts/migrate-firestore-security.js` em modo simulação. O script prepara `perfis_publicos/{uid}` com lista de campos permitidos e identifica os documentos vocais pelo prefixo do UID.
+1. Fazer backup e executar `node scripts/migrate-firestore-security.js` em modo simulação. O script prepara `perfis_publicos/{uid}` com lista de campos permitidos, separa links sociais, identifica os documentos vocais pelo prefixo do UID e marca como `pendente` contas antigas sem status definido.
 2. Revisar a saída e os conflitos. Somente após backup e conferência, executar `node scripts/migrate-firestore-security.js --apply` em ambiente controlado. O script não altera documentos sem UID correspondente e interrompe diante de conflito de proprietário.
 3. Confirmar que todos os documentos de compartilhamento existentes têm proprietário identificável. Os documentos antigos continuam legíveis publicamente, mas somente os que tiverem `ownerUid` poderão ser atualizados ou apagados pelo proprietário.
 4. Confirmar o formato de todas as salas e dos documentos de notificação legados.
