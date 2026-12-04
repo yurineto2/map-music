@@ -54,6 +54,32 @@ service cloud.firestore {
       allow delete: if ownerOrAdmin(uid);
     }
 
+    function acceptedFriend(uid) {
+      return signedIn() && (
+        (
+          exists(/databases/$(database)/documents/solicitacoes/$(request.auth.uid + '_' + uid))
+          && get(/databases/$(database)/documents/solicitacoes/$(request.auth.uid + '_' + uid)).data.status == 'aceito'
+        )
+        ||
+        (
+          exists(/databases/$(database)/documents/solicitacoes/$(uid + '_' + request.auth.uid))
+          && get(/databases/$(database)/documents/solicitacoes/$(uid + '_' + request.auth.uid)).data.status == 'aceito'
+        )
+      );
+    }
+
+    // Link social separado: somente o dono e amigos com solicitação aceita podem ler.
+    match /links_perfil/{uid} {
+      allow get: if ownerOrAdmin(uid) || acceptedFriend(uid);
+      allow list: if false;
+      allow create, update: if owns(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly(['uid', 'link'])
+        && request.resource.data.link is string
+        && request.resource.data.link.size() <= 500;
+      allow delete: if ownerOrAdmin(uid);
+    }
+
     match /backups/{uid} {
       allow read, write: if ownerOrAdmin(uid);
     }
