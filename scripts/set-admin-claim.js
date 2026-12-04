@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+'use strict';
+
+// Execute somente em ambiente confiável com credencial de serviço.
+// Nunca incluir o JSON da service account no repositório.
+const admin = require('firebase-admin');
+
+const EXPECTED_EMAIL = 'jurandir.cp2@gmail.com';
+const uid = process.argv[2];
+
+if (!uid || uid.includes('/')) {
+  console.error('Uso: node scripts/set-admin-claim.js <FIREBASE_AUTH_UID>');
+  process.exit(2);
+}
+if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+  console.error('Defina GOOGLE_APPLICATION_CREDENTIALS para o arquivo seguro da service account.');
+  process.exit(2);
+}
+
+admin.initializeApp({ credential: admin.credential.applicationDefault() });
+
+(async () => {
+  try {
+    const user = await admin.auth().getUser(uid);
+    if (!user.email || user.email.toLowerCase() !== EXPECTED_EMAIL) {
+      throw new Error('O UID informado não pertence ao e-mail administrativo autorizado.');
+    }
+    const claims = Object.assign({}, user.customClaims || {}, { admin: true });
+    await admin.auth().setCustomUserClaims(uid, claims);
+    console.log('Custom claim admin=true atribuída ao UID verificado.');
+    console.log('O usuário deve renovar a sessão para receber o novo ID Token.');
+  } catch (error) {
+    console.error('Falha ao atribuir custom claim:', error.message);
+    process.exitCode = 1;
+  } finally {
+    await admin.app().delete();
+  }
+})();
