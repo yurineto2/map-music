@@ -58,8 +58,12 @@ test('status pendente e acesso expirado bloqueiam operações do aplicativo', as
     await setDoc(doc(ctx.firestore(), 'usuarios/expirado'), {
       uid: 'expirado', status: 'ativo', acessoExpiraEm: 1
     });
+    await setDoc(doc(ctx.firestore(), 'perfis_publicos/pendente'), {
+      uid: 'pendente', nome: 'Conta em análise'
+    });
   });
   await assertSucceeds(getDoc(doc(db('pendente'), 'usuarios/pendente')));
+  await assertSucceeds(getDoc(doc(db('pendente'), 'perfis_publicos/pendente')));
   await assertFails(getDoc(doc(db('pendente'), 'perfis_publicos/alice')));
   await assertFails(addDoc(collection(db('pendente'), 'chat_global'), {
     uid: 'pendente', texto: 'Não deve publicar'
