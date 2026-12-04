@@ -1,0 +1,115 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const {
+  initializeTestEnvironment,
+  assertSucceeds,
+  assertFails
+} = require('@firebase/rules-unit-testing');
+const {
+  doc, getDoc, setDoc, updateDoc, deleteDoc,
+  collection, addDoc, query, where, getDocs
+} = require('firebase/firestore');
+
+const PROJECT_ID = 'map-music-security-tests';
+let testEnv;
+
+before(async () => {
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules: fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8')
+    }
+  });
+});
+
+after(async () => {
+  if (testEnv) await testEnv.cleanup();
+});
+
+beforeEach(async () => {
+  await testEnv.clearFirestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'usuarios/alice'), { uid: 'alice', email: 'alice@example.test' });
+    await setDoc(doc(db, 'usuarios/bob'), { uid: 'bob', email: 'bob@example.test' });
+    await setDoc(doc(db, 'perfis_publicos/alice'), { uid: 'alice', nome: 'Alice', nomeLower: 'alice' });
+    await setDoc(doc(db, 'backups/alice'), { uid: 'alice', musicas: '[]' });
+    await setDoc(doc(db, 'setlists_publicos/demo'), { ownerUid: 'alice', nome: 'Setlist público' });
+    await setDoc(doc(db, 'chat_global/msg-alice'), { uid: 'alice', texto: 'Olá' });
+    await setDoc(doc(db, 'salas/SALA1'), {
+      codigo: 'SALA1', hostUid: 'alice', ativa: true, estado: '{}',
+      onlineCount: 1, viewers: {}
+    });
+  });
+});
+
+function db(uid, claims) {
+  return testEnv.authenticatedContext(uid, claims || {}).firestore();
+}
+
+test('usuário lê apenas o próprio documento privado', async () => {
+  await assertSucceeds(getDoc(doc(db('alice'), 'usuarios/alice')));
+  await assertFails(getDoc(doc(db('alice'), 'usuarios/bob')));
+  await assertFails(getDocs(collection(db('alice'), 'usuarios')));
+});
+
+test('perfil público é legível por usuário autenticado, mas só o dono o altera', async () => {
+  await assertSucceeds(getDoc(doc(db('bob'), 'perfis_publicos/alice')));
+  await assertFails(updateDoc(doc(db('bob'), 'perfis_publicos/alice'), { nome: 'Alterado' }));
+  await assertSucceeds(updateDoc(doc(db('alice'), 'perfis_publicos/alice'), { nome: 'Alice Atualizada' }));
+});
+
+test('backup é privado e isolado por UID', async () => {
+  await assertSucceeds(getDoc(doc(db('alice'), 'backups/alice')));
+  await assertFails(getDoc(doc(db('bob'), 'backups/alice')));
+  await assertSucceeds(setDoc(doc(db('bob'), 'backups/bob'), { uid: 'bob', musicas: '[]' }));
+});
+
+test('links públicos permitem leitura sem login, mas não escrita anônima', async () => {
+  await assertSucceeds(getDoc(doc(testEnv.unauthenticatedContext().firestore(), 'setlists_publicos/demo')));
+  await assertFails(setDoc(doc(testEnv.unauthenticatedContext().firestore(), 'setlists_publicos/novo'), { nome: 'Inválido' }));
+  await assertSucceeds(setDoc(doc(db('alice'), 'setlists_publicos/novo'), { ownerUid: 'alice', nome: 'Novo' }));
+});
+
+test('chat global exige UID autenticado e impede exclusão de mensagem alheia', async () => {
+  await assertFails(addDoc(collection(db('bob'), 'chat_global'), { uid: 'alice', texto: 'falsificação' }));
+  await assertFails(deleteDoc(doc(db('bob'), 'chat_global/msg-alice')));
+  await assertSucceeds(deleteDoc(doc(db('alice'), 'chat_global/msg-alice')));
+});
+
+test('solicitações só podem ser criadas pelo remetente autenticado', async () => {
+  await assertSucceeds(setDoc(doc(db('alice'), 'solicitacoes/alice_bob'), {
+    de: 'alice', para: 'bob', status: 'pendente'
+  }));
+  await assertFails(setDoc(doc(db('bob'), 'solicitacoes/bob_alice'), {
+    de: 'alice', para: 'alice', status: 'pendente'
+  }));
+});
+
+test('notificações só podem ser lidas pelo destinatário', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'notificacoes/bob_1'), { para: 'bob', deUid: 'alice', lida: false });
+  });
+  await assertFails(getDoc(doc(db('alice'), 'notificacoes/bob_1')));
+  await assertSucceeds(getDoc(doc(db('bob'), 'notificacoes/bob_1')));
+});
+
+test('salas permitem ao host atualizar estado e ao participante apenas a própria presença', async () => {
+  await assertSucceeds(updateDoc(doc(db('alice'), 'salas/SALA1'), { estado: '{"song":"x"}' }));
+  await assertSucceeds(updateDoc(doc(db('bob'), 'salas/SALA1'), {
+    viewers: { bob: 'Bob' }, onlineCount: 2
+  }));
+  await assertFails(updateDoc(doc(db('bob'), 'salas/SALA1'), {
+    viewers: { alice: 'Intruso' }, onlineCount: 2
+  }));
+});
+
+test('consultas de shows e letras exigem ownerUid', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'shows_voc/alice_show1'), { ownerUid: 'alice' });
+    await setDoc(doc(ctx.firestore(), 'shows_voc/bob_show1'), { ownerUid: 'bob' });
+  });
+  const q = query(collection(db('alice'), 'shows_voc'), where('ownerUid', '==', 'alice'));
+  const result = await assertSucceeds(getDocs(q));
+  if (result.size !== 1) throw new Error('Consulta retornou documentos fora do proprietário');
+});
