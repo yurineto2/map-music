@@ -2,7 +2,8 @@
 'use strict';
 
 // Migração idempotente. Por padrão apenas simula; use --apply após backup verificado.
-const admin = require('firebase-admin');
+const { initializeApp, applicationDefault } = require('firebase-admin/app');
+const { getFirestore } = require('firebase-admin/firestore');
 
 const PROJECT_ID = 'map-music-eb8aa';
 const apply = process.argv.includes('--apply');
@@ -19,9 +20,8 @@ if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {
   console.error('Defina GOOGLE_APPLICATION_CREDENTIALS para uma service account protegida.');
   process.exit(2);
 }
-admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: PROJECT_ID });
-
-const db = admin.firestore();
+const app = initializeApp({ credential: applicationDefault(), projectId: PROJECT_ID });
+const db = getFirestore(app);
 const PUBLIC_FIELDS = [
   'nome','nomeUsuario','nomeLower','instrumento','foto',
   'fotoUrl','fotoPerfil','fotoOffX','fotoOffY','fotoZoom','fotoPosX','fotoPosY',
@@ -161,5 +161,5 @@ run()
     process.exitCode = 1;
   })
   .finally(async () => {
-    await admin.app().delete();
+    await app.delete();
   });
