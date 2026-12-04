@@ -14,7 +14,9 @@ admin.initializeApp({ credential: admin.credential.applicationDefault() });
 const db = admin.firestore();
 const PUBLIC_FIELDS = [
   'nome','nomeUsuario','nomeLower','instrumento','foto',
-  'fotoOffX','fotoOffY','fotoZoom','profileId','atualizadoEm'
+  'fotoUrl','fotoPerfil','fotoOffX','fotoOffY','fotoZoom','fotoPosX','fotoPosY',
+  'bannerFoto','bannerUrl','banner','bannerPosX','bannerPosY','bannerZoom','bannerOffX','bannerOffY',
+  'profileId','atualizadoEm'
 ];
 
 function projectPublicProfile(uid, data) {
@@ -41,6 +43,7 @@ async function run() {
   let publicProfilesCreated = 0;
   let vocalDocsTagged = 0;
   let vocalDocsSkipped = 0;
+  let socialLinksToMigrate = 0;
   let conflicts = 0;
   const writes = [];
 
@@ -51,6 +54,16 @@ async function run() {
     const existing = await publicRef.get();
     if (!existing.exists) publicProfilesCreated++;
     writes.push({ type: 'profile', ref: publicRef, data: publicData, merge: true });
+    if (typeof data.link === 'string' && data.link.trim()) {
+      const linkRef = db.collection('links_perfil').doc(userDoc.id);
+      socialLinksToMigrate++;
+      writes.push({
+        type: 'social-link',
+        ref: linkRef,
+        data: { uid: userDoc.id, link: data.link.trim() },
+        merge: true
+      });
+    }
   }
 
   for (const collectionName of ['shows_voc', 'letras_voc']) {
@@ -84,6 +97,7 @@ async function run() {
     publicProfilesToCreateOrRefresh: publicProfilesCreated,
     vocalDocumentsToTag: vocalDocsTagged,
     vocalDocumentsSkippedWithoutMatchingUidPrefix: vocalDocsSkipped,
+    socialLinksToMigrate,
     ownershipConflicts: conflicts,
     writesPlanned: writes.length
   }, null, 2));
