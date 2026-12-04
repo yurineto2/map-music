@@ -803,6 +803,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async enviarSolicitacao(deUid, deNome, deInst, paraUid, paraNome, paraInst) {
       try {
+        if (!_authSession || deUid !== _authSession.uid || !paraUid || paraUid === deUid) return false;
         await _set('solicitacoes/' + deUid + '_' + paraUid, {
           de: deUid, deNome, deInst: deInst || '',
           para: paraUid, paraNome: paraNome || '', paraInst: paraInst || '',
@@ -854,6 +855,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async removerAmigo(meuUid, amigoUid) {
       try {
+        if (!_authSession || meuUid !== _authSession.uid || !amigoUid || amigoUid === meuUid) return false;
         await Promise.allSettled([
           _delete('solicitacoes/' + meuUid + '_' + amigoUid),
           _delete('solicitacoes/' + amigoUid + '_' + meuUid),
@@ -866,7 +868,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async enviarNotifParaUsuario(paraUid, dados) {
       try {
         const id = Date.now() + '_' + Math.random().toString(36).slice(2,7);
-        await _set('notificacoes/' + paraUid + '_' + id, { ...dados, id, para: paraUid, lida: false });
+        if (!_authSession || !paraUid) return false;
+        await _set('notificacoes/' + paraUid + '_' + id, { ...dados, id, para: paraUid, deUid: _authSession.uid, lida: false });
         return true;
       } catch(e) { return false; }
     },
@@ -924,6 +927,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async criarSalaFb(codigo, hostUid, hostNome, estado) {
       try {
+        if (!_authSession || hostUid !== _authSession.uid) return false;
         // A própria gravação autenticada confirma conectividade e permissão.
         // Evita uma consulta extra à raiz do Firestore sem necessidade.
         const result = await _set('salas/' + codigo, {
@@ -999,6 +1003,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
       try {
+        if (!_authSession || viewerUid !== _authSession.uid) return { erro: 'permissao' };
         var res = await _getComRetry('salas/' + codigo, 4);
         if (!res.encontrado) return { erro: 'nao_encontrada' };
         var data = res.data;
@@ -1018,6 +1023,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async sairSalaFb(codigo, viewerUid) {
       try {
+        if (!_authSession || viewerUid !== _authSession.uid) return;
         const data = await _get('salas/' + codigo);
         if (!data) return;
         const viewers = Object.assign({}, data.viewers || {});
@@ -1028,7 +1034,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     _set, _get, // expostos para setlist público e outras features internas
     async enviarMensagemSala(codigo, msg) {
-      try { return await _add('salas/' + codigo + '/mensagens', msg); } catch(e) { return false; }
+      try {
+        if (!_authSession || !msg || msg.uid !== _authSession.uid) return false;
+        return await _add('salas/' + codigo + '/mensagens', msg);
+      } catch(e) { return false; }
     },
     ouvirMensagensSala(codigo, callback) {
       // Poll sala doc — deteta mudanças no campo 'viewers'
@@ -1104,36 +1113,24 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   ,
     async listarSetlistsShow(uid) {
       try {
-        const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-          + '/databases/(default)/documents/shows_voc?pageSize=200'
-          + '&key=' + _API_KEY;
-        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) return [];
-        const data = await r.json();
-        return (data.documents || []).filter(function(doc) {
-          return doc.name.split('/').pop().startsWith(uid + '_');
-        }).map(function(doc) {
-          var docId = doc.name.split('/').pop();
-          var id = docId.slice(uid.length + 1);
-          return Object.assign({ _id: id }, _fromFirestore(doc.fields));
+        if (!_authSession || uid !== _authSession.uid) return [];
+        const rows = await _query('shows_voc', [['ownerUid','==',uid]], null, 200);
+        return rows.map(function(doc) {
+          var docId = doc.id || '';
+          var id = docId.indexOf(uid + '_') === 0 ? docId.slice(uid.length + 1) : docId;
+          return Object.assign({ _id: id }, doc);
         });
       } catch(e) { return []; }
     },
 
     async listarLetrasVocalista(uid) {
       try {
-        const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-          + '/databases/(default)/documents/letras_voc?pageSize=200'
-          + '&key=' + _API_KEY;
-        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) return [];
-        const data = await r.json();
-        return (data.documents || []).filter(function(doc) {
-          return doc.name.split('/').pop().startsWith(uid + '_');
-        }).map(function(doc) {
-          var docId = doc.name.split('/').pop();
-          var id = docId.slice(uid.length + 1);
-          return Object.assign({ _id: id }, _fromFirestore(doc.fields));
+        if (!_authSession || uid !== _authSession.uid) return [];
+        const rows = await _query('letras_voc', [['ownerUid','==',uid]], null, 200);
+        return rows.map(function(doc) {
+          var docId = doc.id || '';
+          var id = docId.indexOf(uid + '_') === 0 ? docId.slice(uid.length + 1) : docId;
+          return Object.assign({ _id: id }, doc);
         });
       } catch(e) { return []; }
     },
