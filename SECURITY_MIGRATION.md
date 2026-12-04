@@ -15,8 +15,8 @@ Esta branch contém alterações de cliente e regras preparadas para validação
 ## Pré-requisitos de migração de dados
 
 Antes de ativar estas regras em qualquer projeto:
-1. Criar/preencher `perfis_publicos/{uid}` para todos os usuários existentes, copiando apenas os campos públicos permitidos.
-2. Preencher `ownerUid` nos documentos existentes de `shows_voc` e `letras_voc`, usando o UID que já compõe o prefixo do ID do documento. Confirmar cada registro antes de migrar.
+1. Fazer backup e executar `node scripts/migrate-firestore-security.js` em modo simulação. O script prepara `perfis_publicos/{uid}` com lista de campos permitidos e identifica os documentos vocais pelo prefixo do UID.
+2. Revisar a saída e os conflitos. Somente após backup e conferência, executar `node scripts/migrate-firestore-security.js --apply` em ambiente controlado. O script não altera documentos sem UID correspondente e interrompe diante de conflito de proprietário.
 3. Confirmar que todos os documentos de compartilhamento existentes têm proprietário identificável. Os documentos antigos continuam legíveis publicamente, mas somente os que tiverem `ownerUid` poderão ser atualizados ou apagados pelo proprietário.
 4. Confirmar o formato de todas as salas e dos documentos de notificação legados.
 
@@ -26,7 +26,7 @@ O script `scripts/set-admin-claim.js` atribui a custom claim somente após consu
 
 
 
-A regra administrativa exige a custom claim Firebase `admin: true`. Essa claim deve ser atribuída exclusivamente por ambiente confiável com Firebase Admin SDK. O cliente web não pode conceder a própria claim. O e-mail administrativo ou um PIN no navegador não substituem a claim.
+A regra administrativa exige a custom claim Firebase `admin: true`. O script `scripts/set-admin-claim.js` está preparado para atribuí-la somente após confirmar o e-mail administrativo no Firebase Auth. Ele ainda não foi executado. A operação deve ocorrer exclusivamente em ambiente confiável com Firebase Admin SDK. O cliente web não pode conceder a própria claim. O e-mail administrativo ou um PIN no navegador não substituem a claim.
 
 ## Testes
 
@@ -43,6 +43,6 @@ O primeiro comando instala Firebase CLI e bibliotecas de teste. O segundo inicia
 
 - Os testes ainda precisam ser executados no ambiente Node/npm.
 - A migração de documentos existentes precisa ser feita e conferida com backup.
-- A atribuição da custom claim administrativa precisa ser implementada em ambiente confiável.
+- A atribuição da custom claim administrativa precisa ser executada em ambiente confiável, após confirmação do UID e da service account.
 - Os fluxos de sala e notificações devem ser validados no emulador e depois em projeto Firebase de homologação separado.
 - Não publicar as regras até concluir esses passos.
