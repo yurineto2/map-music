@@ -168,6 +168,7 @@ async function migrateOwnedCollection(collectionName, validUserIds) {
   let scanned = 0;
   let eligible = 0;
   let skipped = 0;
+  let ambiguous = 0;
   let batch = db.batch();
   let batchWrites = 0;
 
@@ -191,8 +192,15 @@ async function migrateOwnedCollection(collectionName, validUserIds) {
           continue;
         }
       } else {
-        // IDs legados usam o formato UID_ID. Escolhe o prefixo válido mais longo.
-        ownerUid = owners.find(uid => doc.id.startsWith(uid + '_')) || '';
+        // IDs legados usam o formato UID_ID. Só inferimos quando há um único
+        // UID possível; prefixos ambíguos nunca recebem proprietário por suposição.
+        const ownerCandidates = owners.filter(uid => doc.id.startsWith(uid + '_'));
+        if (ownerCandidates.length > 1) {
+          ambiguous++;
+          skipped++;
+          continue;
+        }
+        ownerUid = ownerCandidates[0] || '';
         if (!ownerUid) {
           skipped++;
           continue;
@@ -216,7 +224,7 @@ async function migrateOwnedCollection(collectionName, validUserIds) {
   }
 
   if (APPLY && batchWrites > 0) await batch.commit();
-  return { collection: collectionName, scanned, eligible, skipped };
+  return { collection: collectionName, scanned, eligible, skipped, ambiguous };
 }
 
 async function main() {
@@ -324,7 +332,8 @@ async function main() {
   [shows, letras].forEach(function(result) {
     console.log(result.collection + ' — examinados: ' + result.scanned
       + '; com proprietário identificado: ' + result.eligible
-      + '; ignorados: ' + result.skipped);
+      + '; ignorados: ' + result.skipped
+      + '; prefixos ambíguos: ' + result.ambiguous);
   });
 
   if (!APPLY) {
