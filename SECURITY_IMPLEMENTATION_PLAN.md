@@ -222,3 +222,10 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - Ponto que exige tratamento na regra e teste de regressão: o fluxo legado de migração de conta em torno de `salvarPerfilCompleto` envia `status: 'ativo'`. Não permitir que esse payload conceda acesso; a migração deverá passar por aprovação administrativa ou por procedimento confiável antes de publicar as regras.
 - Verificações estáticas do allowlist: 9/9 passaram. Nenhum teste de runtime foi executado.
 
+
+
+### Administração — distinção entre UX e autorização
+- A checagem `_sessionEhAdmin()` decodifica claims do ID token no navegador e pode ser adulterada por alguém que controle o armazenamento local. Portanto, ela serve somente para exibir/ocultar controles e evitar operações acidentais.
+- A autorização efetiva precisa ocorrer no Firestore com `request.auth.token.admin == true`, que valida o token assinado recebido pelo serviço. Nenhuma regra administrativa deve confiar em UID, e-mail, PIN, localStorage ou no resultado do método cliente.
+- Comentários no código foram corrigidos para deixar essa fronteira explícita. A claim `admin` deve ser concedida/revogada por ambiente confiável, nunca pelo próprio app.
+
