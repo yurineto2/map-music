@@ -148,8 +148,19 @@ service cloud.firestore {
         || (signedIn() && resource.data.hostUid == request.auth.uid);
 
       match /mensagens/{msgId} {
-        allow get, list: if signedIn();
+        function salaExisteEAtiva() {
+          return exists(/databases/$(database)/documents/salas/$(codigo))
+            && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true;
+        }
+        function participanteDaSala() {
+          let sala = get(/databases/$(database)/documents/salas/$(codigo)).data;
+          return sala.hostUid == request.auth.uid
+            || sala.get('viewers', {}).keys().hasAny([request.auth.uid]);
+        }
+        allow get, list: if signedIn() && exists(/databases/$(database)/documents/salas/$(codigo));
         allow create: if signedIn()
+          && salaExisteEAtiva()
+          && participanteDaSala()
           && request.resource.data.uid == request.auth.uid
           && request.resource.data.texto is string
           && request.resource.data.texto.size() <= 2000;
