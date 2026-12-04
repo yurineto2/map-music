@@ -187,6 +187,31 @@ test('custom claim administrativa autoriza operações administrativas', async (
   }));
 });
 
+test('presença só pode ser gravada pelo UID dono', async () => {
+  await assertSucceeds(setDoc(doc(db('alice'), 'presenca/alice'), {
+    uid: 'alice', nome: 'Alice', online: true, onlineEm: Date.now()
+  }));
+  await assertFails(setDoc(doc(db('bob'), 'presenca/alice'), {
+    uid: 'alice', nome: 'Falsificador', online: true, onlineEm: Date.now()
+  }));
+  await assertFails(setDoc(doc(db('bob'), 'presenca/bob'), {
+    uid: 'alice', nome: 'Falsificador', online: true, onlineEm: Date.now()
+  }));
+});
+
+test('criação de sala exige host autenticado e contador inicial coerente', async () => {
+  await assertSucceeds(setDoc(doc(db('alice'), 'salas/SALA2'), {
+    codigo: 'SALA2', hostUid: 'alice', hostNome: 'Alice',
+    ativa: true, onlineCount: 1, estado: '{}'
+  }));
+  await assertFails(setDoc(doc(db('bob'), 'salas/SALA3'), {
+    codigo: 'SALA3', hostUid: 'alice', ativa: true, onlineCount: 1, estado: '{}'
+  }));
+  await assertFails(setDoc(doc(db('alice'), 'salas/SALA4'), {
+    codigo: 'SALA4', hostUid: 'alice', ativa: true, onlineCount: 50, estado: '{}'
+  }));
+});
+
 test('histórico de mensagens da sala não é visível a usuários externos', async () => {
   await assertFails(getDocs(collection(db('bob'), 'salas/SALA1/mensagens')));
   await updateDoc(doc(db('bob'), 'salas/SALA1'), {
@@ -200,10 +225,13 @@ test('mensagem de sala exige participação e UID próprio', async () => {
     viewers: { bob: 'Bob' }, onlineCount: 2
   });
   await assertSucceeds(addDoc(collection(db('bob'), 'salas/SALA1/mensagens'), {
-    uid: 'bob', texto: 'Mensagem do participante'
+    uid: 'bob', tipo: 'leave', nome: 'Bob', _t: Date.now()
   }));
   await assertFails(addDoc(collection(db('carol'), 'salas/SALA1/mensagens'), {
-    uid: 'bob', texto: 'Tentativa de falsificação'
+    uid: 'bob', tipo: 'leave', nome: 'Bob', _t: Date.now()
+  }));
+  await assertFails(addDoc(collection(db('bob'), 'salas/SALA1/mensagens'), {
+    uid: 'bob', tipo: 'admin', texto: 'Evento forjado'
   }));
 });
 
