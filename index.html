@@ -1654,28 +1654,43 @@ async function obFazerLogin() {
   // Login OK — carregar perfil do Firestore
   const uid = result.uid;
   const _authMigration = localStorage.getItem('map_auth_migration_pending_v1') === '1';
+  const perfilLocalMigracao = _lsGet('map_perfil_v1', {});
+  const emailLocalMigracao = String(perfilLocalMigracao.email || '').trim().toLowerCase();
+
+  // Não transfere os dados locais para outra conta por engano. Durante a primeira
+  // autenticação, UID e email precisam corresponder ao perfil já salvo no aparelho.
+  if (_authMigration && (
+      perfilLocalMigracao.uid !== uid ||
+      !emailLocalMigracao ||
+      emailLocalMigracao !== email.trim().toLowerCase()
+  )) {
+    if (window._fb.encerrarSessao) window._fb.encerrarSessao();
+    if (msg) {
+      msg.style.color = '#ff7777';
+      msg.textContent = 'Este dispositivo contém dados vinculados a outro perfil. Entre com o email original para preservar suas músicas e eventos.';
+    }
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    return;
+  }
+
   let perfil = null;
   try { perfil = await window._fb.carregarPerfilPorUid(uid); } catch(e) {}
 
   // Migração segura de perfil legado: só reaproveita dados locais quando o UID e
   // o email correspondem exatamente à conta autenticada no Firebase.
-  if (!perfil && _authMigration) {
-    const perfilLocalAntigo = _lsGet('map_perfil_v1', {});
-    const emailLocal = String(perfilLocalAntigo.email || '').trim().toLowerCase();
-    if (perfilLocalAntigo.uid === uid && emailLocal && emailLocal === email.trim().toLowerCase()
-        && perfilLocalAntigo.nome) {
-      const perfilMigrado = {
-        nome: perfilLocalAntigo.nome,
-        nomeUsuario: perfilLocalAntigo.nomeUsuario || perfilLocalAntigo.nome,
-        email: email,
-        instrumento: perfilLocalAntigo.instrumento || null,
-        profileId: perfilLocalAntigo.profileId || '',
-        criadoEm: perfilLocalAntigo.criadoEm || Date.now(),
-        status: perfilLocalAntigo.status || 'ativo'
-      };
-      const migrou = await window._fb.salvarPerfilCompleto(uid, perfilMigrado);
-      if (migrou) perfil = Object.assign({ uid: uid }, perfilMigrado);
-    }
+  if (!perfil && perfilLocalMigracao.uid === uid && emailLocalMigracao
+      && emailLocalMigracao === email.trim().toLowerCase() && perfilLocalMigracao.nome) {
+    const perfilMigrado = {
+      nome: perfilLocalMigracao.nome,
+      nomeUsuario: perfilLocalMigracao.nomeUsuario || perfilLocalMigracao.nome,
+      email: email,
+      instrumento: perfilLocalMigracao.instrumento || null,
+      profileId: perfilLocalMigracao.profileId || '',
+      criadoEm: perfilLocalMigracao.criadoEm || Date.now(),
+      status: perfilLocalMigracao.status || 'ativo'
+    };
+    const migrou = await window._fb.salvarPerfilCompleto(uid, perfilMigrado);
+    if (migrou) perfil = Object.assign({ uid: uid }, perfilMigrado);
   }
 
   if (perfil && perfil.nome) {
