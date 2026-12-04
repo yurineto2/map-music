@@ -90,8 +90,26 @@ service cloud.firestore {
     match /notificacoes/{notifId} {
       allow get, list: if signedIn() && resource.data.para == request.auth.uid;
       allow create: if signedIn() && (
-        isAdmin() || request.resource.data.deUid == request.auth.uid
-      ) && request.resource.data.para is string;
+        isAdmin()
+        || (
+          request.resource.data.deUid == request.auth.uid
+          && request.resource.data.tipo == 'convite_sala'
+          && request.resource.data.codigo is string
+          && request.resource.data.para is string
+          && request.resource.data.para != request.auth.uid
+          && (
+            (
+              exists(/databases/$(database)/documents/solicitacoes/$(request.auth.uid + '_' + request.resource.data.para))
+              && get(/databases/$(database)/documents/solicitacoes/$(request.auth.uid + '_' + request.resource.data.para)).data.status == 'aceito'
+            )
+            ||
+            (
+              exists(/databases/$(database)/documents/solicitacoes/$(request.resource.data.para + '_' + request.auth.uid))
+              && get(/databases/$(database)/documents/solicitacoes/$(request.resource.data.para + '_' + request.auth.uid)).data.status == 'aceito'
+            )
+          )
+        )
+      );
       allow update: if signedIn()
         && resource.data.para == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lida'])
