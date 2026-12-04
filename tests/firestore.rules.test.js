@@ -95,6 +95,20 @@ test('notificações só podem ser lidas pelo destinatário', async () => {
   await assertSucceeds(getDoc(doc(db('bob'), 'notificacoes/bob_1')));
 });
 
+test('usuário só envia convite de sala a amigo aceito; notificações administrativas são protegidas', async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'solicitacoes/alice_bob'), {
+      de: 'alice', para: 'bob', status: 'aceito'
+    });
+  });
+  await assertSucceeds(setDoc(doc(db('alice'), 'notificacoes/bob_convite'), {
+    para: 'bob', deUid: 'alice', tipo: 'convite_sala', codigo: '1234', lida: false
+  }));
+  await assertFails(setDoc(doc(db('alice'), 'notificacoes/bob_fake_admin'), {
+    para: 'bob', deUid: 'alice', tipo: 'admin_msg', titulo: 'Sou admin', lida: false
+  }));
+});
+
 test('salas permitem ao host atualizar estado e ao participante apenas a própria presença', async () => {
   await assertSucceeds(updateDoc(doc(db('alice'), 'salas/SALA1'), { estado: '{"song":"x"}' }));
   await assertSucceeds(updateDoc(doc(db('bob'), 'salas/SALA1'), {
