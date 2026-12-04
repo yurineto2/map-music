@@ -2,7 +2,9 @@
 'use strict';
 
 // Ativa uma conta SOMENTE nos emuladores locais. Não aceita endpoint remoto.
-const admin = require('firebase-admin');
+const { initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const PROJECT_ID = 'map-music-eb8aa';
 const uid = process.argv[2];
 const makeAdmin = process.argv.includes('--admin');
@@ -15,21 +17,23 @@ if (!uid || uid.includes('/')) {
 // Endpoints fixos em loopback: este script nunca alcança produção.
 process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8085';
 process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099';
-admin.initializeApp({ projectId: PROJECT_ID });
+const app = initializeApp({ projectId: PROJECT_ID });
+const auth = getAuth(app);
+const db = getFirestore(app);
 
 (async () => {
   try {
-    const user = await admin.auth().getUser(uid);
+    const user = await auth.getUser(uid);
     if (user.disabled) throw new Error('A conta de teste está desabilitada.');
     if (makeAdmin) {
       const claims = Object.assign({}, user.customClaims || {}, { admin: true });
-      await admin.auth().setCustomUserClaims(uid, claims);
+      await auth.setCustomUserClaims(uid, claims);
     }
-    await admin.firestore().collection('usuarios').doc(uid).set({
+    await db.collection('usuarios').doc(uid).set({
       uid,
       status: 'ativo',
       atualizadoEm: Date.now(),
-      acessoExpiraEm: admin.firestore.FieldValue.delete()
+      acessoExpiraEm: FieldValue.delete()
     }, { merge: true });
     console.log(makeAdmin
       ? 'Conta de teste ativada com custom claim admin=true no emulador local.'
@@ -39,6 +43,6 @@ admin.initializeApp({ projectId: PROJECT_ID });
     console.error('Falha ao ativar conta no emulador:', error.message);
     process.exitCode = 1;
   } finally {
-    await admin.app().delete();
+    await app.delete();
   }
 })();
