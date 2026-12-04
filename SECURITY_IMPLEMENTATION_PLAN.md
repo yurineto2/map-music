@@ -109,3 +109,37 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - Não há evidência de testes executados no Firebase Emulator Suite nem acesso conectado ao projeto Firebase real nesta sessão.
 
 **Conclusão:** não publicar uma regra final antes de resolver os bloqueios acima. Regras excessivamente abertas mantêm a vulnerabilidade; regras restritivas aplicadas antes da migração podem bloquear recursos e tornar dados antigos inacessíveis pela aplicação. A abordagem correta é migrar, testar e então aplicar regras específicas com negação por padrão.
+
+
+## Auditoria aprofundada — solicitações, notificações e salas (04/12/2026)
+
+### Solicitações de amizade — riscos confirmados
+- `enviarSolicitacao(deUid, ...)` usa o UID recebido como remetente, sem compará-lo com `_authSession.uid`, e grava em `solicitacoes/{deUid}_{paraUid}`.
+- `aceitarSolicitacao(solId)` e `recusarSolicitacao(solId)` alteram o status usando apenas o ID recebido; a função não confirma que o documento pertence ao destinatário autenticado.
+- `removerAmigo(meuUid, amigoUid)` aceita os dois UIDs como argumentos e tenta excluir as solicitações nos dois sentidos e documentos da coleção `amigos`.
+- O listener de solicitações consulta `para == uid`; a listagem de amigos consulta solicitações aceitas nos dois sentidos. As regras precisarão permitir essas queries sem permitir leitura de solicitações de terceiros.
+- Correção necessária: derivar remetente/destinatário atual do token, validar UID e ID composto, impedir auto-solicitação, impedir sobrescrever solicitação existente sem transição válida e validar no servidor a transição pendente → aceito/recusado somente pelo destinatário.
+
+### Notificações — riscos confirmados
+- `enviarNotifParaUsuario(paraUid, dados)` aceita destinatário e conteúdo arbitrários e não valida remetente/admin no próprio método.
+- O mesmo método é usado tanto para convites de sala (usuário para usuário) quanto para mensagens administrativas individuais e em massa.
+- O listener filtra por `para == uid`; ao receber uma notificação, o cliente atualiza `lida: true` no documento `notificacoes/{uid}_{id}`.
+- Correção necessária: separar explicitamente envio de convite por usuário e envio administrativo; derivar `de` do UID autenticado; restringir tipo/campos/tamanho; exigir claim admin para mensagens administrativas; permitir ao destinatário somente atualizar `lida` e campos estritamente necessários. A chave do documento e o campo `para` devem corresponder ao destinatário.
+
+### Salas — riscos confirmados
+- A sala guarda estado do host e presença de viewers no mesmo documento `salas/{codigo}`.
+- `entrarSalaFb` e `sairSalaFb` leem o mapa completo `viewers`, alteram localmente e regravam o mapa inteiro e `onlineCount`. Há risco de corrida e um participante pode sobrescrever a presença de outros.
+- O host publica estado, aviso, lista `online` e outros campos por chamadas genéricas a `_set('salas/' + codigo, ...)`; esse helper genérico também é exposto em `window._fb`.
+- Mensagens da sala são gravadas em subcoleção e incluem eventos de join/leave; o formato de autoria precisa ser validado antes de definir as regras.
+- Reconexão do host chama `criarSalaFb` mesmo quando a sala já existe, podendo sobrescrever campos/estado da sala via merge. A lógica atual não impede no cliente a tentativa de reativar código de sala que pertence a outro host; o servidor precisa impor `hostUid == request.auth.uid`.
+- Correção necessária: separar estado exclusivo do host de presença individual. A presença deve ser representada por documentos individuais em subcoleção (por exemplo, `salas/{codigo}/participantes/{uid}`) escritos apenas pelo próprio UID. O contador deve ser calculado a partir dos participantes ou mantido por serviço confiável; não confiar em `onlineCount` enviado pelo cliente. Mensagens precisam ter UID de autoria obrigatório e campos/tamanho limitados. Não usar transação simulada por leitura + gravação do mapa inteiro.
+
+### Outros fluxos confirmados nesta passada
+- `shows_voc` e `letras_voc` usam IDs que começam com `uid + '_'`; listagem faz leitura de coleção e filtra no navegador. Com regras Firestore seguras, essa leitura ampla não é compatível. Será necessário trocar por consulta filtrada por campo de proprietário (e garantir que os documentos tenham esse campo) ou migrar os documentos sem perda.
+- `links_seguros`: criação usa token aleatório de 20 caracteres gerado com `Math.random`, grava hash reversível por Base64 de `codigo:prefixo`, validade e `usado:false`. O consumo ainda não foi localizado integralmente; portanto, não liberar leitura nem atualização pública desta coleção. O token deve ser gerado com fonte criptograficamente segura e o consumo deve validar expiração/uso único no servidor.
+- Convites de sala também criam notificação com código de sala; não permitir que qualquer usuário envie notificações arbitrárias ou finja origem administrativa.
+
+### Estado desta auditoria
+- Inspeção estática do código na branch `security/firestore-hardening`; não houve execução do app, teste de runtime, teste no Emulator Suite, migração ou acesso ao Firebase real.
+- Nenhuma regra foi publicada e a branch original permanece intocada.
+- A próxima implementação deve adaptar os contratos do cliente antes de escrever regras finais. Em particular, a presença individual de sala e as consultas de `shows_voc`/`letras_voc` exigem mudanças coordenadas no código e migração compatível com documentos antigos.
