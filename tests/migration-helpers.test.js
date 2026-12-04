@@ -95,6 +95,7 @@ test('auditoria aceita proprietário explícito somente com UID válido e prefix
   assert.deepEqual(auditOwnedDocument('uid-a_show-1', { ownerUid: 'uid-a' }, users), { eligible: true, ownerUid: 'uid-a', method: 'explicit', issue: '' });
   assert.equal(auditOwnedDocument('uid-a_show-1', { ownerUid: 'uid-b' }, users).issue, 'document_id_owner_mismatch');
   assert.equal(auditOwnedDocument('uid-a_show-1', { ownerUid: 'uid-x' }, users).issue, 'owner_not_found');
+  assert.equal(auditOwnedDocument('uid-a_show-1', { ownerUid: ' uid-a ' }, users).issue, 'invalid_owner_uid');
 });
 test('auditoria classifica IDs legados ambíguos, sem correspondência e malformados', () => {
   const users = new Set(['abc', 'abc_def']);
