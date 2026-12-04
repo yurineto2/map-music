@@ -636,6 +636,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     sessaoEncerrar: _sessionEncerrar,
     sessaoEhAdmin: _sessionEhAdmin,
     gerarTokenSeguro: _tokenSeguro,
+    authApiRoot: _AUTH_API_ROOT,
+    firestoreDocumentsUrl: _BASE,
+    apiKey: _API_KEY,
+    firestoreRequest: _ftFirestore,
 
 
     async salvarPerfil(uid, dados) {
@@ -1942,7 +1946,7 @@ async function obDiagnosticarConexao() {
   var msgEl = document.getElementById('login-msg');
   if (msgEl) { msgEl.style.color = 'rgba(138,92,246,0.9)'; msgEl.style.fontSize = '10px'; msgEl.style.lineHeight = '1.6'; msgEl.textContent = 'Testando...'; }
 
-  var API_KEY = _API_KEY; // usa a constante já definida — chave não duplicada no fonte
+  var API_KEY = window._fb.apiKey;
   var linhas = [];
   linhas.push('Protocolo: ' + window.location.protocol);
   linhas.push('Online: ' + navigator.onLine);
@@ -1955,7 +1959,7 @@ async function obDiagnosticarConexao() {
 
   try {
     var r2 = await Promise.race([
-      fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + API_KEY, {
+      fetch(window._fb.authApiRoot + 'accounts:lookup?key=' + API_KEY, {
         method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({idToken:'invalid'}), mode:'cors'
       }),
@@ -9333,14 +9337,14 @@ async function diagnosticarSala() {
     .map(function(id){ return document.getElementById(id).value; }).join('').trim().toUpperCase();
   if (code.length !== 4) { setConnStatus('Digite o codigo de 4 digitos primeiro.', 'error'); return; }
 
-  var BASE = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents';
+  var BASE = window._fb.firestoreDocumentsUrl;
 
   setConnStatus('Passo 1/3 — Testando conectividade...', 'loading');
 
   var pingOk = false, pingStatus = 0, pingMsg = '';
   try {
     var r1 = await Promise.race([
-      _ftFirestore(BASE + '?pageSize=1&key=' + _API_KEY),
+      window._fb.firestoreRequest(BASE + '?pageSize=1&key=' + window._fb.apiKey),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
     ]);
     pingStatus = r1.status;
@@ -9358,7 +9362,7 @@ async function diagnosticarSala() {
   var salaStatus = 0, salaBody = null;
   try {
     var r2 = await Promise.race([
-      _ftFirestore(BASE + '/salas/' + code + '?key=' + _API_KEY),
+      window._fb.firestoreRequest(BASE + '/salas/' + code + '?key=' + window._fb.apiKey),
       new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
     ]);
     salaStatus = r2.status;
