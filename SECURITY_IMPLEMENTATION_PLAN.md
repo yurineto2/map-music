@@ -286,3 +286,9 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - A primeira execução do workflow falhou antes dos testes porque a ação de Node tentou usar cache npm sem arquivo de lock. A configuração foi corrigida removendo esse cache; a execução seguinte concluiu com sucesso.
 - O resultado valida apenas os 11 cenários cobertos e a sintaxe das regras carregadas pelo emulador. Ainda não é uma auditoria exaustiva de todos os fluxos do aplicativo, nem valida migração, dados reais, build de produção ou regras publicadas.
 - O emulador foi encerrado após os testes. Nenhum dado real foi lido ou alterado; nenhuma regra foi publicada.
+
+### Segunda bateria ampliada — 23 cenários
+- A suíte foi ampliada de 11 para 23 testes, cobrindo também solicitações de amizade, decisão pelo destinatário, notificações, marcação de leitura, backups privados, estatísticas, presença com amizade aceita, controle de sala pelo anfitrião, letras vocais, músicas públicas e bloqueio das coleções legadas.
+- GitHub Actions executou o emulador isolado no commit `25fd67395bcd7cb9d36bc9614fc7cb48d8130059`: **23 testes passaram, 0 falharam**.
+- Após essa execução, a função `admin()` foi ajustada para tratar explicitamente a ausência da Custom Claim com valor padrão falso. A nova versão está no commit `7f0c93b15280eee1de72066f0667c70a2c8f5a89`; a execução correspondente do workflow está em andamento e precisa concluir antes de considerar a versão mais recente validada.
+- Os testes exercitam regras no emulador com dados fictícios. Não comprovam compatibilidade integral com todos os fluxos do cliente nem com dados de produção.
