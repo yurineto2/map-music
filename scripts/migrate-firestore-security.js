@@ -53,7 +53,7 @@ async function run() {
     const publicRef = db.collection('perfis_publicos').doc(userDoc.id);
     const existing = await publicRef.get();
     if (!existing.exists) publicProfilesCreated++;
-    writes.push({ type: 'profile', ref: publicRef, data: publicData, merge: true });
+    writes.push({ type: 'profile', ref: publicRef, data: publicData, merge: false });
     if (typeof data.link === 'string' && data.link.trim()) {
       const linkRef = db.collection('links_perfil').doc(userDoc.id);
       socialLinksToMigrate++;
@@ -61,7 +61,7 @@ async function run() {
         type: 'social-link',
         ref: linkRef,
         data: { uid: userDoc.id, link: data.link.trim() },
-        merge: true
+        merge: false
       });
     }
   }
