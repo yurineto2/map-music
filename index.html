@@ -735,12 +735,15 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async salvarPerfilCompleto(uid, dados) {
       if (uid === 'admin_local' || uid === 'admin') return true; // admin nunca vai para o Firestore
       try {
-        await _set('usuarios/' + uid, {
+        const salvo = await _set('usuarios/' + uid, {
           ...dados, uid,
           nomeLower: (dados.nomeUsuario || dados.nome || '').toLowerCase()
         }, true);
-        return true;
-      } catch(e) { return false; }
+        return salvo === true;
+      } catch(e) {
+        console.error('Falha ao salvar perfil no Firestore:', e && e.message ? e.message : e);
+        return false;
+      }
     },
 
     async enviarSolicitacao(deUid, deNome, deInst, paraUid, paraNome, paraInst) {
@@ -1424,8 +1427,9 @@ async function terminarOnboarding() {
   localStorage.setItem('map_uid_v1', uid);
 
   // 4. Guarda perfil no Firestore (sem PIN, sem senha)
+  let perfilSalvoNoFirestore = false;
   try {
-    await window._fb.salvarPerfilCompleto(uid, {
+    perfilSalvoNoFirestore = await window._fb.salvarPerfilCompleto(uid, {
       nome: nomeUsuario,
       nomeUsuario,
       email: _obEmail,
@@ -1434,7 +1438,12 @@ async function terminarOnboarding() {
       criadoEm: perfil.criadoEm,
       status: 'pendente'
     });
-  } catch(e) {}
+  } catch(e) {
+    console.error('Falha ao gravar perfil do cadastro:', e && e.message ? e.message : e);
+  }
+  if (!perfilSalvoNoFirestore && typeof showToast === 'function') {
+    showToast('Conta criada, mas o perfil não foi gravado no Firestore. Os dados locais foram preservados.');
+  }
 
   // 5. Toda conta recém-criada aguarda aprovação. Nenhum valor local
   // de instrumento ou perfil pode conceder acesso administrativo.
