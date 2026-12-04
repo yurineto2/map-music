@@ -649,10 +649,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async salvarPerfil(uid, dados) {
       try {
+        if (!_authSession || uid !== _authSession.uid) return false;
+        const existente = await _get('usuarios/' + uid);
         const perfil = { ...dados, uid, nomeLower: (dados.nome || '').toLowerCase() };
-        await _set('usuarios/' + uid, perfil, true);
-        await _salvarPerfilPublico(uid, perfil);
-      } catch(e) {}
+        if (!existente) perfil.status = 'pendente';
+        const privadoOk = await _set('usuarios/' + uid, perfil, true);
+        const publicoOk = await _salvarPerfilPublico(uid, perfil);
+        return privadoOk === true && publicoOk === true;
+      } catch(e) { return false; }
     },
 
     async buscarUsuarios(termo) {
@@ -1164,17 +1168,25 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async marcarOnline(uid, nome, instrumento, profileId) {
-      try { 
+      try {
+        if (!_authSession || uid !== _authSession.uid) return false;
         await _set('presenca/' + uid, { uid, nome, instrumento: instrumento || '', online: true, onlineEm: Date.now() }, true);
         if (profileId) {
           const perfilAtual = { uid, nome, nomeLower: nome.toLowerCase(), instrumento: instrumento || null, profileId, atualizadoEm: Date.now() };
-          await _set('usuarios/' + uid, perfilAtual, true);
+          const existente = await _get('usuarios/' + uid);
+          const privado = { ...perfilAtual };
+          if (!existente) privado.status = 'pendente';
+          await _set('usuarios/' + uid, privado, true);
           await _salvarPerfilPublico(uid, perfilAtual);
         }
-      } catch(e) {}
+        return true;
+      } catch(e) { return false; }
     },
     async marcarOffline(uid) {
-      try { await _set('presenca/' + uid, { online: false, onlineEm: 0 }, true); } catch(e) {}
+      try {
+        if (!_authSession || uid !== _authSession.uid) return false;
+        return await _set('presenca/' + uid, { online: false, onlineEm: 0 }, true);
+      } catch(e) { return false; }
     },
     async amigosOnline(uids) {
       if (!uids || !uids.length) return [];
