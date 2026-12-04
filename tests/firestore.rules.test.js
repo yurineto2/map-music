@@ -105,6 +105,37 @@ test('salas permitem ao host atualizar estado e ao participante apenas a própri
   }));
 });
 
+
+test('cadastro só pode criar perfil próprio com status pendente', async () => {
+  await assertSucceeds(setDoc(doc(db('carol'), 'usuarios/carol'), {
+    uid: 'carol', status: 'pendente', nome: 'Carol'
+  }));
+  await assertFails(setDoc(doc(db('dave'), 'usuarios/dave'), {
+    uid: 'dave', status: 'ativo', nome: 'Dave'
+  }));
+  await assertFails(setDoc(doc(db('eve'), 'usuarios/eve'), {
+    uid: 'eve', admin: true, status: 'pendente'
+  }));
+});
+
+test('custom claim administrativa autoriza operações administrativas', async () => {
+  await assertSucceeds(updateDoc(doc(db('moderador', { admin: true }), 'usuarios/bob'), {
+    status: 'bloqueado'
+  }));
+});
+
+test('mensagem de sala exige participação e UID próprio', async () => {
+  await updateDoc(doc(db('bob'), 'salas/SALA1'), {
+    viewers: { bob: 'Bob' }, onlineCount: 2
+  });
+  await assertSucceeds(addDoc(collection(db('bob'), 'salas/SALA1/mensagens'), {
+    uid: 'bob', texto: 'Mensagem do participante'
+  }));
+  await assertFails(addDoc(collection(db('carol'), 'salas/SALA1/mensagens'), {
+    uid: 'bob', texto: 'Tentativa de falsificação'
+  }));
+});
+
 test('consultas de shows e letras exigem ownerUid', async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await setDoc(doc(ctx.firestore(), 'shows_voc/alice_show1'), { ownerUid: 'alice' });
