@@ -44,3 +44,20 @@ Por isso, este commit contém correções de autenticação no cliente, mas **n�
 - Só então solicitar autorização separada para publicar as regras em produção.
 
 **Status:** alterações parciais em branch isolada; regras ainda não implantadas; testes locais e de emulador não executados; produção inalterada.
+
+
+## Auditoria administrativa complementar — 04/12/2026
+
+- O painel administrativo e as operações sensíveis do cliente verificam a Custom Claim Firebase `admin === true`. O e-mail administrativo fixo não é usado isoladamente para conceder acesso.
+- Não foi localizada rotina de atribuição da claim no HTML. A claim deve ser atribuída exclusivamente em ambiente confiável via Firebase Admin SDK.
+- As verificações de claim no JavaScript não substituem regras do servidor. Todas as operações administrativas devem exigir `request.auth.token.admin == true`.
+- Foi corrigido um fluxo de migração que enviava `status: 'ativo'` ao criar um novo UID. Agora o novo perfil começa como `pendente`; o método de autoedição não aceita status e preserva o valor existente. O perfil administrativo inicial continua podendo ser criado como ativo somente com claim admin.
+- Regra obrigatória: usuário comum só pode criar perfil pendente e não pode alterar `status`, `statusEm` ou `acessoExpiraEm`.
+
+## Bloqueio do recurso de link seguro
+
+A UI chama `_verificarLinkSeguro()`, mas a função não existe no artefato auditado. A geração usa `Math.random` e Base64 (não hash criptográfico). Não liberar leitura/escrita pública para `links_seguros` nem usar esses links para autorizar acesso. A implementação correta exige serviço confiável, token criptograficamente aleatório, hash SHA-256, expiração e consumo atômico de uso único.
+
+## Limites desta auditoria
+
+Inspeção estática no GitHub. Não houve teste de runtime, Emulator Suite, migração real ou acesso ao Firestore de produção. A branch original e o projeto Firebase permanecem sem alterações.
