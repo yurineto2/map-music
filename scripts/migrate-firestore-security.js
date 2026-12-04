@@ -4,12 +4,18 @@
 // Migração idempotente. Por padrão apenas simula; use --apply após backup verificado.
 const admin = require('firebase-admin');
 
+const PROJECT_ID = 'map-music-eb8aa';
 const apply = process.argv.includes('--apply');
+const confirmedProject = process.argv.includes('--confirm-project=' + PROJECT_ID);
+if (apply && !confirmedProject) {
+  console.error('Para gravar, confirme explicitamente o projeto com --confirm-project=' + PROJECT_ID);
+  process.exit(2);
+}
 if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {
   console.error('Defina GOOGLE_APPLICATION_CREDENTIALS para uma service account protegida.');
   process.exit(2);
 }
-admin.initializeApp({ credential: admin.credential.applicationDefault() });
+admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: PROJECT_ID });
 
 const db = admin.firestore();
 const PUBLIC_FIELDS = [
