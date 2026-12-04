@@ -25,6 +25,8 @@ admin.initializeApp({ credential: admin.credential.applicationDefault() });
     if (!user.email || user.email.toLowerCase() !== EXPECTED_EMAIL) {
       throw new Error('O UID informado não pertence ao e-mail administrativo autorizado.');
     }
+    if (user.disabled) throw new Error('A conta administrativa está desabilitada.');
+    if (!user.emailVerified) throw new Error('Verifique o e-mail administrativo antes de conceder a custom claim.');
     const claims = Object.assign({}, user.customClaims || {}, { admin: true });
     await admin.auth().setCustomUserClaims(uid, claims);
     console.log('Custom claim admin=true atribuída ao UID verificado.');
