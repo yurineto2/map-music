@@ -170,6 +170,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   const _FIRESTORE_API_ROOT = _USE_FIRESTORE_EMULATOR
     ? 'http://127.0.0.1:8085/v1/projects/'
     : 'https://firestore.googleapis.com/v1/projects/';
+  const _AUTH_API_ROOT = _USE_FIRESTORE_EMULATOR
+    ? 'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/'
+    : 'https://identitytoolkit.googleapis.com/v1/';
+  const _SECURE_TOKEN_API_ROOT = _USE_FIRESTORE_EMULATOR
+    ? 'http://127.0.0.1:9099/securetoken.googleapis.com/v1/'
+    : 'https://securetoken.googleapis.com/v1/';
   const _BASE = _FIRESTORE_API_ROOT + _PROJECT + '/databases/(default)/documents';
 
   // ── Sessão Firebase (REST) ───────────────────────────────────────────────────
@@ -225,7 +231,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     if (!_authSession || !_authSession.refreshToken) {
       throw new Error('Sessão Firebase não disponível.');
     }
-    const r = await _ft('https://securetoken.googleapis.com/v1/token?key=' + _API_KEY, {
+    const r = await _ft(_SECURE_TOKEN_API_ROOT + 'token?key=' + _API_KEY, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(_authSession.refreshToken)
@@ -688,7 +694,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     // ── Firebase Auth REST ──────────────────────────────────────────
     async registarComEmail(email, senha) {
       try {
-        const r = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + _API_KEY, {
+        const r = await _ft(_AUTH_API_ROOT + 'accounts:signUp?key=' + _API_KEY, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password: senha, returnSecureToken: true })
         });
@@ -714,7 +720,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       const MAX_TENTATIVAS = 2;
       for (let tentativa = 1; tentativa <= MAX_TENTATIVAS; tentativa++) {
         try {
-          const r = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + _API_KEY, {
+          const r = await _ft(_AUTH_API_ROOT + 'accounts:signInWithPassword?key=' + _API_KEY, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ email, password: senha, returnSecureToken: true })
           });
@@ -747,7 +753,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async enviarEmailRecuperacao(email) {
       try {
-        const r = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=' + _API_KEY, {
+        const r = await _ft(_AUTH_API_ROOT + 'accounts:sendOobCode?key=' + _API_KEY, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ requestType: 'PASSWORD_RESET', email })
         });
@@ -766,7 +772,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async alterarSenha(idToken, novaSenha) {
       try {
-        const r = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:update?key=' + _API_KEY, {
+        const r = await _ft(_AUTH_API_ROOT + 'accounts:update?key=' + _API_KEY, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ idToken, password: novaSenha, returnSecureToken: true })
         });
@@ -1231,14 +1237,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async deletarContaAuth(email, senha) {
       try {
         // 1. Reautenticar para obter idToken fresco
-        const r1 = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + _API_KEY, {
+        const r1 = await _ft(_AUTH_API_ROOT + 'accounts:signInWithPassword?key=' + _API_KEY, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password: senha, returnSecureToken: true })
         });
         const d1 = await r1.json();
         if (!r1.ok || d1.error) return { ok: false, msg: 'Senha incorreta. Tente novamente.' };
         // 2. Deletar conta Auth com o idToken fresco
-        const r2 = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:delete?key=' + _API_KEY, {
+        const r2 = await _ft(_AUTH_API_ROOT + 'accounts:delete?key=' + _API_KEY, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ idToken: d1.idToken })
         });
