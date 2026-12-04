@@ -40,6 +40,14 @@ npm run test:rules
 
 O primeiro comando instala Firebase CLI e bibliotecas de teste. O segundo inicia o emulador Firestore temporário e executa os testes. Nenhum deploy é executado.
 
+Para testar manualmente o app sem tocar no Firebase de produção:
+1. Execute `npm run emulator:start` para iniciar Auth e Firestore locais.
+2. Em outro terminal, inicie o servidor web: `npx -y http-server -p 8080`.
+3. Abra `http://127.0.0.1:8080/?emulator=1`. O parâmetro só ativa os emuladores quando o host é localhost/127.0.0.1.
+4. Cadastre contas de teste no emulador; elas não existem no Firebase de produção.
+
+O servidor web usa a porta 8080 e o emulador Firestore usa 8085 para evitar conflito.
+
 ## Limites antes da publicação
 
 - Os testes ainda precisam ser executados no ambiente Node/npm.
