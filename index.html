@@ -162,7 +162,15 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return Promise.race([fetchPromise, timeoutPromise]);
   }
 
-  const _BASE = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents';
+  // Emulador local só é ativado explicitamente em localhost com ?emulator=1.
+  // Nunca redireciona acessos publicados ou sessões normais para o emulador.
+  const _USE_FIRESTORE_EMULATOR =
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') &&
+    new URLSearchParams(window.location.search).get('emulator') === '1';
+  const _FIRESTORE_API_ROOT = _USE_FIRESTORE_EMULATOR
+    ? 'http://127.0.0.1:8085/v1/projects/'
+    : 'https://firestore.googleapis.com/v1/projects/';
+  const _BASE = _FIRESTORE_API_ROOT + _PROJECT + '/databases/(default)/documents';
 
   // ── Sessão Firebase (REST) ───────────────────────────────────────────────────
   // A sessão fica restrita à aba atual. O token nunca é gravado no localStorage.
@@ -510,7 +518,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       }
     };
     try {
-      const r = await _ftFirestore('https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents:runQuery?key=' + _API_KEY, {
+      const r = await _ftFirestore(_BASE + ':runQuery?key=' + _API_KEY, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
@@ -1168,8 +1176,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async listarTodosUsuarios(limite) {
       try {
         if (!(await _sessionEhAdmin())) return [];
-        const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-          + '/databases/(default)/documents/usuarios?pageSize=' + (limite || 200)
+        const url = _BASE + '/usuarios?pageSize=' + (limite || 200)
           + '&key=' + _API_KEY;
         const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
         if (!r.ok) return [];
