@@ -117,6 +117,36 @@ test('perfil público exige autenticação, mas não expõe dados privados', asy
   await assertSucceeds(getDoc(doc(alice, 'perfis_publicos/alice')));
 });
 
+test('perfil público aceita campos de apresentação válidos e rejeita tipos ou tamanhos inválidos', async () => {
+  const alice = dbFor('alice');
+  await assertSucceeds(setDoc(doc(alice, 'perfis_publicos/alice'), publicProfile('alice', {
+    nomeUsuario: 'alice',
+    instrumento: 'Guitarra',
+    profileId: '12345678',
+    foto: null,
+    fotoOffX: -12,
+    fotoOffY: 8,
+    fotoZoom: 100,
+    bannerUrl: 'https://example.com/banner.jpg',
+    bannerPosX: 50,
+    bannerPosY: 50,
+    bannerZoom: 100
+  })));
+
+  await assertFails(setDoc(doc(alice, 'perfis_publicos/alice'), publicProfile('alice', {
+    nome: { inesperado: true }
+  })));
+  await assertFails(setDoc(doc(alice, 'perfis_publicos/alice'), publicProfile('alice', {
+    instrumento: 'x'.repeat(61)
+  })));
+  await assertFails(setDoc(doc(alice, 'perfis_publicos/alice'), publicProfile('alice', {
+    fotoOffX: 100001
+  })));
+  await assertFails(setDoc(doc(alice, 'perfis_publicos/alice'), publicProfile('alice', {
+    campoPrivado: 'não permitido'
+  })));
+});
+
 test('link social só pode ser lido pelo dono ou amigo aceito', async () => {
   await seed('perfis_links/alice', {
     uid: 'alice',
