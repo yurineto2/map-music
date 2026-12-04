@@ -111,6 +111,11 @@ test('usuário só envia convite de sala a amigo aceito; notificações administ
 
 test('salas permitem ao host atualizar estado e ao participante apenas a própria presença', async () => {
   await assertSucceeds(updateDoc(doc(db('alice'), 'salas/SALA1'), { estado: '{"song":"x"}' }));
+  // A reconexão do host regrava o documento e zera viewers/contador.
+  await assertSucceeds(updateDoc(doc(db('alice'), 'salas/SALA1'), {
+    hostNome: 'Alice', viewers: {}, onlineCount: 1, ativa: true
+  }));
+  await assertFails(updateDoc(doc(db('alice'), 'salas/SALA1'), { hostUid: 'bob' }));
   await assertSucceeds(updateDoc(doc(db('bob'), 'salas/SALA1'), {
     viewers: { bob: 'Bob' }, onlineCount: 2
   }));
