@@ -12,6 +12,7 @@ Esta branch contém alterações de cliente e regras preparadas para validação
 - Criação de solicitações, convites de sala e mensagens de sala valida o UID da sessão no cliente; as regras repetem a validação no servidor.
 - Novas contas criadas pelo cliente ficam com status `pendente`; somente a custom claim administrativa pode ativá-las. A formalização de conta local também respeita esse fluxo.
 - Documentos públicos de setlists e músicas passam a gravar `ownerUid`.
+- Links sociais foram separados em `links_perfil/{uid}` e só podem ser lidos pelo dono ou por amigos com solicitação aceita; apenas URLs HTTP/HTTPS são aceitas.
 
 ## Pré-requisitos de migração de dados
 
