@@ -139,6 +139,14 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - `links_seguros`: criação usa token aleatório de 20 caracteres gerado com `Math.random`, grava hash reversível por Base64 de `codigo:prefixo`, validade e `usado:false`. O consumo ainda não foi localizado integralmente; portanto, não liberar leitura nem atualização pública desta coleção. O token deve ser gerado com fonte criptograficamente segura e o consumo deve validar expiração/uso único no servidor.
 - Convites de sala também criam notificação com código de sala; não permitir que qualquer usuário envie notificações arbitrárias ou finja origem administrativa.
 
+### Correções preventivas já aplicadas no cliente (branch de segurança)
+- Solicitação nova agora exige que `deUid` seja igual a `_authSession.uid`, rejeita auto-solicitação e valida o UID do destinatário.
+- Aceitar/recusar agora lê o documento e exige `para == _authSession.uid` e `status == 'pendente'`; o ID também precisa terminar com o UID autenticado.
+- Remover amizade agora exige que o UID informado como usuário atual seja o UID da sessão e valida o UID do amigo.
+- Envio de notificação deixou de aceitar espalhamento arbitrário de dados. O método aceita apenas convites de sala ou mensagens administrativas; remetente do convite é derivado da sessão, e mensagens administrativas exigem Custom Claim admin.
+- O payload de notificação agora é montado por allowlist, com limites de tamanho para título, descrição, código, nome e ícone.
+- Verificação estática pós-alteração: 11 verificações de contrato e compatibilidade de chamadas passaram. Isso não substitui testes de runtime nem regras Firestore; um cliente modificado pode contornar validações JavaScript, portanto a autorização final deve permanecer nas regras do servidor.
+
 ### Estado desta auditoria
 - Inspeção estática do código na branch `security/firestore-hardening`; não houve execução do app, teste de runtime, teste no Emulator Suite, migração ou acesso ao Firebase real.
 - Nenhuma regra foi publicada e a branch original permanece intocada.
