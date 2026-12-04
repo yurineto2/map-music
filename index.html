@@ -878,11 +878,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return false; }
     },
     ouvirSolicitacoes(uid, callback) {
+      if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
       return _pollQuery('solicitacoes', [['para','==',uid],['status','==','pendente']], callback, 20000);
     },
     async listarAmigos(uid) {
       const _ADMIN = ['admin_local', 'admin'];
       try {
+        if (!_authSession || uid !== _authSession.uid) return [];
         const [s1, s2] = await Promise.all([
           _query('solicitacoes', [['de','==',uid],['status','==','aceito']], null, 50),
           _query('solicitacoes', [['para','==',uid],['status','==','aceito']], null, 50)
@@ -959,6 +961,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     ouvirNotificacoes(uid, callback) {
+      if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
       return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 30000);
     },
     async sugestoes(uid) {
@@ -970,7 +973,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async backupMusicas(uid, musicas) {
       try {
-        // Salva musicas preservando eventos existentes (merge)
+        if (!_authSession || uid !== _authSession.uid || !Array.isArray(musicas)) return false;
         return await _set('backups/' + uid, {
           musicas: JSON.stringify(musicas),
           total: musicas.length,
@@ -980,6 +983,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async restaurarMusicas(uid) {
       try {
+        if (!_authSession || uid !== _authSession.uid) return null;
         const d = await _get('backups/' + uid);
         if (!d) return null;
         let musicas = [], eventos = [];
@@ -990,6 +994,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async salvarBackupCompleto(uid, musicas, eventos) {
       try {
+        if (!_authSession || uid !== _authSession.uid ||
+            !Array.isArray(musicas || []) || !Array.isArray(eventos || [])) return false;
         return await _set('backups/' + uid, {
           musicas: JSON.stringify(musicas || []),
           eventos: JSON.stringify(eventos || []),
@@ -1001,6 +1007,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async backupEventos(uid, eventos) {
       try {
+        if (!_authSession || uid !== _authSession.uid || !Array.isArray(eventos)) return false;
         return await _set('backups/' + uid, {
           eventos: JSON.stringify(eventos),
           totalEventos: eventos.length,
@@ -1150,36 +1157,49 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async salvarEstatistica(uid, dados) {
-      try { await _set('estatisticas/' + uid, { ...dados, uid }, true); } catch(e) {}
+      try {
+        if (!_authSession || uid !== _authSession.uid || !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
+        return await _set('estatisticas/' + uid, { ...dados, uid }, true);
+      } catch(e) { return false; }
     },
     async carregarEstatistica(uid) {
-      try { return await _get('estatisticas/' + uid); } catch(e) { return null; }
+      try {
+        if (!_authSession || uid !== _authSession.uid) return null;
+        return await _get('estatisticas/' + uid);
+      } catch(e) { return null; }
     },
 
     async marcarOnline(uid, nome, instrumento, profileId) {
-      try { 
-        await _set('presenca/' + uid, { uid, nome, instrumento: instrumento || '', online: true, onlineEm: Date.now() }, true);
-        if (profileId && _authSession && _authSession.uid === uid) {
+      try {
+        if (!_authSession || uid !== _authSession.uid) return false;
+        await _set('presenca/' + uid, { uid, nome: String(nome || '').slice(0, 80), instrumento: String(instrumento || '').slice(0, 60), online: true, onlineEm: Date.now() }, true);
+        if (profileId) {
           await _set('perfis_publicos/' + uid, {
-            uid, nome, nomeLower: nome.toLowerCase(),
+            uid, nome, nomeLower: String(nome || '').trim().toLowerCase(),
             instrumento: instrumento || null, profileId, atualizadoEm: Date.now()
           }, true);
         }
-      } catch(e) {}
+        return true;
+      } catch(e) { return false; }
     },
     async marcarOffline(uid) {
-      try { await _set('presenca/' + uid, { online: false, onlineEm: 0 }, true); } catch(e) {}
+      try {
+        if (!_authSession || uid !== _authSession.uid) return false;
+        return await _set('presenca/' + uid, { online: false, onlineEm: 0 }, true);
+      } catch(e) { return false; }
     },
     async amigosOnline(uids) {
-      if (!uids || !uids.length) return [];
+      if (!_authSession || !Array.isArray(uids) || !uids.length) return [];
       try {
-        const TIMEOUT = 6 * 60 * 1000; // 6 minutos — heartbeat a cada 4min
+        const TIMEOUT = 6 * 60 * 1000;
         const agora = Date.now();
-        const results = await Promise.all(uids.map(uid => _get('presenca/' + uid)));
-        return results.filter(d => d && d.online && (agora - (d.onlineEm || 0)) < TIMEOUT).map(d => d);
+        const validos = Array.from(new Set(uids.filter(uid =>
+          typeof uid === 'string' && uid && uid !== _authSession.uid && uid.indexOf('/') === -1
+        ))).slice(0, 50);
+        const results = await Promise.all(validos.map(uid => _get('presenca/' + uid)));
+        return results.filter(d => d && d.online && (agora - (d.onlineEm || 0)) < TIMEOUT);
       } catch(e) { return []; }
-    }
-  ,
+    },
     async listarSetlistsShow(uid) {
       try {
         if (!_authSession || !uid || _authSession.uid !== uid) return [];
