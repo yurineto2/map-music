@@ -90,6 +90,9 @@ test('links sociais só podem ser lidos pelo dono ou por amigo aceito', async ()
   await assertFails(setDoc(doc(db('bob'), 'links_perfil/alice'), {
     uid: 'alice', link: 'https://attacker.example'
   }));
+  await assertFails(setDoc(doc(db('bob'), 'links_perfil/bob'), {
+    uid: 'bob', link: 'javascript:alert(1)'
+  }));
 });
 
 test('backup é privado e isolado por UID', async () => {
