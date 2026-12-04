@@ -26,7 +26,12 @@ call npm install --no-audit --no-fund
 if errorlevel 1 goto erro
 
 echo.
-echo Executando verificacao de sintaxe, auditoria, regras e integracao...
+echo Auditando dependencias...
+call npm audit --audit-level=high
+if errorlevel 1 goto erro
+
+echo.
+echo Executando verificacao de sintaxe, guardas, regras e integracao...
 call npm run test:all
 if errorlevel 1 goto erro
 
