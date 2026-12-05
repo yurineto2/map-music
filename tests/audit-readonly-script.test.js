@@ -30,4 +30,6 @@ test('auditoria consulta somente as coleções previstas', () => {
   assert.deepEqual(collections, ['amigos', 'letras_voc', 'shows_voc', 'usuarios']);
   assert.match(auditScript, /perfis_publicos/);
   assert.match(auditScript, /perfis_links/);
+  assert.match(auditScript, /isValidUserDocumentId\(uid\)/);
+  assert.match(auditScript, /Coleções consultadas: usuarios, amigos, shows_voc, letras_voc, perfis_publicos e perfis_links/);
 });
