@@ -334,3 +334,11 @@ Commit `499250a4535b8e9940b6cb358c9a855946ff9b51`:
 - O script `npm run emulators:exec` e os dois workflows do GitHub Actions usam explicitamente `--config firebase.emulator.json`.
 - Esta é uma barreira contra erro operacional, não uma autorização para deploy. Antes de produção, será necessário criar e revisar um arquivo de regras de produção e executar uma implantação coordenada, somente após migração e backup.
 - Nenhuma regra foi implantada em produção. A mudança afeta somente a branch `security/firestore-hardening`.
+
+## Coleção legada `amigos` — revisão pendente
+
+- A interface atual deriva a lista de amigos de documentos `solicitacoes` com `status: 'aceito'`; não depende de leituras da coleção `amigos`.
+- A função de desfazer amizade ainda tenta apagar os documentos antigos `amigos/{uid}_{outroUid}` e `amigos/{outroUid}_{uid}`, em paralelo à remoção das solicitações.
+- As regras draft negam leitura e escrita em `amigos`, pois os registros duplicados são considerados legados e não usados pelo cliente atual.
+- O serviço administrativo de exclusão de conta ainda não possui estágio para `amigos`. A auditoria somente leitura foi preparada para contar documentos, nomes de campos e valores de campos que correspondam a UIDs atuais, sem imprimir UIDs nem dados pessoais.
+- **Não adicionar exclusão automática ainda:** falta executar a auditoria real de produção e confirmar o formato efetivo dos documentos. Se houver registros, a estratégia de remoção deve ser definida com base nos campos e IDs observados e coberta por testes de isolamento.
