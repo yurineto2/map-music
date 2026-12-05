@@ -7,11 +7,18 @@ const { STAGES, RESERVED_UIDS, buildStageQuery, deleteStagePage, processDeletion
 function fakeDb(queryDocs = {}) {
   const deleted = [];
   const queries = [];
+  const makeDocRef = path => ({
+    path,
+    listCollections: async () => [],
+    delete: async function () { deleted.push(this); }
+  });
   const makeQuery = (path, filters = []) => ({
     where(field, op, value) { return makeQuery(path, [...filters, [field, op, value]]); },
     limit(n) { return { get: async () => {
       queries.push({ path, filters, limit: n });
-      const docs = queryDocs[path] || (path === 'salas' ? [{ id: '1234', ref: { path: 'salas/1234' } }] : []);
+      const docs = queryDocs[path] || (path === 'salas'
+        ? [{ id: '1234', ref: makeDocRef('salas/1234') }]
+        : []);
       return { docs };
     } }; }
   });
@@ -21,7 +28,9 @@ function fakeDb(queryDocs = {}) {
       return {
         where: (field, op, value) => makeQuery(name, [[field, op, value]]),
         doc(id) {
-          return { get: async () => ({ exists: false, ref: { path: name + '/' + id } }) };
+          return {
+            get: async () => ({ exists: false, ref: makeDocRef(name + '/' + id) })
+          };
         }
       };
     },
@@ -62,8 +71,8 @@ test('owned rooms are recursively removed only after host ownership query', asyn
   const result = await deleteStagePage({ db, uid: 'uid-a', stage: 'ownedRooms' });
   assert.equal(result.deleted, 1);
   assert.deepEqual(db.deleted.map(x => x.path), ['salas/1234']);
+  assert.deepEqual(db.queries[0].filters, [['hostUid', '==', 'uid-a']]);
 });
-
 
 test('matching collection documents are actually fetched and deleted', async () => {
   const target = { id: 'msg-1', ref: { path: 'chat_global/msg-1' } };
