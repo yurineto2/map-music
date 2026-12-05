@@ -56,6 +56,7 @@ test('Spark deletion service removes only synthetic account data and resumes fro
     const foreignRoom = db.collection('salas').doc('not_owned_' + uid);
     await foreignRoom.set({ hostUid: 'another-synthetic-user' });
     await foreignRoom.collection('participantes').doc('member_' + uid).set({ uid, synthetic: true });
+    await foreignRoom.collection('participantes').doc('unrelated-member').set({ uid: 'unrelated-member', synthetic: true });
 
     // First call processes one stage. The next call simulates a fresh process
     // resuming from the persisted job document.
@@ -63,10 +64,12 @@ test('Spark deletion service removes only synthetic account data and resumes fro
     assert.equal(first.complete, false);
     assert.equal(first.stage, STAGES[0]);
 
+    assert.equal((await foreignRoom.get()).exists, true, 'foreign room must survive owned-room stage');
     let result = first;
     let guard = 0;
     while (!result.complete && guard++ < 100) {
       result = await processDeletion({ db, auth, uid, jobRef, actorUid: 'emulator-test' });
+      assert.equal((await foreignRoom.get()).exists, true, 'foreign room must survive stage ' + (result.stage || 'auth'));
     }
     assert.equal(result.complete, true, 'job should reach complete state');
 
@@ -86,6 +89,11 @@ test('Spark deletion service removes only synthetic account data and resumes fro
       (await foreignRoom.collection('participantes').doc('member_' + uid).get()).exists,
       false,
       'target membership in another room should be removed'
+    );
+    assert.equal(
+      (await foreignRoom.collection('participantes').doc('unrelated-member').get()).exists,
+      true,
+      'unrelated participant must be preserved'
     );
 
     const job = await jobRef.get();
