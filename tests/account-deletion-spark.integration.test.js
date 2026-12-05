@@ -75,6 +75,11 @@ test('Spark deletion service removes only synthetic account data and resumes fro
     const otherMembership = foreignRoom.collection('participantes').doc(otherHostUid);
     await otherMembership.set({ uid: otherHostUid, synthetic: true });
     await otherMembership.collection('metadata').doc('preserve').set({ ownerUid: otherHostUid, synthetic: true });
+    // A collection-group query named "participantes" can also match other parents.
+    // This unrelated membership must survive the room-only cleanup stage.
+    const unrelatedMembership = db.collection('grupos').doc('group_' + uid)
+      .collection('participantes').doc(uid);
+    await unrelatedMembership.set({ uid, synthetic: true });
 
     // Verify fixture again after all nested writes and before invoking deletion logic.
     const foreignBefore = await foreignRoom.get();
@@ -134,6 +139,11 @@ test('Spark deletion service removes only synthetic account data and resumes fro
       true,
       'unrelated participant descendants must be preserved'
     );
+    assert.equal(
+      (await unrelatedMembership.get()).exists,
+      true,
+      'same-named participant collections outside salas must be preserved'
+    );
 
     const job = await jobRef.get();
     assert.equal(job.data().status, 'complete');
@@ -143,6 +153,7 @@ test('Spark deletion service removes only synthetic account data and resumes fro
     await db.recursiveDelete(db.collection('__accountDeletionJobs').doc('manual_' + uid)).catch(() => {});
     await db.recursiveDelete(db.collection('salas').doc('owned_' + uid)).catch(() => {});
     await db.recursiveDelete(db.collection('salas').doc('not_owned_' + uid)).catch(() => {});
+    await db.recursiveDelete(db.collection('grupos').doc('group_' + uid)).catch(() => {});
     await auth.deleteUser(uid).catch(() => {});
     await auth.deleteUser(otherHostUid).catch(() => {});
     await deleteApp(app);
