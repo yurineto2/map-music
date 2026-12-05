@@ -26,3 +26,18 @@ test('mensagem de erro 403 nunca recomenda liberar leitura e gravação globalme
   assert.doesNotMatch(source, /allow read, write: if true/);
   assert.match(source, /Revise a regra específica sem ampliar permissões globalmente/);
 });
+
+test('somente os dois links públicos por slug podem dispensar autenticação', () => {
+  const anonymousReads = source.match(/_get\(['"](?:musicas_publicas|setlists_publicos)\//g) || [];
+  const anonymousOptions = source.match(/auth:\s*false/g) || [];
+  assert.equal(anonymousReads.length, 2);
+  assert.equal(anonymousOptions.length, 2);
+  assert.match(source, /_get\('musicas_publicas\/' \+ slug, \{ auth: false \}\)/);
+  assert.match(source, /_get\('setlists_publicos\/' \+ slug, \{ auth: false \}\)/);
+});
+
+test('wrapper REST exige token por padrão e envia Firebase ID Token', () => {
+  assert.match(source, /const usarAuth = auth !== false/);
+  assert.match(source, /Authorization['"]?\s*:\s*['"]Bearer /);
+  assert.match(source, /_sessionObterToken\(\)/);
+});
