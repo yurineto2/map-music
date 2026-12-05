@@ -136,7 +136,11 @@ async function main() {
       for (const item of value) inspectAmigosValue(item, fieldPath + '[]', documentState);
       return;
     }
-    if (value && typeof value === 'object' && !(value instanceof Date)) {
+    if (value && typeof value === 'object') {
+      const prototype = Object.getPrototypeOf(value);
+      // Somente mapas simples são percorridos. Timestamp, GeoPoint e DocumentReference
+      // são tipos do SDK e não devem ser explorados como mapas recursivos.
+      if (prototype !== Object.prototype && prototype !== null) return;
       for (const nestedValue of Object.values(value)) {
         // Não expor chaves de mapas: elas podem ser UIDs ou outros identificadores.
         const nestedPath = fieldPath ? fieldPath + '.*' : '*';
