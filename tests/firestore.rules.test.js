@@ -418,7 +418,8 @@ test('backup é privado e só pode ser alterado pelo proprietário', async () =>
   await seed('backups/alice', {
     musicas: '[]',
     total: 0,
-    updatedAt: Date.now()
+    updatedAt: Date.now(),
+    legadoAntigo: 'preservar'
   });
   const alice = dbFor('alice');
   const bob = dbFor('bob');
@@ -427,8 +428,10 @@ test('backup é privado e só pode ser alterado pelo proprietário', async () =>
   await assertFails(getDoc(doc(bob, 'backups/alice')));
   await assertFails(getDocs(collection(alice, 'backups')));
   await assertSucceeds(updateDoc(doc(alice, 'backups/alice'), { total: 1 }));
+  await assertSucceeds(updateDoc(doc(alice, 'backups/alice'), { eventos: '[]' }));
   await assertFails(updateDoc(doc(bob, 'backups/alice'), { total: 99 }));
   await assertFails(updateDoc(doc(alice, 'backups/alice'), { segredo: 'não permitido' }));
+  await assertFails(updateDoc(doc(alice, 'backups/alice'), { legadoAntigo: 'alterado' }));
 });
 
 test('estatística é privada, preserva campos antigos e restringe novas alterações', async () => {
