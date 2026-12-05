@@ -211,3 +211,24 @@ A exclusão de conta não é automática nem instantânea dentro do aplicativo. 
 - Nenhuma regra foi implantada.
 - Nenhum dado de produção foi alterado ou removido.
 - Nenhum upgrade ou cobrança foi ativado.
+
+
+## Segunda etapa da auditoria REST — 05/12/2026
+
+Foram corrigidos três contratos de payload entre o cliente e as regras do Firestore:
+
+1. **Chat global:** quando a foto ultrapassa o limite de 100.000 caracteres aceito pelas regras, a mensagem é enviada sem foto em vez de falhar integralmente por tamanho.
+2. **Estatísticas:** `salvarEstatistica` agora aceita somente `totalMusicas`, `totalEventos`, `bpmMedio` e `ultimaMusica`, valida tipos e rejeita valores numéricos não finitos ou negativos. Isso alinha o cliente à allowlist das regras.
+3. **Presença/perfil público:** nome, instrumento e profileId são normalizados e limitados antes do envio; o método retorna falha se a gravação de presença ou perfil falhar, em vez de informar sucesso indevidamente.
+
+Também foi removida a mensagem de diagnóstico que sugeria liberar `allow read, write: if true`. Agora orienta a revisar a regra específica sem ampliar permissões globalmente.
+
+### Testes desta etapa
+
+GitHub Actions — execução 47522144327:
+
+- **59 testes aprovados, 0 falhas**.
+- Inclui quatro testes de regressão para os limites de foto, allowlist de estatísticas, normalização de presença e ausência de recomendação de regra permissiva.
+- Inclui os testes anteriores das regras Firestore, auditoria, CLI e sintaxe JavaScript.
+
+Esses testes validam contratos estáticos e regras no emulador; não substituem ainda o ensaio manual do aplicativo em navegador/tablet nem o ensaio de exclusão local em emulador.
