@@ -60,6 +60,17 @@ test('Spark deletion service removes only synthetic account data and resumes fro
     await foreignRoom.collection('participantes').doc(uid).set({ uid, synthetic: true });
     await foreignRoom.collection('participantes').doc(otherHostUid).set({ uid: otherHostUid, synthetic: true });
 
+    // Verify emulator fixture and ownership query before invoking deletion logic.
+    const foreignBefore = await foreignRoom.get();
+    assert.equal(foreignBefore.exists, true, 'foreign room must exist before deletion starts');
+    assert.notEqual(foreignBefore.get('hostUid'), uid, 'foreign room host must differ from target UID');
+    const ownedRoomsBefore = await db.collection('salas').where('hostUid', '==', uid).get();
+    assert.deepEqual(
+      ownedRoomsBefore.docs.map(doc => doc.id),
+      [ownedRoom.id],
+      'ownedRooms query must select only the target host room'
+    );
+
     // First call processes one stage. The next call simulates a fresh process
     // resuming from the persisted job document.
     const first = await processDeletion({ db, auth, uid, jobRef, actorUid: 'emulator-test' });
