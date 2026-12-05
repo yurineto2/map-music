@@ -104,15 +104,17 @@ test('callable protocol: verified admin claim can delete another account', async
 
   try {
     await auth.createUser({ uid: adminUid, email: adminEmail, password });
+    const staleAdminSession = await signIn(adminEmail, password);
     await auth.setCustomUserClaims(adminUid, { admin: true });
     await auth.createUser({ uid: targetUid, email: targetEmail, password });
     await db.collection('usuarios').doc(targetUid).set({ uid: targetUid, nome: 'Admin target' });
-    const signedAdmin = await signIn(adminEmail, password);
 
-    const adminSelfDelete = await invoke('deleteMyAccount', signedAdmin.idToken, {});
-    assert.equal(adminSelfDelete.response.ok, false);
-    assert.equal(adminSelfDelete.body.error.status, 'PERMISSION_DENIED');
-    assert.equal((await auth.getUser(adminUid)).uid, adminUid, 'admin self-deletion must be rejected');
+    const staleSelfDelete = await invoke('deleteMyAccount', staleAdminSession.idToken, {});
+    assert.equal(staleSelfDelete.response.ok, false);
+    assert.equal(staleSelfDelete.body.error.status, 'PERMISSION_DENIED');
+    assert.equal((await auth.getUser(adminUid)).uid, adminUid, 'admin self-deletion with stale token must be rejected');
+
+    const signedAdmin = await signIn(adminEmail, password);
 
     let result = null;
 
