@@ -38,6 +38,6 @@ test('somente os dois links públicos por slug podem dispensar autenticação', 
 
 test('wrapper REST exige token por padrão e envia Firebase ID Token', () => {
   assert.match(source, /const usarAuth = auth !== false/);
-  assert.match(source, /Authorization['"]?\s*:\s*['"]Bearer /);
+  assert.match(source, /headers\.Authorization = 'Bearer ' \+ token/);
   assert.match(source, /_sessionObterToken\(\)/);
 });
