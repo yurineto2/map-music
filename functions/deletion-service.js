@@ -70,19 +70,16 @@ function buildStageQuery(db, uid, stage) {
 // recursiveDelete's emulator traversal behavior and cannot select sibling rooms.
 async function deleteDocumentTree(ref) {
   const subcollections = await ref.listCollections();
-  console.log('[account-deletion] tree node:', ref.path, 'subcollections:', subcollections.map(item => item.path));
   for (const collection of subcollections) {
     while (true) {
       const page = await collection.limit(PAGE_SIZE).get();
       if (page.empty) break;
       for (const child of page.docs) {
-        console.log('[account-deletion] tree child:', child.ref.path);
         await deleteDocumentTree(child.ref);
       }
     }
   }
   await ref.delete();
-  console.log('[account-deletion] tree node deleted:', ref.path);
 }
 
 async function deleteStagePage({ db, uid, stage }) {
@@ -90,7 +87,6 @@ async function deleteStagePage({ db, uid, stage }) {
     const snap = await buildStageQuery(db, uid, stage).get();
     if (!snap.docs.length) return { done: true, deleted: 0 };
     for (const room of snap.docs) {
-      // Temporary CI diagnostics: record the exact document tree selected.
       console.log('[account-deletion] owned room selected:', room.ref.path);
       // Delete only the selected room and its own nested subcollections.
       await deleteDocumentTree(room.ref);
