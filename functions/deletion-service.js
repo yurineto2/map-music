@@ -95,13 +95,17 @@ async function deleteStagePage({ db, uid, stage }) {
 
   if (stage === 'foreignRoomMemberships') {
     const snap = await buildStageQuery(db, uid, stage).get();
-    if (!snap.docs.length) return { done: true, deleted: 0 };
-    // Remove only the deleted user's membership document and any descendants.
-    // The containing room and every other participant remain untouched.
-    for (const membership of snap.docs) {
+    const memberships = snap.docs.filter(doc => {
+      const parts = String(doc.ref.path || '').split('/');
+      return parts.length === 4 && parts[0] === 'salas' && parts[2] === 'participantes';
+    });
+    if (!memberships.length) return { done: true, deleted: 0 };
+    // Collection-group queries are global: enforce the exact room path before deletion.
+    // Remove only this account's membership and descendants; preserve the room and peers.
+    for (const membership of memberships) {
       await deleteDocumentTree(membership.ref);
     }
-    return { done: false, deleted: snap.docs.length };
+    return { done: false, deleted: memberships.length };
   }
 
   const queryOrSnapshot = await buildStageQuery(db, uid, stage);
