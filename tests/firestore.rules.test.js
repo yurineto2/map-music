@@ -9,6 +9,7 @@
 
 'use strict';
 
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
@@ -494,7 +495,7 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
     ativa: true,
     onlineCount: 1
   });
-  await seed('solicitacoes/hostA/alice', { de: 'hostA', para: 'alice', status: 'aceito' });
+  await seed('solicitacoes/hostA_alice', { de: 'hostA', para: 'alice', status: 'aceito' });
   await seed('solicitacoes/hostB_bob', { de: 'hostB', para: 'bob', status: 'aceito' });
 
   const hostA = dbFor('hostA');
