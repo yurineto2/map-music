@@ -108,6 +108,12 @@ test('callable protocol: verified admin claim can delete another account', async
     await auth.createUser({ uid: targetUid, email: targetEmail, password });
     await db.collection('usuarios').doc(targetUid).set({ uid: targetUid, nome: 'Admin target' });
     const signedAdmin = await signIn(adminEmail, password);
+
+    const adminSelfDelete = await invoke('deleteMyAccount', signedAdmin.idToken, {});
+    assert.equal(adminSelfDelete.response.ok, false);
+    assert.equal(adminSelfDelete.body.error.status, 'PERMISSION_DENIED');
+    assert.equal((await auth.getUser(adminUid)).uid, adminUid, 'admin self-deletion must be rejected');
+
     let result = null;
 
     for (let i = 0; i < 100; i++) {
