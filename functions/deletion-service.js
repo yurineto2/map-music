@@ -66,13 +66,29 @@ function buildStageQuery(db, uid, stage) {
   }
 }
 
+// Walk only descendants of the exact document reference. This avoids relying on
+// recursiveDelete's emulator traversal behavior and cannot select sibling rooms.
+async function deleteDocumentTree(ref) {
+  const subcollections = await ref.listCollections();
+  for (const collection of subcollections) {
+    while (true) {
+      const page = await collection.limit(PAGE_SIZE).get();
+      if (page.empty) break;
+      for (const child of page.docs) {
+        await deleteDocumentTree(child.ref);
+      }
+    }
+  }
+  await ref.delete();
+}
+
 async function deleteStagePage({ db, uid, stage }) {
   if (stage === 'ownedRooms') {
     const snap = await buildStageQuery(db, uid, stage).get();
     if (!snap.docs.length) return { done: true, deleted: 0 };
     for (const room of snap.docs) {
-      // recursiveDelete removes the room and every nested participant/event document.
-      await db.recursiveDelete(room.ref);
+      // Delete only the selected room and its own nested subcollections.
+      await deleteDocumentTree(room.ref);
     }
     return { done: false, deleted: snap.docs.length };
   }
@@ -126,7 +142,6 @@ async function processDeletion({ db, auth, uid, jobRef, actorUid, now = Date.now
   try {
     await auth.deleteUser(uid);
   } catch (error) {
-    // A falha entre a exclusão Auth e a gravação do estado final pode ser retomada.
     if (!error || error.code !== 'auth/user-not-found') throw error;
   }
   await jobRef.set({
