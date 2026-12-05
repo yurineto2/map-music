@@ -7,7 +7,7 @@ const os = require('node:os');
 const { applicationDefault, initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
-const { STAGES, RESERVED_UIDS, buildStageQuery, processDeletion } = require('../functions/deletion-service');
+const { PAGE_SIZE, STAGES, RESERVED_UIDS, buildStageQuery, processDeletion } = require('../functions/deletion-service');
 
 function argsOf(argv) {
   const out = {};
@@ -89,7 +89,7 @@ async function main(argv = process.argv) {
   if (!args.apply) {
     for (const stage of STAGES.filter(x => x !== 'auth')) {
       const count = await countStage(db, uid, stage);
-      process.stdout.write(stage + ': ' + count + os.EOL);
+      process.stdout.write(stage + ': ' + count + ' documento(s) na prévia (página de até ' + PAGE_SIZE + '; pode haver mais)' + os.EOL);
     }
     process.stdout.write(os.EOL + 'Nenhum dado foi alterado. Para executar após backup verificado, use --apply --confirm-uid ' + uid + ' --backup-confirmed' + os.EOL);
     return;
