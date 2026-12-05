@@ -39,6 +39,26 @@ test('perfil com tipo numérico incorreto é rejeitado', () => {
 test('perfil com posição fora do intervalo é rejeitado', () => {
   assert.ok(validatePublicProfileSource({ nome: 'Ana', fotoPosX: 101 }).issues.includes('out_of_range:fotoPosX'));
 });
+
+test('perfil com duas imagens grandes é recusado antes de exceder o limite seguro do documento', () => {
+  const source = {
+    nome: 'Ana',
+    foto: 'a'.repeat(500000),
+    bannerFoto: 'b'.repeat(500000)
+  };
+  const result = validatePublicProfileSource(source, 'uid-ana');
+  assert.equal(result.valid, false);
+  assert.ok(result.estimatedBytes > 900000);
+  assert.ok(result.issues.includes('too_large:estimated_public_profile_bytes'));
+});
+
+test('perfil com uma imagem dentro do limite conservador continua elegível', () => {
+  const result = validatePublicProfileSource({
+    nome: 'Ana',
+    foto: 'a'.repeat(500000)
+  }, 'uid-ana');
+  assert.equal(result.valid, true);
+});
 test('link social é normalizado para HTTPS', () => {
   assert.deepEqual(validateSocialLink('example.com/perfil'), { valid: true, normalized: 'https://example.com/perfil' });
 });
