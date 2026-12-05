@@ -55,7 +55,10 @@ exports.deleteMyAccount = onCall(
   { region: 'southamerica-east1', timeoutSeconds: 540, memory: '512MiB' },
   async (request) => {
     const caller = requireAuthenticated(request);
-    if (caller.token.admin === true) {
+    const account = await auth.getUser(caller.uid);
+    const isAdminAccount = caller.token.admin === true
+      || (account.customClaims && account.customClaims.admin === true);
+    if (isAdminAccount) {
       throw new HttpsError('permission-denied', 'Contas administrativas não podem ser removidas por este fluxo.');
     }
     requireRecentAuthentication(caller);
