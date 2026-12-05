@@ -102,11 +102,11 @@ Este bloco substitui as afirmações de status mais antigas acima, que registrav
 
 - A branch `security/firestore-hardening` agora contém `firestore.rules.draft`, configuração de teste do Firebase Emulator Suite, testes de regras, testes de helpers de migração, auditoria somente leitura e teste de sintaxe de scripts inline.
 - Correção aplicada: verificação de disponibilidade de nome usa consulta estrita e falha fechada diante de erro HTTP/rede; as demais consultas mantêm o comportamento legado.
-- Correção aplicada no rascunho de regras: leitura da subcoleção `salas/{codigo}/participantes` limitada ao anfitrião ou a usuário já registrado na sala.
+- Correção aplicada no rascunho de regras: leitura do documento principal da sala e da lista de participantes limitada ao anfitrião, a amigos com amizade aceita ou a participantes já registrados. A criação de presença também exige amizade aceita com o anfitrião.
 - CI no GitHub Actions: execução 47453597969 concluída com sucesso, **50 testes aprovados e 0 falhas**. Inclui testes do Firestore Emulator Suite e análise sintática dos scripts inline. Não substitui teste funcional manual no navegador/tablet.
 - Auditoria real de produção executada anteriormente com identidade de leitura somente. Resultado agregado: `usuarios` examinados 3 (2 elegíveis, 1 ID reservado/inválido); `shows_voc` examinados 0; `letras_voc` examinados 2, ambos sem proprietário inferível com segurança. Nenhum dado foi escrito, alterado ou apagado.
 - Os dois documentos antigos de `letras_voc` e o documento com ID reservado em `usuarios` permanecem preservados. Nenhuma migração APPLY foi executada.
-- A regra draft ainda requer revisão de compatibilidade dos fluxos de salas, solicitações, notificações, chat, backups, estatísticas, perfis e links públicos. Em particular, a leitura do documento principal de sala continua permitida a qualquer usuário autenticado para não bloquear o fluxo de descoberta/entrada antes de existir um mecanismo de convite/entrada testado.
+- A regra draft ainda requer revisão de compatibilidade dos fluxos de solicitações, notificações, chat, backups, estatísticas, perfis e links públicos. O fluxo de salas foi endurecido: código de quatro dígitos não basta; o usuário precisa ser amigo aceito do anfitrião ou participante já registrado. O convite de sala só é gravado se o remetente for o anfitrião de uma sala ativa e o destinatário for amigo aceito.
 - `firestore.rules.draft` não foi implantado. As regras de produção permanecem inalteradas; nenhuma publicação foi feita.
 - A branch original `feature/firebase-session` permanece sem alterações.
 
@@ -118,4 +118,14 @@ Este bloco substitui as afirmações de status mais antigas acima, que registrav
 4. Preparar backup verificável e rollback para qualquer migração ou implantação de regras.
 5. Executar uma etapa separada de pré-produção e só então solicitar confirmação específica para publicar regras e código.
 
-**Status atual: correções parciais em branch isolada; 50/50 testes automatizados aprovados; produção intacta; não liberar publicação ainda.**
+**Status atual: correções em branch isolada; 51/51 testes automatizados aprovados no run 47454499257; produção intacta; não liberar publicação ainda sem testes funcionais no tablet e plano de implantação/rollback.**
+## Revisão de salas e convites — 04/12/2026
+
+- Encontrado e corrigido um segundo bloco duplicado `match /salas/{codigo}` que concedia `allow get: if signedIn()`. No Firestore, permissões de blocos `match` sobrepostos são aditivas; a regra permissiva anulava a restrição pretendida.
+- Removido o bloco duplicado e confirmado que não há caminhos `match` duplicados no arquivo de regras.
+- Leitura de `salas/{codigo}` agora exige que o usuário seja anfitrião, amigo com amizade aceita do anfitrião ou participante já registrado.
+- Criação/atualização de `salas/{codigo}/participantes/{uid}` exige usuário dono do UID, sala ativa e amizade aceita com o anfitrião. Isso impede entrar por tentativa de códigos curtos.
+- Criação de notificação `convite_sala` exige amizade aceita, sala existente e ativa, e remetente igual ao host da sala indicada.
+- Testes adicionados para leitura por anfitrião/amigo/terceiro, tentativa de entrada sem amizade e validação do convite/sala. GitHub Actions run 47454499257 concluiu com **51 testes aprovados, 0 falhas**.
+- Impacto funcional intencional: compartilhar o código de quatro dígitos com alguém que não seja amigo aceito não concede acesso. Para entrar, o usuário precisa primeiro ter amizade aceita com o anfitrião. O fluxo atual de convite dentro do aplicativo já parte da lista de amigos.
+- A branch continua isolada; regras de produção não foram alteradas.
