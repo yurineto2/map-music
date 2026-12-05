@@ -361,3 +361,47 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - Testes do emulador: **51 aprovados, 0 falhas** no GitHub Actions run 47454499257.
 - O acesso de não-amigos via compartilhamento externo de código deixa de funcionar por segurança; é necessário aceitar amizade antes de entrar. O fluxo de convite interno a amigos é preservado.
 - Nada foi implantado em produção. Permanecem pendentes testes funcionais em navegador/tablet, backup/rollback e revisão final de compatibilidade antes da publicação.
+
+
+## Etapa complementar — exclusão completa e segura de contas (05/12/2026)
+
+### Implementado na branch isolada
+
+1. Cloud Functions v2 com runtime Node.js 22 e região `southamerica-east1`.
+2. Callable `deleteMyAccount`: UID obtido do token verificado e autenticação recente obrigatória (até cinco minutos).
+3. Callable `adminDeleteAccount`: exige Custom Claim `admin === true`; rejeita autoexclusão por este fluxo e protege contas administrativas.
+4. Serviço paginado e retomável, com Firebase Authentication excluído somente após a limpeza de dados.
+5. Job de recuperação agendado para tentar continuar exclusões interrompidas.
+6. Cliente atualizado para solicitar a exclusão pelo backend, sem excluir perfil/backup diretamente e sem recriar presença após a exclusão.
+7. Testes unitários e teste integrado com Firestore/Auth Emulator.
+
+### Política aplicada para salas
+
+- Se a conta excluída for anfitriã, a sala e todas as subcoleções são removidas recursivamente.
+- Se a conta participar de sala de outro anfitrião, somente o documento de participação dessa conta é removido.
+- Salas e participantes de terceiros permanecem intactos.
+
+### Dados preservados
+
+- Documentos de `letras_voc` sem `ownerUid` identificável não são selecionados.
+- Identificadores reservados `admin`, `admin_local` e `local` são bloqueados no serviço.
+- O serviço não executa limpeza de arquivos externos/Storage sem inventário confirmado.
+
+### Validação já executada
+
+- 10 testes unitários do serviço aprovados.
+- 1 teste integrado aprovado em emuladores, incluindo remoção da sala do anfitrião, preservação da sala de terceiro, remoção somente da participação do UID-alvo e preservação de letra legada ambígua.
+- 51 testes da suíte de regras Firestore aprovados em execução independente.
+- Nenhum teste foi executado contra Firestore/Auth de produção.
+
+### Próximos passos antes de liberar
+
+1. Testar o protocolo callable ponta a ponta com Firebase Auth Emulator e Functions Emulator, incluindo usuário sem claim admin, admin válido e token com autenticação antiga.
+2. Revisar e testar todos os pontos de interface que chamam exclusão administrativa, incluindo mensagens de sucesso/erro.
+3. Confirmar a existência ou inexistência de arquivos Storage pertencentes a usuários e definir a política correspondente.
+4. Validar execução, permissões e retomada do job agendado em pré-produção.
+5. Definir retenção dos documentos de job e limites operacionais para grandes contas.
+6. Confirmar APIs, plano de faturamento e permissões IAM exigidos pelo deploy.
+7. Solicitar autorização específica antes de implantar qualquer função ou realizar exclusão em produção.
+
+**Não executar deploy nesta etapa.** A exclusão não deve ser habilitada no aplicativo publicado até que o backend esteja implantado e os testes callable/UI estejam concluídos.
