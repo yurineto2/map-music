@@ -69,8 +69,12 @@ test('Spark deletion service removes only synthetic account data and resumes fro
       'foreign room host must match the foreign Auth UID immediately after set()'
     );
 
-    await foreignRoom.collection('participantes').doc(uid).set({ uid, synthetic: true });
-    await foreignRoom.collection('participantes').doc(otherHostUid).set({ uid: otherHostUid, synthetic: true });
+    const targetMembership = foreignRoom.collection('participantes').doc(uid);
+    await targetMembership.set({ uid, synthetic: true });
+    await targetMembership.collection('metadata').doc('private').set({ ownerUid: uid, synthetic: true });
+    const otherMembership = foreignRoom.collection('participantes').doc(otherHostUid);
+    await otherMembership.set({ uid: otherHostUid, synthetic: true });
+    await otherMembership.collection('metadata').doc('preserve').set({ ownerUid: otherHostUid, synthetic: true });
 
     // Verify fixture again after all nested writes and before invoking deletion logic.
     const foreignBefore = await foreignRoom.get();
@@ -119,6 +123,16 @@ test('Spark deletion service removes only synthetic account data and resumes fro
       (await foreignRoom.collection('participantes').doc(otherHostUid).get()).exists,
       true,
       'unrelated participant must be preserved'
+    );
+    assert.equal(
+      (await targetMembership.collection('metadata').doc('private').get()).exists,
+      false,
+      'deleted participant descendants must also be removed'
+    );
+    assert.equal(
+      (await otherMembership.collection('metadata').doc('preserve').get()).exists,
+      true,
+      'unrelated participant descendants must be preserved'
     );
 
     const job = await jobRef.get();
