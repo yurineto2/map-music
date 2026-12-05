@@ -477,6 +477,66 @@ test('presença só é visível ao dono ou amigo aceito', async () => {
   await assertFails(getDocs(collection(bob, 'presenca')));
 });
 
+test('duas salas de anfitriões diferentes permanecem isoladas durante entradas e operações cruzadas', async () => {
+  await seed('salas/1357', {
+    codigo: '1357',
+    hostUid: 'hostA',
+    hostNome: 'Anfitrião A',
+    estado: '{}',
+    ativa: true,
+    onlineCount: 1
+  });
+  await seed('salas/2468', {
+    codigo: '2468',
+    hostUid: 'hostB',
+    hostNome: 'Anfitrião B',
+    estado: '{}',
+    ativa: true,
+    onlineCount: 1
+  });
+  await seed('solicitacoes/hostA/alice', { de: 'hostA', para: 'alice', status: 'aceito' });
+  await seed('solicitacoes/hostB_bob', { de: 'hostB', para: 'bob', status: 'aceito' });
+
+  const hostA = dbFor('hostA');
+  const hostB = dbFor('hostB');
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+
+  await assertSucceeds(setDoc(doc(alice, 'salas/1357/participantes/alice'), {
+    uid: 'alice', nome: 'Alice', entrouEm: Date.now()
+  }));
+  await assertSucceeds(setDoc(doc(bob, 'salas/2468/participantes/bob'), {
+    uid: 'bob', nome: 'Bob', entrouEm: Date.now()
+  }));
+
+  // Cada anfitrião e participante consulta somente sua própria sala.
+  await assertSucceeds(getDocs(collection(hostA, 'salas/1357/participantes')));
+  await assertSucceeds(getDocs(collection(alice, 'salas/1357/participantes')));
+  await assertSucceeds(getDocs(collection(hostB, 'salas/2468/participantes')));
+  await assertSucceeds(getDocs(collection(bob, 'salas/2468/participantes')));
+  await assertFails(getDoc(doc(hostA, 'salas/2468')));
+  await assertFails(getDocs(collection(alice, 'salas/2468/participantes')));
+  await assertFails(getDoc(doc(hostB, 'salas/1357')));
+  await assertFails(getDocs(collection(bob, 'salas/1357/participantes')));
+
+  // Tentativas cruzadas não podem alterar nem apagar a sala do outro anfitrião.
+  await assertFails(updateDoc(doc(hostA, 'salas/2468'), { ativa: false }));
+  await assertFails(deleteDoc(doc(hostA, 'salas/2468')));
+  await assertFails(deleteDoc(doc(alice, 'salas/2468/participantes/bob')));
+
+  // Confirma que ambas as salas e suas presenças continuam intactas.
+  const salaA = await getDoc(doc(hostA, 'salas/1357'));
+  const salaB = await getDoc(doc(hostB, 'salas/2468'));
+  const presencaAlice = await getDoc(doc(alice, 'salas/1357/participantes/alice'));
+  const presencaBob = await getDoc(doc(bob, 'salas/2468/participantes/bob'));
+  assert.equal(salaA.data().hostUid, 'hostA');
+  assert.equal(salaB.data().hostUid, 'hostB');
+  assert.equal(salaA.data().ativa, true);
+  assert.equal(salaB.data().ativa, true);
+  assert.equal(presencaAlice.exists(), true);
+  assert.equal(presencaBob.exists(), true);
+});
+
 test('somente anfitrião pode alterar estado ou encerrar sala', async () => {
   await seed('salas/2468', {
     codigo: '2468',
