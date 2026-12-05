@@ -43,6 +43,10 @@ test('auditoria de amigos percorre mapas e listas aninhadas sem expor valores', 
   assert.match(auditScript, /Object\.getPrototypeOf\(value\)/);
   assert.match(auditScript, /prototype !== Object\.prototype && prototype !== null/);
   assert.match(auditScript, /DocumentReference/);
+  assert.match(auditScript, /value\.constructor\.name === 'DocumentReference'/);
+  assert.match(auditScript, /segments\[0\] === 'usuarios'/);
+  assert.match(auditScript, /docsWithKnownUidInReference/);
+  assert.match(auditScript, /uidReferenceFieldCounts/);
   assert.match(auditScript, /fieldPath \+ '\.\*'/);
   assert.doesNotMatch(auditScript, /fieldPath \+ '\.' \+ key/);
   assert.match(auditScript, /Não expor chaves de mapas/);
