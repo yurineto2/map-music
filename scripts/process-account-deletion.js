@@ -31,8 +31,13 @@ async function countStage(db, uid, stage) {
   return snap && Array.isArray(snap.docs) ? snap.docs.length : 0;
 }
 
-async function main(argv = process.argv) {
+async function main(argv = process.argv, dependencies = {}) {
   const args = argsOf(argv);
+  const initialize = dependencies.initializeApp || initializeApp;
+  const credential = dependencies.applicationDefault || applicationDefault;
+  const authFactory = dependencies.getAuth || getAuth;
+  const firestoreFactory = dependencies.getFirestore || getFirestore;
+  const write = dependencies.stdout || (value => write(value));
   if (args.help) {
     process.stdout.write([
       'Uso:',
@@ -62,12 +67,12 @@ async function main(argv = process.argv) {
     throw new Error('--confirm-uid só pode ser usado junto com --apply.');
   }
 
-  const app = initializeApp({
-    credential: applicationDefault(),
+  const app = initialize({
+    credential: credential(),
     projectId
   });
-  const db = getFirestore(app);
-  const auth = getAuth(app);
+  const db = firestoreFactory(app);
+  const auth = authFactory(app);
   const jobRef = db.collection('__accountDeletionJobs').doc('manual_' + uid);
   const existingJob = await jobRef.get();
   let target = null;
