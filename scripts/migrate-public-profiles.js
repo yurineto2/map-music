@@ -191,8 +191,7 @@ async function main() {
   let invalidLinks = 0;
   const validUserIds = new Set();
   const profileAudit = createProfileAuditAccumulator();
-  let batch = db.batch();
-  let batchWrites = 0;
+  const migrationCandidates = [];
 
   console.log(APPLY
     ? 'MODO APPLY: serão gravados somente documentos derivados e ownerUid elegíveis.'
@@ -238,48 +237,42 @@ async function main() {
       eligible++;
       if (socialLink.valid && socialLink.normalized) links++;
 
-      if (APPLY) {
-        // Remove campos privados/legados que possam existir em perfis_publicos
-        // de versões anteriores. O link social passa a viver em perfis_links.
-        const publicUpdate = { ...publicProfile };
-        [
-          'email', 'status', 'pin', 'senha', 'password', 'link', 'idToken',
-          'refreshToken', 'expiresAt', 'admin', 'isAdmin', 'role',
-          'acessoExpiraEm', 'statusEm'
-        ].forEach(function(field) {
-          publicUpdate[field] = admin.firestore.FieldValue.delete();
-        });
-        batch.set(db.collection('perfis_publicos').doc(uid), publicUpdate, { merge: true });
-        batchWrites++;
-
-        if (batchWrites >= MAX_BATCH_WRITES) {
-          await batch.commit();
-          batch = db.batch();
-          batchWrites = 0;
-        }
-
-        if (socialLink.valid && socialLink.normalized) {
-          batch.set(db.collection('perfis_links').doc(uid), {
-            uid,
-            link: socialLink.normalized,
-            atualizadoEm: Date.now()
-          }, { merge: true });
-          batchWrites++;
-        }
-
-        if (batchWrites >= MAX_BATCH_WRITES) {
-          await batch.commit();
-          batch = db.batch();
-          batchWrites = 0;
-        }
-      }
+      migrationCandidates.push({
+        uid,
+        publicProfile,
+        socialLink: socialLink.valid ? socialLink.normalized : ''
+      });
     }
 
     lastDoc = page.docs[page.docs.length - 1];
     if (page.size < PAGE_SIZE) break;
   }
 
-  if (APPLY && batchWrites > 0) await batch.commit();
+  // Pré-validação dos destinos: nenhum documento existente será sobrescrito.
+  // A leitura completa termina antes de qualquer tentativa de gravação.
+  let existingPublicTargets = 0;
+  let existingLinkTargets = 0;
+  const destinationConflicts = [];
+  for (let offset = 0; offset < migrationCandidates.length; offset += PAGE_SIZE) {
+    const slice = migrationCandidates.slice(offset, offset + PAGE_SIZE);
+    const refs = [];
+    for (const candidate of slice) {
+      refs.push(db.collection('perfis_publicos').doc(candidate.uid));
+      if (candidate.socialLink) refs.push(db.collection('perfis_links').doc(candidate.uid));
+    }
+    const snapshots = await db.getAll(...refs);
+    for (let i = 0; i < snapshots.length; i++) {
+      const snap = snapshots[i];
+      if (!snap.exists) continue;
+      const isLink = snap.ref.parent.id === 'perfis_links';
+      if (isLink) existingLinkTargets++;
+      else existingPublicTargets++;
+      destinationConflicts.push(isLink ? 'existing_public_link_target' : 'existing_public_profile_target');
+    }
+  }
+
+  const shows = await migrateOwnedCollection('shows_voc', validUserIds);
+  const letras = await migrateOwnedCollection('letras_voc', validUserIds);
 
   const audit = profileAudit.report();
   console.log('Relatório de pré-auditoria (sem dados pessoais):');
@@ -298,8 +291,8 @@ async function main() {
   console.log('Modo: ' + (APPLY ? 'APPLY' : 'DRY-RUN'));
   console.log('Nenhum documento da coleção usuarios foi apagado ou alterado.');
 
-  const shows = await migrateOwnedCollection('shows_voc', validUserIds);
-  const letras = await migrateOwnedCollection('letras_voc', validUserIds);
+  console.log('Destinos já existentes — perfis públicos: ' + existingPublicTargets + '; links: ' + existingLinkTargets);
+  console.log('Conflitos de destino detectados: ' + destinationConflicts.length);
   [shows, letras].forEach(function(result) {
     console.log(result.collection + ' — examinados: ' + result.scanned
       + '; proprietários explícitos válidos: ' + result.explicit
@@ -308,10 +301,20 @@ async function main() {
     console.log(result.collection + ' — categorias de inconsistência: ' + JSON.stringify(result.issueCounts));
   });
 
-  if (!APPLY) {
-    console.log('Simulação concluída. Nenhuma gravação foi realizada.');
-    console.log('A execução real permanece bloqueada até informar projeto e confirmação de backup.');
+  const blockers = [];
+  if (audit.invalid > 0) blockers.push('invalid_profiles');
+  if (audit.duplicateProfileIds > 0) blockers.push('duplicate_profile_ids');
+  if (audit.duplicateUsernames > 0) blockers.push('duplicate_usernames');
+  if (existingPublicTargets > 0 || existingLinkTargets > 0) blockers.push('existing_destination_documents');
+  if (shows.skipped > 0 || letras.skipped > 0) blockers.push('legacy_documents_require_review');
+  if (blockers.length) console.log('Bloqueios da pré-validação: ' + blockers.join(', '));
+  else console.log('Pré-validação de dados e destinos sem conflitos detectados.');
+
+  if (APPLY) {
+    if (blockers.length) throw new Error('APPLY recusado pela pré-validação: ' + blockers.join(', ') + '.');
+    throw new Error('APPLY continua bloqueado até existir backup restaurável e rollback automatizado verificado.');
   }
+  console.log('Simulação concluída. Nenhuma gravação foi realizada.');
 }
 
 main().catch(function(error) {
