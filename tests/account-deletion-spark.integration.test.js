@@ -1,0 +1,102 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { initializeApp, deleteApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getFirestore } = require('firebase-admin/firestore');
+const { STAGES, processDeletion } = require('../functions/deletion-service');
+
+const emulatorReady = Boolean(
+  process.env.FIRESTORE_EMULATOR_HOST &&
+  process.env.FIREBASE_AUTH_EMULATOR_HOST
+);
+
+test('Spark deletion service removes only synthetic account data and resumes from its job', {
+  skip: !emulatorReady && 'Requires Firestore and Auth emulators; run npm run emulators:exec'
+}, async () => {
+  const projectId = 'demo-map-music-rules';
+  const app = initializeApp({ projectId }, 'account-deletion-integration-' + Date.now());
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+  const uid = 'synthetic-' + Date.now();
+  const jobRef = db.collection('__accountDeletionJobs').doc('manual_' + uid);
+
+  try {
+    await auth.createUser({ uid, email: uid + '@example.invalid' });
+
+    // Synthetic documents covering collection queries and UID-keyed documents.
+    const collectionDocs = [
+      ['solicitacoes', 'outgoing', { de: uid }],
+      ['solicitacoes', 'incoming', { para: uid }],
+      ['notificacoes', 'recipient', { para: uid }],
+      ['notificacoes', 'sender', { de: uid }],
+      ['chat_global', 'message', { uid }],
+      ['setlists_publicos', 'setlist', { uid }],
+      ['musicas_publicas', 'song', { uid }],
+      ['shows_voc', 'show', { ownerUid: uid }],
+      ['letras_voc', 'lyric', { ownerUid: uid }]
+    ];
+    for (const [collection, id, data] of collectionDocs) {
+      await db.collection(collection).doc(id + '_' + uid).set(data);
+    }
+
+    const keyedCollections = [
+      'perfis_publicos', 'perfis_links', 'presenca',
+      'estatisticas', 'backups', 'usuarios'
+    ];
+    for (const collection of keyedCollections) {
+      await db.collection(collection).doc(uid).set({ uid, synthetic: true });
+    }
+
+    const ownedRoom = db.collection('salas').doc('owned_' + uid);
+    await ownedRoom.set({ hostUid: uid });
+    await ownedRoom.collection('participantes').doc('nested').set({ uid, synthetic: true });
+
+    const foreignRoom = db.collection('salas').doc('not_owned_' + uid);
+    await foreignRoom.set({ hostUid: 'another-synthetic-user' });
+    await foreignRoom.collection('participantes').doc('member_' + uid).set({ uid, synthetic: true });
+
+    // First call processes one stage. The next call simulates a fresh process
+    // resuming from the persisted job document.
+    const first = await processDeletion({ db, auth, uid, jobRef, actorUid: 'emulator-test' });
+    assert.equal(first.complete, false);
+    assert.equal(first.stage, STAGES[0]);
+
+    let result = first;
+    let guard = 0;
+    while (!result.complete && guard++ < 100) {
+      result = await processDeletion({ db, auth, uid, jobRef, actorUid: 'emulator-test' });
+    }
+    assert.equal(result.complete, true, 'job should reach complete state');
+
+    await assert.rejects(() => auth.getUser(uid), error => error.code === 'auth/user-not-found');
+    for (const [collection, id] of collectionDocs) {
+      const snap = await db.collection(collection).doc(id + '_' + uid).get();
+      assert.equal(snap.exists, false, collection + '/' + id + ' should be deleted');
+    }
+    for (const collection of keyedCollections) {
+      const snap = await db.collection(collection).doc(uid).get();
+      assert.equal(snap.exists, false, collection + '/' + uid + ' should be deleted');
+    }
+
+    assert.equal((await ownedRoom.get()).exists, false, 'owned room should be recursively deleted');
+    assert.equal((await foreignRoom.get()).exists, true, 'other user room must remain');
+    assert.equal(
+      (await foreignRoom.collection('participantes').doc('member_' + uid).get()).exists,
+      false,
+      'target membership in another room should be removed'
+    );
+
+    const job = await jobRef.get();
+    assert.equal(job.data().status, 'complete');
+    assert.ok(job.data().deletedCount >= collectionDocs.length + keyedCollections.length);
+  } finally {
+    // Remove only the synthetic job/room artifacts if a test assertion fails.
+    await db.recursiveDelete(db.collection('__accountDeletionJobs').doc('manual_' + uid)).catch(() => {});
+    await db.recursiveDelete(db.collection('salas').doc('owned_' + uid)).catch(() => {});
+    await db.recursiveDelete(db.collection('salas').doc('not_owned_' + uid)).catch(() => {});
+    await auth.deleteUser(uid).catch(() => {});
+    await deleteApp(app);
+  }
+});
