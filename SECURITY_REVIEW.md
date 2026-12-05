@@ -1,86 +1,98 @@
-# Revisão de segurança — Map Music Pro
+# Map Music Pro — revisão atual de segurança
 
-Data: 04/12/2026
+Data: 04/12/2026  
+Branch isolada: `security/firestore-hardening`  
+Branch de origem preservada: `feature/firebase-session`  
+Projeto Firebase de produção: `map-music-eb8aa`
 
-Branch de trabalho: `security/firestore-hardening`
+## Estado atual
 
-Branch de origem: `feature/firebase-session`
+**Correções em andamento; não publicar ainda.**
 
-## Alterações já aplicadas nesta branch
+As alterações abaixo estão somente na branch de segurança. A branch original e o Firebase de produção não foram modificados por esta revisão. O rascunho de regras não foi implantado e a migração de produção continua bloqueada.
 
-- As gravações de links seguros agora usam o Firebase ID Token.
-- O envio de solicitações agora usa autenticação.
-- A criação de salas agora usa autenticação.
-- A publicação de setlists e músicas compartilhadas agora exige autenticação.
-- Os documentos públicos compartilhados passam a registrar o UID do criador, preparando autorização de escrita e exclusão por proprietário.
+## Correções implementadas nesta etapa
 
-Commit: `0000f75aeece6b5d589bbc4e528d0b7a29a8c9f4`
+1. **Consulta de nome de usuário em modo fail-closed**
+   - O helper `_query` agora possui um modo estrito.
+   - `verificarNomeDisponivel` usa esse modo.
+   - Erros HTTP e falhas de rede deixam de ser interpretados como resultado vazio/nome disponível; o método retorna indisponível em caso de falha.
 
-## Achados que exigem correção antes de ativar regras restritivas
+2. **Privacidade da lista de participantes das salas**
+   - A leitura de `salas/{codigo}/participantes` exige que a pessoa seja o anfitrião ou tenha seu próprio documento de participação registrado.
+   - O fluxo do participante continua criando primeiro seu próprio registro e consultando a lista depois.
+   - Foi adicionado teste para anfitrião, participante e usuário autenticado externo.
 
-1. **Perfis:** a coleção `usuarios` é consultada para busca, sugestões, perfil de amigos e painel administrativo. O documento também armazena dados privados, como e-mail. Regras do Firestore não filtram campos individualmente. É necessário migrar os campos públicos para uma coleção `perfis_publicos` e ajustar as consultas antes de restringir a leitura de `usuarios`.
-2. **Solicitações:** aceitar/recusar usa atualização parcial do documento. As regras devem permitir apenas ao destinatário alterar o status para estados válidos, e validar remetente/destinatário na criação.
-3. **Notificações:** a função cliente permite indicar o UID destinatário. É necessário revisar os pontos de chamada e validar o remetente para impedir envio arbitrário ou falsificação.
-4. **Salas:** o documento guarda estado, host, viewers e contagem. As operações de entrada/saída alteram um mapa de participantes. As regras precisam validar alterações de um único participante e impedir que um viewer altere o estado da apresentação ou o host.
-5. **Chat global e mensagens de sala:** validar UID do autor, tamanho e campos permitidos na criação; restringir exclusão ao autor ou administrador.
-6. **Presença e estatísticas:** validar UID do documento e limitar atualização ao proprietário; dados de presença podem ser legíveis apenas para usuários autenticados.
-7. **Backups:** leitura e escrita somente pelo UID proprietário ou administrador.
-8. **Links seguros:** a leitura por token é um fluxo de compartilhamento que ainda precisa ser mapeado integralmente; não liberar listagem pública nem gravação pública.
-9. **Shows e letras:** a listagem atual lê documentos da coleção e filtra pelo prefixo do UID no navegador. É necessário migrar para consultas que permitam às regras comprovar o acesso ao proprietário.
+3. **Verificação sintática do JavaScript**
+   - Foi adicionado teste que analisa sintaticamente todos os scripts JavaScript inline do `index.html`, sem executar o aplicativo ou acessar serviços externos.
 
-## Limitação de validação
+## Validação automatizada
 
-O repositório não contém `firestore.rules`, `firebase.json`, `.firebaserc` nem configuração de testes/emulador nos caminhos verificados. O conector disponível permite editar o GitHub, mas não oferece acesso ao projeto Firebase nem ao Firestore Emulator nesta sessão.
+GitHub Actions — workflow `Firestore Rules Tests`:
 
-Por isso, este commit contém correções de autenticação no cliente, mas **não contém regras Firestore finais**. Não seria seguro inventar regras sem validar o modelo de dados e os fluxos acima: isso poderia expor dados privados ou bloquear funcionalidades legítimas.
+- Execução: `47453597969`
+- Resultado: **50 testes aprovados, 0 falhas**.
+- O workflow instala dependências, inicia o Firestore Emulator isolado e executa `npm test`.
+- A suíte inclui regras Firestore, auxiliares de migração, auditoria somente leitura e sintaxe dos scripts inline.
 
-## Próximas etapas obrigatórias
+A aprovação valida os contratos automatizados e a compilação das regras no emulador. Não substitui testes manuais de todos os fluxos do aplicativo em navegador/tablet nem valida a configuração de produção.
 
-- Criar e migrar `perfis_publicos` sem perder perfis existentes.
-- Corrigir validações de solicitações, notificações, salas e mensagens.
-- Escrever `firestore.rules` e `firebase.json` para o modelo final.
-- Executar testes com Firebase Emulator Suite: usuário A, usuário B, administrador, anônimo, proprietário e não proprietário.
-- Validar fluxos funcionais: cadastro/login, perfil, busca, amigos, notificações, presença, salas, mensagens, backup, setlists e links compartilhados.
-- Só então solicitar autorização separada para publicar as regras em produção.
+## Auditoria somente leitura do Firestore de produção
 
-**Status:** alterações parciais em branch isolada; regras ainda não implantadas; testes locais e de emulador não executados; produção inalterada.
+A auditoria foi executada no projeto `map-music-eb8aa` por uma identidade com permissão de leitura. O script não contém operações de gravação, atualização ou exclusão.
 
+Resultados informados pelo usuário:
 
-## Auditoria administrativa complementar — 04/12/2026
+| Coleção / verificação | Resultado |
+| --- | ---: |
+| Documentos examinados em `usuarios` | 3 |
+| IDs de usuário inválidos/reservados | 1 |
+| Perfis elegíveis | 2 |
+| Perfis inválidos | 0 |
+| Links HTTPS válidos | 1 |
+| Links inválidos | 0 |
+| IDs de perfil duplicados | 0 |
+| Nomes de usuário duplicados | 0 |
+| Documentos em `shows_voc` | 0 |
+| Documentos em `letras_voc` | 2 |
+| Documentos de `letras_voc` com proprietário não resolvido | 2 |
 
-- O painel administrativo e as operações sensíveis do cliente verificam a Custom Claim Firebase `admin === true`. O e-mail administrativo fixo não é usado isoladamente para conceder acesso.
-- Não foi localizada rotina de atribuição da claim no HTML. A claim deve ser atribuída exclusivamente em ambiente confiável via Firebase Admin SDK.
-- As verificações de claim no JavaScript não substituem regras do servidor. Todas as operações administrativas devem exigir `request.auth.token.admin == true`.
-- Foi corrigido um fluxo de migração que enviava `status: 'ativo'` ao criar um novo UID. Agora o novo perfil começa como `pendente`; o método de autoedição não aceita status e preserva o valor existente. O perfil administrativo inicial continua podendo ser criado como ativo somente com claim admin.
-- Regra obrigatória: usuário comum só pode criar perfil pendente e não pode alterar `status`, `statusEm` ou `acessoExpiraEm`.
+Nenhum documento foi criado, alterado ou apagado durante a auditoria.
 
-## Bloqueio do recurso de link seguro
+### Interpretação dos dados legados
 
-A UI chama `_verificarLinkSeguro()`, mas a função não existe no artefato auditado. A geração usa `Math.random` e Base64 (não hash criptográfico). Não liberar leitura/escrita pública para `links_seguros` nem usar esses links para autorizar acesso. A implementação correta exige serviço confiável, token criptograficamente aleatório, hash SHA-256, expiração e consumo atômico de uso único.
+- O Espaço Vocalista foi removido da interface atual do Map Music Pro.
+- No código atual, permanece um método leitor legado `listarLetrasVocalista`, que exige `ownerUid` e prefixo de UID.
+- Não foi localizada rotina atual de criação/gravação para `letras_voc`.
+- Os dois documentos antigos não puderam ser associados com segurança a um UID válido. Devem permanecer preservados; não serão excluídos nem migrados automaticamente.
+- `shows_voc` estava vazio na auditoria.
 
-## Limites desta auditoria
+## Bloqueios antes de implantação
 
-Inspeção estática no GitHub. Não houve teste de runtime, Emulator Suite, migração real ou acesso ao Firestore de produção. A branch original e o projeto Firebase permanecem sem alterações.
+1. **Migração dos perfis existentes:** a separação entre `usuarios`, `perfis_publicos` e `perfis_links` já está preparada no código, mas os dados antigos ainda não foram migrados. Sem essa etapa, perfis existentes podem não aparecer corretamente nas buscas e nos perfis de amigos após a ativação de regras restritivas.
+2. **Backup e rollback:** é necessário definir e verificar backup integral, pré-validação, estratégia de rollback e reconciliação antes de qualquer escrita de migração.
+3. **Regras de produção:** `firestore.rules.draft` continua sendo apenas rascunho. As regras atualmente ativas no Firebase não foram alteradas.
+4. **Links seguros:** a geração/uso desse recurso permanece desativada até existir um fluxo de resgate seguro e funcional.
+5. **Salas:** o código de acesso continua com quatro dígitos. As regras agora protegem a lista de participantes, mas o espaço reduzido de códigos ainda merece uma revisão de desenho para reduzir risco de tentativa automatizada sem quebrar convites existentes.
+6. **Compatibilidade funcional:** ainda falta testar manualmente cadastro/login, edição de perfil, busca, amizade, notificações, presença, salas, chat, backup, setlists, músicas compartilhadas e administração com usuários distintos.
+7. **Implantação coordenada:** as regras e o código precisam ser implantados em ordem compatível com a migração, com plano de retorno. Não publicar regras isoladamente.
 
+## Proteções que permanecem ativas no processo
 
-## Atualização da revisão — implementação e rascunho de regras
+- Branch original preservada.
+- Nenhuma alteração aplicada ao Firestore de produção.
+- Nenhuma publicação do aplicativo.
+- Migração APPLY permanece bloqueada em código.
+- Documentos legados não resolvidos preservados.
+- Rascunho de regras mantém negação padrão para coleções não explicitamente autorizadas.
 
-As observações históricas acima descrevem os achados iniciais. O estado atual da branch inclui as correções e os bloqueios seguintes:
+## Próxima sequência técnica
 
-- Perfis públicos e privados foram separados. Busca, sugestões e perfis de terceiros usam `perfis_publicos`; e-mail, status e credenciais permanecem em `usuarios`. Links sociais ficam em `perfis_links`, lidos apenas após confirmação de amizade aceita.
-- Gravações do próprio perfil usam allowlist; usuário comum não deve conseguir alterar status ou campos administrativos. Cadastro e migração de UID criam perfil como `pendente`.
-- Solicitações, notificações, backups, estatísticas, presença e chat passaram a validar UID/sessão no cliente. A autorização real continua dependendo das regras.
-- Presença de salas foi separada em `salas/{codigo}/participantes/{uid}`; somente o host atualiza o estado principal.
-- Setlists e músicas públicas usam métodos de gravação dedicados com UID do proprietário, slug validado e conteúdo escapado ao renderizar.
-- O script de migração continua dry-run por padrão, agora também adiciona `ownerUid` às coleções legadas de shows/letras e remove campos privados antigos de `perfis_publicos` quando executado com `--apply`. Não altera nem apaga documentos de `usuarios`.
-- A geração de links seguros foi desativada na interface até existir uma rotina de resgate/verificação funcional. A coleção `links_seguros` fica negada no rascunho de regras.
-- Existe agora `firestore.rules.draft`, com políticas iniciais e negação padrão. **Não é arquivo ativo nem está pronto para publicação.** Não há `firebase.json`, configuração do Emulator Suite ou testes de regras no repositório.
-- Foram executadas verificações estáticas de estrutura no código e no rascunho. Não houve teste de runtime, compilação das regras, build concluído, migração real ou teste no Firebase.
+1. Revisar o restante do cliente contra cada regra e cada coleção usada.
+2. Corrigir incompatibilidades identificadas sem remover funcionalidades.
+3. Ampliar testes automatizados para os fluxos críticos e executar a suíte no emulador.
+4. Preparar backup, pré-validação e rollback da migração de perfis.
+5. Executar dry-run e revisar contagens antes de solicitar autorização específica para qualquer gravação em produção.
+6. Somente depois, solicitar autorização separada para implantar regras e publicar o aplicativo.
 
-## Estado de CI e publicação
-
-- GitHub Actions não retornou workflows para o commit consultado.
-- O status Vercel reportou `build-rate-limit`; não há confirmação de build concluído.
-- A branch `security/firestore-hardening` está isolada de `feature/firebase-session`.
-- Nenhuma regra foi publicada e nenhum dado do Firebase de produção foi alterado.
-
+**Conclusão:** houve avanço verificável e os 50 testes automatizados passaram. O Map Music Pro ainda não está liberado para publicação; a migração dos perfis, a compatibilidade integral e a implantação segura continuam pendentes.
