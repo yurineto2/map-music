@@ -4,14 +4,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { STAGES, RESERVED_UIDS, buildStageQuery, deleteStagePage, processDeletion } = require('./deletion-service');
 
-function fakeDb() {
+function fakeDb(queryDocs = {}) {
   const deleted = [];
   const queries = [];
   const makeQuery = (path, filters = []) => ({
     where(field, op, value) { return makeQuery(path, [...filters, [field, op, value]]); },
     limit(n) { return { get: async () => {
       queries.push({ path, filters, limit: n });
-      const docs = (path === 'salas' ? [{ id: '1234', ref: { path: 'salas/1234' } }] : []);
+      const docs = queryDocs[path] || (path === 'salas' ? [{ id: '1234', ref: { path: 'salas/1234' } }] : []);
       return { docs };
     } }; }
   });
@@ -62,6 +62,23 @@ test('owned rooms are recursively removed only after host ownership query', asyn
   const result = await deleteStagePage({ db, uid: 'uid-a', stage: 'ownedRooms' });
   assert.equal(result.deleted, 1);
   assert.deepEqual(db.deleted.map(x => x.path), ['salas/1234']);
+});
+
+
+test('matching collection documents are actually fetched and deleted', async () => {
+  const target = { id: 'msg-1', ref: { path: 'chat_global/msg-1' } };
+  const db = fakeDb({ chat_global: [target] });
+  const result = await deleteStagePage({ db, uid: 'uid-a', stage: 'globalChat' });
+  assert.deepEqual(result, { done: false, deleted: 1 });
+  assert.deepEqual(db.deleted, [target.ref]);
+  assert.deepEqual(db.queries[0].filters, [['uid', '==', 'uid-a']]);
+});
+
+test('empty query result marks a stage complete without deleting unrelated documents', async () => {
+  const db = fakeDb({ chat_global: [] });
+  const result = await deleteStagePage({ db, uid: 'uid-a', stage: 'globalChat' });
+  assert.deepEqual(result, { done: true, deleted: 0 });
+  assert.deepEqual(db.deleted, []);
 });
 
 test('legacy vocal lyrics without ownerUid are not selected for deletion', async () => {
