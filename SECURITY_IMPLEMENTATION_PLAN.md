@@ -352,3 +352,12 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - A busca no `index.html` atual confirmou que o Espaço Vocalista foi removido do roteamento da interface. O método `listarLetrasVocalista` permanece como resíduo de compatibilidade e consulta `ownerUid`; não foi localizada rotina atual de gravação para `letras_voc`. Nenhum dado legado foi alterado.
 - A auditoria de produção permanece somente leitura. Os dois documentos `letras_voc` com proprietário não resolvido, o documento de `usuarios` com ID reservado/inválido e quaisquer dados existentes permanecem intactos.
 - `firestore.rules.draft` continua sendo rascunho. Não foi publicado no Firebase de produção. A migração APPLY continua bloqueada até existir pré-validação, backup verificado, plano de rollback e autorização específica.
+## Revisão complementar de salas — 04/12/2026
+
+- Corrigido o controle de acesso de `salas/{codigo}`: anfitrião, amigo com amizade aceita do anfitrião ou participante já registrado.
+- Entrada na subcoleção `participantes` exige amizade aceita com o anfitrião e sala ativa; tentativa de entrar apenas conhecendo o código de quatro dígitos é negada.
+- Notificação `convite_sala` só pode ser criada por anfitrião de sala ativa e enviada a amigo com amizade aceita.
+- Removido um segundo bloco duplicado `match /salas/{codigo}` que reabria leitura a qualquer usuário autenticado. Confirmada ausência de caminhos `match` duplicados.
+- Testes do emulador: **51 aprovados, 0 falhas** no GitHub Actions run 47454499257.
+- O acesso de não-amigos via compartilhamento externo de código deixa de funcionar por segurança; é necessário aceitar amizade antes de entrar. O fluxo de convite interno a amigos é preservado.
+- Nada foi implantado em produção. Permanecem pendentes testes funcionais em navegador/tablet, backup/rollback e revisão final de compatibilidade antes da publicação.
