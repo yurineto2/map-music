@@ -77,8 +77,11 @@ async function deleteStagePage({ db, uid, stage }) {
     return { done: false, deleted: snap.docs.length };
   }
 
-  const query = await buildStageQuery(db, uid, stage);
-  const docs = query.docs || [];
+  const queryOrSnapshot = await buildStageQuery(db, uid, stage);
+  const snapshot = queryOrSnapshot && typeof queryOrSnapshot.get === 'function'
+    ? await queryOrSnapshot.get()
+    : queryOrSnapshot;
+  const docs = snapshot && Array.isArray(snapshot.docs) ? snapshot.docs : [];
   if (!docs.length) return { done: true, deleted: 0 };
 
   const batch = db.batch();
