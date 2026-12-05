@@ -12,6 +12,7 @@ const PROJECT_ID = 'demo-map-music-rules';
 const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
 const FIRESTORE_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 const API_KEY = 'fake-api-key';
+const CREATE_ONLY_QUERY = '?updateMask.fieldPaths=codigo&updateMask.fieldPaths=hostUid&updateMask.fieldPaths=hostNome&updateMask.fieldPaths=estado&updateMask.fieldPaths=ativa&updateMask.fieldPaths=onlineCount&currentDocument.exists=false';
 
 async function criarUsuario(email) {
   const response = await fetch(
@@ -65,10 +66,10 @@ test('REST: precondição create-only impede takeover concorrente de sala', asyn
   const hostB = await criarUsuario(`host-b-${Date.now()}@example.test`);
   const code = '8642';
 
-  const first = await patchSala(code, hostA, '?currentDocument.exists=false');
+  const first = await patchSala(code, hostA, CREATE_ONLY_QUERY);
   assert.equal(first.status, 200, `Host A deve criar a sala: ${await first.text()}`);
 
-  const second = await patchSala(code, hostB, '?currentDocument.exists=false');
+  const second = await patchSala(code, hostB, CREATE_ONLY_QUERY);
   const secondBody = await second.json().catch(() => ({}));
   assert.equal(second.status, 409, `Host B deve receber conflito de precondição: ${JSON.stringify(secondBody)}`);
 
