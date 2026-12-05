@@ -1379,8 +1379,27 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (!(await _sessionEhAdmin())) return false;
         if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
             uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
-        return await _delete('usuarios/' + uid);
-      } catch(e) { return false; }
+        await _sessionRenovar();
+        let resultado = null;
+        for (let etapa = 0; etapa < 1000; etapa++) {
+          const resposta = await _ft('https://southamerica-east1-map-music-eb8aa.cloudfunctions.net/adminDeleteAccount', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + _authSession.idToken },
+            body: JSON.stringify({ data: { targetUid: uid } })
+          });
+          const corpo = await resposta.json().catch(() => ({}));
+          if (!resposta.ok || corpo.error) {
+            if (window._DEBUG) console.error('adminDeleteAccount:', corpo.error || resposta.status);
+            return false;
+          }
+          resultado = corpo.result || corpo.data || null;
+          if (resultado && resultado.complete === true) return true;
+        }
+        return false;
+      } catch(e) {
+        if (window._DEBUG) console.error('admRemoverConta:', e);
+        return false;
+      }
     },
     async removerMeuPerfil(uid) {
       try {
@@ -1390,25 +1409,38 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return false; }
     },
 
-    // Deleta conta do Firebase Auth usando reautenticação (para o próprio usuário)
+    // Reautentica e solicita ao backend a exclusão completa e retomável da própria conta.
     async deletarContaAuth(email, senha) {
       try {
-        // 1. Reautenticar para obter idToken fresco
         const r1 = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + _API_KEY, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password: senha, returnSecureToken: true })
         });
-        const d1 = await r1.json();
+        const d1 = await r1.json().catch(() => ({}));
         if (!r1.ok || d1.error) return { ok: false, msg: 'Senha incorreta. Tente novamente.' };
-        // 2. Deletar conta Auth com o idToken fresco
-        const r2 = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:delete?key=' + _API_KEY, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken: d1.idToken })
-        });
-        const d2 = await r2.json();
-        if (!r2.ok || d2.error) return { ok: false, msg: 'Erro ao deletar conta.' };
-        return { ok: true };
-      } catch(e) { return { ok: false, msg: 'Erro de rede.' }; }
+        if (!_authSession || d1.localId !== _authSession.uid) {
+          return { ok: false, msg: 'O e-mail informado não corresponde à conta conectada.' };
+        }
+        let resultado = null;
+        for (let etapa = 0; etapa < 1000; etapa++) {
+          const resposta = await _ft('https://southamerica-east1-map-music-eb8aa.cloudfunctions.net/deleteMyAccount', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + d1.idToken },
+            body: JSON.stringify({ data: {} })
+          });
+          const corpo = await resposta.json().catch(() => ({}));
+          if (!resposta.ok || corpo.error) {
+            const codigo = corpo.error && corpo.error.status;
+            const mensagem = corpo.error && corpo.error.message;
+            return { ok: false, msg: codigo === 'FAILED_PRECONDITION'
+              ? 'A confirmação da sessão expirou. Entre novamente e tente excluir a conta.'
+              : (mensagem || 'Não foi possível concluir a exclusão. Tente novamente.') };
+          }
+          resultado = corpo.result || corpo.data || null;
+          if (resultado && resultado.complete === true) return { ok: true };
+        }
+        return { ok: false, msg: 'A exclusão continua pendente. Entre novamente e tente continuar.' };
+      } catch(e) { return { ok: false, msg: 'Erro de rede ao solicitar a exclusão.' }; }
     },
     async admBuscarPorEmail(email) {
       try {
