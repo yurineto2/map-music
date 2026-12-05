@@ -40,6 +40,9 @@ test('auditoria de amigos percorre mapas e listas aninhadas sem expor valores', 
   assert.match(auditScript, /fieldPath \+ '\[\]'/);
   assert.match(auditScript, /documentState\.hasKnownUidInData/);
   assert.match(auditScript, /Object\.values\(value\)/);
+  assert.match(auditScript, /Object\.getPrototypeOf\(value\)/);
+  assert.match(auditScript, /prototype !== Object\.prototype && prototype !== null/);
+  assert.match(auditScript, /DocumentReference/);
   assert.match(auditScript, /fieldPath \+ '\.\*'/);
   assert.doesNotMatch(auditScript, /fieldPath \+ '\.' \+ key/);
   assert.match(auditScript, /Não expor chaves de mapas/);
