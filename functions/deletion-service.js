@@ -1,7 +1,7 @@
 'use strict';
 
 const PAGE_SIZE = 300;
-const RESERVED_UIDS = new Set(['admin', 'admin_local']);
+const RESERVED_UIDS = new Set(['admin', 'admin_local', 'local']);
 
 const STAGES = [
   'ownedRooms',
