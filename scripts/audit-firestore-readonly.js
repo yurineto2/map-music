@@ -31,7 +31,7 @@ function parseArgs(argv) {
 function printHelp() {
   console.log('Auditoria Firestore somente leitura — Map Music Pro');
   console.log('Uso: node scripts/audit-firestore-readonly.js --project ' + TARGET_PROJECT);
-  console.log('Coleções consultadas: usuarios, shows_voc, letras_voc e amigos.');
+  console.log('Coleções consultadas: usuarios, amigos, shows_voc, letras_voc, perfis_publicos e perfis_links.');
   console.log('O relatório contém somente totais e categorias, sem dados pessoais.');
   console.log('Nenhuma gravação, atualização ou exclusão é executada por este script.');
 }
@@ -79,7 +79,8 @@ async function main() {
   const {
     validatePublicProfileSource,
     createProfileAuditAccumulator,
-    createOwnedCollectionAuditAccumulator
+    createOwnedCollectionAuditAccumulator,
+    isValidUserDocumentId
   } = require('./migration-helpers');
 
   const admin = require('firebase-admin');
@@ -107,7 +108,7 @@ async function main() {
 
   await scanCollection(db, admin, 'usuarios', (uid, source) => {
     userDocumentsScanned++;
-    if (!uid || uid.includes('/') || uid === 'admin' || uid === 'admin_local') {
+    if (!isValidUserDocumentId(uid)) {
       invalidUserDocumentIds++;
       return;
     }
