@@ -137,8 +137,9 @@ async function main() {
       return;
     }
     if (value && typeof value === 'object' && !(value instanceof Date)) {
-      for (const [key, nestedValue] of Object.entries(value)) {
-        const nestedPath = fieldPath ? fieldPath + '.' + key : key;
+      for (const nestedValue of Object.values(value)) {
+        // Não expor chaves de mapas: elas podem ser UIDs ou outros identificadores.
+        const nestedPath = fieldPath ? fieldPath + '.*' : '*';
         amigosAudit.fieldCounts[nestedPath] = (amigosAudit.fieldCounts[nestedPath] || 0) + 1;
         inspectAmigosValue(nestedValue, nestedPath, documentState);
       }
