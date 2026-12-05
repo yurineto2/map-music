@@ -1,7 +1,7 @@
 'use strict';
 
 // Execução administrativa local para o plano Firebase Spark.
-// Por padrão, apenas faz prévia. A exclusão exige --apply --confirm-uid <UID>.
+// Por padrão, apenas faz prévia. A exclusão exige --apply, UID confirmado e backup verificado.
 
 const os = require('node:os');
 const { applicationDefault, initializeApp } = require('firebase-admin/app');
@@ -91,7 +91,7 @@ async function main(argv = process.argv) {
       const count = await countStage(db, uid, stage);
       process.stdout.write(stage + ': ' + count + os.EOL);
     }
-    process.stdout.write(os.EOL + 'Nenhum dado foi alterado. Para executar após backup verificado, use --apply --confirm-uid ' + uid + ' --backup-confirmed + os.EOL);
+    process.stdout.write(os.EOL + 'Nenhum dado foi alterado. Para executar após backup verificado, use --apply --confirm-uid ' + uid + ' --backup-confirmed' + os.EOL);
     return;
   }
 
