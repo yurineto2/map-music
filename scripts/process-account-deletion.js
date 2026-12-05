@@ -37,7 +37,7 @@ async function main(argv = process.argv, dependencies = {}) {
   const credential = dependencies.applicationDefault || applicationDefault;
   const authFactory = dependencies.getAuth || getAuth;
   const firestoreFactory = dependencies.getFirestore || getFirestore;
-  const write = dependencies.stdout || (value => write(value));
+  const write = dependencies.stdout || (value => process.stdout.write(value));
   if (args.help) {
     write([
       'Uso:',
