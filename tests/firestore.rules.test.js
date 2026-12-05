@@ -222,6 +222,12 @@ test('participante só cria sua própria presença em sala ativa', async () => {
     nome: 'Bob',
     entrouEm: Date.now()
   }));
+  const bob = dbFor('bob');
+  await assertFails(setDoc(doc(bob, 'salas/1234/participantes/bob'), {
+    uid: 'bob',
+    nome: 'Bob',
+    entrouEm: Date.now()
+  }));
 });
 
 test('somente anfitrião ou participante registrado pode listar participantes da sala', async () => {
