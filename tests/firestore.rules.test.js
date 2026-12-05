@@ -219,6 +219,33 @@ test('participante só cria sua própria presença em sala ativa', async () => {
   }));
 });
 
+test('somente anfitrião ou participante registrado pode listar participantes da sala', async () => {
+  await seed('salas/1234', {
+    codigo: '1234',
+    hostUid: 'host',
+    hostNome: 'Host',
+    estado: '{}',
+    ativa: true,
+    onlineCount: 2
+  });
+  await seed('salas/1234/participantes/alice', {
+    uid: 'alice',
+    nome: 'Alice',
+    entrouEm: Date.now()
+  });
+
+  const host = dbFor('host');
+  const alice = dbFor('alice');
+  const outsider = dbFor('outsider');
+  const participants = collection(alice, 'salas/1234/participantes');
+
+  await assertSucceeds(getDocs(collection(host, 'salas/1234/participantes')));
+  await assertSucceeds(getDoc(doc(alice, 'salas/1234/participantes/alice')));
+  await assertSucceeds(getDocs(participants));
+  await assertFails(getDoc(doc(outsider, 'salas/1234/participantes/alice')));
+  await assertFails(getDocs(collection(outsider, 'salas/1234/participantes')));
+});
+
 test('mensagem do chat deve identificar o autor e não pode ser alterada', async () => {
   const alice = dbFor('alice');
   const bob = dbFor('bob');
