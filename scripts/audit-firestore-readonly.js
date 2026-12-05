@@ -144,6 +144,19 @@ async function main() {
     if (hasKnownPair) amigosAudit.docsWithTwoKnownUidParts++;
   });
 
+  const destinationAudit = {
+    perfis_publicos: { scanned: 0, matchingUser: 0, orphaned: 0 },
+    perfis_links: { scanned: 0, matchingUser: 0, orphaned: 0 }
+  };
+  for (const collectionName of Object.keys(destinationAudit)) {
+    await scanCollection(db, admin, collectionName, (uid) => {
+      const report = destinationAudit[collectionName];
+      report.scanned++;
+      if (validUserIds.has(uid)) report.matchingUser++;
+      else report.orphaned++;
+    });
+  }
+
   const showsAudit = createOwnedCollectionAuditAccumulator();
   const letrasAudit = createOwnedCollectionAuditAccumulator();
 
@@ -182,6 +195,11 @@ async function main() {
     + '; IDs com dois UIDs atuais=' + amigosAudit.docsWithTwoKnownUidParts);
   console.log('amigos — frequência de campos: ' + JSON.stringify(amigosAudit.fieldCounts));
   console.log('amigos — campos com valor igual a UID atual: ' + JSON.stringify(amigosAudit.uidValueFieldCounts));
+  for (const [collectionName, report] of Object.entries(destinationAudit)) {
+    console.log(collectionName + ': examinados=' + report.scanned
+      + '; com UID em usuarios=' + report.matchingUser
+      + '; sem UID correspondente=' + report.orphaned);
+  }
   console.log('');
   console.log('AUDITORIA CONCLUÍDA. Nenhum documento foi criado, alterado ou apagado.');
 }
