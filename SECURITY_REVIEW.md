@@ -326,3 +326,11 @@ Commit `499250a4535b8e9940b6cb358c9a855946ff9b51`:
 - A migração APPLY permanece bloqueada até que backup restaurável e rollback automatizado sejam comprovados. Os documentos legados sem proprietário resolvido e o ID reservado continuam preservados.
 
 **Conclusão:** o commit atual está verde nas duas baterias do CI. Isso elimina a regressão do teste de auditoria, mas não equivale à aprovação de produção nem libera publicação.
+
+## Proteção adicional contra implantação acidental — 05/12/2026
+
+- A configuração padrão `firebase.json` não aponta mais para `firestore.rules.draft`. Ela aponta para `firestore.rules.production-not-configured`, arquivo deliberadamente inexistente nesta branch. Assim, uma tentativa de publicar regras usando a configuração padrão deve falhar por ausência do arquivo, em vez de enviar o rascunho de segurança à produção.
+- A configuração de testes foi separada em `firebase.emulator.json`, que aponta explicitamente para `firestore.rules.draft`.
+- O script `npm run emulators:exec` e os dois workflows do GitHub Actions usam explicitamente `--config firebase.emulator.json`.
+- Esta é uma barreira contra erro operacional, não uma autorização para deploy. Antes de produção, será necessário criar e revisar um arquivo de regras de produção e executar uma implantação coordenada, somente após migração e backup.
+- Nenhuma regra foi implantada em produção. A mudança afeta somente a branch `security/firestore-hardening`.
