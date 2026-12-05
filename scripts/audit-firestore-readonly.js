@@ -121,10 +121,25 @@ async function main() {
     docsWithKnownUidInId: 0,
     docsWithTwoKnownUidParts: 0,
     docsWithKnownUidInData: 0,
+    docsWithKnownUidInReference: 0,
     fieldCounts: Object.create(null),
-    uidValueFieldCounts: Object.create(null)
+    uidValueFieldCounts: Object.create(null),
+    uidReferenceFieldCounts: Object.create(null)
   };
   function inspectAmigosValue(value, fieldPath, documentState) {
+    // DocumentReference é tratado explicitamente: inspeciona somente o path
+    // exato usuarios/{uid}, sem percorrer propriedades internas do SDK nem logar o UID.
+    if (value && typeof value === 'object'
+        && value.constructor && value.constructor.name === 'DocumentReference'
+        && typeof value.path === 'string') {
+      const segments = value.path.split('/');
+      if (segments.length === 2 && segments[0] === 'usuarios' && validUserIds.has(segments[1])) {
+        amigosAudit.uidReferenceFieldCounts[fieldPath] =
+          (amigosAudit.uidReferenceFieldCounts[fieldPath] || 0) + 1;
+        documentState.hasKnownUidInReference = true;
+      }
+      return;
+    }
     if (typeof value === 'string') {
       if (validUserIds.has(value)) {
         amigosAudit.uidValueFieldCounts[fieldPath] = (amigosAudit.uidValueFieldCounts[fieldPath] || 0) + 1;
@@ -151,12 +166,13 @@ async function main() {
   }
   const amigosScanned = await scanCollection(db, admin, 'amigos', (id, source) => {
     amigosAudit.scanned++;
-    const documentState = { hasKnownUidInData: false };
+    const documentState = { hasKnownUidInData: false, hasKnownUidInReference: false };
     for (const [field, value] of Object.entries(source)) {
       amigosAudit.fieldCounts[field] = (amigosAudit.fieldCounts[field] || 0) + 1;
       inspectAmigosValue(value, field, documentState);
     }
     if (documentState.hasKnownUidInData) amigosAudit.docsWithKnownUidInData++;
+    if (documentState.hasKnownUidInReference) amigosAudit.docsWithKnownUidInReference++;
     let hasKnownUid = false;
     let hasKnownPair = false;
     for (let separator = id.indexOf('_'); separator !== -1; separator = id.indexOf('_', separator + 1)) {
@@ -220,9 +236,11 @@ async function main() {
   console.log('amigos: examinados=' + amigosScanned
     + '; IDs com UID conhecido=' + amigosAudit.docsWithKnownUidInId
     + '; IDs com dois UIDs atuais=' + amigosAudit.docsWithTwoKnownUidParts
-    + '; documentos com UID em dados (incluindo estruturas aninhadas)=' + amigosAudit.docsWithKnownUidInData);
+    + '; documentos com UID em dados (incluindo estruturas aninhadas)=' + amigosAudit.docsWithKnownUidInData
+    + '; documentos com referência para UID atual=' + amigosAudit.docsWithKnownUidInReference);
   console.log('amigos — frequência de campos: ' + JSON.stringify(amigosAudit.fieldCounts));
   console.log('amigos — campos com valor igual a UID atual: ' + JSON.stringify(amigosAudit.uidValueFieldCounts));
+  console.log('amigos — campos com referência para UID atual: ' + JSON.stringify(amigosAudit.uidReferenceFieldCounts));
   for (const [collectionName, report] of Object.entries(destinationAudit)) {
     console.log(collectionName + ': examinados=' + report.scanned
       + '; com UID em usuarios=' + report.matchingUser
