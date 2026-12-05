@@ -425,7 +425,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const code = err.error && err.error.code;
         // 403 = regras bloqueiam, não adianta tentar novamente
         if (code === 403 || code === 401) {
-          if (window._DEBUG) console.error('Firebase 403: Regras bloqueando. Firebase Console → Firestore → Regras → allow read, write: if true');
+          if (window._DEBUG) console.error('Firebase 403: operação negada pelas regras atuais do Firestore. Revise a regra específica sem ampliar permissões globalmente.');
           if (typeof showToast === 'function') showToast('Firestore bloqueado (403). Verifique as Regras no Firebase Console.');
           return false;
         }
@@ -1060,7 +1060,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           uid,
           nome: String(msg.nome || 'Músico').slice(0, 80),
           instrumento: String(msg.instrumento || '').slice(0, 60),
-          foto: String(msg.foto || ''),
+          foto: (function(){ var foto = String(msg.foto || ''); return foto.length <= 100000 ? foto : ''; })(),
           texto,
           hora: String(msg.hora || '').slice(0, 12),
           _t: String(Date.now())
@@ -1272,7 +1272,17 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async salvarEstatistica(uid, dados) {
       try {
         if (!_authSession || uid !== _authSession.uid || !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
-        return await _set('estatisticas/' + uid, { ...dados, uid }, true);
+        const permitidos = ['totalMusicas','totalEventos','bpmMedio','ultimaMusica'];
+        const estatistica = { uid };
+        for (const chave of permitidos) {
+          if (!(chave in dados)) continue;
+          const valor = dados[chave];
+          if (chave === 'ultimaMusica') {
+            if (valor !== null && (typeof valor !== 'string' || valor.length > 200)) return false;
+          } else if (typeof valor !== 'number' || !Number.isFinite(valor) || valor < 0) return false;
+          estatistica[chave] = valor;
+        }
+        return await _set('estatisticas/' + uid, estatistica, true);
       } catch(e) { return false; }
     },
     async carregarEstatistica(uid) {
@@ -1285,12 +1295,19 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async marcarOnline(uid, nome, instrumento, profileId) {
       try {
         if (!_authSession || uid !== _authSession.uid) return false;
-        await _set('presenca/' + uid, { uid, nome: String(nome || '').slice(0, 80), instrumento: String(instrumento || '').slice(0, 60), online: true, onlineEm: Date.now() }, true);
+        const nomeSeguro = String(nome || '').trim().slice(0, 80);
+        const instrumentoSeguro = String(instrumento || '').trim().slice(0, 60);
+        const presencaOk = await _set('presenca/' + uid, {
+          uid, nome: nomeSeguro, instrumento: instrumentoSeguro, online: true, onlineEm: Date.now()
+        }, true);
+        if (!presencaOk) return false;
         if (profileId) {
-          await _set('perfis_publicos/' + uid, {
-            uid, nome, nomeLower: String(nome || '').trim().toLowerCase(),
-            instrumento: instrumento || null, profileId, atualizadoEm: Date.now()
+          const idSeguro = String(profileId).slice(0, 8);
+          const perfilOk = await _set('perfis_publicos/' + uid, {
+            uid, nome: nomeSeguro, nomeLower: nomeSeguro.toLowerCase(),
+            instrumento: instrumentoSeguro || null, profileId: idSeguro, atualizadoEm: Date.now()
           }, true);
+          if (!perfilOk) return false;
         }
         return true;
       } catch(e) { return false; }
