@@ -8,7 +8,7 @@ O plano Spark não executa Cloud Functions. Para não deixar a exclusão apontan
 - Dependências do repositório instaladas com `npm install` na raiz.
 - Google Cloud CLI (`gcloud`) instalado.
 - A conta Google usada no login deve ter, no projeto `map-music-eb8aa`, permissões de leitura/gravação/exclusão no Firestore e administração de usuários do Firebase Authentication. Conceda somente a uma pessoa administradora autorizada:
-  - `roles/datastore.owner`
+  - `roles/datastore.user`
   - `roles/firebaseauth.admin`
 
 Essas permissões são elevadas. Não as conceda a usuários comuns.
@@ -34,7 +34,7 @@ Na pasta raiz do projeto:
 node scripts/process-account-deletion.js --uid UID_DO_USUARIO
 ```
 
-A prévia mostra quantos documentos seriam atingidos em cada etapa. Confirme cuidadosamente o UID e os números. O script preserva:
+A prévia consulta até 300 documentos por etapa (limite de página da rotina), não é uma contagem global quando houver mais de 300 registros. Ela serve para inspecionar uma amostra inicial; a execução percorre as páginas seguintes. Confirme cuidadosamente o UID e os resultados. O script preserva:
 - contas e IDs reservados (`admin`, `admin_local`, `local`);
 - contas com Custom Claim `admin=true`;
 - documentos antigos de `letras_voc` sem `ownerUid` identificável;
