@@ -108,6 +108,14 @@ test('usuário não pode alterar o próprio status', async () => {
   await assertFails(updateDoc(doc(alice, 'usuarios/alice'), { status: 'ativo' }));
 });
 
+test('usuário e administrador não podem apagar perfil privado diretamente pelo cliente', async () => {
+  await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'ativo' });
+  const alice = dbFor('alice');
+  const admin = dbFor('operator', { admin: true });
+  await assertFails(deleteDoc(doc(alice, 'usuarios/alice')));
+  await assertFails(deleteDoc(doc(admin, 'usuarios/alice')));
+});
+
 test('perfil público exige autenticação, mas não expõe dados privados', async () => {
   await seed('perfis_publicos/alice', publicProfile('alice'));
   const anonymous = testEnv.unauthenticatedContext().firestore();
