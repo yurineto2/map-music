@@ -367,3 +367,11 @@ Commit `499250a4535b8e9940b6cb358c9a855946ff9b51`:
 - Permanecem pendentes: auditoria real das seis coleções, revisão do resultado, backup restaurável/rollback, ensaio funcional do aplicativo em navegador/tablet e decisão operacional sobre exclusão de conta no plano Spark.
 
 **Conclusão:** as suítes automatizadas do commit atual estão verdes. Isso confirma as correções testadas em ambiente isolado, mas não libera a publicação nem substitui a auditoria e os testes reais de pré-produção.
+
+
+## Proteção de privacidade no relatório de amizades — 05/12/2026
+
+- A varredura de mapas e listas aninhadas foi mantida, mas as chaves internas de mapas agora são substituídas por `.*` no relatório agregado. Isso evita expor UIDs ou identificadores caso sejam usados como chaves de mapas.
+- O script percorre os valores com `Object.values`, conta apenas caminhos genéricos e não imprime conteúdo de documentos.
+- Foi acrescentado teste estático para impedir que as chaves dinâmicas voltem a ser concatenadas aos caminhos exibidos.
+- Esta é uma proteção de privacidade do relatório; a auditoria permanece somente leitura.
