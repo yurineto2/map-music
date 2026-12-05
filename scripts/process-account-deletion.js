@@ -14,6 +14,7 @@ function argsOf(argv) {
   for (let i = 2; i < argv.length; i++) {
     const token = argv[i];
     if (token === '--apply') out.apply = true;
+    else if (token === '--backup-confirmed') out.backupConfirmed = true;
     else if (token === '--project' || token === '--uid' || token === '--confirm-uid') {
       const key = token.slice(2);
       if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error('Valor ausente para ' + token);
@@ -36,7 +37,7 @@ async function main(argv = process.argv) {
     process.stdout.write([
       'Uso:',
       '  node scripts/process-account-deletion.js --uid UID [--project map-music-eb8aa]',
-      '  node scripts/process-account-deletion.js --uid UID --apply --confirm-uid UID [--project map-music-eb8aa]',
+      '  node scripts/process-account-deletion.js --uid UID --apply --confirm-uid UID --backup-confirmed [--project map-music-eb8aa]',
       '',
       'Sem --apply, o script apenas mostra uma prévia. Nunca executa exclusão por padrão.'
     ].join(os.EOL) + os.EOL);
@@ -47,6 +48,12 @@ async function main(argv = process.argv) {
   const projectId = args.project || 'map-music-eb8aa';
   if (!uid || !uid.trim() || uid.includes('/') || RESERVED_UIDS.has(uid)) {
     throw new Error('UID ausente, inválido ou reservado.');
+  }
+  if (args.apply && !args.backupConfirmed) {
+    throw new Error('Antes de aplicar, confirme um backup verificado com --backup-confirmed.');
+  }
+  if (!args.apply && args.backupConfirmed) {
+    throw new Error('--backup-confirmed só pode ser usado junto com --apply.');
   }
   if (args.apply && args['confirm-uid'] !== uid) {
     throw new Error('Para aplicar, informe --confirm-uid com o mesmo UID exato.');
@@ -84,7 +91,7 @@ async function main(argv = process.argv) {
       const count = await countStage(db, uid, stage);
       process.stdout.write(stage + ': ' + count + os.EOL);
     }
-    process.stdout.write(os.EOL + 'Nenhum dado foi alterado. Para executar, use --apply --confirm-uid ' + uid + os.EOL);
+    process.stdout.write(os.EOL + 'Nenhum dado foi alterado. Para executar após backup verificado, use --apply --confirm-uid ' + uid + ' --backup-confirmed + os.EOL);
     return;
   }
 
