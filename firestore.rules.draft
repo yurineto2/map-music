@@ -224,8 +224,18 @@ service cloud.firestore {
     match /backups/{uid} {
       allow get: if owner(uid) || admin();
       allow list: if false;
-      allow create, update: if owner(uid)
+      allow create: if owner(uid)
         && request.resource.data.keys().hasOnly([
+          'musicas','eventos','total','totalEventos','updatedAt'
+        ])
+        && (!('musicas' in request.resource.data)
+          || (request.resource.data.musicas is string && request.resource.data.musicas.size() <= 850000))
+        && (!('eventos' in request.resource.data)
+          || (request.resource.data.eventos is string && request.resource.data.eventos.size() <= 850000));
+      // Legacy fields may remain untouched during a backup refresh. Only the
+      // documented backup fields can be added or changed by the owner.
+      allow update: if owner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'musicas','eventos','total','totalEventos','updatedAt'
         ])
         && (!('musicas' in request.resource.data)
