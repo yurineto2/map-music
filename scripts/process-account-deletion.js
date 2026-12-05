@@ -37,9 +37,9 @@ async function main(argv = process.argv, dependencies = {}) {
   const credential = dependencies.applicationDefault || applicationDefault;
   const authFactory = dependencies.getAuth || getAuth;
   const firestoreFactory = dependencies.getFirestore || getFirestore;
-  const write = dependencies.stdout || (value => process.stdout.write(value));
+  const write = dependencies.stdout || (value => write(value));
   if (args.help) {
-    process.stdout.write([
+    write([
       'Uso:',
       '  node scripts/process-account-deletion.js --uid UID [--project map-music-eb8aa]',
       '  node scripts/process-account-deletion.js --uid UID --apply --confirm-uid UID --backup-confirmed [--project map-music-eb8aa]',
@@ -87,16 +87,16 @@ async function main(argv = process.argv, dependencies = {}) {
   }
   if (!target && !existingJob.exists) throw new Error('Conta não encontrada no Firebase Authentication.');
 
-  process.stdout.write('Projeto: ' + projectId + os.EOL);
-  process.stdout.write('UID alvo: ' + uid + os.EOL);
-  process.stdout.write('Modo: ' + (args.apply ? 'APLICAÇÃO AUTORIZADA' : 'PRÉVIA SOMENTE LEITURA') + os.EOL + os.EOL);
+  write('Projeto: ' + projectId + os.EOL);
+  write('UID alvo: ' + uid + os.EOL);
+  write('Modo: ' + (args.apply ? 'APLICAÇÃO AUTORIZADA' : 'PRÉVIA SOMENTE LEITURA') + os.EOL + os.EOL);
 
   if (!args.apply) {
     for (const stage of STAGES.filter(x => x !== 'auth')) {
       const count = await countStage(db, uid, stage);
-      process.stdout.write(stage + ': ' + count + ' documento(s) na prévia (página de até ' + PAGE_SIZE + '; pode haver mais)' + os.EOL);
+      write(stage + ': ' + count + ' documento(s) na prévia (página de até ' + PAGE_SIZE + '; pode haver mais)' + os.EOL);
     }
-    process.stdout.write(os.EOL + 'Nenhum dado foi alterado. Para executar após backup verificado, use --apply --confirm-uid ' + uid + ' --backup-confirmed' + os.EOL);
+    write(os.EOL + 'Nenhum dado foi alterado. Para executar após backup verificado, use --apply --confirm-uid ' + uid + ' --backup-confirmed' + os.EOL);
     return;
   }
 
@@ -111,11 +111,11 @@ async function main(argv = process.argv, dependencies = {}) {
       jobRef,
       actorUid: 'manual-cli'
     });
-    process.stdout.write('Etapa: ' + (result.stage || 'auth') +
+    write('Etapa: ' + (result.stage || 'auth') +
       ' | removidos nesta página: ' + (result.deleted || 0) +
       ' | concluído: ' + (result.complete ? 'sim' : 'não') + os.EOL);
   }
-  process.stdout.write(os.EOL + 'Exclusão concluída. Total registrado: ' + (result.deletedCount || 0) + os.EOL);
+  write(os.EOL + 'Exclusão concluída. Total registrado: ' + (result.deletedCount || 0) + os.EOL);
 }
 
 if (require.main === module) {
