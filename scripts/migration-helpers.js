@@ -4,6 +4,16 @@ const STRING_LIMITS = {
   nome: 80, nomeUsuario: 40, instrumento: 60, profileId: 8,
   foto: 700000, bannerFoto: 700000, bannerUrl: 2048, banner: 700000
 };
+const PUBLIC_PROFILE_FIELDS = [
+  'nome', 'nomeUsuario', 'instrumento', 'profileId',
+  'foto', 'fotoOffX', 'fotoOffY', 'fotoPosX', 'fotoPosY', 'fotoZoom',
+  'bannerFoto', 'bannerUrl', 'banner', 'bannerOffX', 'bannerOffY',
+  'bannerPosX', 'bannerPosY', 'bannerZoom'
+];
+// Conservative ceiling below Firestore's 1 MiB document limit. JSON byte size
+// is an estimate; the margin accounts for Firestore's internal field overhead.
+const MAX_PUBLIC_PROFILE_ESTIMATED_BYTES = 900000;
+
 const NUMBER_LIMITS = {
   fotoOffX: [-100000, 100000], fotoOffY: [-100000, 100000],
   fotoPosX: [0, 100], fotoPosY: [0, 100], fotoZoom: [0, 1000],
@@ -24,7 +34,7 @@ function inferLegacyOwnerUid(documentId, validUserIds) {
   return { ownerUid: candidates[0], ambiguous: false };
 }
 
-function validatePublicProfileSource(source) {
+function validatePublicProfileSource(source, uid = 'preflight') {
   const data = source && typeof source === 'object' && !Array.isArray(source) ? source : {};
   const issues = [];
   const hasIdentity = ['nome', 'nomeUsuario', 'profileId'].some(k =>
@@ -49,7 +59,18 @@ function validatePublicProfileSource(source) {
       (typeof data.nomeLower !== 'string' || data.nomeLower.length > 80)) {
     issues.push('invalid_nomeLower');
   }
-  return { valid: issues.length === 0, issues };
+  const projected = { uid, atualizadoEm: 0 };
+  for (const field of PUBLIC_PROFILE_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(data, field)) projected[field] = data[field];
+  }
+  const displayName = String(projected.nomeUsuario || projected.nome || '').trim();
+  if (displayName) projected.nomeLower = displayName.toLowerCase();
+  else if (typeof data.nomeLower === 'string') projected.nomeLower = data.nomeLower;
+  const estimatedBytes = Buffer.byteLength(JSON.stringify(projected), 'utf8');
+  if (estimatedBytes > MAX_PUBLIC_PROFILE_ESTIMATED_BYTES) {
+    issues.push('too_large:estimated_public_profile_bytes');
+  }
+  return { valid: issues.length === 0, issues, estimatedBytes };
 }
 
 function validateSocialLink(value) {
@@ -106,7 +127,7 @@ function createProfileAuditAccumulator() {
   return {
     add(uid, source) {
       state.scanned++;
-      const validation = validatePublicProfileSource(source);
+      const validation = validatePublicProfileSource(source, uid);
       const link = validateSocialLink(source && source.link);
       if (validation.valid) state.eligible++;
       else {
@@ -195,6 +216,7 @@ module.exports = {
   auditOwnedDocument,
   inferLegacyOwnerUid,
   validatePublicProfileSource,
+  MAX_PUBLIC_PROFILE_ESTIMATED_BYTES,
   validateSocialLink,
   validateApplyGate
 };
