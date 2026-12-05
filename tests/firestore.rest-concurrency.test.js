@@ -66,27 +66,32 @@ test('REST: precondição create-only impede takeover concorrente de sala', asyn
   const hostB = await criarUsuario(`host-b-${Date.now()}@example.test`);
   const code = '8642';
 
-  const first = await patchSala(code, hostA, CREATE_ONLY_QUERY);
-  assert.equal(first.status, 200, `Host A deve criar a sala: ${await first.text()}`);
+  // Dispara as duas criações ao mesmo tempo: a precondição deve eleger
+  // exatamente um proprietário, sem permitir que o outro sobrescreva a sala.
+  const [responseA, responseB] = await Promise.all([
+    patchSala(code, hostA, CREATE_ONLY_QUERY),
+    patchSala(code, hostB, CREATE_ONLY_QUERY)
+  ]);
+  const statuses = [responseA.status, responseB.status].sort((a, b) => a - b);
+  assert.deepEqual(statuses, [200, 409], 'Exatamente um anfitrião deve criar a sala; o outro deve receber conflito');
 
-  const second = await patchSala(code, hostB, CREATE_ONLY_QUERY);
-  const secondBody = await second.json().catch(() => ({}));
-  assert.equal(second.status, 409, `Host B deve receber conflito de precondição: ${JSON.stringify(secondBody)}`);
+  const owner = responseA.status === 200 ? hostA : hostB;
+  const nonOwner = responseA.status === 200 ? hostB : hostA;
 
   const read = await fetch(salaUrl(code), {
-    headers: { Authorization: `Bearer ${hostA.token}` }
+    headers: { Authorization: `Bearer ${owner.token}` }
   });
-  assert.equal(read.status, 200, 'Host A deve continuar lendo a própria sala');
+  assert.equal(read.status, 200, 'O anfitrião vencedor deve continuar lendo a própria sala');
   const stored = await read.json();
-  assert.equal(stored.fields.hostUid.stringValue, hostA.uid, 'A sala deve continuar pertencendo ao primeiro anfitrião');
+  assert.equal(stored.fields.hostUid.stringValue, owner.uid, 'A sala deve pertencer ao único anfitrião vencedor');
 
   const takeover = await fetch(salaUrl(code, '?updateMask.fieldPaths=hostUid'), {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${hostB.token}`
+      Authorization: `Bearer ${nonOwner.token}`
     },
-    body: JSON.stringify({ fields: { hostUid: { stringValue: hostB.uid } } })
+    body: JSON.stringify({ fields: { hostUid: { stringValue: nonOwner.uid } } })
   });
-  assert.equal(takeover.status, 403, 'As regras devem impedir que Host B altere a sala de Host A');
+  assert.equal(takeover.status, 403, 'As regras devem impedir que o anfitrião perdedor altere a sala');
 });
