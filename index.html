@@ -1265,13 +1265,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const ok = await _set('salas/' + codigo + '/participantes/' + uid, { uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now() }, true);
         if (!ok) return { erro: 'permissao' };
         const participantes = await _listarParticipantesSala(codigo);
-        if (!participantes) {
-          // Não apagar a presença em caso de falha de leitura: o documento
-          // pode existir de uma sessão anterior válida. A gravação acima é
-          // idempotente para o próprio UID; o usuário pode tentar novamente.
-          return { erro: 'rede', presencaMantida: true };
-        }
         data.viewers = {};
+        if (!participantes) {
+          // A presença já foi gravada e a sala foi validada. Não transformar
+          // falha transitória da lista em falha de entrada: o listener seguirá
+          // tentando sincronizar os participantes sem apagar a presença.
+          data.onlineCount = Number(data.onlineCount) || 1;
+          return { ok: true, data, sincronizando: true };
+        }
         participantes.forEach(p => { data.viewers[p.uid] = p.nome || 'Músico'; });
         data.onlineCount = participantes.length + 1;
         return { ok: true, data };
@@ -9706,7 +9707,7 @@ async function entrarNaSala() {
   fecharModal();
   document.getElementById('app-body').classList.add('viewer-mode');
   atualizarSyncBar(code);
-  showToast('Sala ' + code + ' — modo visualização');
+  showToast(resultado.sincronizando ? 'Sala ' + code + ' — sincronizando participantes' : 'Sala ' + code + ' — modo visualização');
 
   // Join registado pelo entrarSalaFb (campo viewers no doc da sala)
 
