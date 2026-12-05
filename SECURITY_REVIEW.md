@@ -232,3 +232,31 @@ GitHub Actions — execução 47522144327:
 - Inclui os testes anteriores das regras Firestore, auditoria, CLI e sintaxe JavaScript.
 
 Esses testes validam contratos estáticos e regras no emulador; não substituem ainda o ensaio manual do aplicativo em navegador/tablet nem o ensaio de exclusão local em emulador.
+
+
+## Revisão complementar de segurança e validação — 05/12/2026
+
+### Correções adicionais nesta rodada
+
+- A interface administrativa agora informa corretamente que, no plano Firebase Spark, a exclusão de conta não é executada pelo aplicativo. O procedimento é manual pelo CLI local, com prévia, backup verificado e UID confirmado. A tela não apresenta mais uma promessa de exclusão pelo backend que não está disponível no Spark.
+- A regra draft de `usuarios/{uid}` agora nega exclusão por qualquer cliente, inclusive sessão com Custom Claim admin. A remoção do perfil privado só deve ocorrer pelo procedimento confiável com Firebase Admin SDK, evitando apagar apenas o documento e deixar a conta Auth ativa.
+- O endpoint callable de autoexclusão consulta também o registro atual do Firebase Authentication para conferir `customClaims.admin`. Assim, uma sessão antiga cujo ID token ainda não recebeu a claim administrativa não consegue apagar a própria conta.
+- O teste callable agora cobre esse cenário de token antigo após atribuição da claim admin.
+- Removidos logs temporários de caminhos/documentos da rotina de exclusão.
+
+### CI atualizado
+
+- Firestore Rules Tests — execução `47526621498`, commit `4495e69976692d3c243891a0efbe9977d4bd22a1`: **61 aprovados, 0 falhas, 1 teste ignorado**. O teste ignorado exige Auth Emulator e é executado na bateria backend separada.
+- Account deletion backend tests — execução `47526621453`, mesmo commit: concluída com sucesso. Inclui CLI Spark, Firestore/Auth Emulator, protocolo callable e proteção contra autoexclusão de conta administrativa com token antigo.
+
+### Pendências que continuam bloqueando publicação
+
+1. A migração dos dois perfis elegíveis para `perfis_publicos` e dos links para `perfis_links` não foi executada. O APPLY continua bloqueado em código até existir pré-validação, backup verificável, consistência e rollback.
+2. Os dois documentos legados de `letras_voc` sem proprietário inferível e o ID reservado/inválido em `usuarios` continuam preservados; não devem ser migrados ou excluídos automaticamente.
+3. Faltam testes funcionais reais no navegador/tablet para cadastro, login, perfil, busca, amizade, notificações, presença, salas, chat, backup e compartilhamento.
+4. O código de sala de quatro dígitos ainda exige revisão de desenho; a regra impede entrada de não-amigo, mas o espaço curto de códigos continua sendo uma limitação.
+5. O inventário da coleção legada `amigos` e a política de retenção dos jobs `__accountDeletionJobs` precisam ser concluídos antes de declarar a exclusão de dados integral.
+6. No plano Spark, exclusão pelo aplicativo e Cloud Functions agendadas não estão disponíveis. O caminho operacional atual é o CLI administrativo local; não executar APPLY sem autorização separada e permissões mínimas confirmadas.
+7. `firestore.rules.draft` permanece não implantado; nenhuma alteração foi feita no Firestore de produção nem na branch original.
+
+**Conclusão atualizada:** as baterias automatizadas de regras e exclusão passaram no commit indicado, mas isso não libera a publicação. A migração, a validação funcional no navegador/tablet e a preparação de implantação/rollback continuam obrigatórias.
