@@ -129,3 +129,53 @@ Este bloco substitui as afirmações de status mais antigas acima, que registrav
 - Testes adicionados para leitura por anfitrião/amigo/terceiro, tentativa de entrada sem amizade e validação do convite/sala. GitHub Actions run 47454499257 concluiu com **51 testes aprovados, 0 falhas**.
 - Impacto funcional intencional: compartilhar o código de quatro dígitos com alguém que não seja amigo aceito não concede acesso. Para entrar, o usuário precisa primeiro ter amizade aceita com o anfitrião. O fluxo atual de convite dentro do aplicativo já parte da lista de amigos.
 - A branch continua isolada; regras de produção não foram alteradas.
+
+
+## Exclusão completa de contas — 05/12/2026
+
+Foi implementada na branch isolada uma primeira versão do backend de exclusão de contas, sem implantação em produção.
+
+### Componentes adicionados
+
+- `functions/index.js`: Cloud Functions v2 callable para exclusão própria e exclusão administrativa.
+- `functions/deletion-service.js`: serviço de remoção por etapas, com paginação e retomada.
+- `functions/deletion-service.test.js`: testes unitários do serviço.
+- `functions/deletion-service.integration.test.js`: teste integrado com Firestore Emulator e Auth Emulator.
+- `.github/workflows/account-deletion-tests.yml`: CI para testes unitários e de integração.
+- `firebase.json`: configuração do runtime Node.js 22 e emulador Auth.
+
+### Regras de autorização
+
+- Exclusão própria usa o UID verificado do token; não aceita UID de destino fornecido pelo cliente.
+- Exige autenticação recente (janela de cinco minutos). O cliente reautentica com e-mail e senha antes de chamar a função.
+- Exclusão administrativa exige Custom Claim `admin === true`, verificada no servidor.
+- Contas administrativas e identificadores locais reservados `admin`, `admin_local` e `local` são protegidos contra esse fluxo.
+- O Firebase Authentication é removido somente depois das etapas de dados.
+- O estado do job fica em coleção interna sem acesso pelas regras públicas do Firestore. A função agendada tenta retomar jobs interrompidos.
+
+### Escopo de limpeza
+
+- Remove salas cujo `hostUid` corresponde à conta excluída, incluindo subcoleções por exclusão recursiva.
+- Em salas de outros anfitriões, remove apenas o documento de participação do UID excluído.
+- Remove registros identificados pelo UID em solicitações, notificações, chat global, setlists, músicas públicas, shows vocais, letras vocais, perfil público, links, presença, estatísticas, backup e perfil privado.
+- Preserva documentos de `letras_voc` sem `ownerUid` identificável e não seleciona documentos de terceiros.
+- A sala de outro anfitrião e as participações de outras pessoas são preservadas.
+
+### Testes automatizados
+
+GitHub Actions, execução de 05/12/2026:
+
+- Workflow `Account deletion backend tests`, execução `47518718935`: **10 testes unitários aprovados e 1 teste de integração aprovado**.
+- Workflow `Firestore Rules Tests`, execução `47518718930`: concluído com sucesso; suíte de regras Firestore já validada em 51 testes.
+- O teste de integração executou exclusivamente nos emuladores com projeto `demo-map-music-rules`; não acessou o projeto Firebase de produção.
+
+### Limitações ainda abertas
+
+1. Os testes atuais cobrem o serviço de dados nos emuladores, mas ainda falta validar o protocolo callable ponta a ponta com o aplicativo e os tokens reais de autenticação.
+2. Ainda é necessário testar no navegador/tablet os modais administrativos e o fluxo de exclusão própria.
+3. A execução agendada de recuperação foi implementada, mas ainda requer validação operacional no ambiente de pré-produção.
+4. A implantação de Cloud Functions agendadas pode exigir habilitação de APIs e plano de faturamento compatível; isso deve ser confirmado antes de qualquer deploy.
+5. A limpeza de arquivos externos/Storage não foi incluída: a auditoria do cliente ainda precisa confirmar se existem arquivos pertencentes ao usuário fora das coleções Firestore.
+6. Os jobs de exclusão são retidos na coleção interna para rastreabilidade; política de retenção/expurgo deve ser definida antes de produção.
+
+**Status:** backend implementado e testes de serviço aprovados em emuladores. Não publicar ainda. Não houve deploy, exclusão real, alteração das regras de produção ou migração de dados.
