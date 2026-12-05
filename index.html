@@ -287,6 +287,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     } catch(e) { return {}; }
   }
 
+  // Checagem de interface apenas: claims decodificadas no cliente não são prova de autorização.
+  // O Firestore deve validar a assinatura do ID token e request.auth.token.admin nas regras.
   async function _sessionEhAdmin() {
     try {
       const token = await _sessionObterToken();
@@ -407,10 +409,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     var eNet = new Error('network'); eNet.status = 0; throw eNet;
   }
 
-  async function _set(path, data, merge, retries) {
+  async function _set(path, data, merge, retries, createOnly) {
     retries = retries === undefined ? 2 : retries;
     const fields = _toFirestore(data);
-    const suffix = merge ? '&updateMask.fieldPaths=' + Object.keys(fields).join('&updateMask.fieldPaths=') : '';
+    const suffix = (merge ? '&updateMask.fieldPaths=' + Object.keys(fields).join('&updateMask.fieldPaths=') : '')
+      + (createOnly ? '&currentDocument.exists=false' : '');
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
         const r = await _ftFirestore(_url(path, suffix), {
@@ -423,7 +426,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const code = err.error && err.error.code;
         // 403 = regras bloqueiam, não adianta tentar novamente
         if (code === 403 || code === 401) {
-          if (window._DEBUG) console.error('Firebase 403: Regras bloqueando. Firebase Console → Firestore → Regras → allow read, write: if true');
+          if (window._DEBUG) console.error('Firebase 403: operação negada pelas regras atuais do Firestore. Revise a regra específica sem ampliar permissões globalmente.');
           if (typeof showToast === 'function') showToast('Firestore bloqueado (403). Verifique as Regras no Firebase Console.');
           return false;
         }
@@ -455,7 +458,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   }
 
 
-  async function _query(collection, filters, orderField, limitN) {
+  async function _query(collection, filters, orderField, limitN, strict) {
     const sf = (filters || []).map(f => ({
       fieldFilter: {
         field: { fieldPath: f[0] },
@@ -479,13 +482,23 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       });
-      if (!r.ok) return [];
+      if (!r.ok) {
+        if (strict) {
+          const err = new Error('Firestore query failed: HTTP ' + r.status);
+          err.status = r.status;
+          throw err;
+        }
+        return [];
+      }
       const rows = await r.json();
       return (rows || []).filter(x => x.document).map(x => ({
         id: x.document.name.split('/').pop(),
         ..._fromFirestore(x.document.fields)
       }));
-    } catch(e) { return []; }
+    } catch(e) {
+      if (strict) throw e;
+      return [];
+    }
   }
 
   // ── Polling realtime (onSnapshot simulado) ───────────────────────────────────
@@ -531,26 +544,52 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     let last = null;
     let stopped = false;
     let errCount = 0;
+    let timer = null;
+
+    function schedule(delay) {
+      if (!stopped) timer = setTimeout(check, delay);
+    }
+
     async function check() {
       if (stopped) return;
-      // Pausa quando app está em background — resgenda para verificar novamente
-      if (window._appPaused) { setTimeout(check, 2000); return; }
+      if (window._appPaused) {
+        schedule(2000);
+        return;
+      }
+
       try {
-        const rows = await _query(col, filters);
+        // Consultas de polling precisam distinguir erro de resultado vazio.
+        // Sem strict=true, _query converte HTTP/rede em [] e pode apagar
+        // visualmente listas de amigos/notificações durante uma falha.
+        const rows = await _query(col, filters, null, undefined, true);
+        if (stopped) return;
         errCount = 0;
         const str = JSON.stringify(rows);
-        if (str !== last) { last = str; callback(rows); }
+        if (str !== last) {
+          last = str;
+          callback(rows);
+        }
       } catch(e) {
         errCount++;
       }
+
       if (!stopped) {
-        // Backoff exponencial em caso de erros: max 5 min
-        var delay = errCount > 3 ? Math.min(intervalMs * Math.pow(2, errCount - 3), 300000) : intervalMs;
-        setTimeout(check, delay);
+        // Preserva o último estado conhecido durante falhas e reduz carga.
+        const delay = errCount > 0
+          ? Math.min(intervalMs * Math.pow(2, Math.min(errCount, 7)), 300000)
+          : intervalMs;
+        schedule(delay);
       }
     }
+
     check();
-    return function() { stopped = true; };
+    return function() {
+      stopped = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
   }
 
   // ── API pública ──────────────────────────────────────────────────────────────
@@ -577,6 +616,20 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return 'Erro: ' + code;
   }
 
+  async function _listarParticipantesSala(codigo) {
+    if (typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return [];
+    try {
+      const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
+        + '/databases/(default)/documents/salas/' + codigo + '/participantes?pageSize=100&key=' + _API_KEY;
+      const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+      if (!r.ok) return null;
+      const data = await r.json();
+      return (data.documents || []).map(function(doc) {
+        return Object.assign({ id: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
+      }).filter(function(p) { return p.uid && p.uid === p.id; });
+    } catch(e) { return null; }
+  }
+
   window._fb = {
     sessaoIniciar: _sessionIniciar,
     sessaoRestaurar: _sessionRestaurar,
@@ -587,58 +640,89 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     sessaoEhAdmin: _sessionEhAdmin,
 
 
+    // Publica somente campos de exibição; dados privados nunca entram aqui.
+    async salvarPerfilPublico(uid, dados) {
+      if (!_authSession || _authSession.uid !== uid || !uid || uid.indexOf('/') !== -1) return false;
+      const campos = ['nome','nomeUsuario','instrumento','profileId','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
+      const publico = { uid: uid, atualizadoEm: Date.now() };
+      campos.forEach(function(k) {
+        if (Object.prototype.hasOwnProperty.call(dados || {}, k)) publico[k] = dados[k];
+      });
+      if (publico.nome !== undefined || publico.nomeUsuario !== undefined) publico.nomeLower = String(publico.nomeUsuario || publico.nome || '').trim().toLowerCase();
+      return await _set('perfis_publicos/' + uid, publico, true);
+    },
+
     async salvarPerfil(uid, dados) {
+      if (!_authSession || _authSession.uid !== uid || !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
       try {
-        await _set('usuarios/' + uid, {
-          ...dados, uid,
-          nomeLower: (dados.nome || '').toLowerCase()
-        }, true);
-      } catch(e) {}
+        const campos = ['nome','nomeUsuario','instrumento','profileId','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
+        const privado = { uid, atualizadoEm: Date.now() };
+        campos.forEach(function(k) {
+          if (Object.prototype.hasOwnProperty.call(dados, k)) privado[k] = dados[k];
+        });
+        if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
+          privado.nomeLower = String(privado.nomeUsuario || privado.nome || '').trim().toLowerCase();
+        }
+        const existente = await _get('usuarios/' + uid);
+        if (!existente) privado.status = 'pendente';
+        const salvo = await _set('usuarios/' + uid, privado, true);
+        if (!salvo) return false;
+        return await this.salvarPerfilPublico(uid, dados || {});
+      } catch(e) { return false; }
     },
 
     async buscarUsuarios(termo) {
       try {
-        const t = termo.toLowerCase().trim();
-        const _res = await _query('usuarios', [['nomeLower','>=',t],['nomeLower','<=',t+'\uf8ff']], 'nomeLower', 15);
-        return _res.filter(function(u){ return u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin'; });
+        const t = String(termo || '').toLowerCase().trim();
+        if (t.length < 1) return [];
+        const rows = await _query('perfis_publicos', [['nomeLower','>=',t],['nomeLower','<=',t+'\uf8ff']], 'nomeLower', 15);
+        return rows.filter(function(u){ return u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin'; });
       } catch(e) { return []; }
     },
 
     async verificarNomeDisponivel(nomeUsuario) {
       try {
-        const t = nomeUsuario.toLowerCase().trim();
-        const res = await _query('usuarios', [['nomeLower','==',t]], null, 1);
-        return res.length === 0;
-      } catch(e) { return true; }
+        const t = String(nomeUsuario || '').toLowerCase().trim();
+        if (!t) return false;
+        // Consulta estrita: falha de rede/permissão não pode ser confundida com nome livre.
+        const rows = await _query('perfis_publicos', [['nomeLower','==',t]], null, 1, true);
+        return rows.length === 0;
+      } catch(e) { return false; }
     },
 
     _set, _get, _query, _add, _delete, _pollQuery,
 
     async admCriarLinkSeguro(codigo, expTs) {
       if (!(await _sessionEhAdmin())) return null;
-      if (typeof codigo !== 'string' || !codigo.trim() ||
-          typeof expTs !== 'number' || !Number.isFinite(expTs) || expTs <= Date.now()) return null;
-      var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-      var token = '';
-      for (var i = 0; i < 20; i++) token += chars[Math.floor(Math.random() * chars.length)];
-      var codigoHash = btoa(codigo + ':' + token.slice(0,6));
-      var dados = {
-        token: token,
-        codigoHash: codigoHash,
-        expiraEm: expTs,
-        usado: false,
-        criadoEm: Date.now(),
-        criadoPor: 'admin'
-      };
-      await _set('links_seguros/' + token, dados, false);
-      var baseUrl = window.location.href.split('?')[0].split('#')[0];
-      return baseUrl + '?lseg=' + token;
+      // Temporarily disabled: this artifact has no verifier/consumer for ?lseg=.
+      // Do not create apparently valid links that cannot be securely redeemed.
+      return null;
     },
 
     async carregarPerfilPorUid(uid) {
-      if (uid === 'admin_local' || uid === 'admin') return null;
+      if (!uid || uid === 'admin_local' || uid === 'admin') return null;
       try {
-        return await _get('usuarios/' + uid);
+        if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) return await _get('usuarios/' + uid);
+        return await _get('perfis_publicos/' + uid);
+      } catch(e) { return null; }
+    },
+
+    async carregarLinkPerfilAmigo(uid) {
+      try {
+        const meuUid = _authSession && _authSession.uid;
+        if (!meuUid || !uid || meuUid === uid) return null;
+        const [ida, volta] = await Promise.all([
+          _query('solicitacoes', [['de','==',meuUid],['para','==',uid],['status','==','aceito']], null, 1),
+          _query('solicitacoes', [['de','==',uid],['para','==',meuUid],['status','==','aceito']], null, 1)
+        ]);
+        if (!ida.length && !volta.length) return null;
+        const doc = await _get('perfis_links/' + uid);
+        if (!doc || typeof doc.link !== 'string' || !doc.link.trim()) return null;
+        const raw = doc.link.trim();
+        const normalized = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
+        const parsed = new URL(normalized);
+        if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return null;
+        return parsed.href;
       } catch(e) { return null; }
     },
 
@@ -736,13 +820,54 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async salvarPerfilCompleto(uid, dados) {
-      if (uid === 'admin_local' || uid === 'admin') return true; // admin nunca vai para o Firestore
+      if (uid === 'admin_local' || uid === 'admin' || !uid || uid.indexOf('/') !== -1) return false;
       try {
-        const salvo = await _set('usuarios/' + uid, {
-          ...dados, uid,
-          nomeLower: (dados.nomeUsuario || dados.nome || '').toLowerCase()
-        }, true);
-        return salvo === true;
+        if (!dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
+        const ehDono = !!(_authSession && _authSession.uid === uid);
+        const ehAdmin = !ehDono && await _sessionEhAdmin();
+        if (!ehDono && !ehAdmin) return false;
+        let privado;
+        if (ehDono) {
+          const campos = ['nome','nomeUsuario','email','instrumento','profileId','criadoEm','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
+          privado = { uid, atualizadoEm: Date.now() };
+          campos.forEach(function(k) {
+            if (Object.prototype.hasOwnProperty.call(dados, k)) privado[k] = dados[k];
+          });
+          // Status não é editável pelo cliente. Somente a criação inicial recebe pendente;
+          // ativação/bloqueio posterior exige Custom Claim admin nas regras do Firestore.
+          const existente = await _get('usuarios/' + uid);
+          if (!existente) privado.status = 'pendente';
+        } else {
+          privado = { ...dados, uid };
+        }
+        if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
+          privado.nomeLower = String(privado.nomeUsuario || privado.nome || '').trim().toLowerCase();
+        }
+        const salvo = await _set('usuarios/' + uid, privado, true);
+        if (salvo !== true) return false;
+        if (ehDono) {
+          if (!(await this.salvarPerfilPublico(uid, dados || {}))) {
+            console.warn('Perfil privado salvo; sincronização do perfil público pendente.');
+            return false;
+          }
+          if (Object.prototype.hasOwnProperty.call(dados || {}, 'link')) {
+            const rawLink = String(dados.link || '').trim();
+            let linkSalvo;
+            if (rawLink) {
+              const normalized = /^https?:\/\//i.test(rawLink) ? rawLink : 'https://' + rawLink;
+              const parsed = new URL(normalized);
+              if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return false;
+              linkSalvo = await _set('perfis_links/' + uid, { uid: uid, link: parsed.href, atualizadoEm: Date.now() }, true);
+            } else {
+              linkSalvo = await _delete('perfis_links/' + uid);
+            }
+            if (!linkSalvo) {
+              console.warn('Perfil salvo; sincronização do link social pendente.');
+              return false;
+            }
+          }
+        }
+        return true;
       } catch(e) {
         console.error('Falha ao salvar perfil no Firestore:', e && e.message ? e.message : e);
         return false;
@@ -785,26 +910,46 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async enviarSolicitacao(deUid, deNome, deInst, paraUid, paraNome, paraInst) {
       try {
-        await _set('solicitacoes/' + deUid + '_' + paraUid, {
-          de: deUid, deNome, deInst: deInst || '',
-          para: paraUid, paraNome: paraNome || '', paraInst: paraInst || '',
+        const uid = _authSession && _authSession.uid;
+        if (!uid || deUid !== uid || !paraUid || paraUid === uid ||
+            typeof paraUid !== 'string' || paraUid.indexOf('/') !== -1) return false;
+        const id = uid + '_' + paraUid;
+        const existente = await _get('solicitacoes/' + id);
+        if (existente && existente.status === 'pendente') return false;
+        if (existente && existente.status === 'aceito') return false;
+        return await _set('solicitacoes/' + id, {
+          de: uid, deNome: String(deNome || '').slice(0, 80), deInst: String(deInst || '').slice(0, 60),
+          para: paraUid, paraNome: String(paraNome || '').slice(0, 80), paraInst: String(paraInst || '').slice(0, 60),
           status: 'pendente'
-        }, false);
-        return true;
+        }, true);
       } catch(e) { return false; }
     },
     async aceitarSolicitacao(solId) {
-      try { return await _set('solicitacoes/' + solId, { status: 'aceito' }, true); } catch(e) { return false; }
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof solId !== 'string' || !solId.endsWith('_' + uid)) return false;
+        const atual = await _get('solicitacoes/' + solId);
+        if (!atual || atual.para !== uid || atual.status !== 'pendente') return false;
+        return await _set('solicitacoes/' + solId, { status: 'aceito' }, true);
+      } catch(e) { return false; }
     },
     async recusarSolicitacao(solId) {
-      try { return await _set('solicitacoes/' + solId, { status: 'recusado' }, true); } catch(e) { return false; }
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof solId !== 'string' || !solId.endsWith('_' + uid)) return false;
+        const atual = await _get('solicitacoes/' + solId);
+        if (!atual || atual.para !== uid || atual.status !== 'pendente') return false;
+        return await _set('solicitacoes/' + solId, { status: 'recusado' }, true);
+      } catch(e) { return false; }
     },
     ouvirSolicitacoes(uid, callback) {
+      if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
       return _pollQuery('solicitacoes', [['para','==',uid],['status','==','pendente']], callback, 20000);
     },
     async listarAmigos(uid) {
       const _ADMIN = ['admin_local', 'admin'];
       try {
+        if (!_authSession || uid !== _authSession.uid) return [];
         const [s1, s2] = await Promise.all([
           _query('solicitacoes', [['de','==',uid],['status','==','aceito']], null, 50),
           _query('solicitacoes', [['para','==',uid],['status','==','aceito']], null, 50)
@@ -818,7 +963,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const vistos = new Set();
         const uniq = amigos.filter(a => { if (vistos.has(a.uid)) return false; vistos.add(a.uid); return true; });
         // Busca perfil real de cada amigo para nome e foto atualizados
-        const perfis = await Promise.all(uniq.map(a => _get('usuarios/' + a.uid).catch(() => null)));
+        const perfis = await Promise.all(uniq.map(a => _get('perfis_publicos/' + a.uid).catch(() => null)));
         return uniq.map((a, i) => {
           const p = perfis[i];
           return {
@@ -836,36 +981,139 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async removerAmigo(meuUid, amigoUid) {
       try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || meuUid !== uid || !amigoUid || amigoUid === uid ||
+            typeof amigoUid !== 'string' || amigoUid.indexOf('/') !== -1) return false;
+        const ids = [uid + '_' + amigoUid, amigoUid + '_' + uid];
+        const resultados = await Promise.all(ids.map(id => _delete('solicitacoes/' + id)));
         await Promise.allSettled([
-          _delete('solicitacoes/' + meuUid + '_' + amigoUid),
-          _delete('solicitacoes/' + amigoUid + '_' + meuUid),
-          _delete('amigos/' + meuUid + '_' + amigoUid),
-          _delete('amigos/' + amigoUid + '_' + meuUid)
+          _delete('amigos/' + uid + '_' + amigoUid),
+          _delete('amigos/' + amigoUid + '_' + uid)
         ]);
-        return true;
+        return resultados.some(Boolean);
       } catch(e) { return false; }
     },
     async enviarNotifParaUsuario(paraUid, dados) {
       try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || !paraUid || typeof paraUid !== 'string' || paraUid.indexOf('/') !== -1 ||
+            !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
+        const ehAdmin = await _sessionEhAdmin();
+        const tipo = String(dados.tipo || '');
+        const convite = tipo === 'convite_sala';
+        const avisoAdmin = tipo === 'admin_msg' && (dados.origem === 'admin' || dados.origem === 'admin_global');
+        if (!convite && !avisoAdmin) return false;
+        if (avisoAdmin && !ehAdmin) return false;
+        if (convite && (dados.de && dados.de !== uid || paraUid === uid)) return false;
         const id = Date.now() + '_' + Math.random().toString(36).slice(2,7);
-        await _set('notificacoes/' + paraUid + '_' + id, { ...dados, id, para: paraUid, lida: false });
-        return true;
+        const payload = {
+          id, para: paraUid, lida: false, tipo,
+          titulo: String(dados.titulo || '').slice(0, 120),
+          desc: String(dados.desc || '').slice(0, 500),
+          criadoEm: Number(dados.criadoEm || dados.ts || Date.now())
+        };
+        if (convite) {
+          payload.codigo = String(dados.codigo || '').slice(0, 12);
+          payload.de = uid;
+          payload.deNome = String(dados.deNome || '').slice(0, 80);
+        } else {
+          payload.icone = String(dados.icone || 'msg').slice(0, 24);
+          payload.origem = 'admin';
+          payload.ts = Date.now();
+        }
+        return await _set('notificacoes/' + paraUid + '_' + id, payload, true);
       } catch(e) { return false; }
     },
 
     ouvirNotificacoes(uid, callback) {
+      if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
       return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 30000);
+    },
+    async marcarNotificacaoLida(uid, id) {
+      try {
+        if (!_authSession || uid !== _authSession.uid ||
+            typeof id !== 'string' || !id || id.indexOf('/') !== -1) return false;
+        const doc = await _get('notificacoes/' + uid + '_' + id);
+        if (!doc || doc.para !== uid) return false;
+        return await _set('notificacoes/' + uid + '_' + id, { lida: true }, true);
+      } catch(e) { return false; }
+    },
+    async criarSetlistPublico(slug, dados) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof slug !== 'string' || !/^[a-z0-9]{8,32}$/.test(slug) ||
+            !dados || typeof dados !== 'object' || dados.uid !== uid ||
+            !Array.isArray(dados.musicas) || dados.musicas.length > 100) return false;
+        const musicas = dados.musicas.map(m => ({
+          pos: Number(m.pos) || 0,
+          nome: String(m.nome || '').slice(0, 160),
+          bpm: Math.max(0, Math.min(400, Number(m.bpm) || 0)),
+          tags: String(m.tags || '').slice(0, 300)
+        }));
+        const payload = {
+          uid, nome: String(dados.nome || 'Setlist').slice(0, 160),
+          data: String(dados.data || '').slice(0, 20),
+          criadoEm: Date.now(), musicas
+        };
+        return await _set('setlists_publicos/' + slug, payload, true);
+      } catch(e) { return false; }
+    },
+    async criarMusicaPublica(slug, dados) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof slug !== 'string' || !/^[a-z0-9]{8,32}$/.test(slug) ||
+            !dados || typeof dados !== 'object' || dados.uid !== uid ||
+            !Array.isArray(dados.parts) || dados.parts.length > 100) return false;
+        const parts = dados.parts.map(p => ({
+          title: String(p.title || '').slice(0, 160),
+          content: String(p.content || '').slice(0, 12000)
+        }));
+        const payload = {
+          uid, nome: String(dados.nome || 'Música').slice(0, 160),
+          artista: String(dados.artista || '').slice(0, 160),
+          bpm: Math.max(0, Math.min(400, Number(dados.bpm) || 0)),
+          parts, criadoEm: Date.now()
+        };
+        return await _set('musicas_publicas/' + slug, payload, true);
+      } catch(e) { return false; }
+    },
+    async enviarChatGlobal(msg) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || !msg || typeof msg.texto !== 'string') return false;
+        const texto = msg.texto.trim();
+        if (!texto || texto.length > 1000) return false;
+        const payload = {
+          uid,
+          nome: String(msg.nome || 'Músico').slice(0, 80),
+          instrumento: String(msg.instrumento || '').slice(0, 60),
+          foto: (function(){ var foto = String(msg.foto || ''); return foto.length <= 100000 ? foto : ''; })(),
+          texto,
+          hora: String(msg.hora || '').slice(0, 12),
+          _t: String(Date.now())
+        };
+        return await _add('chat_global', payload);
+      } catch(e) { return false; }
+    },
+    async excluirChatGlobalMsg(id) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof id !== 'string' || !id || id.indexOf('/') !== -1) return false;
+        const msg = await _get('chat_global/' + id);
+        if (!msg || (msg.uid !== uid && !(await _sessionEhAdmin()))) return false;
+        return await _delete('chat_global/' + id);
+      } catch(e) { return false; }
     },
     async sugestoes(uid) {
       try {
-        const rows = await _query('usuarios', [], 'atualizadoEm', 20);
+        const rows = await _query('perfis_publicos', [], 'atualizadoEm', 20);
         return rows.filter(u => u.uid !== uid && u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin' && u.nome !== 'Admin');
       } catch(e) { return []; }
     },
 
     async backupMusicas(uid, musicas) {
       try {
-        // Salva musicas preservando eventos existentes (merge)
+        if (!_authSession || uid !== _authSession.uid || !Array.isArray(musicas)) return false;
         return await _set('backups/' + uid, {
           musicas: JSON.stringify(musicas),
           total: musicas.length,
@@ -875,6 +1123,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async restaurarMusicas(uid) {
       try {
+        if (!_authSession || uid !== _authSession.uid) return null;
         const d = await _get('backups/' + uid);
         if (!d) return null;
         let musicas = [], eventos = [];
@@ -885,6 +1134,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async salvarBackupCompleto(uid, musicas, eventos) {
       try {
+        if (!_authSession || uid !== _authSession.uid ||
+            !Array.isArray(musicas || []) || !Array.isArray(eventos || [])) return false;
         return await _set('backups/' + uid, {
           musicas: JSON.stringify(musicas || []),
           eventos: JSON.stringify(eventos || []),
@@ -896,6 +1147,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async backupEventos(uid, eventos) {
       try {
+        if (!_authSession || uid !== _authSession.uid || !Array.isArray(eventos)) return false;
         return await _set('backups/' + uid, {
           eventos: JSON.stringify(eventos),
           totalEventos: eventos.length,
@@ -906,33 +1158,56 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async criarSalaFb(codigo, hostUid, hostNome, estado) {
       try {
-        // A própria gravação autenticada confirma conectividade e permissão.
-        // Evita uma consulta extra à raiz do Firestore sem necessidade.
-        const result = await _set('salas/' + codigo, {
-          codigo, hostUid, hostNome,
-          estado: JSON.stringify(estado),
-          onlineCount: 1,
-          ativa: true
-        }, false);
-        return result;
-      } catch(e) {
-        if (window._DEBUG) console.error('criarSalaFb erro:', e.message, e);
-        return false;
-      }
+        const uid = _authSession && _authSession.uid;
+        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
+        const existente = await _getComRetry('salas/' + codigo, 2);
+        if (existente.encontrado && (!existente.data || existente.data.hostUid !== uid)) return false;
+        const dados = { codigo, hostUid: uid, hostNome: String(hostNome || 'Host').slice(0, 80), estado: JSON.stringify(estado || {}), ativa: true };
+        if (!existente.encontrado) {
+          dados.onlineCount = 1;
+          // Precondição atômica: impede sobrescrever sala criada por outro host
+          // entre a leitura acima e esta gravação.
+          return await _set('salas/' + codigo, dados, true, 0, true);
+        }
+        return await _set('salas/' + codigo, dados, true);
+      } catch(e) { if (window._DEBUG) console.error('criarSalaFb erro:', e.message, e); return false; }
     },
-    async atualizarEstadoSala(codigo, estado, online) {
+    async atualizarEstadoSala(codigo, estado, online, ultimoAviso) {
       try {
-        // Não sobrescreve onlineCount aqui — é controlado exclusivamente por
-        // entrarSalaFb/sairSalaFb para evitar race condition entre viewers
-        await _set('salas/' + codigo, {
-          estado: JSON.stringify(estado),
-          online: online || []
-        }, true);
-      } catch(e) {}
+        const uid = _authSession && _authSession.uid;
+        const sala = await _get('salas/' + codigo);
+        if (!uid || !sala || sala.hostUid !== uid || sala.ativa === false) return false;
+        const dados = { estado: JSON.stringify(estado || {}) };
+        if (ultimoAviso) dados.ultimoAviso = ultimoAviso;
+        return await _set('salas/' + codigo, dados, true);
+      } catch(e) { return false; }
+    },
+    async verificarSalaReconexao(codigo, hostUid) {
+      // Resultado tipado: nunca confunde sala ausente com falha de leitura.
+      try {
+        if (typeof codigo !== 'string' || !/^\d{4}$/.test(codigo) || !hostUid || !_authSession || _authSession.uid !== hostUid) {
+          return { status: 'permissao', data: null };
+        }
+        const res = await _getComRetry('salas/' + codigo, 3);
+        if (!res.encontrado || !res.data) return { status: 'ausente', data: null };
+        if (res.data.hostUid !== hostUid) return { status: 'outro_host', data: null };
+        if (res.data.ativa === false) return { status: 'encerrada', data: res.data };
+        return { status: 'propria', data: res.data };
+      } catch(e) {
+        const status = e && e.status;
+        return { status: status === 401 || status === 403 ? 'permissao' : 'erro_rede', data: null };
+      }
     },
     async getSala(codigo) {
       try {
         var res = await _getComRetry('salas/' + codigo, 3);
+        if (!res.encontrado || !res.data) return null;
+        const participantes = await _listarParticipantesSala(codigo);
+        if (!participantes) return null;
+        const viewers = {};
+        participantes.forEach(p => { viewers[p.uid] = p.nome || 'Músico'; });
+        res.data.viewers = viewers;
+        res.data.onlineCount = participantes.length + 1;
         return res.data;
       } catch(e) { return null; }
     },
@@ -940,39 +1215,39 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async buscarPorProfileId(profileId) {
       try {
         const pid = String(profileId).replace(/[^0-9]/g,'').slice(0,8);
-        const rows = await _query('usuarios', [['profileId','==',pid]], null, 1);
+        const rows = await _query('perfis_publicos', [['profileId','==',pid]], null, 1);
         return rows && rows.length > 0 ? rows[0] : null;
       } catch(e) { return null; }
     },
         async encerrarSala(codigo) {
-      try { await _set('salas/' + codigo, { ativa: false }, true); } catch(e) {}
+      try {
+        const uid = _authSession && _authSession.uid;
+        const sala = await _get('salas/' + codigo);
+        if (!uid || !sala || sala.hostUid !== uid) return false;
+        return await _set('salas/' + codigo, { ativa: false }, true);
+      } catch(e) { return false; }
     },
     ouvirSala(codigo, callback) {
-      // NOTA: poll de sala NÃO usa _appPaused — precisa manter presença mesmo em background
-      var ms = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
-      var stopped = false;
-      var _nextTimer = null;
-      var _lastEstado = null; // compara só o campo estado (string JSON) para detectar mudança
+      // Polling com intervalo limitado: 1,5s em performance e 3s no normal.
+      var ms = (document.body && document.body.classList.contains('performance-mode')) ? 1500 : 3000;
+      var stopped = false, _nextTimer = null, _lastEstado = null;
       async function doCheck() {
         if (stopped) return;
         try {
           const data = await _get('salas/' + codigo);
           if (stopped) return;
           if (data) {
-            // Detecta mudança comparando campos relevantes (estado, viewers, onlineCount, ultimoAviso, ativa)
-            var sig = JSON.stringify([data.estado, data.onlineCount, data.ativa,
-              data.ultimoAviso && data.ultimoAviso._t,
-              data.viewers ? Object.keys(data.viewers).sort().join(',') : '']);
-            if (sig !== _lastEstado) {
-              _lastEstado = sig;
-              callback(data);
-            }
+            const participantes = await _listarParticipantesSala(codigo);
+            if (!participantes) throw new Error('Falha ao consultar participantes');
+            data.viewers = {};
+            participantes.forEach(p => { data.viewers[p.uid] = p.nome || 'Músico'; });
+            data.onlineCount = participantes.length + 1;
+            const sig = JSON.stringify([data.estado, data.onlineCount, data.ativa, data.ultimoAviso && data.ultimoAviso._t, Object.keys(data.viewers).sort().join(',')]);
+            if (sig !== _lastEstado) { _lastEstado = sig; callback(data); }
           }
         } catch(e) {}
-        // Agenda próximo APÓS receber resposta (evita sobreposição com latência alta)
         if (!stopped) {
-          var novoMs = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
-          ms = novoMs;
+          ms = (document.body && document.body.classList.contains('performance-mode')) ? 1500 : 3000;
           _nextTimer = setTimeout(doCheck, ms);
         }
       }
@@ -981,18 +1256,29 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
       try {
-        var res = await _getComRetry('salas/' + codigo, 4);
-        if (!res.encontrado) return { erro: 'nao_encontrada' };
-        var data = res.data;
-        if (!data || Object.keys(data).length === 0) return { erro: 'nao_encontrada' };
+        const uid = _authSession && _authSession.uid;
+        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return { erro: 'permissao' };
+        const res = await _getComRetry('salas/' + codigo, 4);
+        if (!res.encontrado || !res.data) return { erro: 'nao_encontrada' };
+        const data = res.data;
         if (data.ativa === false) return { erro: 'encerrada' };
-        var viewers = Object.assign({}, data.viewers || {});
-        viewers[viewerUid] = viewerNome;
-        var onlineCount = Object.keys(viewers).length + 1;
-        await _set('salas/' + codigo, { viewers: viewers, onlineCount: onlineCount }, true);
-        return { ok: true, data: data };
+        if (data.hostUid === uid) return { erro: 'host' };
+        const ok = await _set('salas/' + codigo + '/participantes/' + uid, { uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now() }, true);
+        if (!ok) return { erro: 'permissao' };
+        const participantes = await _listarParticipantesSala(codigo);
+        data.viewers = {};
+        if (!participantes) {
+          // A presença já foi gravada e a sala foi validada. Não transformar
+          // falha transitória da lista em falha de entrada: o listener seguirá
+          // tentando sincronizar os participantes sem apagar a presença.
+          data.onlineCount = Number(data.onlineCount) || 1;
+          return { ok: true, data, sincronizando: true };
+        }
+        participantes.forEach(p => { data.viewers[p.uid] = p.nome || 'Músico'; });
+        data.onlineCount = participantes.length + 1;
+        return { ok: true, data };
       } catch(e) {
-        var status = e && e.status;
+        const status = e && e.status;
         if (status === 403 || status === 401) return { erro: 'permissao' };
         if (status === 404) return { erro: 'nao_encontrada' };
         return { erro: 'rede' };
@@ -1000,120 +1286,124 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async sairSalaFb(codigo, viewerUid) {
       try {
-        const data = await _get('salas/' + codigo);
-        if (!data) return;
-        const viewers = Object.assign({}, data.viewers || {});
-        delete viewers[viewerUid];
-        const onlineCount = Math.max(1, Object.keys(viewers).length + 1);
-        await _set('salas/' + codigo, { viewers, onlineCount }, true);
-      } catch(e) {}
+        const uid = _authSession && _authSession.uid;
+        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
+        return await _delete('salas/' + codigo + '/participantes/' + uid);
+      } catch(e) { return false; }
     },
     _set, _get, // expostos para setlist público e outras features internas
-    async enviarMensagemSala(codigo, msg) {
-      try { return await _add('salas/' + codigo + '/mensagens', msg); } catch(e) { return false; }
-    },
     ouvirMensagensSala(codigo, callback) {
-      // Poll sala doc — deteta mudanças no campo 'viewers'
-      // NOTA: poll de sala NÃO pausa em background — manter presença dos viewers
-      let _lastViewers = '{}';
-      let _lastOnline = 1;
-      let _stopped = false;
-      let _timer = null;
+      let _lastViewers = '{}', _lastOnline = 1, _stopped = false, _timer = null;
       async function _check() {
         if (_stopped) return;
         try {
-          const data = await _get('salas/' + codigo);
+          const participantes = await _listarParticipantesSala(codigo);
           if (_stopped) return;
-          if (data) {
-            const viewers = data.viewers || {};
-            const viewersStr = JSON.stringify(viewers);
-            if (viewersStr === _lastViewers) {
-              if ((data.onlineCount || 1) !== _lastOnline) {
-                _lastOnline = data.onlineCount || 1;
-                callback([], data);
-              }
-            } else {
-              const oldV = JSON.parse(_lastViewers || '{}');
-              const newV = viewers;
-              const msgs = [];
-              Object.keys(newV).forEach(uid => {
-                if (!oldV[uid]) msgs.push({ tipo: 'join', uid, nome: newV[uid], _t: Date.now() });
-              });
-              Object.keys(oldV).forEach(uid => {
-                if (!newV[uid]) msgs.push({ tipo: 'leave', uid, nome: oldV[uid], _t: Date.now() });
-              });
-              _lastViewers = viewersStr;
-              if (msgs.length) callback(msgs, data);
-            }
+          if (!participantes) throw new Error('Falha ao consultar participantes');
+          const viewers = {};
+          participantes.forEach(p => { viewers[p.uid] = p.nome || 'Músico'; });
+          const onlineCount = participantes.length + 1;
+          const data = { viewers, onlineCount };
+          const viewersStr = JSON.stringify(viewers);
+          if (viewersStr === _lastViewers) {
+            if (onlineCount !== _lastOnline) { _lastOnline = onlineCount; callback([], data); }
+          } else {
+            const oldV = JSON.parse(_lastViewers || '{}'), msgs = [];
+            Object.keys(viewers).forEach(uid => { if (!oldV[uid]) msgs.push({ tipo: 'join', uid, nome: viewers[uid], _t: Date.now() }); });
+            Object.keys(oldV).forEach(uid => { if (!viewers[uid]) msgs.push({ tipo: 'leave', uid, nome: oldV[uid], _t: Date.now() }); });
+            _lastViewers = viewersStr; _lastOnline = onlineCount;
+            if (msgs.length) callback(msgs, data);
           }
         } catch(e) {}
-        // Agenda próximo APÓS receber resposta — evita sobreposição com latência alta
-        if (!_stopped) _timer = setTimeout(_check, 1000);
+        // A lista de participantes é consultada em intervalo moderado;
+        // eventos de entrada/saída são detectados na próxima verificação.
+        if (!_stopped) _timer = setTimeout(_check, 3000);
       }
       _check();
       return function() { _stopped = true; if (_timer) { clearTimeout(_timer); _timer = null; } };
     },
 
     async salvarEstatistica(uid, dados) {
-      try { await _set('estatisticas/' + uid, { ...dados, uid }, true); } catch(e) {}
+      try {
+        if (!_authSession || uid !== _authSession.uid || !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
+        const permitidos = ['totalMusicas','totalEventos','bpmMedio','ultimaMusica'];
+        const estatistica = { uid };
+        for (const chave of permitidos) {
+          if (!(chave in dados)) continue;
+          const valor = dados[chave];
+          if (chave === 'ultimaMusica') {
+            if (valor !== null && (typeof valor !== 'string' || valor.length > 200)) return false;
+          } else if (typeof valor !== 'number' || !Number.isFinite(valor) || valor < 0) return false;
+          estatistica[chave] = valor;
+        }
+        return await _set('estatisticas/' + uid, estatistica, true);
+      } catch(e) { return false; }
     },
     async carregarEstatistica(uid) {
-      try { return await _get('estatisticas/' + uid); } catch(e) { return null; }
+      try {
+        if (!_authSession || uid !== _authSession.uid) return null;
+        return await _get('estatisticas/' + uid);
+      } catch(e) { return null; }
     },
 
     async marcarOnline(uid, nome, instrumento, profileId) {
-      try { 
-        await _set('presenca/' + uid, { uid, nome, instrumento: instrumento || '', online: true, onlineEm: Date.now() }, true);
+      try {
+        if (!_authSession || uid !== _authSession.uid) return false;
+        const nomeSeguro = String(nome || '').trim().slice(0, 80);
+        const instrumentoSeguro = String(instrumento || '').trim().slice(0, 60);
+        const presencaOk = await _set('presenca/' + uid, {
+          uid, nome: nomeSeguro, instrumento: instrumentoSeguro, online: true, onlineEm: Date.now()
+        }, true);
+        if (!presencaOk) return false;
         if (profileId) {
-          await _set('usuarios/' + uid, { uid, nome, nomeLower: nome.toLowerCase(), instrumento: instrumento || null, profileId, atualizadoEm: Date.now() }, true);
+          const idSeguro = String(profileId).slice(0, 8);
+          const perfilOk = await _set('perfis_publicos/' + uid, {
+            uid, nome: nomeSeguro, nomeLower: nomeSeguro.toLowerCase(),
+            instrumento: instrumentoSeguro || null, profileId: idSeguro, atualizadoEm: Date.now()
+          }, true);
+          if (!perfilOk) return false;
         }
-      } catch(e) {}
+        return true;
+      } catch(e) { return false; }
     },
     async marcarOffline(uid) {
-      try { await _set('presenca/' + uid, { online: false, onlineEm: 0 }, true); } catch(e) {}
+      try {
+        if (!_authSession || uid !== _authSession.uid) return false;
+        return await _set('presenca/' + uid, { online: false, onlineEm: 0 }, true);
+      } catch(e) { return false; }
     },
     async amigosOnline(uids) {
-      if (!uids || !uids.length) return [];
+      if (!_authSession || !Array.isArray(uids) || !uids.length) return [];
       try {
-        const TIMEOUT = 6 * 60 * 1000; // 6 minutos — heartbeat a cada 4min
+        const TIMEOUT = 6 * 60 * 1000;
         const agora = Date.now();
-        const results = await Promise.all(uids.map(uid => _get('presenca/' + uid)));
-        return results.filter(d => d && d.online && (agora - (d.onlineEm || 0)) < TIMEOUT).map(d => d);
+        const validos = Array.from(new Set(uids.filter(uid =>
+          typeof uid === 'string' && uid && uid !== _authSession.uid && uid.indexOf('/') === -1
+        ))).slice(0, 50);
+        const results = await Promise.all(validos.map(uid => _get('presenca/' + uid)));
+        return results.filter(d => d && d.online && (agora - (d.onlineEm || 0)) < TIMEOUT);
       } catch(e) { return []; }
-    }
-  ,
+    },
     async listarSetlistsShow(uid) {
       try {
-        const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-          + '/databases/(default)/documents/shows_voc?pageSize=200'
-          + '&key=' + _API_KEY;
-        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) return [];
-        const data = await r.json();
-        return (data.documents || []).filter(function(doc) {
-          return doc.name.split('/').pop().startsWith(uid + '_');
-        }).map(function(doc) {
-          var docId = doc.name.split('/').pop();
-          var id = docId.slice(uid.length + 1);
-          return Object.assign({ _id: id }, _fromFirestore(doc.fields));
+        if (!_authSession || !uid || _authSession.uid !== uid) return [];
+        const rows = await _query('shows_voc', [['ownerUid','==',uid]], null, 200);
+        return rows.filter(function(row) {
+          return row.id && row.id.startsWith(uid + '_');
+        }).map(function(row) {
+          return Object.assign({ _id: row.id.slice(uid.length + 1) }, row);
         });
       } catch(e) { return []; }
     },
 
     async listarLetrasVocalista(uid) {
       try {
-        const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-          + '/databases/(default)/documents/letras_voc?pageSize=200'
-          + '&key=' + _API_KEY;
-        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) return [];
-        const data = await r.json();
-        return (data.documents || []).filter(function(doc) {
-          return doc.name.split('/').pop().startsWith(uid + '_');
-        }).map(function(doc) {
-          var docId = doc.name.split('/').pop();
-          var id = docId.slice(uid.length + 1);
-          return Object.assign({ _id: id }, _fromFirestore(doc.fields));
+        if (!_authSession || !uid || _authSession.uid !== uid) return [];
+        const rows = await _query('letras_voc', [['ownerUid','==',uid]], null, 200);
+        return rows.filter(function(row) {
+          return row.id && row.id.startsWith(uid + '_');
+        }).map(function(row) {
+          return Object.assign({ _id: row.id.slice(uid.length + 1) }, row);
         });
       } catch(e) { return []; }
     },
@@ -1136,7 +1426,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         if (!(await _sessionEhAdmin())) return false;
         if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
-            uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
+            uid === 'admin_local' || uid === 'admin' || uid === 'local' || uid === _authSession.uid) return false;
         if (['ativo', 'pendente', 'bloqueado', 'banido'].indexOf(status) === -1) return false;
         return await _set('usuarios/' + uid, { status: status, statusEm: Date.now() }, true);
       } catch(e) { return false; }
@@ -1155,13 +1445,16 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return await _set('usuarios/' + uid, dados, true);
       } catch(e) { return false; }
     },
+    // No plano Spark não existe backend confiável para excluir a conta Auth de terceiros.
+    // A exclusão administrativa deve ser processada pelo CLI local documentado no repositório.
     async admRemoverConta(uid) {
-      try {
-        if (!(await _sessionEhAdmin())) return false;
-        if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
-            uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
-        return await _delete('usuarios/' + uid);
-      } catch(e) { return false; }
+      if (!(await _sessionEhAdmin())) return false;
+      if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
+          uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
+      if (typeof showToast === 'function') {
+        showToast('No plano gratuito, a exclusão administrativa precisa ser processada pelo administrador fora do aplicativo.');
+      }
+      return false;
     },
     async removerMeuPerfil(uid) {
       try {
@@ -1171,25 +1464,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return false; }
     },
 
-    // Deleta conta do Firebase Auth usando reautenticação (para o próprio usuário)
+    // A exclusão própria via Cloud Functions não está disponível no plano Spark.
+    // Não apaga parcialmente dados nem remove Auth antes do processamento administrativo.
     async deletarContaAuth(email, senha) {
-      try {
-        // 1. Reautenticar para obter idToken fresco
-        const r1 = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + _API_KEY, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password: senha, returnSecureToken: true })
-        });
-        const d1 = await r1.json();
-        if (!r1.ok || d1.error) return { ok: false, msg: 'Senha incorreta. Tente novamente.' };
-        // 2. Deletar conta Auth com o idToken fresco
-        const r2 = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:delete?key=' + _API_KEY, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken: d1.idToken })
-        });
-        const d2 = await r2.json();
-        if (!r2.ok || d2.error) return { ok: false, msg: 'Erro ao deletar conta.' };
-        return { ok: true };
-      } catch(e) { return { ok: false, msg: 'Erro de rede.' }; }
+      return {
+        ok: false,
+        msg: 'A exclusão pelo aplicativo está temporariamente indisponível no plano gratuito. Solicite ao administrador o processamento seguro da exclusão.'
+      };
     },
     async admBuscarPorEmail(email) {
       try {
@@ -2206,8 +2487,9 @@ if (!localStorage.getItem('map_autofocus_done_v1')) {
 }
 
 // ─── ADMIN ACCESS ─────────────────────────────────────────────────────────────
-// A custom claim do token Firebase é a única fonte de autorização administrativa.
-// Perfil local, UID especial ou PIN digitado não concedem privilégios.
+// Checagem apenas para controlar a interface. A autorização real deve ser imposta
+// pelas regras Firestore com request.auth.token.admin (claim assinada pelo Firebase).
+// Perfil local, UID especial ou PIN digitado não concedem privilégios no servidor.
 async function _adminAutorizado() {
   if (!window._fb || !window._fb.sessaoEhAdmin || !window._fb.sessaoUid()) return false;
   try { return await window._fb.sessaoEhAdmin(); }
@@ -8515,7 +8797,7 @@ async function confirmarFormalizarConta() {
       instrumento: perfil.instrumento || null,
       profileId:   perfil.profileId   || '',
       criadoEm:    perfil.criadoEm    || Date.now(),
-      status:      'ativo'
+      status:      'pendente'
     });
   } catch(e) {}
 
@@ -8880,18 +9162,19 @@ async function verPerfilUsuario(uid) {
     const amigosUids = _amigosCache.map(a => a.uid);
     const ehAmigo = amigosUids.includes(uid);
 
-    // Link social — só exibe para amigos
+    // Link social fica em coleção separada e só é lido após validar amizade.
+    const linkAmigo = ehAmigo ? await window._fb.carregarLinkPerfilAmigo(uid) : null;
     var ppLinkEl = document.getElementById('pp-link');
     var ppLinkLabel = document.getElementById('pp-link-label');
-    if (ppLinkEl && u.link && ehAmigo) {
-      var link = u.link.trim();
+    if (ppLinkEl && linkAmigo && ehAmigo) {
+      var link = linkAmigo.trim();
       if (!/^https?:\/\//i.test(link)) link = 'https://' + link;
       ppLinkEl.href = link;
       ppLinkEl.style.display = 'flex';
       // Detecta a rede para o label
       var redes = { instagram:'Instagram', youtube:'YouTube', tiktok:'TikTok', spotify:'Spotify', twitter:'X / Twitter', facebook:'Facebook' };
       var labelRede = 'Ver perfil';
-      var vLower = u.link.toLowerCase();
+      var vLower = linkAmigo.toLowerCase();
       for (var kr in redes) { if (vLower.indexOf(kr) !== -1) { labelRede = redes[kr]; break; } }
       if (ppLinkLabel) ppLinkLabel.textContent = labelRede;
     } else if (ppLinkEl) {
@@ -9063,8 +9346,8 @@ async function criarSala() {
   if (!_fbReady && window._fbReady && window._fb) _fbReady = true;
   if (!window._fb) { showToast('Firebase indisponivel. Verifique a conexao.'); return; }
   _fbReady = true; // sincroniza variável local
-  const code = gerarCodigo4();
-  myRoomCode = code;
+  let code = null;
+  myRoomCode = null;
 
   const el = document.getElementById('my-room-code');
   el.classList.add('loading');
@@ -9076,15 +9359,35 @@ async function criarSala() {
   const estado = capturarEstado();
 
   let ok = false;
+  let colisao = false;
   try {
-    ok = await window._fb.criarSalaFb(code, uid, perfil.nome || 'Host', estado);
+    // Tenta novos códigos apenas quando confirma que outro anfitrião
+    // ocupou o código. Falha de rede/permissão não vira falso retry.
+    for (let tentativa = 0; tentativa < 5; tentativa++) {
+      code = gerarCodigo4();
+      document.getElementById('criar-status').innerText =
+        tentativa ? 'Código ocupado. Tentando outro (' + (tentativa + 1) + '/5)...' : 'Criando sala...';
+
+      ok = await window._fb.criarSalaFb(code, uid, perfil.nome || 'Host', estado);
+      if (ok) break;
+
+      const verificacao = await window._fb.verificarSalaReconexao(code, uid);
+      if (verificacao && verificacao.status === 'outro_host') {
+        colisao = true;
+        continue;
+      }
+      // Ausente, erro de rede ou permissão: não assumir que foi colisão.
+      break;
+    }
   } catch(e) {
     if (window._DEBUG) console.error('criarSala exception:', e);
   }
   if (!ok) {
-    const msg = navigator.onLine
-      ? 'Erro Firestore. Vê o console para detalhes.'
-      : 'Sem internet. Liga a rede e tenta novamente.';
+    const msg = !navigator.onLine
+      ? 'Sem internet. Liga a rede e tenta novamente.'
+      : colisao
+        ? 'Não foi possível encontrar um código livre agora. Tente novamente.'
+        : 'Não foi possível criar a sala. Verifique a conexão e sua conta.';
     document.getElementById('criar-status').innerText = msg;
     showToast(msg);
     el.classList.remove('loading');
@@ -9092,6 +9395,8 @@ async function criarSala() {
     myRoomCode = null;
     return;
   }
+
+  myRoomCode = code;
 
   isHost = true;
   atualizarLetreiroDrumCam();
@@ -9109,7 +9414,7 @@ async function criarSala() {
   // Escuta mensagens dos viewers (join/leave/ping)
   _iniciarListenerMensagens(code, uid);
 
-  // Keepalive — atualiza estado a cada 15s e lê onlineCount do Firestore
+  // Keepalive — sincroniza estado e contador a cada 15s para reduzir leituras.
   // Bug fix: limpa timer anterior para evitar múltiplos intervals sobrepostos
   if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
   _salaOnlineTimer = setInterval(async () => {
@@ -9137,7 +9442,7 @@ async function criarSala() {
         }
       }
     } catch(e) {}
-  }, 5000);
+  }, 15000);
 }
 
 function copiarCodigo() {
@@ -9158,15 +9463,7 @@ function broadcastEstado() {
     perfMode: estado.perfMode
   }));
   if (_fbReady && window._fb && myRoomCode) {
-    const onlineUids = Object.keys(_viewersOnline || {});
-    // FIX: inclui ultimoAviso no payload principal para que viewers recebam aviso via ouvirSala
-    var _bPayload = { estado: JSON.stringify(estado), online: [_getUid(), ...onlineUids] };
-    if (window._ultimoAvisoHost) _bPayload.ultimoAviso = window._ultimoAvisoHost;
-    if (window._fb._set) {
-      window._fb._set('salas/' + myRoomCode, _bPayload, true).catch(function(){});
-    } else {
-      window._fb.atualizarEstadoSala(myRoomCode, estado, [_getUid(), ...onlineUids]).catch(() => {});
-    }
+    window._fb.atualizarEstadoSala(myRoomCode, estado, null, window._ultimoAvisoHost || null).catch(function(){});
   }
 }
 
@@ -9188,12 +9485,7 @@ function enviarAvisoSala() {
   // Persiste estado + ultimoAviso em uma única chamada atômica — sem race condition
   if (window._fb && myRoomCode) {
     var estado = capturarEstado ? capturarEstado() : {};
-    var onlineUids = [uid, ...Object.keys(_viewersOnline || {})];
-    window._fb._set && window._fb._set('salas/' + myRoomCode, {
-      estado: JSON.stringify(estado),
-      online: onlineUids,
-      ultimoAviso: avisoObj
-    }, true).catch(function(){});
+    window._fb.atualizarEstadoSala(myRoomCode, estado, null, avisoObj).catch(function(){});
   }
   // Registra localmente e atualiza lista
   _salaAvisos.unshift({ texto, hora });
@@ -9440,7 +9732,7 @@ async function entrarNaSala() {
   fecharModal();
   document.getElementById('app-body').classList.add('viewer-mode');
   atualizarSyncBar(code);
-  showToast('Sala ' + code + ' — modo visualização');
+  showToast(resultado.sincronizando ? 'Sala ' + code + ' — sincronizando participantes' : 'Sala ' + code + ' — modo visualização');
 
   // Join registado pelo entrarSalaFb (campo viewers no doc da sala)
 
@@ -11127,7 +11419,6 @@ function desconectar() {
           window._fb.encerrarSala(code).catch(() => {});
         } else if (isViewer) {
           window._fb.sairSalaFb(code, uid).catch(() => {});
-          window._fb.enviarMensagemSala(code, { tipo: 'leave', uid, nome: (_getPerfilLocal().nome || 'Músico'), _t: Date.now() }).catch(() => {});
         }
       }
     } catch(e) { if (window._DEBUG) console.warn('desconectar FB:', e); }
@@ -11231,8 +11522,14 @@ var _setlistPubSlug = null;
 
 function _gerarSlug() {
   var chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  var bytes = new Uint8Array(8);
+  if (window.crypto && window.crypto.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (var j = 0; j < bytes.length; j++) bytes[j] = Math.floor(Math.random() * 256);
+  }
   var slug = '';
-  for (var i = 0; i < 8; i++) slug += chars[Math.floor(Math.random() * chars.length)];
+  for (var i = 0; i < bytes.length; i++) slug += chars[bytes[i] % chars.length];
   return slug;
 }
 
@@ -11263,12 +11560,12 @@ async function compartilharSetlist() {
       try {
         var slug = ev._pubSlug || _gerarSlug();
         var dados = {
-          nome: ev.nome, data: ev.data || '', criadoEm: Date.now(),
+          uid: _getUid(), nome: ev.nome, data: ev.data || '', criadoEm: Date.now(),
           musicas: lista.map(function(s, i) {
             return { pos: i+1, nome: s.name, bpm: s.bpm || 0, tags: (s.tags||[]).join(', ') };
           })
         };
-        var ok = await window._fb._set('setlists_publicos/' + slug, dados, false);
+        var ok = await window._fb.criarSetlistPublico(slug, dados);
         if (ok) {
           ev._pubSlug = slug;
           _setlistPubSlug = slug;
@@ -11335,11 +11632,11 @@ async function compartilharMusica(id) {
       try {
         var slug = _gerarSlug();
         var dados = {
-          nome: s.name, artista: s.artista || '', bpm: s.bpm || 0,
+          uid: _getUid(), nome: s.name, artista: s.artista || '', bpm: s.bpm || 0,
           parts: (s.parts || []).map(function(p) { return { title: p.title || '', content: p.content || '' }; }),
           criadoEm: Date.now()
         };
-        var ok = await window._fb._set('musicas_publicas/' + slug, dados, false);
+        var ok = await window._fb.criarMusicaPublica(slug, dados);
         if (ok) {
           link = window.location.origin + window.location.pathname + '?musica=' + slug;
           textoShare += (link ? '\n\n' + link : '');
@@ -11365,7 +11662,7 @@ async function compartilharMusica(id) {
     document.getElementById('setlist-pub-lista').innerHTML = (s.parts || []).map(function(p, i) {
       return '<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:9px;">'
         + '<span style="font-size:11px;font-weight:800;color:rgba(255,255,255,0.25);min-width:18px;text-align:center;">' + (i+1) + '</span>'
-        + '<div style="flex:1;min-width:0;font-size:13px;font-weight:700;color:#fff;">' + ((p.title||'Parte').replace(/</g,'&lt;')) + '</div>'
+        + '<div style="flex:1;min-width:0;font-size:13px;font-weight:700;color:#fff;">' + escapeHtml(String(p.title || 'Parte')) + '</div>'
         + '</div>';
     }).join('');
     document.getElementById('setlist-pub-link').innerText = link || 'Toque em Compartilhar para enviar';
@@ -11385,6 +11682,7 @@ async function _verificarMusicaPublica() {
     var params = new URLSearchParams(window.location.search);
     var slug = params.get('musica');
     if (!slug) return false;
+    if (!/^[a-z0-9]{8,32}$/.test(slug)) { showToast('Link inválido.'); return true; }
 
     var view = document.getElementById('musica-recebida-view');
     if (!view) return false;
@@ -11495,6 +11793,7 @@ async function _verificarSetlistPublico() {
   var params = new URLSearchParams(window.location.search);
   var slug = params.get('setlist');
   if (!slug) return false;
+  if (!/^[a-z0-9]{8,32}$/.test(slug)) { showToast('Link inválido.'); return true; }
 
   var view = document.getElementById('setlist-readonly-view');
   if (!view) return false;
@@ -11521,14 +11820,14 @@ async function _verificarSetlistPublico() {
 
   var musicas = dados.musicas || [];
   document.getElementById('srv-lista').innerHTML = musicas.map(function(m) {
-    var tags = m.tags ? '<div style="font-size:10px;color:#0A9E6E;margin-top:2px;">' + m.tags + '</div>' : '';
+    var tags = m.tags ? '<div style="font-size:10px;color:#0A9E6E;margin-top:2px;">' + escapeHtml(String(m.tags)) + '</div>' : '';
     return '<div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);border-radius:10px;">'
-      + '<span style="font-size:12px;font-weight:800;color:rgba(255,255,255,0.25);min-width:22px;text-align:center;">' + (m.pos||'') + '</span>'
+      + '<span style="font-size:12px;font-weight:800;color:rgba(255,255,255,0.25);min-width:22px;text-align:center;">' + (Number(m.pos) || '') + '</span>'
       + '<div style="flex:1;min-width:0;">'
-      +   '<div style="font-size:15px;font-weight:800;color:#fff;">' + (m.nome||'').replace(/</g,'&lt;') + '</div>'
+      +   '<div style="font-size:15px;font-weight:800;color:#fff;">' + escapeHtml(String(m.nome || '')) + '</div>'
       +   tags
       + '</div>'
-      + '<span style="font-size:12px;font-weight:700;color:rgba(255,62,62,0.65);white-space:nowrap;">' + (m.bpm||'—') + ' BPM</span>'
+      + '<span style="font-size:12px;font-weight:700;color:rgba(255,62,62,0.65);white-space:nowrap;">' + (Number(m.bpm) || '—') + ' BPM</span>'
       + '</div>';
   }).join('');
   return true;
@@ -13291,13 +13590,7 @@ function enviarFrasePronta(frase) {
   // Salva estado + ultimoAviso em chamada única — sem race condition
   if (window._fb && myRoomCode) {
     var estado = capturarEstado ? capturarEstado() : {};
-    var onlineUids = [uid, ...Object.keys(_viewersOnline || {})];
-    window._fb._set && window._fb._set('salas/' + myRoomCode, {
-      estado: JSON.stringify(estado),
-      online: onlineUids,
-      // onlineCount NÃO é sobrescrito aqui — gerido por entrar/sairSalaFb
-      ultimoAviso: avisoObj
-    }, true).catch(function(){});
+    window._fb.atualizarEstadoSala(myRoomCode, estado, null, avisoObj).catch(function(){});
   }
   _salaAvisos && _salaAvisos.unshift({ texto: frase, hora: hora });
   _renderAvisosChat && _renderAvisosChat();
@@ -13892,8 +14185,8 @@ function enviarChatGlobal() {
   _chatGlobalAppendMsg(Object.assign({}, msg, { id: tempId }), true);
 
   // Envia para o Firebase
-  if (window._fb && window._fb._add) {
-    window._fb._add(_CHAT_GLOBAL_COL, msg).then(function(ok) {
+  if (window._fb && window._fb.enviarChatGlobal) {
+    window._fb.enviarChatGlobal(msg).then(function(ok) {
       if (!ok) {
         // Falhou — remove a mensagem temporária
         var el = document.querySelector('[data-id="' + tempId + '"]');
@@ -13953,8 +14246,8 @@ function _chatGlobalAppendMsg(msg, isTemp) {
 }
 
 function excluirChatGlobalMsg(id, btnEl) {
-  if (!id || !window._fb || !window._fb._delete) return;
-  window._fb._delete(_CHAT_GLOBAL_COL + '/' + id).then(function(ok) {
+  if (!id || !window._fb || !window._fb.excluirChatGlobalMsg) return;
+  window._fb.excluirChatGlobalMsg(id).then(function(ok) {
     if (ok && btnEl) {
       var msgEl = btnEl.closest('.chat-global-msg');
       if (msgEl) msgEl.remove();
@@ -15245,17 +15538,43 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
     const uid = _getUid();
     const estado = capturarEstado();
 
-    // Verifica se sala ainda existe (pode ter sido apagada)
-    const salaExistente = await window._fb.getSala(savedCode);
-
-    let ok;
-    if (salaExistente && salaExistente.hostUid === uid) {
-      // Sala ainda existe e é nossa — reativa com merge
-      ok = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
-    } else {
-      // Sala não existe ou é de outro host — recria do zero
-      ok = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
+    // Verifica a propriedade sem depender da consulta de participantes.
+    // Erro de rede/permissão NUNCA é tratado como sala inexistente.
+    const verificacao = await window._fb.verificarSalaReconexao(savedCode, uid);
+    if (!verificacao || verificacao.status === 'erro_rede') {
+      throw new Error('Não foi possível verificar a sala por falha de comunicação.');
     }
+    if (verificacao.status === 'permissao') {
+      isHost = false;
+      myRoomCode = null;
+      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+      if (st) st.innerText = 'Acesso negado ao verificar a sala. Entre novamente na sua conta.';
+      showToast('Não foi possível confirmar a propriedade da sala.');
+      return;
+    }
+    if (verificacao.status === 'outro_host') {
+      isHost = false;
+      myRoomCode = null;
+      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+      if (st) st.innerText = 'Este código agora pertence a outro anfitrião. Crie uma nova sala.';
+      showToast('Código de sala pertence a outro anfitrião.');
+      return;
+    }
+    if (verificacao.status === 'encerrada') {
+      isHost = false;
+      myRoomCode = null;
+      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+      if (st) st.innerText = 'A sala já foi encerrada. Crie uma nova sala.';
+      showToast('A sala já foi encerrada.');
+      return;
+    }
+    if (verificacao.status !== 'propria' && verificacao.status !== 'ausente') {
+      throw new Error('Estado de sala não reconhecido.');
+    }
+
+    // criarSalaFb faz nova leitura protegida antes de gravar: se outro host
+    // ocupar o código entre a verificação e a gravação, a operação é recusada.
+    const ok = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
 
     if (ok) {
       isHost = true;
@@ -15374,7 +15693,7 @@ function _iniciarListenerSolicitacoes() {
       if (!jaExiste) {
         adicionarNotif(n.tipo || 'event', n.titulo || 'Mensagem do Administrador', n.desc || '', n.id);
         // Marca como lida no Firebase
-        try { _fb._set && _fb._set('notificacoes/' + uid + '_' + n.id, { lida: true }, true); } catch(e) {}
+        try { _fb.marcarNotificacaoLida(uid, n.id).catch(function(){}); } catch(e) {}
       }
     });
   });
@@ -18988,10 +19307,15 @@ async function admGerarLinkInline() {
     var valMs = { '1h':3600000, '6h':21600000, '24h':86400000, '7d':604800000 };
     var expTs = Date.now() + (valMs[_admNavVal2] || 3600000);
     var link  = await window._fb.admCriarLinkSeguro(codigo, expTs);
+    if (!link) {
+      showToast('Links seguros estão temporariamente indisponíveis enquanto o fluxo de validação é implementado.', 'error');
+      if (btn) { btn.textContent = 'Gerar Link'; btn.disabled = false; }
+      return;
+    }
 
     var res = document.getElementById('adm-link-resultado');
     var box = document.getElementById('adm-link-box');
-    if (box) box.textContent = link || ('?' + codigo);
+    if (box) box.textContent = link;
     if (res) res.style.display = 'block';
     window._admLinkGerado = link;
     if (btn) { btn.textContent = 'Gerar Novo'; btn.disabled = false; }
@@ -19051,13 +19375,13 @@ async function admLibRemoverInline() {
     if (ok) {
       _admCache = _admCache.filter(function(x){ return x.uid !== _admLibUID; });
       admAtualizarStats(); admBuscar();
-      if (res) res.textContent = 'Conta removida. Delete no Firebase Auth Console.';
+      if (res) res.textContent = 'Conta e dados da autenticação removidos com sucesso.';
       var inp = document.getElementById('adm-lib-email');
       if (inp) inp.value = '';
       var btn = document.getElementById('adm-lib-remover-btn');
       if (btn) btn.style.display = 'none';
       _admLibUID = null;
-    } else { if (res) res.textContent = 'Erro ao remover — verifique as regras do Firestore.'; }
+    } else { if (res) res.textContent = 'Não foi possível concluir a exclusão no servidor. A operação pode estar pendente; verifique o status antes de tentar novamente.'; }
   } catch(e) { if (res) res.textContent = 'Erro: ' + e.message; }
 }
 
@@ -19361,7 +19685,7 @@ function admAcao(tipo) {
         admAtualizarStats(); admBuscar();
         showToast('Conta removida');
       } else {
-        showToast('Erro ao remover — verifique as regras do Firestore');
+        showToast('Não foi possível concluir a exclusão no servidor');
       }
       return;
     }
@@ -19402,7 +19726,7 @@ function admAbrirLiberarEmail() {
   overlay.innerHTML =
     '<div style="background:#111119;border:1px solid rgba(80,200,255,0.2);border-radius:18px;padding:24px 20px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:14px;">'
   + '<div style="font-size:15px;font-weight:900;color:#fff;">Liberar Email para Novo Cadastro</div>'
-  + '<div style="font-size:12px;color:rgba(255,255,255,0.4);line-height:1.5;">Busca o usuário pelo email e remove o registro do Firestore. Depois delete manualmente no Firebase Auth Console.</div>'
+  + '<div style="font-size:12px;color:rgba(255,255,255,0.4);line-height:1.5;">Busca o usuário pelo email e solicita a exclusão completa da conta e dos dados associados.</div>'
   + '<input id="_lib-email-input" type="email" inputmode="email" placeholder="email@exemplo.com" style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.05);border:1px solid rgba(80,200,255,0.3);border-radius:10px;color:#fff;font-size:13px;padding:11px 14px;outline:none;font-family:inherit;">'
   + '<div id="_lib-resultado" style="min-height:40px;font-size:12px;color:rgba(255,255,255,0.4);"></div>'
   + '<div style="display:flex;gap:10px;">'
@@ -19440,8 +19764,7 @@ async function admBuscarPorEmail() {
     + '<div style="color:rgba(255,255,255,0.4);margin-top:3px;">Status: ' + (encontrado.status||'ativo') + '</div>'
     + '<div style="color:rgba(255,255,255,0.4);">UID: ' + encontrado.uid + '</div>'
     + '</div>'
-    + '<button onclick="admConfirmarLiberar(\'' + encontrado.uid + '\',\'' + email + '\')" style="width:100%;padding:11px;border-radius:10px;background:#50c8ff;border:none;color:#000;font-size:13px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Remover do Firestore</button>'
-    + '<div style="margin-top:8px;font-size:10px;color:rgba(255,200,80,0.7);line-height:1.4;">Após isso, delete também no Firebase Auth Console para liberar completamente o email.</div>';
+    + '<div style="width:100%;padding:12px;border-radius:10px;background:rgba(255,170,0,0.08);border:1px solid rgba(255,170,0,0.2);color:rgba(255,200,80,0.9);font-size:12px;line-height:1.5;">Exclusão indisponível pelo aplicativo no plano Spark. O administrador deve usar o CLI local documentado, após prévia e backup verificado. Nenhum dado será removido por esta tela.</div>';
   } catch(e) {
     res.innerHTML = '<span style="color:#ff4444;">Erro: ' + _ve(e.message||String(e)) + '</span>';
   }
@@ -19458,15 +19781,15 @@ async function admConfirmarLiberar(uid, email) {
     admAtualizarStats(); admBuscar();
     if (res) res.innerHTML =
       '<div style="background:rgba(10,158,110,0.1);border:1px solid rgba(10,158,110,0.3);border-radius:8px;padding:12px;font-size:12px;line-height:1.6;">'
-    + '<b style="color:#fff;">Registro removido do Firestore!</b><br><br>'
-    + 'Agora acesse:<br>'
-    + '<b style="color:#ffaa00;">console.firebase.google.com</b><br>'
-    + '→ Authentication → Users<br>'
-    + '→ Busque: <b style="color:#50c8ff;">' + email + '</b><br>'
-    + '→ Clique nos 3 pontos → Delete account'
+    + '<b style="color:#fff;">Conta e dados removidos com sucesso!</b><br><br>'
+    + ''
+    + ''
+    + ''
+    + ''
+    + ''
     + '</div>';
   } else {
-    if (res) res.innerHTML = '<span style="color:#ff4444;">Erro ao remover. Verifique as regras do Firestore.</span>';
+    if (res) res.innerHTML = '<span style="color:#ff4444;">Nada foi excluído. No plano Spark, use o procedimento administrativo pelo CLI local após verificar o backup e confirmar o UID.</span>';
   }
 
   } catch(e) {
@@ -19487,39 +19810,26 @@ async function admReativarEmail() {
   overlay.style.cssText = _overlayBg().replace('100020','100025');
   overlay.innerHTML =
     '<div style="background:#111119;border:1px solid rgba(80,200,255,0.2);border-radius:18px;padding:24px 20px;width:100%;max-width:340px;display:flex;flex-direction:column;gap:14px;">'
-  + '<div style="font-size:15px;font-weight:900;color:#fff;">Liberar email para novo cadastro</div>'
+  + '<div style="font-size:15px;font-weight:900;color:#fff;">Exclusão de conta — plano Spark</div>'
   + '<div style="font-size:13px;color:rgba(255,255,255,0.5);line-height:1.6;">'
-  + 'Isso vai <b style="color:#fff;">apagar o registro</b> de <b style="color:#50c8ff;">' + nome + '</b> no Firestore.<br><br>'
+  + 'Conta selecionada: <b style="color:#50c8ff;">' + nome + '</b><br><br>'
   + 'Email: <b style="color:#fff;">' + (email||'não disponível') + '</b><br><br>'
-  + 'Para liberar completamente o email, você também precisa deletar o usuário no <b style="color:#ffaa00;">Firebase Console → Authentication</b>.'
+  + 'Esta tela não executa a exclusão. No plano Spark, o administrador precisa usar o CLI local documentado no repositório. A operação exige prévia, backup verificado e confirmação explícita do UID.'
   + '</div>'
   + '<div style="background:rgba(255,170,0,0.08);border:1px solid rgba(255,170,0,0.2);border-radius:10px;padding:12px;font-size:11px;color:rgba(255,200,80,0.9);line-height:1.5;">'
-  + '<b>Passo a passo:</b><br>'
-  + '1. Clique "Confirmar" abaixo (apaga do Firestore)<br>'
-  + '2. Acesse console.firebase.google.com<br>'
-  + '3. Authentication → Users<br>'
-  + '4. Busque o email e delete o usuário'
+  + '<b>Nenhuma alteração será feita nesta tela.</b><br>'
+  + 'Não será removido perfil, backup nem usuário do Firebase Authentication.'
   + '</div>'
   + '<div style="display:flex;gap:10px;margin-top:4px;">'
   + '<button id="_re-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>'
-  + '<button id="_re-confirm" style="flex:2;padding:12px;border-radius:12px;background:#50c8ff;border:none;color:#000;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Confirmar</button>'
+  + '<button id="_re-confirm" style="flex:2;padding:12px;border-radius:12px;background:#50c8ff;border:none;color:#000;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Entendi</button>'
   + '</div></div>';
   document.body.appendChild(overlay);
 
   document.getElementById('_re-cancel').onclick = function() { overlay.remove(); };
-  document.getElementById('_re-confirm').onclick = async function() {
+  document.getElementById('_re-confirm').onclick = function() {
     overlay.remove();
     admFecharAcao();
-    if (!u.uid) { showToast('UID não encontrado'); return; }
-    showToast('Removendo registro...');
-    var ok = await window._fb.admRemoverConta(u.uid);
-    if (ok) {
-      _admCache = _admCache.filter(function(x){ return x.uid !== u.uid; });
-      admAtualizarStats(); admBuscar();
-      showToast('Registro removido — delete o email no Firebase Auth Console');
-    } else {
-      showToast('Erro ao remover registro');
-    }
   };
 
   } catch(e) {
@@ -19587,39 +19897,26 @@ async function _excluirConfirmar() {
   if (btn) { btn.disabled = true; btn.textContent = 'Excluindo...'; }
 
   // 1. Deletar conta Firebase Auth (requer senha para reautenticar)
-  if (uid && !uid.startsWith('u_') && uid !== 'local' && uid !== 'admin_local' && window._fb) {
-    if (email && senha) {
-      const authResult = await window._fb.deletarContaAuth(email, senha);
-      if (!authResult.ok) {
-        if (msgEl) { msgEl.textContent = authResult.msg || 'Senha incorreta.'; msgEl.style.display = 'block'; }
-        if (btn) { btn.disabled = false; btn.textContent = 'Excluir permanentemente'; }
-        return; // não prossegue se senha errada
-      }
-    }
-    // 2. Deletar dados do Firestore (perfil + backup)
-    try {
-      var perfilRemovido = await window._fb.removerMeuPerfil(uid);
-      if (!perfilRemovido) throw new Error('Não foi possível remover o perfil do Firestore.');
-    } catch(e) {
-      if (msgEl) { msgEl.textContent = 'Não foi possível remover os dados do perfil. Tente novamente.'; msgEl.style.display = 'block'; }
+  if (uid && !uid.startsWith('u_') && uid !== 'local' && uid !== 'admin_local') {
+    if (!window._fb || typeof window._fb.deletarContaAuth !== 'function') {
+      if (msgEl) { msgEl.textContent = 'Firebase indisponível. Nenhum dado foi excluído; tente novamente quando a conexão voltar.'; msgEl.style.display = 'block'; }
       if (btn) { btn.disabled = false; btn.textContent = 'Excluir permanentemente'; }
       return;
     }
-    try {
-      var backupRemovido = await window._fb._delete('backups/' + uid);
-      if (!backupRemovido) throw new Error('Não foi possível remover o backup.');
-    } catch(e) {
-      if (msgEl) { msgEl.textContent = 'O perfil foi removido, mas o backup não pôde ser excluído. Solicite suporte antes de continuar.'; msgEl.style.display = 'block'; }
+    const authResult = await window._fb.deletarContaAuth(email, senha);
+    if (!authResult.ok) {
+      if (msgEl) { msgEl.textContent = authResult.msg || 'Não foi possível concluir a exclusão.'; msgEl.style.display = 'block'; }
       if (btn) { btn.disabled = false; btn.textContent = 'Excluir permanentemente'; }
       return;
     }
+    // A limpeza integral do Firestore e do Firebase Auth é feita pelo backend.
+    // Não executar exclusões adicionais no cliente após a confirmação do job.
   }
 
   _fecharExcluirConta();
   fecharModalPerfil();
 
-  // Marcar offline
-  if (typeof _fbMarcarOffline === 'function') _fbMarcarOffline();
+  // O backend já removeu presença e demais dados; não gravar novamente após a exclusão.
 
   // 3. Limpar TODO o localStorage
   const keysParaLimpar = [

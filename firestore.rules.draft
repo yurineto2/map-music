@@ -1,0 +1,480 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function owner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Custom Claims are verified by Firestore from the signed Firebase ID token.
+    // Never replace this with email, localStorage, PIN, or client-decoded claims.
+    function admin() {
+      return signedIn() && request.auth.token.get('admin', false) == true;
+    }
+
+    function acceptedFriend(uid) {
+      let me = request.auth.uid;
+      let outgoingPath = /databases/$(database)/documents/solicitacoes/$(me + '_' + uid);
+      let incomingPath = /databases/$(database)/documents/solicitacoes/$(uid + '_' + me);
+      return signedIn() && (
+        (exists(outgoingPath) && get(outgoingPath).data.status == 'aceito') ||
+        (exists(incomingPath) && get(incomingPath).data.status == 'aceito')
+      );
+    }
+
+    function roomHost(codigo) {
+      return signedIn()
+        && get(/databases/$(database)/documents/salas/$(codigo)).data.hostUid == request.auth.uid;
+    }
+
+    function roomMember(codigo) {
+      return signedIn() && (
+        roomHost(codigo) ||
+        exists(/databases/$(database)/documents/salas/$(codigo)/participantes/$(request.auth.uid))
+      );
+    }
+
+    function optionalProfileString(field, maxLength) {
+      return !(field in request.resource.data)
+        || request.resource.data[field] == null
+        || (request.resource.data[field] is string
+          && request.resource.data[field].size() <= maxLength);
+    }
+
+    function optionalProfileNumber(field, minValue, maxValue) {
+      return !(field in request.resource.data)
+        || request.resource.data[field] == null
+        || (request.resource.data[field] is number
+          && request.resource.data[field] >= minValue
+          && request.resource.data[field] <= maxValue);
+    }
+
+    function validPublicProfile(uid) {
+      return request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'uid','atualizadoEm','nome','nomeUsuario','instrumento','profileId',
+          'foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom',
+          'bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY',
+          'bannerPosX','bannerPosY','bannerZoom','nomeLower'
+        ])
+        && (!('atualizadoEm' in request.resource.data)
+          || request.resource.data.atualizadoEm is number)
+        && optionalProfileString('nome', 80)
+        && optionalProfileString('nomeUsuario', 40)
+        && optionalProfileString('instrumento', 60)
+        && optionalProfileString('profileId', 8)
+        && optionalProfileString('nomeLower', 80)
+        && optionalProfileString('foto', 700000)
+        && optionalProfileString('bannerFoto', 700000)
+        && optionalProfileString('bannerUrl', 2048)
+        && optionalProfileString('banner', 700000)
+        && optionalProfileNumber('fotoOffX', -100000, 100000)
+        && optionalProfileNumber('fotoOffY', -100000, 100000)
+        && optionalProfileNumber('fotoPosX', 0, 100)
+        && optionalProfileNumber('fotoPosY', 0, 100)
+        && optionalProfileNumber('fotoZoom', 0, 1000)
+        && optionalProfileNumber('bannerOffX', -100000, 100000)
+        && optionalProfileNumber('bannerOffY', -100000, 100000)
+        && optionalProfileNumber('bannerPosX', 0, 100)
+        && optionalProfileNumber('bannerPosY', 0, 100)
+        && optionalProfileNumber('bannerZoom', 0, 1000);
+    }
+
+    // Private user records. A user may create a pending account, but cannot
+    // promote themselves, change account status, or list other private users.
+    match /usuarios/{uid} {
+      allow get: if owner(uid) || admin();
+      allow list: if admin();
+
+      allow create: if admin() ||
+        (owner(uid)
+          && request.resource.data.uid == uid
+          && request.resource.data.status == 'pendente'
+          && request.resource.data.keys().hasOnly([
+            'uid','nome','nomeUsuario','email','instrumento','profileId',
+            'criadoEm','atualizadoEm','nomeLower','status','foto',
+            'fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom',
+            'bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY',
+            'bannerPosX','bannerPosY','bannerZoom'
+          ]));
+
+      allow update: if admin() ||
+        (owner(uid)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'nome','nomeUsuario','instrumento','profileId','foto',
+            'fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom',
+            'bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY',
+            'bannerPosX','bannerPosY','bannerZoom','nomeLower','atualizadoEm'
+          ]));
+      // Account deletion must run through the trusted administrative process.
+      // Client-side deletion would orphan the Firebase Authentication account.
+      allow delete: if false;
+    }
+
+    // Searchable display-only profile. Never store email, status, PIN, or links here.
+    match /perfis_publicos/{uid} {
+      allow get, list: if signedIn();
+      allow create: if owner(uid) && validPublicProfile(uid);
+      allow update: if owner(uid)
+        && request.resource.data.uid == resource.data.uid
+        && validPublicProfile(uid);
+      allow delete: if admin() || owner(uid);
+    }
+
+    // Social link is visible only to the owner, an admin, or an accepted friend.
+    match /perfis_links/{uid} {
+      allow get: if owner(uid) || admin() || acceptedFriend(uid);
+      allow list: if false;
+      allow create, update: if owner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly(['uid','link','atualizadoEm'])
+        && request.resource.data.link is string
+        && request.resource.data.link.size() <= 2048
+        && request.resource.data.link.matches('^https://[^ ]+$');
+      allow delete: if owner(uid) || admin();
+    }
+
+    // Friend requests: participants can read/delete; only recipient can decide.
+    match /solicitacoes/{solId} {
+      allow get, list: if signedIn()
+        && (resource.data.de == request.auth.uid || resource.data.para == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.de == request.auth.uid
+        && request.resource.data.para is string
+        && request.resource.data.para != request.auth.uid
+        && solId == request.auth.uid + '_' + request.resource.data.para
+        && request.resource.data.status == 'pendente'
+        && request.resource.data.deNome is string
+        && request.resource.data.deNome.size() <= 80
+        && request.resource.data.deInst is string
+        && request.resource.data.deInst.size() <= 60
+        && request.resource.data.paraNome is string
+        && request.resource.data.paraNome.size() <= 80
+        && request.resource.data.paraInst is string
+        && request.resource.data.paraInst.size() <= 60
+        && request.resource.data.keys().hasOnly([
+          'de','deNome','deInst','para','paraNome','paraInst','status'
+        ]);
+      allow update: if signedIn() && (
+        // O destinatário só pode decidir uma solicitação ainda pendente.
+        (resource.data.para == request.auth.uid
+          && resource.data.status == 'pendente'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status in ['aceito','recusado'])
+        ||
+        // O remetente pode reenviar uma solicitação recusada, sem trocar participantes.
+        (resource.data.de == request.auth.uid
+          && resource.data.status == 'recusado'
+          && request.resource.data.de == resource.data.de
+          && request.resource.data.para == resource.data.para
+          && request.resource.data.status == 'pendente'
+          && request.resource.data.deNome is string
+          && request.resource.data.deNome.size() <= 80
+          && request.resource.data.deInst is string
+          && request.resource.data.deInst.size() <= 60
+          && request.resource.data.paraNome is string
+          && request.resource.data.paraNome.size() <= 80
+          && request.resource.data.paraInst is string
+          && request.resource.data.paraInst.size() <= 60
+          && request.resource.data.keys().hasOnly([
+            'de','deNome','deInst','para','paraNome','paraInst','status'
+          ]))
+      );
+      allow delete: if signedIn()
+        && (resource.data.de == request.auth.uid || resource.data.para == request.auth.uid);
+    }
+
+    // Notifications are private to the recipient. Admin messages require claim.
+    match /notificacoes/{notifId} {
+      allow get, list: if signedIn() && resource.data.para == request.auth.uid;
+      allow create: if
+        (admin()
+          && request.resource.data.tipo == 'admin_msg'
+          && request.resource.data.origem == 'admin'
+          && request.resource.data.lida == false
+          && request.resource.data.para is string
+          && request.resource.data.id is string
+          && request.resource.data.titulo is string
+          && request.resource.data.titulo.size() <= 120
+          && request.resource.data.desc is string
+          && request.resource.data.desc.size() <= 500
+          && notifId == request.resource.data.para + '_' + request.resource.data.id
+          && request.resource.data.keys().hasOnly([
+            'id','para','lida','tipo','titulo','desc','criadoEm','icone','origem','ts'
+          ]))
+        ||
+        (signedIn()
+          && request.resource.data.tipo == 'convite_sala'
+          && request.resource.data.de == request.auth.uid
+          && request.resource.data.para is string
+          && request.resource.data.para != request.auth.uid
+          && request.resource.data.lida == false
+          && request.resource.data.codigo is string
+          && request.resource.data.codigo.matches('^[0-9]{4}$')
+          && acceptedFriend(request.resource.data.para)
+          && exists(/databases/$(database)/documents/salas/$(request.resource.data.codigo))
+          && get(/databases/$(database)/documents/salas/$(request.resource.data.codigo)).data.hostUid == request.auth.uid
+          && get(/databases/$(database)/documents/salas/$(request.resource.data.codigo)).data.ativa == true
+          && request.resource.data.titulo is string
+          && request.resource.data.titulo.size() <= 120
+          && request.resource.data.desc is string
+          && request.resource.data.desc.size() <= 500
+          && request.resource.data.deNome is string
+          && request.resource.data.deNome.size() <= 80
+          && request.resource.data.id is string
+          && notifId == request.resource.data.para + '_' + request.resource.data.id
+          && request.resource.data.keys().hasOnly([
+            'id','para','lida','tipo','titulo','desc','criadoEm','codigo','de','deNome'
+          ]));
+      allow update: if signedIn()
+        && resource.data.para == request.auth.uid
+        && resource.data.lida == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lida'])
+        && request.resource.data.lida == true;
+      allow delete: if admin() || (signedIn() && resource.data.para == request.auth.uid);
+    }
+
+    // Backups and statistics are private to their owner.
+    match /backups/{uid} {
+      allow get: if owner(uid) || admin();
+      allow list: if false;
+      allow create: if owner(uid)
+        && request.resource.data.keys().hasOnly([
+          'musicas','eventos','total','totalEventos','updatedAt'
+        ])
+        && (!('musicas' in request.resource.data)
+          || (request.resource.data.musicas is string && request.resource.data.musicas.size() <= 850000))
+        && (!('eventos' in request.resource.data)
+          || (request.resource.data.eventos is string && request.resource.data.eventos.size() <= 850000));
+      // Legacy fields may remain untouched during a backup refresh. Only the
+      // documented backup fields can be added or changed by the owner.
+      allow update: if owner(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'musicas','eventos','total','totalEventos','updatedAt'
+        ])
+        && (!('musicas' in request.resource.data)
+          || (request.resource.data.musicas is string && request.resource.data.musicas.size() <= 850000))
+        && (!('eventos' in request.resource.data)
+          || (request.resource.data.eventos is string && request.resource.data.eventos.size() <= 850000));
+      allow delete: if owner(uid) || admin();
+    }
+
+    match /estatisticas/{uid} {
+      allow get: if owner(uid) || admin();
+      allow list: if false;
+      allow create: if owner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'uid','totalMusicas','totalEventos','bpmMedio','ultimaMusica'
+        ])
+        && (!('totalMusicas' in request.resource.data) || request.resource.data.totalMusicas is number)
+        && (!('totalEventos' in request.resource.data) || request.resource.data.totalEventos is number)
+        && (!('bpmMedio' in request.resource.data) || request.resource.data.bpmMedio is number)
+        && (!('ultimaMusica' in request.resource.data)
+          || request.resource.data.ultimaMusica == null
+          || request.resource.data.ultimaMusica is string);
+      // Existing legacy fields may remain untouched; only known statistic fields can change.
+      allow update: if owner(uid)
+        && resource.data.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'totalMusicas','totalEventos','bpmMedio','ultimaMusica'
+        ])
+        && (!('totalMusicas' in request.resource.data) || request.resource.data.totalMusicas is number)
+        && (!('totalEventos' in request.resource.data) || request.resource.data.totalEventos is number)
+        && (!('bpmMedio' in request.resource.data) || request.resource.data.bpmMedio is number)
+        && (!('ultimaMusica' in request.resource.data)
+          || request.resource.data.ultimaMusica == null
+          || request.resource.data.ultimaMusica is string);
+      allow delete: if owner(uid) || admin();
+    }
+
+    // Presence is visible only to the owner and accepted friends.
+    match /presenca/{uid} {
+      allow get: if owner(uid) || admin() || acceptedFriend(uid);
+      allow list: if false;
+      allow create, update: if owner(uid)
+        && request.resource.data.keys().hasOnly([
+          'uid','nome','instrumento','online','onlineEm'
+        ])
+        && request.resource.data.uid == uid
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() <= 80
+        && request.resource.data.instrumento is string
+        && request.resource.data.instrumento.size() <= 60;
+      allow delete: if owner(uid) || admin();
+    }
+
+    // A room's main document is controlled by its host.
+    match /salas/{codigo} {
+      // Código curto não é autorização: sala só pode ser lida pelo host,
+      // por amigo aceito do host ou por participante já registrado.
+      allow get: if signedIn() && (
+        resource.data.hostUid == request.auth.uid
+        || acceptedFriend(resource.data.hostUid)
+        || exists(/databases/$(database)/documents/salas/$(codigo)/participantes/$(request.auth.uid))
+      );
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.codigo == codigo
+        && request.resource.data.hostNome is string
+        && request.resource.data.hostNome.size() <= 80
+        && request.resource.data.estado is string
+        && request.resource.data.estado.size() <= 250000
+        && codigo.matches('^[0-9]{4}$')
+        && request.resource.data.keys().hasOnly([
+          'codigo','hostUid','hostNome','estado','ativa','onlineCount'
+        ]);
+      allow update: if signedIn()
+        && resource.data.hostUid == request.auth.uid
+        && request.resource.data.hostUid == resource.data.hostUid
+        && request.resource.data.codigo == resource.data.codigo
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'hostNome','estado','ativa','onlineCount','ultimoAviso'
+        ]);
+      allow delete: if admin() || (signedIn() && resource.data.hostUid == request.auth.uid);
+
+      match /participantes/{uid} {
+        // Somente anfitrião ou participante já registrado pode consultar a lista.
+        allow get, list: if roomMember(codigo);
+        allow create, update: if owner(uid)
+          && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true
+          && acceptedFriend(get(/databases/$(database)/documents/salas/$(codigo)).data.hostUid)
+          && request.resource.data.uid == uid
+          && request.resource.data.keys().hasOnly(['uid','nome','entrouEm'])
+          && request.resource.data.nome is string
+          && request.resource.data.nome.size() <= 80;
+        allow delete: if owner(uid) || admin();
+      }
+
+      // The client no longer writes room presence events to this legacy path.
+      // Historical documents remain stored, but this path is closed.
+      match /mensagens/{msgId} {
+        allow read, write: if false;
+      }
+    }
+
+    // Public share links: allow direct document reads, never collection listing.
+    match /setlists_publicos/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && slug.matches('^[a-z0-9]{8,32}$')
+        && request.resource.data.keys().hasOnly(['uid','nome','data','criadoEm','musicas'])
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() <= 160
+        && request.resource.data.data is string
+        && request.resource.data.data.size() <= 20
+        && request.resource.data.musicas is list
+        && request.resource.data.musicas.size() <= 100;
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.keys().hasOnly(['uid','nome','data','criadoEm','musicas'])
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() <= 160
+        && request.resource.data.data is string
+        && request.resource.data.data.size() <= 20
+        && request.resource.data.musicas is list
+        && request.resource.data.musicas.size() <= 100
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome','data','criadoEm','musicas']);
+      allow delete: if admin() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    match /musicas_publicas/{slug} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && slug.matches('^[a-z0-9]{8,32}$')
+        && request.resource.data.keys().hasOnly(['uid','nome','artista','bpm','parts','criadoEm'])
+        && (!('bpm' in request.resource.data) || (request.resource.data.bpm is number && request.resource.data.bpm >= 0 && request.resource.data.bpm <= 400))
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() <= 160
+        && request.resource.data.artista is string
+        && request.resource.data.artista.size() <= 160
+        && request.resource.data.parts is list
+        && request.resource.data.parts.size() <= 100;
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.keys().hasOnly(['uid','nome','artista','bpm','parts','criadoEm'])
+        && (!('bpm' in request.resource.data) || (request.resource.data.bpm is number && request.resource.data.bpm >= 0 && request.resource.data.bpm <= 400))
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() <= 160
+        && request.resource.data.artista is string
+        && request.resource.data.artista.size() <= 160
+        && request.resource.data.parts is list
+        && request.resource.data.parts.size() <= 100
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome','artista','bpm','parts','criadoEm']);
+      allow delete: if admin() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // Legacy private collections. Owner-scoped reads require migrated ownerUid.
+    match /shows_voc/{docId} {
+      allow get, list: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+      allow delete: if admin() || (signedIn() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /letras_voc/{docId} {
+      allow get, list: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+      allow delete: if admin() || (signedIn() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    // Chat is authenticated; author is immutable and controls deletion.
+    match /chat_global/{msgId} {
+      allow get, list: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.texto is string
+        && request.resource.data.texto.size() > 0
+        && request.resource.data.texto.size() <= 1000
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() <= 80
+        && request.resource.data.instrumento is string
+        && request.resource.data.instrumento.size() <= 60
+        && request.resource.data.foto is string
+        && request.resource.data.foto.size() <= 100000
+        && request.resource.data.hora is string
+        && request.resource.data.hora.size() <= 12
+        && request.resource.data.keys().hasOnly([
+          'uid','nome','instrumento','foto','texto','hora','_t'
+        ]);
+      allow update: if false;
+      allow delete: if admin() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // Friendship is derived from accepted requests; old duplicate docs are unused.
+    match /amigos/{docId} {
+      allow read, write: if false;
+    }
+
+    // Secure-link creation has no working consumer in the current client.
+    match /links_seguros/{token} {
+      allow read, write: if false;
+    }
+
+    // Default deny for every collection not explicitly listed above.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
