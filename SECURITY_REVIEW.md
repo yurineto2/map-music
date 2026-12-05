@@ -302,3 +302,27 @@ Commit `499250a4535b8e9940b6cb358c9a855946ff9b51`:
 4. Ensaiar o CLI com dados exclusivamente sintéticos em emulador e revisar permissões IAM antes de qualquer operação real.
 
 **Estado:** as correções de integridade de salas passaram no CI em emuladores. A exclusão integral ainda não pode ser declarada completa enquanto a coleção legada `amigos` e a retenção de dados locais/jobs não tiverem tratamento definido. Nenhuma operação foi executada em produção.
+
+
+## Atualização de validação e auditoria — 05/12/2026 (commit f15dcc2a)
+
+### CI confirmado no commit atual
+
+- Firestore Rules Tests — execuções #200 (push) e #201 (pull request): **66/66 testes aprovados, zero falhas, zero cancelados e zero ignorados**.
+- Account deletion backend tests — execuções #77 (push) e #78 (pull request): concluídas com sucesso. A bateria integrada informa **15/15 testes aprovados, zero falhas, zero cancelados e zero ignorados**.
+- As falhas anteriores #198/#199 e #75/#76 pertenciam ao commit intermediário `e95d4257`. O teste que falhou foi `auditoria consulta somente as coleções previstas`: a expectativa do teste não reconhecia as duas coleções de destino. A correção entrou no commit seguinte e as execuções do commit atual passaram.
+
+### Auditoria somente leitura ampliada
+
+- O script `scripts/audit-firestore-readonly.js` agora consulta seis coleções: `usuarios`, `amigos`, `shows_voc`, `letras_voc`, `perfis_publicos` e `perfis_links`.
+- Também contabiliza perfis/links de destino existentes e vínculos com UIDs ainda presentes em `usuarios`, sem imprimir identificadores ou dados pessoais.
+- A alteração do script foi validada no CI, mas a nova auditoria em produção ainda não foi executada. Ela requer o computador e a identidade de leitura configurada.
+
+### Estado de release
+
+- PR #1 continua aberto em modo draft; branch `security/firestore-hardening`, commit atual `f15dcc2adb348c2990ebe1abaca92af8298fb9fd`.
+- Não houve deploy das regras, migração APPLY ou publicação do aplicativo. Produção e branch original permanecem intactas.
+- Próxima ação operacional: executar a auditoria ampliada somente leitura em produção e revisar os resultados antes de qualquer migração. Em paralelo, concluir compatibilidade do cliente com as regras e os testes funcionais em navegador/tablet.
+- A migração APPLY permanece bloqueada até que backup restaurável e rollback automatizado sejam comprovados. Os documentos legados sem proprietário resolvido e o ID reservado continuam preservados.
+
+**Conclusão:** o commit atual está verde nas duas baterias do CI. Isso elimina a regressão do teste de auditoria, mas não equivale à aprovação de produção nem libera publicação.
