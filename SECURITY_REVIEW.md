@@ -179,3 +179,35 @@ GitHub Actions, execução de 05/12/2026:
 6. Os jobs de exclusão são retidos na coleção interna para rastreabilidade; política de retenção/expurgo deve ser definida antes de produção.
 
 **Status:** backend implementado e testes de serviço aprovados em emuladores. Não publicar ainda. Não houve deploy, exclusão real, alteração das regras de produção ou migração de dados.
+
+
+## Adaptação ao plano gratuito Spark — 05/12/2026
+
+O proprietário confirmou que não contratará plano pago. A exclusão via Cloud Functions não será implantada.
+
+### Alterações na branch isolada
+
+- Adicionado `scripts/process-account-deletion.js`: rotina administrativa local usando Firebase Admin SDK e Application Default Credentials, sem chave JSON e sem Cloud Functions.
+- Adicionada documentação `scripts/ACCOUNT_DELETION_SPARK.md` com pré-requisitos, IAM mínimo, autenticação ADC, prévia e aplicação.
+- A rotina opera em modo somente leitura por padrão. A aplicação exige simultaneamente `--apply`, `--confirm-uid` com o UID exato e `--backup-confirmed`.
+- A rotina reutiliza o serviço de exclusão por etapas já testado; protege UIDs reservados e contas com Custom Claim `admin=true`; preserva letras vocais sem proprietário inequívoco e salas de outros anfitriões.
+- O cliente deixou de chamar URLs de Cloud Functions inexistentes no plano Spark. As opções de exclusão própria e administrativa informam que o processamento precisa ser feito pelo administrador fora do aplicativo, em vez de aparentar uma exclusão concluída.
+- Nenhuma regra Firestore foi aberta para permitir que clientes removam dados de terceiros.
+
+### Validação automatizada desta adaptação
+
+- GitHub Actions, execução 47520768363: **55 testes aprovados, 0 falhas**.
+- Inclui quatro testes novos da CLI: modo de prévia por padrão, leitura das flags explícitas de aplicação/backup e rejeição de argumentos inválidos.
+- Os testes da CLI validam a segurança dos argumentos, não executam exclusão contra produção nem substituem um teste operacional com emuladores.
+- A rotina ainda precisa ser ensaiada em ambiente local/emulador antes de qualquer uso real.
+
+### Limitação funcional assumida no Spark
+
+A exclusão de conta não é automática nem instantânea dentro do aplicativo. Um administrador precisa executar a rotina localmente. A exclusão administrativa não está disponível no painel web. Essa limitação deve ser aceita explicitamente antes da publicação; se exclusão imediata pelo próprio usuário for requisito obrigatório, o aplicativo ainda não está pronto para publicar.
+
+### Estado de produção
+
+- Nenhuma função foi implantada.
+- Nenhuma regra foi implantada.
+- Nenhum dado de produção foi alterado ou removido.
+- Nenhum upgrade ou cobrança foi ativado.
