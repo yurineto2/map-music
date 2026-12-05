@@ -91,6 +91,7 @@ test('legacy vocal lyrics without ownerUid are not selected for deletion', async
 test('reserved account identifiers are protected', () => {
   assert.ok(RESERVED_UIDS.has('admin'));
   assert.ok(RESERVED_UIDS.has('admin_local'));
+  assert.ok(RESERVED_UIDS.has('local'));
 });
 
 test('Auth deletion is not attempted until all data stages have completed', async () => {
