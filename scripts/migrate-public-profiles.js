@@ -225,7 +225,7 @@ async function main() {
       validUserIds.add(uid);
       profileAudit.add(uid, source);
 
-      const profileValidation = validatePublicProfileSource(source);
+      const profileValidation = validatePublicProfileSource(source, uid);
       if (!profileValidation.valid) {
         invalidProfiles++;
         skipped++;
