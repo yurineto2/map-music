@@ -205,6 +205,11 @@ test('participante só cria sua própria presença em sala ativa', async () => {
     ativa: true,
     onlineCount: 1
   });
+  await seed('solicitacoes/host_alice', {
+    de: 'host',
+    para: 'alice',
+    status: 'aceito'
+  });
 
   const alice = dbFor('alice');
   await assertSucceeds(setDoc(doc(alice, 'salas/1234/participantes/alice'), {
@@ -320,6 +325,47 @@ test('somente destinatário pode aceitar solicitação pendente', async () => {
   await assertFails(updateDoc(doc(bob, 'solicitacoes/alice_bob'), { status: 'pendente' }));
 });
 
+test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente', async () => {
+  await seed('salas/1234', {
+    codigo: '1234',
+    hostUid: 'alice',
+    hostNome: 'Alice',
+    estado: '{}',
+    ativa: true,
+    onlineCount: 1
+  });
+  await seed('solicitacoes/alice_bob', { de: 'alice', para: 'bob', status: 'aceito' });
+
+  const alice = dbFor('alice');
+  const payload = {
+    id: 'invite1',
+    para: 'bob',
+    lida: false,
+    tipo: 'convite_sala',
+    titulo: 'Alice convidou você',
+    desc: 'Entre na sala 1234',
+    criadoEm: Date.now(),
+    codigo: '1234',
+    de: 'alice',
+    deNome: 'Alice'
+  };
+  await assertSucceeds(setDoc(doc(alice, 'notificacoes/bob_invite1'), payload));
+
+  const unauthorized = { ...payload, id: 'invite2', para: 'carol' };
+  await assertFails(setDoc(doc(alice, 'notificacoes/carol_invite2'), unauthorized));
+
+  await seed('salas/5678', {
+    codigo: '5678',
+    hostUid: 'bob',
+    hostNome: 'Bob',
+    estado: '{}',
+    ativa: true,
+    onlineCount: 1
+  });
+  const wrongRoom = { ...payload, id: 'invite3', codigo: '5678' };
+  await assertFails(setDoc(doc(alice, 'notificacoes/bob_invite3'), wrongRoom));
+});
+
 test('notificação só pode ser consultada pelo destinatário', async () => {
   await seed('notificacoes/alice_notice1', {
     id: 'notice1',
@@ -426,7 +472,12 @@ test('somente anfitrião pode alterar estado ou encerrar sala', async () => {
   const alice = dbFor('alice');
   const bob = dbFor('bob');
 
+  await seed('solicitacoes/alice_bob', { de: 'alice', para: 'bob', status: 'aceito' });
+  const carol = dbFor('carol');
+
+  await assertSucceeds(getDoc(doc(alice, 'salas/2468')));
   await assertSucceeds(getDoc(doc(bob, 'salas/2468')));
+  await assertFails(getDoc(doc(carol, 'salas/2468')));
   await assertSucceeds(updateDoc(doc(alice, 'salas/2468'), { estado: '{"song":"x"}' }));
   await assertFails(updateDoc(doc(bob, 'salas/2468'), { ativa: false }));
   await assertFails(updateDoc(doc(alice, 'salas/2468'), { hostUid: 'bob' }));
