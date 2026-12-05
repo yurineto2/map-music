@@ -27,5 +27,5 @@ test('auditoria consulta somente as coleções previstas', () => {
   const collections = [...auditScript.matchAll(/scanCollection\(db,\s*admin,\s*'([^']+)'/g)]
     .map(match => match[1])
     .sort();
-  assert.deepEqual(collections, ['amigos', 'letras_voc', 'shows_voc', 'usuarios']);
+  assert.deepEqual(collections, ['amigos', 'letras_voc', 'perfis_links', 'perfis_publicos', 'shows_voc', 'usuarios']);
 });
