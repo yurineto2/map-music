@@ -260,14 +260,16 @@ async function main() {
       refs.push(db.collection('perfis_publicos').doc(candidate.uid));
       if (candidate.socialLink) refs.push(db.collection('perfis_links').doc(candidate.uid));
     }
-    const snapshots = await db.getAll(...refs);
-    for (let i = 0; i < snapshots.length; i++) {
-      const snap = snapshots[i];
-      if (!snap.exists) continue;
-      const isLink = snap.ref.parent.id === 'perfis_links';
-      if (isLink) existingLinkTargets++;
-      else existingPublicTargets++;
-      destinationConflicts.push(isLink ? 'existing_public_link_target' : 'existing_public_profile_target');
+    for (let refOffset = 0; refOffset < refs.length; refOffset += PAGE_SIZE) {
+      const refSlice = refs.slice(refOffset, refOffset + PAGE_SIZE);
+      const snapshots = await db.getAll(...refSlice);
+      for (const snap of snapshots) {
+        if (!snap.exists) continue;
+        const isLink = snap.ref.parent.id === 'perfis_links';
+        if (isLink) existingLinkTargets++;
+        else existingPublicTargets++;
+        destinationConflicts.push(isLink ? 'existing_public_link_target' : 'existing_public_profile_target');
+      }
     }
   }
 
