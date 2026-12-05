@@ -340,6 +340,39 @@ test('somente destinatário pode aceitar solicitação pendente', async () => {
   await assertFails(updateDoc(doc(bob, 'solicitacoes/alice_bob'), { status: 'pendente' }));
 });
 
+test('remetente pode reenviar solicitação recusada sem trocar participantes', async () => {
+  await seed('solicitacoes/alice_bob', {
+    de: 'alice',
+    deNome: 'Alice',
+    deInst: 'Voz',
+    para: 'bob',
+    paraNome: 'Bob',
+    paraInst: 'Guitarra',
+    status: 'recusado'
+  });
+  const alice = dbFor('alice');
+  const mallory = dbFor('mallory');
+
+  await assertSucceeds(updateDoc(doc(alice, 'solicitacoes/alice_bob'), {
+    de: 'alice',
+    deNome: 'Alice Atualizada',
+    deInst: 'Voz',
+    para: 'bob',
+    paraNome: 'Bob',
+    paraInst: 'Guitarra',
+    status: 'pendente'
+  }));
+  await assertFails(updateDoc(doc(mallory, 'solicitacoes/alice_bob'), {
+    de: 'mallory',
+    deNome: 'Mallory',
+    deInst: 'Voz',
+    para: 'bob',
+    paraNome: 'Bob',
+    paraInst: 'Guitarra',
+    status: 'pendente'
+  }));
+});
+
 test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente', async () => {
   await seed('salas/1234', {
     codigo: '1234',
