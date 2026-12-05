@@ -543,26 +543,52 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     let last = null;
     let stopped = false;
     let errCount = 0;
+    let timer = null;
+
+    function schedule(delay) {
+      if (!stopped) timer = setTimeout(check, delay);
+    }
+
     async function check() {
       if (stopped) return;
-      // Pausa quando app está em background — resgenda para verificar novamente
-      if (window._appPaused) { setTimeout(check, 2000); return; }
+      if (window._appPaused) {
+        schedule(2000);
+        return;
+      }
+
       try {
-        const rows = await _query(col, filters);
+        // Consultas de polling precisam distinguir erro de resultado vazio.
+        // Sem strict=true, _query converte HTTP/rede em [] e pode apagar
+        // visualmente listas de amigos/notificações durante uma falha.
+        const rows = await _query(col, filters, null, undefined, true);
+        if (stopped) return;
         errCount = 0;
         const str = JSON.stringify(rows);
-        if (str !== last) { last = str; callback(rows); }
+        if (str !== last) {
+          last = str;
+          callback(rows);
+        }
       } catch(e) {
         errCount++;
       }
+
       if (!stopped) {
-        // Backoff exponencial em caso de erros: max 5 min
-        var delay = errCount > 3 ? Math.min(intervalMs * Math.pow(2, errCount - 3), 300000) : intervalMs;
-        setTimeout(check, delay);
+        // Preserva o último estado conhecido durante falhas e reduz carga.
+        const delay = errCount > 0
+          ? Math.min(intervalMs * Math.pow(2, Math.min(errCount, 7)), 300000)
+          : intervalMs;
+        schedule(delay);
       }
     }
+
     check();
-    return function() { stopped = true; };
+    return function() {
+      stopped = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
   }
 
   // ── API pública ──────────────────────────────────────────────────────────────
