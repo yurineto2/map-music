@@ -29,7 +29,7 @@ test('mensagem de erro 403 nunca recomenda liberar leitura e gravação globalme
 
 test('somente os dois links públicos por slug podem dispensar autenticação', () => {
   const anonymousReads = source.match(/_get\(['"](?:musicas_publicas|setlists_publicos)\//g) || [];
-  const anonymousOptions = source.split('\\n').filter(line => !line.trim().startsWith('//') && /auth:\\s*false/.test(line));
+  const anonymousOptions = source.split(String.fromCharCode(10)).filter(line => !line.trim().startsWith('//') && /auth:\\s*false/.test(line));
   assert.equal(anonymousReads.length, 2);
   assert.equal(anonymousOptions.length, 2);
   assert.match(source, /_get\('musicas_publicas\/' \+ slug, \{ auth: false \}\)/);
