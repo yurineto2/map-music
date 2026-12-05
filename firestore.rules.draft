@@ -530,47 +530,6 @@ service cloud.firestore {
     }
 
     // A room's main document is controlled by its host.
-    match /salas/{codigo} {
-      allow get: if signedIn();
-      allow list: if false;
-      allow create: if signedIn()
-        && request.resource.data.hostUid == request.auth.uid
-        && request.resource.data.codigo == codigo
-        && request.resource.data.hostNome is string
-        && request.resource.data.hostNome.size() <= 80
-        && request.resource.data.estado is string
-        && request.resource.data.estado.size() <= 250000
-        && codigo.matches('^[0-9]{4}$')
-        && request.resource.data.keys().hasOnly([
-          'codigo','hostUid','hostNome','estado','ativa','onlineCount'
-        ]);
-      allow update: if signedIn()
-        && resource.data.hostUid == request.auth.uid
-        && request.resource.data.hostUid == resource.data.hostUid
-        && request.resource.data.codigo == resource.data.codigo
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'hostNome','estado','ativa','onlineCount','ultimoAviso'
-        ]);
-      allow delete: if admin() || (signedIn() && resource.data.hostUid == request.auth.uid);
-
-      match /participantes/{uid} {
-        // Somente anfitrião ou participante já registrado pode consultar a lista.
-        allow get, list: if roomMember(codigo);
-        allow create, update: if owner(uid)
-          && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true
-          && request.resource.data.uid == uid
-          && request.resource.data.keys().hasOnly(['uid','nome','entrouEm'])
-          && request.resource.data.nome is string
-          && request.resource.data.nome.size() <= 80;
-        allow delete: if owner(uid) || admin();
-      }
-
-      // The client no longer writes room presence events to this legacy path.
-      // Historical documents remain stored, but this path is closed.
-      match /mensagens/{msgId} {
-        allow read, write: if false;
-      }
-    }
 
     // Public share links: allow direct document reads, never collection listing.
     match /setlists_publicos/{slug} {
