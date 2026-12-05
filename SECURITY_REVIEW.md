@@ -96,3 +96,26 @@ Nenhum documento foi criado, alterado ou apagado durante a auditoria.
 6. Somente depois, solicitar autorização separada para implantar regras e publicar o aplicativo.
 
 **Conclusão:** houve avanço verificável e os 50 testes automatizados passaram. O Map Music Pro ainda não está liberado para publicação; a migração dos perfis, a compatibilidade integral e a implantação segura continuam pendentes.
+## Estado atualizado — 05/12/2026
+
+Este bloco substitui as afirmações de status mais antigas acima, que registravam ausência de testes e de configuração do emulador.
+
+- A branch `security/firestore-hardening` agora contém `firestore.rules.draft`, configuração de teste do Firebase Emulator Suite, testes de regras, testes de helpers de migração, auditoria somente leitura e teste de sintaxe de scripts inline.
+- Correção aplicada: verificação de disponibilidade de nome usa consulta estrita e falha fechada diante de erro HTTP/rede; as demais consultas mantêm o comportamento legado.
+- Correção aplicada no rascunho de regras: leitura da subcoleção `salas/{codigo}/participantes` limitada ao anfitrião ou a usuário já registrado na sala.
+- CI no GitHub Actions: execução 47453597969 concluída com sucesso, **50 testes aprovados e 0 falhas**. Inclui testes do Firestore Emulator Suite e análise sintática dos scripts inline. Não substitui teste funcional manual no navegador/tablet.
+- Auditoria real de produção executada anteriormente com identidade de leitura somente. Resultado agregado: `usuarios` examinados 3 (2 elegíveis, 1 ID reservado/inválido); `shows_voc` examinados 0; `letras_voc` examinados 2, ambos sem proprietário inferível com segurança. Nenhum dado foi escrito, alterado ou apagado.
+- Os dois documentos antigos de `letras_voc` e o documento com ID reservado em `usuarios` permanecem preservados. Nenhuma migração APPLY foi executada.
+- A regra draft ainda requer revisão de compatibilidade dos fluxos de salas, solicitações, notificações, chat, backups, estatísticas, perfis e links públicos. Em particular, a leitura do documento principal de sala continua permitida a qualquer usuário autenticado para não bloquear o fluxo de descoberta/entrada antes de existir um mecanismo de convite/entrada testado.
+- `firestore.rules.draft` não foi implantado. As regras de produção permanecem inalteradas; nenhuma publicação foi feita.
+- A branch original `feature/firebase-session` permanece sem alterações.
+
+## Critérios ainda obrigatórios antes da publicação
+
+1. Testar no tablet/navegador os fluxos reais de cadastro, login, edição de perfil, busca, amizade, notificações, presença, criação/entrada/saída de salas, chat, backup, setlists e músicas compartilhadas.
+2. Revisar o modelo de autorização de salas e o mecanismo de convite, considerando códigos de quatro dígitos e leitura do documento principal por usuários autenticados.
+3. Validar regras contra consultas reais usadas pelo cliente e garantir migração compatível de documentos existentes.
+4. Preparar backup verificável e rollback para qualquer migração ou implantação de regras.
+5. Executar uma etapa separada de pré-produção e só então solicitar confirmação específica para publicar regras e código.
+
+**Status atual: correções parciais em branch isolada; 50/50 testes automatizados aprovados; produção intacta; não liberar publicação ainda.**
