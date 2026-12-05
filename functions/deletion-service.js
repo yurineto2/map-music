@@ -29,7 +29,9 @@ function buildStageQuery(db, uid, stage) {
     case 'ownedRooms':
       return db.collection('salas').where('hostUid', '==', uid).limit(PAGE_SIZE);
     case 'foreignRoomMemberships':
-      return db.collectionGroup('participantes').where('uid', '==', uid).limit(PAGE_SIZE);
+      // This is intentionally unbounded: the collection-group query must inspect all
+      // matching UIDs before path filtering, or unrelated groups could hide later rooms.
+      return db.collectionGroup('participantes').where('uid', '==', uid);
     case 'friendRequestsOutgoing':
       return db.collection('solicitacoes').where('de', '==', uid).limit(PAGE_SIZE);
     case 'friendRequestsIncoming':
