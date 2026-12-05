@@ -161,11 +161,31 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'de','deNome','deInst','para','paraNome','paraInst','status'
         ]);
-      allow update: if signedIn()
-        && resource.data.para == request.auth.uid
-        && resource.data.status == 'pendente'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-        && request.resource.data.status in ['aceito','recusado'];
+      allow update: if signedIn() && (
+        // O destinatário só pode decidir uma solicitação ainda pendente.
+        (resource.data.para == request.auth.uid
+          && resource.data.status == 'pendente'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status in ['aceito','recusado'])
+        ||
+        // O remetente pode reenviar uma solicitação recusada, sem trocar participantes.
+        (resource.data.de == request.auth.uid
+          && resource.data.status == 'recusado'
+          && request.resource.data.de == resource.data.de
+          && request.resource.data.para == resource.data.para
+          && request.resource.data.status == 'pendente'
+          && request.resource.data.deNome is string
+          && request.resource.data.deNome.size() <= 80
+          && request.resource.data.deInst is string
+          && request.resource.data.deInst.size() <= 60
+          && request.resource.data.paraNome is string
+          && request.resource.data.paraNome.size() <= 80
+          && request.resource.data.paraInst is string
+          && request.resource.data.paraInst.size() <= 60
+          && request.resource.data.keys().hasOnly([
+            'de','deNome','deInst','para','paraNome','paraInst','status'
+          ]))
+      );
       allow delete: if signedIn()
         && (resource.data.de == request.auth.uid || resource.data.para == request.auth.uid);
     }
