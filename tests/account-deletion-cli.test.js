@@ -28,3 +28,38 @@ test('Spark deletion CLI rejects missing argument values', () => {
 test('Spark deletion CLI rejects unknown arguments', () => {
   assert.throws(() => argsOf(['node', 'script', '--force']), /Argumento desconhecido/);
 });
+
+
+test('Spark CLI preview uses the default output writer without recursion', async () => {
+  const { main } = require('../scripts/process-account-deletion');
+  const lines = [];
+  const originalWrite = process.stdout.write;
+  process.stdout.write = function (value) { lines.push(String(value)); return true; };
+
+  const emptySnapshot = { docs: [] };
+  const docRef = { get: async () => ({ exists: false, ...emptySnapshot }) };
+  const db = {
+    collection: () => ({
+      doc: () => docRef,
+      where: () => ({ limit: () => ({ get: async () => emptySnapshot }) })
+    }),
+    collectionGroup: () => ({
+      where: () => ({ limit: () => ({ get: async () => emptySnapshot }) })
+    })
+  };
+  const auth = { getUser: async uid => ({ uid, customClaims: {} }) };
+
+  try {
+    await main(['node', 'script', '--uid', 'user-123'], {
+      initializeApp: () => ({}),
+      applicationDefault: () => ({}),
+      getAuth: () => auth,
+      getFirestore: () => db
+    });
+  } finally {
+    process.stdout.write = originalWrite;
+  }
+
+  assert.ok(lines.some(line => line.includes('PRÉVIA SOMENTE LEITURA')));
+  assert.ok(lines.some(line => line.includes('Nenhum dado foi alterado')));
+});
