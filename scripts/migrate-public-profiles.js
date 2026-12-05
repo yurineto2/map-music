@@ -127,7 +127,7 @@ if (options.help) {
   printHelp();
   process.exit(0);
 }
-const { validatePublicProfileSource, validateSocialLink, validateApplyGate, createProfileAuditAccumulator, createOwnedCollectionAuditAccumulator } = require('./migration-helpers');
+const { validatePublicProfileSource, validateSocialLink, validateApplyGate, createProfileAuditAccumulator, createOwnedCollectionAuditAccumulator, isValidUserDocumentId } = require('./migration-helpers');
 
 validateOptions(options);
 const applyGate = validateApplyGate(options);
@@ -217,7 +217,7 @@ async function main() {
       const uid = doc.id;
       const source = doc.data() || {};
 
-      if (!uid || uid.includes('/') || uid === 'admin' || uid === 'admin_local') {
+      if (!isValidUserDocumentId(uid)) {
         skipped++;
         continue;
       }
