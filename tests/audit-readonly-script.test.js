@@ -33,3 +33,11 @@ test('auditoria consulta somente as coleções previstas', () => {
   assert.match(auditScript, /isValidUserDocumentId\(uid\)/);
   assert.match(auditScript, /Coleções consultadas: usuarios, amigos, shows_voc, letras_voc, perfis_publicos e perfis_links/);
 });
+
+test('auditoria de amigos percorre mapas e listas aninhadas sem expor valores', () => {
+  assert.match(auditScript, /function inspectAmigosValue\(value, fieldPath, documentState\)/);
+  assert.match(auditScript, /Array\.isArray\(value\)/);
+  assert.match(auditScript, /fieldPath \+ '\[\]'/);
+  assert.match(auditScript, /documentState\.hasKnownUidInData/);
+  assert.match(auditScript, /estruturas aninhadas/);
+});
