@@ -8,7 +8,8 @@ const {
   validateSocialLink,
   validateApplyGate,
   auditOwnedDocument,
-  createOwnedCollectionAuditAccumulator
+  createOwnedCollectionAuditAccumulator,
+  isValidUserDocumentId
 } = require('../scripts/migration-helpers');
 
 test('migração infere proprietário quando existe um único prefixo UID_', () => {
@@ -137,4 +138,11 @@ test('auditoria agregada separa proprietários explícitos, inferidos e document
   assert.equal(report.skipped, 1);
   assert.equal(report.issueCounts.legacy_owner_unresolved, 1);
   assert.equal(JSON.stringify(report).includes('uid-a'), false);
+});
+
+test('IDs locais e administrativos reservados não são usuários migráveis', () => {
+  for (const uid of ['admin', 'admin_local', 'local', '', 'invalid/id']) {
+    assert.equal(isValidUserDocumentId(uid), false, uid);
+  }
+  assert.equal(isValidUserDocumentId('firebase-user-123'), true);
 });
