@@ -17,8 +17,8 @@ test('todos os scripts JavaScript inline do aplicativo passam pela análise sint
     if (/type\s*=\s*["'](?:application\/ld\+json|importmap)["']/i.test(attributes)) return;
     const source = match[2] || '';
     assert.doesNotThrow(
-      () => new vm.Script(source, { filename: \`index.html:inline-script-\${index + 1}\` }),
-      \`erro de sintaxe no script inline \${index + 1}\`
+      () => new vm.Script(source, { filename: 'index.html:inline-script-' + (index + 1) }),
+      'erro de sintaxe no script inline ' + (index + 1)
     );
     checked++;
   });
