@@ -13,6 +13,12 @@ const PUBLIC_PROFILE_FIELDS = [
 // Conservative ceiling below Firestore's 1 MiB document limit. JSON byte size
 // is an estimate; the margin accounts for Firestore's internal field overhead.
 const MAX_PUBLIC_PROFILE_ESTIMATED_BYTES = 900000;
+const RESERVED_USER_DOCUMENT_IDS = new Set(['admin', 'admin_local', 'local']);
+
+function isValidUserDocumentId(uid) {
+  return typeof uid === 'string' && uid.length > 0 && !uid.includes('/')
+    && !RESERVED_USER_DOCUMENT_IDS.has(uid);
+}
 
 const NUMBER_LIMITS = {
   fotoOffX: [-100000, 100000], fotoOffY: [-100000, 100000],
@@ -218,5 +224,6 @@ module.exports = {
   validatePublicProfileSource,
   MAX_PUBLIC_PROFILE_ESTIMATED_BYTES,
   validateSocialLink,
-  validateApplyGate
+  validateApplyGate,
+  isValidUserDocumentId
 };
