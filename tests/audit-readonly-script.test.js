@@ -11,7 +11,9 @@ const auditScript = fs.readFileSync(
 );
 
 test('auditoria Firestore não contém chamadas de gravação ou exclusão', () => {
-  assert.doesNotMatch(auditScript, /\.(?:set|create|update|delete)\s*\(/);
+  // Object.create(null) é um construtor JavaScript seguro para mapas de contagem,
+  // não uma chamada de gravação do Firestore.
+  assert.doesNotMatch(auditScript, /(?<!Object)\.(?:set|create|update|delete)\s*\(/);
   assert.doesNotMatch(auditScript, /\.batch\s*\(|runTransaction|FieldValue\.delete/);
 });
 
@@ -21,7 +23,7 @@ test('auditoria exige projeto explícito e recusa emulador acidental', () => {
   assert.match(auditScript, /map-music-eb8aa/);
 });
 
-test('auditoria consulta somente as três coleções previstas', () => {
+test('auditoria consulta somente as coleções previstas', () => {
   const collections = [...auditScript.matchAll(/scanCollection\(db,\s*admin,\s*'([^']+)'/g)]
     .map(match => match[1])
     .sort();
