@@ -1176,6 +1176,22 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return await _set('salas/' + codigo, dados, true);
       } catch(e) { return false; }
     },
+    async verificarSalaReconexao(codigo, hostUid) {
+      // Resultado tipado: nunca confunde sala ausente com falha de leitura.
+      try {
+        if (typeof codigo !== 'string' || !/^\\d{4}$/.test(codigo) || !hostUid || !_authSession || _authSession.uid !== hostUid) {
+          return { status: 'permissao', data: null };
+        }
+        const res = await _getComRetry('salas/' + codigo, 3);
+        if (!res.encontrado || !res.data) return { status: 'ausente', data: null };
+        if (res.data.hostUid !== hostUid) return { status: 'outro_host', data: null };
+        if (res.data.ativa === false) return { status: 'encerrada', data: res.data };
+        return { status: 'propria', data: res.data };
+      } catch(e) {
+        const status = e && e.status;
+        return { status: status === 401 || status === 403 ? 'permissao' : 'erro_rede', data: null };
+      }
+    },
     async getSala(codigo) {
       try {
         var res = await _getComRetry('salas/' + codigo, 3);
@@ -15488,17 +15504,30 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
     const uid = _getUid();
     const estado = capturarEstado();
 
-    // Verifica se sala ainda existe (pode ter sido apagada)
-    const salaExistente = await window._fb.getSala(savedCode);
-
-    let ok;
-    if (salaExistente && salaExistente.hostUid === uid) {
-      // Sala ainda existe e é nossa — reativa com merge
-      ok = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
-    } else {
-      // Sala não existe ou é de outro host — recria do zero
-      ok = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
+    // Verifica a propriedade sem depender da consulta de participantes.
+    // Erro de rede/permissão NUNCA é tratado como sala inexistente.
+    const verificacao = await window._fb.verificarSalaReconexao(savedCode, uid);
+    if (!verificacao || verificacao.status === 'erro_rede' || verificacao.status === 'permissao') {
+      throw new Error('Não foi possível verificar a sala com segurança: ' + (verificacao && verificacao.status || 'sem resposta'));
     }
+    if (verificacao.status === 'outro_host') {
+      isHost = false;
+      myRoomCode = null;
+      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+      if (st) st.innerText = 'Este código agora pertence a outro anfitrião. Crie uma nova sala.';
+      showToast('Código de sala pertence a outro anfitrião.');
+      return;
+    }
+    if (verificacao.status === 'encerrada') {
+      throw new Error('A sala já foi encerrada. Crie uma nova sala.');
+    }
+    if (verificacao.status !== 'propria' && verificacao.status !== 'ausente') {
+      throw new Error('Estado de sala não reconhecido.');
+    }
+
+    // criarSalaFb faz nova leitura protegida antes de gravar: se outro host
+    // ocupar o código entre a verificação e a gravação, a operação é recusada.
+    const ok = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
 
     if (ok) {
       isHost = true;
