@@ -20,10 +20,12 @@ test('Spark deletion service removes only synthetic account data and resumes fro
   const auth = getAuth(app);
   const db = getFirestore(app);
   const uid = 'synthetic-' + Date.now();
+  const otherHostUid = 'synthetic-host-' + Date.now();
   const jobRef = db.collection('__accountDeletionJobs').doc('manual_' + uid);
 
   try {
     await auth.createUser({ uid, email: uid + '@example.invalid' });
+    await auth.createUser({ uid: otherHostUid, email: otherHostUid + '@example.invalid' });
 
     // Synthetic documents covering collection queries and UID-keyed documents.
     const collectionDocs = [
@@ -54,9 +56,9 @@ test('Spark deletion service removes only synthetic account data and resumes fro
     await ownedRoom.collection('participantes').doc('nested').set({ uid, synthetic: true });
 
     const foreignRoom = db.collection('salas').doc('not_owned_' + uid);
-    await foreignRoom.set({ hostUid: 'another-synthetic-user' });
-    await foreignRoom.collection('participantes').doc('member_' + uid).set({ uid, synthetic: true });
-    await foreignRoom.collection('participantes').doc('unrelated-member').set({ uid: 'unrelated-member', synthetic: true });
+    await foreignRoom.set({ hostUid: otherHostUid });
+    await foreignRoom.collection('participantes').doc(uid).set({ uid, synthetic: true });
+    await foreignRoom.collection('participantes').doc(otherHostUid).set({ uid: otherHostUid, synthetic: true });
 
     // First call processes one stage. The next call simulates a fresh process
     // resuming from the persisted job document.
@@ -86,12 +88,12 @@ test('Spark deletion service removes only synthetic account data and resumes fro
     assert.equal((await ownedRoom.get()).exists, false, 'owned room should be recursively deleted');
     assert.equal((await foreignRoom.get()).exists, true, 'other user room must remain');
     assert.equal(
-      (await foreignRoom.collection('participantes').doc('member_' + uid).get()).exists,
+      (await foreignRoom.collection('participantes').doc(uid).get()).exists,
       false,
       'target membership in another room should be removed'
     );
     assert.equal(
-      (await foreignRoom.collection('participantes').doc('unrelated-member').get()).exists,
+      (await foreignRoom.collection('participantes').doc(otherHostUid).get()).exists,
       true,
       'unrelated participant must be preserved'
     );
@@ -105,6 +107,7 @@ test('Spark deletion service removes only synthetic account data and resumes fro
     await db.recursiveDelete(db.collection('salas').doc('owned_' + uid)).catch(() => {});
     await db.recursiveDelete(db.collection('salas').doc('not_owned_' + uid)).catch(() => {});
     await auth.deleteUser(uid).catch(() => {});
+    await auth.deleteUser(otherHostUid).catch(() => {});
     await deleteApp(app);
   }
 });
