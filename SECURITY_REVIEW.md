@@ -342,3 +342,28 @@ Commit `499250a4535b8e9940b6cb358c9a855946ff9b51`:
 - As regras draft negam leitura e escrita em `amigos`, pois os registros duplicados são considerados legados e não usados pelo cliente atual.
 - O serviço administrativo de exclusão de conta ainda não possui estágio para `amigos`. A auditoria somente leitura foi preparada para contar documentos, nomes de campos e valores de campos que correspondam a UIDs atuais, sem imprimir UIDs nem dados pessoais.
 - **Não adicionar exclusão automática ainda:** falta executar a auditoria real de produção e confirmar o formato efetivo dos documentos. Se houver registros, a estratégia de remoção deve ser definida com base nos campos e IDs observados e coberta por testes de isolamento.
+
+
+## Atualização de CI e auditoria — 05/12/2026 (commit c117d77f)
+
+### Resultados confirmados no GitHub Actions
+
+- Firestore Rules Tests — push e pull request: **75/75 testes aprovados**, zero falhas e zero ignorados.
+- Account deletion backend tests — push e pull request: **75/75 testes da suíte raiz** e **15/15 testes de backend/integração**, zero falhas e zero ignorados.
+- Os quatro workflows terminaram com sucesso no commit `c117d77fbb74c6bc78d71041d656bfe059ac7472`.
+
+### Auditoria de amizades aprimorada
+
+- A inspeção de `amigos` agora percorre campos aninhados, mapas e listas, além dos IDs dos documentos.
+- O relatório continua exibindo apenas totais e nomes/caminhos de campos; não imprime UIDs nem valores pessoais.
+- Foi adicionado teste de regressão para garantir a varredura de estruturas aninhadas.
+- A alteração foi validada em ambas as execuções de regras e na bateria de exclusão.
+
+### Estado atual e bloqueios
+
+- PR #1 permanece aberta em modo Draft, base `feature/firebase-session`, head `security/firestore-hardening`.
+- Nenhum merge, deploy de regras, migração APPLY ou publicação foi executado.
+- A auditoria ampliada de produção ainda precisa ser executada com identidade Firebase de leitura. A varredura mais profunda de `amigos` torna esse inventário mais confiável, mas não altera dados.
+- Permanecem pendentes: auditoria real das seis coleções, revisão do resultado, backup restaurável/rollback, ensaio funcional do aplicativo em navegador/tablet e decisão operacional sobre exclusão de conta no plano Spark.
+
+**Conclusão:** as suítes automatizadas do commit atual estão verdes. Isso confirma as correções testadas em ambiente isolado, mas não libera a publicação nem substitui a auditoria e os testes reais de pré-produção.
