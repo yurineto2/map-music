@@ -26,6 +26,18 @@ service cloud.firestore {
       );
     }
 
+    function roomHost(codigo) {
+      return signedIn()
+        && get(/databases/$(database)/documents/salas/$(codigo)).data.hostUid == request.auth.uid;
+    }
+
+    function roomMember(codigo) {
+      return signedIn() && (
+        roomHost(codigo) ||
+        exists(/databases/$(database)/documents/salas/$(codigo)/participantes/$(request.auth.uid))
+      );
+    }
+
     function optionalProfileString(field, maxLength) {
       return !(field in request.resource.data)
         || request.resource.data[field] == null
@@ -288,7 +300,8 @@ service cloud.firestore {
       allow delete: if admin() || (signedIn() && resource.data.hostUid == request.auth.uid);
 
       match /participantes/{uid} {
-        allow get, list: if signedIn();
+        // Somente anfitrião ou participante já registrado pode consultar a lista.
+        allow get, list: if roomMember(codigo);
         allow create, update: if owner(uid)
           && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true
           && request.resource.data.uid == uid
