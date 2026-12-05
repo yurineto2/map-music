@@ -1374,32 +1374,16 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return await _set('usuarios/' + uid, dados, true);
       } catch(e) { return false; }
     },
+    // No plano Spark não existe backend confiável para excluir a conta Auth de terceiros.
+    // A exclusão administrativa deve ser processada pelo CLI local documentado no repositório.
     async admRemoverConta(uid) {
-      try {
-        if (!(await _sessionEhAdmin())) return false;
-        if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
-            uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
-        await _sessionRenovar();
-        let resultado = null;
-        for (let etapa = 0; etapa < 1000; etapa++) {
-          const resposta = await _ft('https://southamerica-east1-map-music-eb8aa.cloudfunctions.net/adminDeleteAccount', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + _authSession.idToken },
-            body: JSON.stringify({ data: { targetUid: uid } })
-          });
-          const corpo = await resposta.json().catch(() => ({}));
-          if (!resposta.ok || corpo.error) {
-            if (window._DEBUG) console.error('adminDeleteAccount:', corpo.error || resposta.status);
-            return false;
-          }
-          resultado = corpo.result || corpo.data || null;
-          if (resultado && resultado.complete === true) return true;
-        }
-        return false;
-      } catch(e) {
-        if (window._DEBUG) console.error('admRemoverConta:', e);
-        return false;
+      if (!(await _sessionEhAdmin())) return false;
+      if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
+          uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
+      if (typeof showToast === 'function') {
+        showToast('No plano gratuito, a exclusão administrativa precisa ser processada pelo administrador fora do aplicativo.');
       }
+      return false;
     },
     async removerMeuPerfil(uid) {
       try {
@@ -1409,38 +1393,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return false; }
     },
 
-    // Reautentica e solicita ao backend a exclusão completa e retomável da própria conta.
+    // A exclusão própria via Cloud Functions não está disponível no plano Spark.
+    // Não apaga parcialmente dados nem remove Auth antes do processamento administrativo.
     async deletarContaAuth(email, senha) {
-      try {
-        const r1 = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + _API_KEY, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password: senha, returnSecureToken: true })
-        });
-        const d1 = await r1.json().catch(() => ({}));
-        if (!r1.ok || d1.error) return { ok: false, msg: 'Senha incorreta. Tente novamente.' };
-        if (!_authSession || d1.localId !== _authSession.uid) {
-          return { ok: false, msg: 'O e-mail informado não corresponde à conta conectada.' };
-        }
-        let resultado = null;
-        for (let etapa = 0; etapa < 1000; etapa++) {
-          const resposta = await _ft('https://southamerica-east1-map-music-eb8aa.cloudfunctions.net/deleteMyAccount', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + d1.idToken },
-            body: JSON.stringify({ data: {} })
-          });
-          const corpo = await resposta.json().catch(() => ({}));
-          if (!resposta.ok || corpo.error) {
-            const codigo = corpo.error && corpo.error.status;
-            const mensagem = corpo.error && corpo.error.message;
-            return { ok: false, msg: codigo === 'FAILED_PRECONDITION'
-              ? 'A confirmação da sessão expirou. Entre novamente e tente excluir a conta.'
-              : (mensagem || 'Não foi possível concluir a exclusão. Tente novamente.') };
-          }
-          resultado = corpo.result || corpo.data || null;
-          if (resultado && resultado.complete === true) return { ok: true };
-        }
-        return { ok: false, msg: 'A exclusão continua pendente. Entre novamente e tente continuar.' };
-      } catch(e) { return { ok: false, msg: 'Erro de rede ao solicitar a exclusão.' }; }
+      return {
+        ok: false,
+        msg: 'A exclusão pelo aplicativo está temporariamente indisponível no plano gratuito. Solicite ao administrador o processamento seguro da exclusão.'
+      };
     },
     async admBuscarPorEmail(email) {
       try {
