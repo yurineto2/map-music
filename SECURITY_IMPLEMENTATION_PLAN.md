@@ -22,8 +22,8 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 10. Salas usam `salas/{codigo}`, com `hostUid`, `estado`, `viewers`, `onlineCount`, `ativa` e mensagens em `salas/{codigo}/mensagens`. O cliente atual atualiza o mapa inteiro de viewers; isso precisa ser ajustado para operações que não permitam alterar host/estado/participantes de terceiros.
 11. `setlists_publicos` e `musicas_publicas` incluem `uid` nos novos documentos e são lidos sem autenticação pelo link compartilhado. O comportamento esperado é leitura pública por documento (get), sem listagem pública; escrita apenas pelo proprietário autenticado.
 12. O consumo de `links_seguros` ainda não foi mapeado de ponta a ponta. Não definir permissão pública para esta coleção até confirmar leitura/atualização de token, expiração e uso único.
-13. `shows_voc` e `letras_voc` ainda precisam de confirmação do formato dos IDs/documentos e dos campos de proprietário para construir regras que não abram dados de terceiros nem interrompam as consultas existentes.
-14. `verificarNomeDisponivel` atualmente retorna `true` quando a consulta falha. Esse comportamento é fail-open e precisa ser alterado para erro/indisponibilidade (fail-closed).
+13. A auditoria somente leitura de produção confirmou `shows_voc` vazio e dois documentos em `letras_voc` sem proprietário inferível com segurança. O módulo Espaço Vocalista foi removido da interface atual; resta apenas um método leitor legado em `index.html`, sem rotina de gravação identificada. Os dois documentos históricos devem ser preservados e não migrados automaticamente.
+14. `verificarNomeDisponivel` foi corrigido para usar consulta estrita: erros HTTP/rede são propagados ao método, que retorna `false` (indisponível) em vez de tratar a falha como nome livre. As demais consultas mantêm o comportamento anterior.
 15. A exclusão de mensagens do chat global deve ser limitada ao autor ou admin. Criação deve conferir UID, campos permitidos e tamanho do texto.
 16. A branch contém commits de correção parcial de autenticação em gravações de links, solicitações, salas e conteúdo público. Isso não substitui as regras do servidor.
 
@@ -84,7 +84,7 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - Restringir notificações e exclusões de chat por autor/destinatário.
 
 ### 4. Corrigir fail-open e superfícies administrativas
-- Fazer `verificarNomeDisponivel` retornar erro/indisponibilidade quando Firestore falhar; nunca declarar nome disponível por falha.
+- `verificarNomeDisponivel` agora falha de forma fechada quando a consulta ao Firestore falha; a indisponibilidade não libera o nome.
 - Não usar e-mail fixo nem lógica do navegador para conceder admin. A Custom Claim deve ser atribuída exclusivamente por ambiente confiável com Admin SDK.
 - Revisar as funções de alteração de status, remoção de usuário e link seguro; validar no servidor por Custom Claim.
 
@@ -342,3 +342,12 @@ Fechar o acesso anônimo ao Firestore, autorizar cada operação pelo UID autent
 - GitHub Actions executou a versão atual no commit `274ac121d277ae0166fd7338fbd4b133afe6fb7c`: **48 testes passaram, 0 falharam** (24 testes de regras Firestore, 21 testes de helpers de migração e 3 testes estáticos da ferramenta).
 - A ferramenta está preparada, mas a auditoria dos documentos reais ainda não foi executada. Para isso, será necessária uma identidade autorizada com permissão somente leitura no projeto, preferencialmente uma conta de serviço dedicada com `roles/datastore.viewer`. Não compartilhar chaves ou tokens no chat.
 - Nenhuma leitura de dados reais, gravação, alteração de regras, migração ou publicação ocorreu nesta etapa. O APPLY do script de migração continua bloqueado.
+## Revisão adicional de segurança — 04/12/2026
+
+- Corrigido o comportamento fail-open na verificação de disponibilidade de nome de usuário. `_query` agora aceita modo estrito; nesse modo, respostas HTTP não exitosas e exceções de rede são propagadas. `verificarNomeDisponivel` usa esse modo e retorna indisponível em caso de erro.
+- Restringida a leitura da subcoleção `salas/{codigo}/participantes`: somente o anfitrião ou um usuário que já possua documento de participação na sala pode consultar os participantes. A entrada continua permitindo que o usuário autenticado crie primeiro seu próprio documento; depois disso, a consulta da lista fica autorizada.
+- Adicionado teste de regras cobrindo anfitrião, participante registrado e usuário autenticado externo.
+- O workflow GitHub Actions executou o Firebase Emulator Suite em projeto isolado e concluiu com **49 testes aprovados, 0 falhas** (run 47453343791). Isso valida as regras draft e os testes automatizados; não é validação de produção nem teste manual de todos os fluxos da interface.
+- A busca no `index.html` atual confirmou que o Espaço Vocalista foi removido do roteamento da interface. O método `listarLetrasVocalista` permanece como resíduo de compatibilidade e consulta `ownerUid`; não foi localizada rotina atual de gravação para `letras_voc`. Nenhum dado legado foi alterado.
+- A auditoria de produção permanece somente leitura. Os dois documentos `letras_voc` com proprietário não resolvido, o documento de `usuarios` com ID reservado/inválido e quaisquer dados existentes permanecem intactos.
+- `firestore.rules.draft` continua sendo rascunho. Não foi publicado no Firebase de produção. A migração APPLY continua bloqueada até existir pré-validação, backup verificado, plano de rollback e autorização específica.
