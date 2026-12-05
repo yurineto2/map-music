@@ -409,10 +409,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     var eNet = new Error('network'); eNet.status = 0; throw eNet;
   }
 
-  async function _set(path, data, merge, retries) {
+  async function _set(path, data, merge, retries, createOnly) {
     retries = retries === undefined ? 2 : retries;
     const fields = _toFirestore(data);
-    const suffix = merge ? '&updateMask.fieldPaths=' + Object.keys(fields).join('&updateMask.fieldPaths=') : '';
+    const suffix = (merge ? '&updateMask.fieldPaths=' + Object.keys(fields).join('&updateMask.fieldPaths=') : '')
+      + (createOnly ? '&currentDocument.exists=false' : '');
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
         const r = await _ftFirestore(_url(path, suffix), {
@@ -1162,7 +1163,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const existente = await _getComRetry('salas/' + codigo, 2);
         if (existente.encontrado && (!existente.data || existente.data.hostUid !== uid)) return false;
         const dados = { codigo, hostUid: uid, hostNome: String(hostNome || 'Host').slice(0, 80), estado: JSON.stringify(estado || {}), ativa: true };
-        if (!existente.encontrado) dados.onlineCount = 1;
+        if (!existente.encontrado) {
+          dados.onlineCount = 1;
+          // Precondição atômica: impede sobrescrever sala criada por outro host
+          // entre a leitura acima e esta gravação.
+          return await _set('salas/' + codigo, dados, true, 0, true);
+        }
         return await _set('salas/' + codigo, dados, true);
       } catch(e) { if (window._DEBUG) console.error('criarSalaFb erro:', e.message, e); return false; }
     },
