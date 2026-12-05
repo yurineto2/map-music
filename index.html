@@ -1228,7 +1228,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return false; }
     },
     ouvirSala(codigo, callback) {
-      var ms = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
+      // Polling com intervalo limitado: 1,5s em performance e 3s no normal.
+      var ms = (document.body && document.body.classList.contains('performance-mode')) ? 1500 : 3000;
       var stopped = false, _nextTimer = null, _lastEstado = null;
       async function doCheck() {
         if (stopped) return;
@@ -1246,7 +1247,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           }
         } catch(e) {}
         if (!stopped) {
-          ms = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
+          ms = (document.body && document.body.classList.contains('performance-mode')) ? 1500 : 3000;
           _nextTimer = setTimeout(doCheck, ms);
         }
       }
@@ -1314,7 +1315,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
             if (msgs.length) callback(msgs, data);
           }
         } catch(e) {}
-        if (!_stopped) _timer = setTimeout(_check, 1000);
+        // A lista de participantes é consultada em intervalo moderado;
+        // eventos de entrada/saída são detectados na próxima verificação.
+        if (!_stopped) _timer = setTimeout(_check, 3000);
       }
       _check();
       return function() { _stopped = true; if (_timer) { clearTimeout(_timer); _timer = null; } };
@@ -9411,7 +9414,7 @@ async function criarSala() {
   // Escuta mensagens dos viewers (join/leave/ping)
   _iniciarListenerMensagens(code, uid);
 
-  // Keepalive — atualiza estado a cada 15s e lê onlineCount do Firestore
+  // Keepalive — sincroniza estado e contador a cada 15s para reduzir leituras.
   // Bug fix: limpa timer anterior para evitar múltiplos intervals sobrepostos
   if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
   _salaOnlineTimer = setInterval(async () => {
@@ -9439,7 +9442,7 @@ async function criarSala() {
         }
       }
     } catch(e) {}
-  }, 5000);
+  }, 15000);
 }
 
 function copiarCodigo() {
