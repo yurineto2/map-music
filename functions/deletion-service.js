@@ -6,7 +6,8 @@ const RESERVED_UIDS = new Set(['admin', 'admin_local']);
 const STAGES = [
   'ownedRooms',
   'foreignRoomMemberships',
-  'friendRequests',
+  'friendRequestsOutgoing',
+  'friendRequestsIncoming',
   'notificationsRecipient',
   'notificationsSender',
   'globalChat',
@@ -29,8 +30,10 @@ function buildStageQuery(db, uid, stage) {
       return db.collection('salas').where('hostUid', '==', uid).limit(PAGE_SIZE);
     case 'foreignRoomMemberships':
       return db.collectionGroup('participantes').where('uid', '==', uid).limit(PAGE_SIZE);
-    case 'friendRequests':
+    case 'friendRequestsOutgoing':
       return db.collection('solicitacoes').where('de', '==', uid).limit(PAGE_SIZE);
+    case 'friendRequestsIncoming':
+      return db.collection('solicitacoes').where('para', '==', uid).limit(PAGE_SIZE);
     case 'notificationsRecipient':
       return db.collection('notificacoes').where('para', '==', uid).limit(PAGE_SIZE);
     case 'notificationsSender':
@@ -117,7 +120,12 @@ async function processDeletion({ db, auth, uid, jobRef, actorUid, now = Date.now
   }
 
   // Authentication is deliberately the final irreversible step.
-  await auth.deleteUser(uid);
+  try {
+    await auth.deleteUser(uid);
+  } catch (error) {
+    // A falha entre a exclusão Auth e a gravação do estado final pode ser retomada.
+    if (!error || error.code !== 'auth/user-not-found') throw error;
+  }
   await jobRef.set({
     stageIndex: STAGES.length, deletedCount,
     status: 'complete', completedAt: now(), updatedAt: now()
