@@ -57,10 +57,22 @@ test('Spark deletion service removes only synthetic account data and resumes fro
 
     const foreignRoom = db.collection('salas').doc('not_owned_' + uid);
     await foreignRoom.set({ hostUid: otherHostUid });
+    const foreignImmediatelyAfterSet = await foreignRoom.get();
+    assert.equal(
+      foreignImmediatelyAfterSet.exists,
+      true,
+      'foreign room must be readable immediately after its own set()'
+    );
+    assert.equal(
+      foreignImmediatelyAfterSet.get('hostUid'),
+      otherHostUid,
+      'foreign room host must match the foreign Auth UID immediately after set()'
+    );
+
     await foreignRoom.collection('participantes').doc(uid).set({ uid, synthetic: true });
     await foreignRoom.collection('participantes').doc(otherHostUid).set({ uid: otherHostUid, synthetic: true });
 
-    // Verify emulator fixture and ownership query before invoking deletion logic.
+    // Verify fixture again after all nested writes and before invoking deletion logic.
     const foreignBefore = await foreignRoom.get();
     assert.equal(foreignBefore.exists, true, 'foreign room must exist before deletion starts');
     assert.notEqual(foreignBefore.get('hostUid'), uid, 'foreign room host must differ from target UID');
