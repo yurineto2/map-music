@@ -132,11 +132,13 @@ async function main() {
     }
     let hasKnownUid = false;
     let hasKnownPair = false;
-    for (const knownUid of validUserIds) {
-      if (id.startsWith(knownUid + '_') || id.endsWith('_' + knownUid)) hasKnownUid = true;
-      if (id.startsWith(knownUid + '_') && validUserIds.has(id.slice(knownUid.length + 1))) {
-        hasKnownPair = true;
-      }
+    for (let separator = id.indexOf('_'); separator !== -1; separator = id.indexOf('_', separator + 1)) {
+      const left = id.slice(0, separator);
+      const right = id.slice(separator + 1);
+      const leftKnown = validUserIds.has(left);
+      const rightKnown = validUserIds.has(right);
+      if (leftKnown || rightKnown) hasKnownUid = true;
+      if (leftKnown && rightKnown) hasKnownPair = true;
     }
     if (hasKnownUid) amigosAudit.docsWithKnownUidInId++;
     if (hasKnownPair) amigosAudit.docsWithTwoKnownUidParts++;
