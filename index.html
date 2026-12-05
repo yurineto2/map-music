@@ -15515,8 +15515,16 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
     // Verifica a propriedade sem depender da consulta de participantes.
     // Erro de rede/permissão NUNCA é tratado como sala inexistente.
     const verificacao = await window._fb.verificarSalaReconexao(savedCode, uid);
-    if (!verificacao || verificacao.status === 'erro_rede' || verificacao.status === 'permissao') {
-      throw new Error('Não foi possível verificar a sala com segurança: ' + (verificacao && verificacao.status || 'sem resposta'));
+    if (!verificacao || verificacao.status === 'erro_rede') {
+      throw new Error('Não foi possível verificar a sala por falha de comunicação.');
+    }
+    if (verificacao.status === 'permissao') {
+      isHost = false;
+      myRoomCode = null;
+      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+      if (st) st.innerText = 'Acesso negado ao verificar a sala. Entre novamente na sua conta.';
+      showToast('Não foi possível confirmar a propriedade da sala.');
+      return;
     }
     if (verificacao.status === 'outro_host') {
       isHost = false;
@@ -15527,7 +15535,12 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
       return;
     }
     if (verificacao.status === 'encerrada') {
-      throw new Error('A sala já foi encerrada. Crie uma nova sala.');
+      isHost = false;
+      myRoomCode = null;
+      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+      if (st) st.innerText = 'A sala já foi encerrada. Crie uma nova sala.';
+      showToast('A sala já foi encerrada.');
+      return;
     }
     if (verificacao.status !== 'propria' && verificacao.status !== 'ausente') {
       throw new Error('Estado de sala não reconhecido.');
