@@ -457,7 +457,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   }
 
 
-  async function _query(collection, filters, orderField, limitN) {
+  async function _query(collection, filters, orderField, limitN, strict) {
     const sf = (filters || []).map(f => ({
       fieldFilter: {
         field: { fieldPath: f[0] },
@@ -481,13 +481,23 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       });
-      if (!r.ok) return [];
+      if (!r.ok) {
+        if (strict) {
+          const err = new Error('Firestore query failed: HTTP ' + r.status);
+          err.status = r.status;
+          throw err;
+        }
+        return [];
+      }
       const rows = await r.json();
       return (rows || []).filter(x => x.document).map(x => ({
         id: x.document.name.split('/').pop(),
         ..._fromFirestore(x.document.fields)
       }));
-    } catch(e) { return []; }
+    } catch(e) {
+      if (strict) throw e;
+      return [];
+    }
   }
 
   // ── Polling realtime (onSnapshot simulado) ───────────────────────────────────
@@ -647,7 +657,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         const t = String(nomeUsuario || '').toLowerCase().trim();
         if (!t) return false;
-        const rows = await _query('perfis_publicos', [['nomeLower','==',t]], null, 1);
+        // Consulta estrita: falha de rede/permissão não pode ser confundida com nome livre.
+        const rows = await _query('perfis_publicos', [['nomeLower','==',t]], null, 1, true);
         return rows.length === 0;
       } catch(e) { return false; }
     },
