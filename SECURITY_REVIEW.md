@@ -260,3 +260,45 @@ Esses testes validam contratos estáticos e regras no emulador; não substituem 
 7. `firestore.rules.draft` permanece não implantado; nenhuma alteração foi feita no Firestore de produção nem na branch original.
 
 **Conclusão atualizada:** as baterias automatizadas de regras e exclusão passaram no commit indicado, mas isso não libera a publicação. A migração, a validação funcional no navegador/tablet e a preparação de implantação/rollback continuam obrigatórias.
+
+
+## Auditoria complementar de integridade da exclusão — 05/12/2026
+
+### Escopo e correções na rotina de salas
+
+- A etapa `foreignRoomMemberships` usa uma consulta de grupo de coleções chamada `participantes`. Como esse tipo de consulta é global, a rotina agora valida o caminho completo do documento e só remove documentos no formato `salas/{codigo}/participantes/{uid}`.
+- A consulta não limita a primeira página antes da validação de caminho. Isso evita concluir a etapa prematuramente caso documentos de outra coleção chamada `participantes` apareçam antes dos documentos de salas.
+- A remoção de uma associação do usuário em sala alheia agora percorre também as subcoleções daquele documento de participante. A sala, os demais participantes e suas subcoleções permanecem intactos.
+- A exclusão de sala própria continua limitada à consulta `salas.where('hostUid', '==', uid)` e percorre somente a árvore da referência selecionada.
+- Removido log temporário que imprimia caminhos de salas durante a exclusão.
+
+### Inventário das amizades legadas
+
+- O cliente atual lista amizades consultando `solicitacoes` nos dois sentidos, com `status == 'aceito'`.
+- A coleção `amigos` aparece no cliente somente em tentativas antigas de exclusão best-effort de dois IDs derivados dos UIDs; não foi encontrada leitura ou gravação atual dessa coleção no cliente.
+- A rotina de exclusão não apaga documentos de `amigos`. O formato e o conteúdo dos documentos legados ainda não foram confirmados por inventário somente leitura; não é seguro presumir que todos os documentos possam ser removidos com base apenas no ID.
+- Pendência: executar inventário somente leitura da coleção `amigos` em produção, identificar o esquema real e decidir uma limpeza específica sem afetar contas ativas. Até lá, os documentos ficam preservados.
+
+### Arquivos e dados locais
+
+- Não foi encontrada integração com Firebase Storage (SDK, upload ou delete de objetos) no cliente atual.
+- Fotos e banners de perfil são mantidos como campos dos documentos Firestore; backups de músicas e eventos ficam em `backups/{uid}` e também no `localStorage` do navegador.
+- O CLI administrativo remove dados no servidor, mas não consegue apagar remotamente o `localStorage` de outros dispositivos do usuário. A saída normal do aplicativo limpa os dados locais do navegador atual; dispositivos já desconectados precisam de limpeza local ou de uma rotina de limpeza ao detectar sessão inválida.
+- Não foi identificado um repositório externo de arquivos para excluir nesta versão; revalidar se o aplicativo passar a usar Firebase Storage ou outro provedor.
+
+### CI após as correções de integridade
+
+Commit `499250a4535b8e9940b6cb358c9a855946ff9b51`:
+
+- Account deletion backend tests — execução #46: concluída com sucesso. Logs: suíte principal **62/62 aprovados** e suíte de integração Spark **15/15 aprovados**.
+- Firestore Rules Tests — execução #146: concluída com sucesso. **61 aprovados, 0 falhas, 1 ignorado** (teste que exige Auth Emulator, coberto na bateria backend).
+- A integração inclui cenário sintético com outra coleção chamada `participantes` fora de `salas`, além de subcoleções no participante excluído e no participante preservado.
+
+### Pendências restantes
+
+1. Inventariar `amigos` em produção somente leitura; não excluir documentos até confirmar esquema e vínculo.
+2. Definir retenção/expurgo de `__accountDeletionJobs`, que conserva UID, ator, etapas e contagem para auditoria.
+3. Definir experiência de limpeza local em dispositivos que não estejam conectados quando a conta for excluída pelo administrador.
+4. Ensaiar o CLI com dados exclusivamente sintéticos em emulador e revisar permissões IAM antes de qualquer operação real.
+
+**Estado:** as correções de integridade de salas passaram no CI em emuladores. A exclusão integral ainda não pode ser declarada completa enquanto a coleção legada `amigos` e a retenção de dados locais/jobs não tiverem tratamento definido. Nenhuma operação foi executada em produção.
