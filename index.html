@@ -9343,8 +9343,8 @@ async function criarSala() {
   if (!_fbReady && window._fbReady && window._fb) _fbReady = true;
   if (!window._fb) { showToast('Firebase indisponivel. Verifique a conexao.'); return; }
   _fbReady = true; // sincroniza variável local
-  const code = gerarCodigo4();
-  myRoomCode = code;
+  let code = null;
+  myRoomCode = null;
 
   const el = document.getElementById('my-room-code');
   el.classList.add('loading');
@@ -9356,15 +9356,35 @@ async function criarSala() {
   const estado = capturarEstado();
 
   let ok = false;
+  let colisao = false;
   try {
-    ok = await window._fb.criarSalaFb(code, uid, perfil.nome || 'Host', estado);
+    // Tenta novos códigos apenas quando confirma que outro anfitrião
+    // ocupou o código. Falha de rede/permissão não vira falso retry.
+    for (let tentativa = 0; tentativa < 5; tentativa++) {
+      code = gerarCodigo4();
+      document.getElementById('criar-status').innerText =
+        tentativa ? 'Código ocupado. Tentando outro (' + (tentativa + 1) + '/5)...' : 'Criando sala...';
+
+      ok = await window._fb.criarSalaFb(code, uid, perfil.nome || 'Host', estado);
+      if (ok) break;
+
+      const verificacao = await window._fb.verificarSalaReconexao(code, uid);
+      if (verificacao && verificacao.status === 'outro_host') {
+        colisao = true;
+        continue;
+      }
+      // Ausente, erro de rede ou permissão: não assumir que foi colisão.
+      break;
+    }
   } catch(e) {
     if (window._DEBUG) console.error('criarSala exception:', e);
   }
   if (!ok) {
-    const msg = navigator.onLine
-      ? 'Erro Firestore. Vê o console para detalhes.'
-      : 'Sem internet. Liga a rede e tenta novamente.';
+    const msg = !navigator.onLine
+      ? 'Sem internet. Liga a rede e tenta novamente.'
+      : colisao
+        ? 'Não foi possível encontrar um código livre agora. Tente novamente.'
+        : 'Não foi possível criar a sala. Verifique a conexão e sua conta.';
     document.getElementById('criar-status').innerText = msg;
     showToast(msg);
     el.classList.remove('loading');
@@ -9372,6 +9392,8 @@ async function criarSala() {
     myRoomCode = null;
     return;
   }
+
+  myRoomCode = code;
 
   isHost = true;
   atualizarLetreiroDrumCam();
