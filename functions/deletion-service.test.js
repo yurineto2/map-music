@@ -12,16 +12,20 @@ function fakeDb(queryDocs = {}) {
     listCollections: async () => [],
     delete: async function () { deleted.push(this); }
   });
-  const makeQuery = (path, filters = []) => ({
-    where(field, op, value) { return makeQuery(path, [...filters, [field, op, value]]); },
-    limit(n) { return { get: async () => {
-      queries.push({ path, filters, limit: n });
+  const makeQuery = (path, filters = []) => {
+    const get = async limit => {
+      queries.push({ path, filters, limit: limit === undefined ? null : limit });
       const docs = queryDocs[path] || (path === 'salas'
         ? [{ id: '1234', ref: makeDocRef('salas/1234') }]
         : []);
-      return { docs };
-    } }; }
-  });
+      return { docs: limit ? docs.slice(0, limit) : docs };
+    };
+    return {
+      where(field, op, value) { return makeQuery(path, [...filters, [field, op, value]]); },
+      get: () => get(),
+      limit(n) { return { get: () => get(n) }; }
+    };
+  };
   return {
     deleted, queries,
     collection(name) {
