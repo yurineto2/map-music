@@ -41,3 +41,20 @@ test('wrapper REST exige token por padrão e envia Firebase ID Token', () => {
   assert.match(source, /headers\.Authorization = 'Bearer ' \+ token/);
   assert.match(source, /_sessionObterToken\(\)/);
 });
+
+
+test('sessão Firebase persiste o refresh token no IndexedDB e não o ID token', () => {
+  assert.match(source, /indexedDB\.open\(_AUTH_DB_NAME, 1\)/);
+  assert.match(source, /const persistente = \{ uid: _authSession\.uid, refreshToken: _authSession\.refreshToken, savedAt: Date\.now\(\) \}/);
+  assert.doesNotMatch(source, /const persistente = \{[^}]*idToken/);
+});
+
+test('restauração da sessão renova o token antes de liberar o aplicativo', () => {
+  assert.match(source, /let dados = await _authDbGet\(\)/);
+  assert.match(source, /await _sessionRenovar\(\)/);
+  assert.match(source, /_sessaoValida = !!\(window\._fb && await window\._fb\.sessaoRestaurar\(\)\)/);
+});
+
+test('login e cadastro aguardam a gravação da sessão persistente', () => {
+  assert.equal((source.match(/await _sessionIniciar\(d\)/g) || []).length, 2);
+});
