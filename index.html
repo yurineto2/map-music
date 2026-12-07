@@ -8876,49 +8876,62 @@ async function sairDaConta() {
   };
 }
 async function _executarSaida() {
+  const musicasLocais = _lsGet('map_pro_elite_v1', []);
+  const eventosLocais = _lsGet('map_pro_eventos_v1', []);
+  const temDadosLocais = (Array.isArray(musicasLocais) && musicasLocais.length > 0) ||
+    (Array.isArray(eventosLocais) && eventosLocais.length > 0);
+  const perfilAtual = _getPerfilLocal();
+  const contaFormal = !!(perfilAtual.uid && !String(perfilAtual.uid).startsWith('u_') &&
+    perfilAtual.uid !== 'local' && perfilAtual.uid !== 'admin_local' && perfilAtual.email);
 
-  // 1. Fazer backup final antes de sair
+  // Não apaga músicas/eventos se o backup não puder ser confirmado.
   if (_isFbReady()) {
+    const uid = _getUid();
+    let backupOk = false;
     try {
-      const uid = _getUid();
-      const musicasLocais  = JSON.parse(localStorage.getItem('map_pro_elite_v1')   || '[]');
-      const eventosLocais  = _lsGet('map_pro_eventos_v1', []);
-      if (window._fb.salvarBackupCompleto) {
-        await window._fb.salvarBackupCompleto(uid, musicasLocais, eventosLocais);
-      } else {
-        if (musicasLocais.length)  await window._fb.backupMusicas(uid, musicasLocais);
-        if (eventosLocais.length)  await window._fb.backupEventos(uid, eventosLocais);
+      if (typeof window._fb.salvarBackupCompleto === 'function') {
+        backupOk = await window._fb.salvarBackupCompleto(uid, musicasLocais, eventosLocais);
       }
-    } catch(e) {}
-    _fbMarcarOffline();
+    } catch(e) {
+      backupOk = false;
+    }
+    if (backupOk !== true) {
+      showToast('Não foi possível confirmar o backup. Sua conta continua aberta e seus dados foram preservados.', 'error');
+      return;
+    }
+    try {
+      if (typeof window._fb.marcarOffline === 'function') {
+        await window._fb.marcarOffline(uid);
+      }
+    } catch(e) {
+      // Falha de presença não deve impedir o encerramento após backup confirmado.
+    }
+  } else if (contaFormal || temDadosLocais) {
+    showToast('Não foi possível verificar o Firebase. Nada foi apagado; tente sair novamente quando a conexão voltar.', 'error');
+    return;
   }
 
-  // 2. Limpar TODOS os dados locais (incluindo músicas e eventos)
+  // Encerra sala antes de limpar a sessão.
+  if (typeof isHost !== 'undefined' && isHost && typeof encerrarSala === 'function') {
+    try { await encerrarSala(); } catch(e) {}
+  }
+  if (typeof isViewer !== 'undefined' && isViewer && typeof _sairDaSala === 'function') {
+    try { await _sairDaSala(); } catch(e) {}
+  }
+
+  if (window._eventosProximosInterval) {
+    clearInterval(window._eventosProximosInterval);
+    window._eventosProximosInterval = null;
+  }
+
+  if (window._fb && window._fb.sessaoEncerrar) window._fb.sessaoEncerrar();
+
   [
     'map_perfil_v1', 'map_uid_v1', 'map_notifs_v1', 'map_last_version',
     'map_pro_elite_v1', 'map_pro_eventos_v1', 'map_backup_ts_v1',
     'map_historico_shows_v1', 'map_pro_elite_fonte_v1'
   ].forEach(function(k) { localStorage.removeItem(k); });
   sessionStorage.removeItem('_sala_last_aviso_t');
-
-  // Encerra sala se estiver ativa como host
-  if (typeof isHost !== 'undefined' && isHost && typeof encerrarSala === 'function') {
-    try { encerrarSala(); } catch(e) {}
-  }
-  if (typeof isViewer !== 'undefined' && isViewer && typeof _sairDaSala === 'function') {
-    try { _sairDaSala(); } catch(e) {}
-  }
-
-  // 3. Cancelar intervalos antes de sair
-  if (window._eventosProximosInterval) {
-    clearInterval(window._eventosProximosInterval);
-    window._eventosProximosInterval = null;
-  }
-
-  // Encerra a sessão somente depois das operações finais da sala.
-  if (window._fb && window._fb.sessaoEncerrar) window._fb.sessaoEncerrar();
-
-  // 4. Reload para login
   sessionStorage.setItem('map_skip_splash', '1');
   location.reload();
 }
@@ -17914,7 +17927,9 @@ function _perfilAtualizarIconeLink(val) {
   }
 }
 
-function salvarPerfil() {
+async function salvarPerfil() {
+  const btnSalvar = document.getElementById('perfil-btn-salvar');
+  if (btnSalvar && btnSalvar.disabled) return;
   _salvarFontePartes();
   const nomeInput = document.getElementById('perfil-nome-input');
   const nome = (nomeInput ? nomeInput.value : '').trim();
@@ -17922,51 +17937,50 @@ function salvarPerfil() {
 
   const perfil = _lsGet('map_perfil_v1', {});
   perfil.nome = nome;
-  // Salva link de rede social
   var linkEl = document.getElementById('perfil-link-input');
   if (linkEl) perfil.link = linkEl.value.trim();
-  // instrumento definido no cadastro, não alterado aqui
   if (perfilFotoBase64) perfil.foto = perfilFotoBase64;
   _lsSet('map_perfil_v1', perfil);
   if (window._invalidarCachePerfil) window._invalidarCachePerfil();
 
-  // Sincroniza Firebase — foto de perfil vai ao Firestore (usada em notificações)
-  // Banner NÃO vai (não aparece em notificações e pode ser grande demais)
-  if (window._fb && window._fbReady) {
-    const fbData = {
-      nome: perfil.nome,
-      nomeUsuario: perfil.nomeUsuario || perfil.nome,
-      instrumento: perfil.instrumento || null,
-      profileId: perfil.profileId || _getProfileId(),
-      criadoEm: perfil.criadoEm || Date.now(),
-      link: perfil.link || null
-    };
-    // Foto de perfil (já comprimida para ~40KB pela compressão no carregamento)
-    if (perfil.foto) fbData.foto = perfil.foto;
-    // Metadados de posição da foto
-    if (perfil.fotoOffX !== undefined) fbData.fotoOffX = perfil.fotoOffX;
-    if (perfil.fotoOffY !== undefined) fbData.fotoOffY = perfil.fotoOffY;
-    if (perfil.fotoZoom !== undefined) fbData.fotoZoom = perfil.fotoZoom;
-    if (perfil.fotoPosX !== undefined) fbData.fotoPosX = perfil.fotoPosX;
-    if (perfil.fotoPosY !== undefined) fbData.fotoPosY = perfil.fotoPosY;
-    // Metadados de posição do banner (sem o base64)
-    if (perfil.bannerOffX !== undefined) fbData.bannerOffX = perfil.bannerOffX;
-    if (perfil.bannerOffY !== undefined) fbData.bannerOffY = perfil.bannerOffY;
-    if (perfil.bannerZoom !== undefined) fbData.bannerZoom = perfil.bannerZoom;
-    if (perfil.bannerPosX !== undefined) fbData.bannerPosX = perfil.bannerPosX;
-    if (perfil.bannerPosY !== undefined) fbData.bannerPosY = perfil.bannerPosY;
-    const _uid = perfil.uid || _getUid();
-    if (_uid !== 'admin_local' && _uid !== 'admin') {
-      window._fb.salvarPerfilCompleto(_uid, fbData).catch(function(){});
+  if (btnSalvar) { btnSalvar.disabled = true; btnSalvar.textContent = 'Salvando...'; }
+  try {
+    if (window._fb && window._fbReady && typeof window._fb.salvarPerfilCompleto === 'function') {
+      const fbData = {
+        nome: perfil.nome,
+        nomeUsuario: perfil.nomeUsuario || perfil.nome,
+        instrumento: perfil.instrumento || null,
+        profileId: perfil.profileId || _getProfileId(),
+        criadoEm: perfil.criadoEm || Date.now(),
+        link: perfil.link || null
+      };
+      if (perfil.foto) fbData.foto = perfil.foto;
+      ['fotoOffX','fotoOffY','fotoZoom','fotoPosX','fotoPosY',
+       'bannerOffX','bannerOffY','bannerZoom','bannerPosX','bannerPosY'].forEach(function(k) {
+        if (perfil[k] !== undefined) fbData[k] = perfil[k];
+      });
+      const uid = perfil.uid || _getUid();
+      if (uid !== 'admin_local' && uid !== 'admin') {
+        const sincronizado = await window._fb.salvarPerfilCompleto(uid, fbData);
+        if (sincronizado !== true) {
+          showToast('Perfil salvo neste aparelho, mas não foi sincronizado. Verifique a conexão e tente novamente.', 'error');
+          return;
+        }
+      }
+    } else if (_temContaFormal()) {
+      showToast('Perfil salvo neste aparelho, mas o Firebase não está disponível. Tente sincronizar novamente.', 'error');
+      return;
     }
+
+    var nomeDisplay = document.getElementById('perfil-nome-display');
+    if (nomeDisplay) nomeDisplay.textContent = nome;
+    showToast('Perfil salvo e sincronizado!', 'success');
+    fecharModalPerfil();
+  } catch(e) {
+    showToast('Perfil salvo neste aparelho, mas ocorreu uma falha na sincronização.', 'error');
+  } finally {
+    if (btnSalvar) { btnSalvar.disabled = false; btnSalvar.textContent = 'Salvar Perfil'; }
   }
-
-  // Atualiza o nome exibido no hero do perfil
-  var nomeDisplay = document.getElementById('perfil-nome-display');
-  if (nomeDisplay) nomeDisplay.textContent = nome;
-
-  showToast('Perfil salvo!');
-  fecharModalPerfil();
 }
 
 // ── Banner foto ────────────────────────────────────────────────────────────
