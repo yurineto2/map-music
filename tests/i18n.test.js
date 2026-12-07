@@ -128,7 +128,8 @@ test('calendário e compartilhamento de setlists possuem traduções completas e
     'calPlacePlaceholder', 'calNotesPlaceholder', 'calTypeEdit', 'calTypeNew',
     'calEnterName', 'calChooseDate', 'calSaved', 'calDeleted', 'setlistTitle',
     'setlistCopy', 'setlistShare', 'setlistShareHint', 'setlistNoSongs',
-    'setlistShareError'];
+    'setlistShareError', 'calStartsAt', 'calAt', 'calRememberEvent',
+    'calInSevenDays', 'calTodayPrefix', 'calTomorrowPrefix'];
   for (const lang of ['pt', 'en', 'es']) {
     context.obSelecionarIdioma(lang);
     for (const key of keys) {
@@ -157,4 +158,7 @@ test('calendário e modal de compartilhamento possuem alvos de tradução', () =
   assert.match(html, /_calNotifLabel\(n\.id\)/);
   assert.match(html, /toLocaleDateString\(locale/);
   assert.match(html, /_i18n\('setlistNoSongs'\)/);
+  assert.match(html, /_calTipoLabel\(ev\.tipo\)\.split\(' '\)\[0\]/);
+  assert.match(html, /_i18n\('calStartsAt'\)/);
+  assert.match(html, /_i18n\('calTodayPrefix'\)/);
 });
