@@ -121,7 +121,7 @@ test('profile save awaits cloud synchronization and does not claim success on fa
 
 test('modal layer manager raises a newly opened dialog above visible fixed panels', () => {
   assert.match(source, /function _mapElevarCamada\(elemento\)/);
-  assert.match(source, /document\.querySelectorAll\('body \\*'\)/);
+  assert.match(source, /document\.querySelectorAll\('body \*'\)/);
   assert.match(source, /maiorZ \+ 10/);
   assert.match(source, /_mapElevarCamada\(overlay\)/);
 });
