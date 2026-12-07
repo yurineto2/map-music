@@ -72,3 +72,16 @@ test('painel administrativo apresenta contas ativas expiradas como pendentes par
   assert.match(source, /_admCache = Array\.isArray\(users\) \? users\.map/);
   assert.match(source, /Object\.assign\(\{\}, u, \{ status: 'pendente' \}\)/);
 });
+
+
+test('painel administrativo não oferece banimento ou remoção sem fluxo seguro', () => {
+  assert.doesNotMatch(source, /id="adm-btn-banir"/);
+  assert.doesNotMatch(source, /id="adm-btn-remover"/);
+  assert.doesNotMatch(source, /id="adm-btn-reativar-email"/);
+  assert.match(source, /\['liberar', 'renovar', 'bloquear', 'desbloquear'\]\.indexOf\(tipo\)/);
+});
+
+test('restauração administrativa renova a validade por 35 dias', () => {
+  assert.match(source, /tipo === 'liberar' \|\| tipo === 'renovar' \|\| tipo === 'desbloquear'/);
+  assert.match(source, /admSetAcesso\(u\.uid, 'ativo', _35dias\)/);
+});
