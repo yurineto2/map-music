@@ -80,3 +80,36 @@ test('os badges das abas de amigos permanecem separados dos rótulos traduzidos'
   assert.match(html, /id="atab-amigos"[^>]*>[\s\S]*?id="atab-amigos-label"[^>]*>[\s\S]*?id="atab-amigos-badge"/);
   assert.match(html, /id="atab-pendentes"[^>]*>[\s\S]*?id="atab-pendentes-label"[^>]*>[\s\S]*?id="atab-pendentes-badge"/);
 });
+
+test('as traduções de músicas e eventos estão disponíveis nos três idiomas', () => {
+  const { context } = loadI18n();
+  const keys = ['tabEvents', 'tabSongs', 'editSong', 'songName', 'artist',
+    'tags', 'customTag', 'newEvent', 'editEventTitle', 'eventNameExample',
+    'addToEvent', 'startShow', 'shareSetlist', 'exportPdf', 'noSongs',
+    'noSongsHint', 'noEvents', 'noEventsHint', 'noResults', 'emptyEvent',
+    'addSongsHint', 'alreadyAdded', 'saveSong', 'saveChanges', 'deleteSongTitle',
+    'deleteEventTitle', 'eventCreated', 'eventUpdated', 'songSaved',
+    'changesSaved', 'eventCountSong', 'noDate', 'createEvent'];
+  for (const lang of ['pt', 'en', 'es']) {
+    context.obSelecionarIdioma(lang);
+    for (const key of keys) {
+      const value = context._i18n(key);
+      assert.equal(typeof value, 'string', lang + ':' + key);
+      assert.ok(value.length > 0, lang + ':' + key + ' não pode ficar vazio');
+      assert.notEqual(value, key, lang + ':' + key + ' não pode cair no fallback');
+    }
+  }
+});
+
+test('os formulários de músicas e eventos possuem alvos de tradução', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const ids = ['btn-save-vitro', 'tab-eventos-label', 'tab-musicas-label',
+    'modal-editar-musica-title', 'editar-musica-label-nome',
+    'editar-musica-label-artista', 'editar-musica-label-bpm',
+    'editar-musica-label-tags', 'editar-musica-cancel', 'editar-musica-save',
+    'modal-evento-cancel', 'modal-evento-save', 'modal-addmusica-title',
+    'ctx-abrir-label', 'ctx-editar-label', 'ctx-fav-label', 'ctx-show-label',
+    'ctx-remover-label', 'ctx-duplicar-label', 'ctx-compartilhar-label',
+    'ctx-deletar-label'];
+  for (const id of ids) assert.ok(html.includes('id="' + id + '"'), 'alvo ausente: ' + id);
+});
