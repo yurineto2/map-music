@@ -228,9 +228,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       return;
     }
     const persistente = { uid: _authSession.uid, refreshToken: _authSession.refreshToken, savedAt: Date.now() };
-    await _authDbSet(persistente);
-    // Remove cópia antiga temporária; não guardar ID token no storage.
-    try { sessionStorage.removeItem(_AUTH_SESSION_KEY); } catch(e) {}
+    try {
+      await _authDbSet(persistente);
+      // Remove cópia antiga temporária; não guardar ID token no storage.
+      try { sessionStorage.removeItem(_AUTH_SESSION_KEY); } catch(e) {}
+    } catch(e) {
+      // Não bloquear um login válido se o navegador negar persistência.
+      if (window._DEBUG) console.warn('Persistência de sessão indisponível:', e && e.message);
+    }
   }
 
   function _sessionAgendarRenovacao() {
@@ -340,7 +345,15 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       }
       return !!_authSession;
     } catch(e) {
-      // IndexedDB indisponível não deve transformar um perfil local em sessão autenticada.
+      // Compatibilidade temporária: tenta recuperar uma sessão antiga desta aba.
+      try {
+        const legado = sessionStorage.getItem(_AUTH_SESSION_KEY);
+        const antigo = legado ? JSON.parse(legado) : null;
+        if (antigo && antigo.uid && antigo.refreshToken) {
+          _authSession = { uid: antigo.uid, refreshToken: antigo.refreshToken, idToken: '', expiresAt: 0 };
+          try { await _sessionRenovar(); } catch(err) {}
+        }
+      } catch(err) {}
       return !!_authSession;
     }
   }
