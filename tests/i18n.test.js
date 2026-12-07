@@ -89,7 +89,9 @@ test('as traduções de músicas e eventos estão disponíveis nos três idiomas
     'noSongsHint', 'noEvents', 'noEventsHint', 'noResults', 'emptyEvent',
     'addSongsHint', 'alreadyAdded', 'saveSong', 'saveChanges', 'deleteSongTitle',
     'deleteEventTitle', 'eventCreated', 'eventUpdated', 'songSaved',
-    'changesSaved', 'eventCountSong', 'noDate', 'createEvent'];
+    'changesSaved', 'eventCountSong', 'noDate', 'createEvent', 'songDeleteMessage',
+    'eventDeleteMessage', 'songDeleted', 'eventDeleted', 'favoriteAdded',
+    'favoriteRemoved', 'songAddedEvent'];
   for (const lang of ['pt', 'en', 'es']) {
     context.obSelecionarIdioma(lang);
     for (const key of keys) {
