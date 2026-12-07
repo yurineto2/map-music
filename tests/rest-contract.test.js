@@ -180,7 +180,7 @@ test('rules limit username registry to direct public get and authenticated immut
   const start = rules.indexOf('match /nomes_usuarios/{nomeId}');
   const end = rules.indexOf('match /usuarios/{uid}', start);
   const block = rules.slice(start, end);
-  assert.match(block, /allow get: if nomeId\.matches/);
+  assert.match(block, /allow get: if nomeId\.size\(\) >= 2 && nomeId\.size\(\) <= 24/);
   assert.match(block, /allow list: if false/);
   assert.match(block, /allow create: if signedIn\(\)/);
   assert.match(block, /request\.resource\.data\.uid == request\.auth\.uid/);
