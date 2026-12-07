@@ -27,11 +27,14 @@ test('mensagem de erro 403 nunca recomenda liberar leitura e gravação globalme
   assert.match(source, /Revise a regra específica sem ampliar permissões globalmente/);
 });
 
-test('somente os dois links públicos por slug podem dispensar autenticação', () => {
+test('leituras públicas sem autenticação são limitadas a links por slug e reserva direta de username', () => {
   const anonymousReads = source.match(/_get\(['"](?:musicas_publicas|setlists_publicos)\//g) || [];
   const anonymousOptions = source.split(String.fromCharCode(10)).filter(line => !line.trim().startsWith('//') && line.includes('auth: false'));
+  const directPublicReads = source.match(/_ftFirestore\(_url\('nomes_usuarios\//g) || [];
   assert.equal(anonymousReads.length, 2);
   assert.equal(anonymousOptions.length, 2);
+  assert.equal(directPublicReads.length, 0); // URL é montada com encodeURIComponent no método dedicado.
+  assert.match(source, /_ftFirestore\(_url\('nomes_usuarios\/' \+ encodeURIComponent\(t\)\), \{ method: 'GET' \}, false\)/);
   assert.match(source, /_get\('musicas_publicas\/' \+ slug, \{ auth: false \}\)/);
   assert.match(source, /_get\('setlists_publicos\/' \+ slug, \{ auth: false \}\)/);
 });
