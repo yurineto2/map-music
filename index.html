@@ -287,6 +287,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     } catch(e) { return {}; }
   }
 
+  // Checagem de interface apenas: claims decodificadas no cliente não são prova de autorização.
+  // O Firestore deve validar a assinatura do ID token e request.auth.token.admin nas regras.
   async function _sessionEhAdmin() {
     try {
       const token = await _sessionObterToken();
@@ -407,10 +409,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     var eNet = new Error('network'); eNet.status = 0; throw eNet;
   }
 
-  async function _set(path, data, merge, retries) {
+  async function _set(path, data, merge, retries, createOnly) {
     retries = retries === undefined ? 2 : retries;
     const fields = _toFirestore(data);
-    const suffix = merge ? '&updateMask.fieldPaths=' + Object.keys(fields).join('&updateMask.fieldPaths=') : '';
+    const suffix = (merge ? '&updateMask.fieldPaths=' + Object.keys(fields).join('&updateMask.fieldPaths=') : '')
+      + (createOnly ? '&currentDocument.exists=false' : '');
     for (let attempt = 0; attempt <= retries; attempt++) {
       try {
         const r = await _ftFirestore(_url(path, suffix), {
@@ -423,7 +426,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const code = err.error && err.error.code;
         // 403 = regras bloqueiam, não adianta tentar novamente
         if (code === 403 || code === 401) {
-          if (window._DEBUG) console.error('Firebase 403: Regras bloqueando. Firebase Console → Firestore → Regras → allow read, write: if true');
+          if (window._DEBUG) console.error('Firebase 403: operação negada pelas regras atuais do Firestore. Revise a regra específica sem ampliar permissões globalmente.');
           if (typeof showToast === 'function') showToast('Firestore bloqueado (403). Verifique as Regras no Firebase Console.');
           return false;
         }
@@ -455,7 +458,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   }
 
 
-  async function _query(collection, filters, orderField, limitN) {
+  async function _query(collection, filters, orderField, limitN, strict) {
     const sf = (filters || []).map(f => ({
       fieldFilter: {
         field: { fieldPath: f[0] },
@@ -479,13 +482,23 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       });
-      if (!r.ok) return [];
+      if (!r.ok) {
+        if (strict) {
+          const err = new Error('Firestore query failed: HTTP ' + r.status);
+          err.status = r.status;
+          throw err;
+        }
+        return [];
+      }
       const rows = await r.json();
       return (rows || []).filter(x => x.document).map(x => ({
         id: x.document.name.split('/').pop(),
         ..._fromFirestore(x.document.fields)
       }));
-    } catch(e) { return []; }
+    } catch(e) {
+      if (strict) throw e;
+      return [];
+    }
   }
 
   // ── Polling realtime (onSnapshot simulado) ───────────────────────────────────
@@ -531,26 +544,52 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     let last = null;
     let stopped = false;
     let errCount = 0;
+    let timer = null;
+
+    function schedule(delay) {
+      if (!stopped) timer = setTimeout(check, delay);
+    }
+
     async function check() {
       if (stopped) return;
-      // Pausa quando app está em background — resgenda para verificar novamente
-      if (window._appPaused) { setTimeout(check, 2000); return; }
+      if (window._appPaused) {
+        schedule(2000);
+        return;
+      }
+
       try {
-        const rows = await _query(col, filters);
+        // Consultas de polling precisam distinguir erro de resultado vazio.
+        // Sem strict=true, _query converte HTTP/rede em [] e pode apagar
+        // visualmente listas de amigos/notificações durante uma falha.
+        const rows = await _query(col, filters, null, undefined, true);
+        if (stopped) return;
         errCount = 0;
         const str = JSON.stringify(rows);
-        if (str !== last) { last = str; callback(rows); }
+        if (str !== last) {
+          last = str;
+          callback(rows);
+        }
       } catch(e) {
         errCount++;
       }
+
       if (!stopped) {
-        // Backoff exponencial em caso de erros: max 5 min
-        var delay = errCount > 3 ? Math.min(intervalMs * Math.pow(2, errCount - 3), 300000) : intervalMs;
-        setTimeout(check, delay);
+        // Preserva o último estado conhecido durante falhas e reduz carga.
+        const delay = errCount > 0
+          ? Math.min(intervalMs * Math.pow(2, Math.min(errCount, 7)), 300000)
+          : intervalMs;
+        schedule(delay);
       }
     }
+
     check();
-    return function() { stopped = true; };
+    return function() {
+      stopped = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
   }
 
   // ── API pública ──────────────────────────────────────────────────────────────
@@ -577,6 +616,20 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return 'Erro: ' + code;
   }
 
+  async function _listarParticipantesSala(codigo) {
+    if (typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return [];
+    try {
+      const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
+        + '/databases/(default)/documents/salas/' + codigo + '/participantes?pageSize=100&key=' + _API_KEY;
+      const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+      if (!r.ok) return null;
+      const data = await r.json();
+      return (data.documents || []).map(function(doc) {
+        return Object.assign({ id: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
+      }).filter(function(p) { return p.uid && p.uid === p.id; });
+    } catch(e) { return null; }
+  }
+
   window._fb = {
     sessaoIniciar: _sessionIniciar,
     sessaoRestaurar: _sessionRestaurar,
@@ -587,58 +640,89 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     sessaoEhAdmin: _sessionEhAdmin,
 
 
+    // Publica somente campos de exibição; dados privados nunca entram aqui.
+    async salvarPerfilPublico(uid, dados) {
+      if (!_authSession || _authSession.uid !== uid || !uid || uid.indexOf('/') !== -1) return false;
+      const campos = ['nome','nomeUsuario','instrumento','profileId','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
+      const publico = { uid: uid, atualizadoEm: Date.now() };
+      campos.forEach(function(k) {
+        if (Object.prototype.hasOwnProperty.call(dados || {}, k)) publico[k] = dados[k];
+      });
+      if (publico.nome !== undefined || publico.nomeUsuario !== undefined) publico.nomeLower = String(publico.nomeUsuario || publico.nome || '').trim().toLowerCase();
+      return await _set('perfis_publicos/' + uid, publico, true);
+    },
+
     async salvarPerfil(uid, dados) {
+      if (!_authSession || _authSession.uid !== uid || !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
       try {
-        await _set('usuarios/' + uid, {
-          ...dados, uid,
-          nomeLower: (dados.nome || '').toLowerCase()
-        }, true);
-      } catch(e) {}
+        const campos = ['nome','nomeUsuario','instrumento','profileId','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
+        const privado = { uid, atualizadoEm: Date.now() };
+        campos.forEach(function(k) {
+          if (Object.prototype.hasOwnProperty.call(dados, k)) privado[k] = dados[k];
+        });
+        if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
+          privado.nomeLower = String(privado.nomeUsuario || privado.nome || '').trim().toLowerCase();
+        }
+        const existente = await _get('usuarios/' + uid);
+        if (!existente) privado.status = 'pendente';
+        const salvo = await _set('usuarios/' + uid, privado, true);
+        if (!salvo) return false;
+        return await this.salvarPerfilPublico(uid, dados || {});
+      } catch(e) { return false; }
     },
 
     async buscarUsuarios(termo) {
       try {
-        const t = termo.toLowerCase().trim();
-        const _res = await _query('usuarios', [['nomeLower','>=',t],['nomeLower','<=',t+'\uf8ff']], 'nomeLower', 15);
-        return _res.filter(function(u){ return u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin'; });
+        const t = String(termo || '').toLowerCase().trim();
+        if (t.length < 1) return [];
+        const rows = await _query('perfis_publicos', [['nomeLower','>=',t],['nomeLower','<=',t+'\uf8ff']], 'nomeLower', 15);
+        return rows.filter(function(u){ return u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin'; });
       } catch(e) { return []; }
     },
 
     async verificarNomeDisponivel(nomeUsuario) {
       try {
-        const t = nomeUsuario.toLowerCase().trim();
-        const res = await _query('usuarios', [['nomeLower','==',t]], null, 1);
-        return res.length === 0;
-      } catch(e) { return true; }
+        const t = String(nomeUsuario || '').toLowerCase().trim();
+        if (!t) return false;
+        // Consulta estrita: falha de rede/permissão não pode ser confundida com nome livre.
+        const rows = await _query('perfis_publicos', [['nomeLower','==',t]], null, 1, true);
+        return rows.length === 0;
+      } catch(e) { return false; }
     },
 
     _set, _get, _query, _add, _delete, _pollQuery,
 
     async admCriarLinkSeguro(codigo, expTs) {
       if (!(await _sessionEhAdmin())) return null;
-      if (typeof codigo !== 'string' || !codigo.trim() ||
-          typeof expTs !== 'number' || !Number.isFinite(expTs) || expTs <= Date.now()) return null;
-      var chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-      var token = '';
-      for (var i = 0; i < 20; i++) token += chars[Math.floor(Math.random() * chars.length)];
-      var codigoHash = btoa(codigo + ':' + token.slice(0,6));
-      var dados = {
-        token: token,
-        codigoHash: codigoHash,
-        expiraEm: expTs,
-        usado: false,
-        criadoEm: Date.now(),
-        criadoPor: 'admin'
-      };
-      await _set('links_seguros/' + token, dados, false);
-      var baseUrl = window.location.href.split('?')[0].split('#')[0];
-      return baseUrl + '?lseg=' + token;
+      // Temporarily disabled: this artifact has no verifier/consumer for ?lseg=.
+      // Do not create apparently valid links that cannot be securely redeemed.
+      return null;
     },
 
     async carregarPerfilPorUid(uid) {
-      if (uid === 'admin_local' || uid === 'admin') return null;
+      if (!uid || uid === 'admin_local' || uid === 'admin') return null;
       try {
-        return await _get('usuarios/' + uid);
+        if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) return await _get('usuarios/' + uid);
+        return await _get('perfis_publicos/' + uid);
+      } catch(e) { return null; }
+    },
+
+    async carregarLinkPerfilAmigo(uid) {
+      try {
+        const meuUid = _authSession && _authSession.uid;
+        if (!meuUid || !uid || meuUid === uid) return null;
+        const [ida, volta] = await Promise.all([
+          _query('solicitacoes', [['de','==',meuUid],['para','==',uid],['status','==','aceito']], null, 1),
+          _query('solicitacoes', [['de','==',uid],['para','==',meuUid],['status','==','aceito']], null, 1)
+        ]);
+        if (!ida.length && !volta.length) return null;
+        const doc = await _get('perfis_links/' + uid);
+        if (!doc || typeof doc.link !== 'string' || !doc.link.trim()) return null;
+        const raw = doc.link.trim();
+        const normalized = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
+        const parsed = new URL(normalized);
+        if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return null;
+        return parsed.href;
       } catch(e) { return null; }
     },
 
@@ -736,13 +820,54 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async salvarPerfilCompleto(uid, dados) {
-      if (uid === 'admin_local' || uid === 'admin') return true; // admin nunca vai para o Firestore
+      if (uid === 'admin_local' || uid === 'admin' || !uid || uid.indexOf('/') !== -1) return false;
       try {
-        const salvo = await _set('usuarios/' + uid, {
-          ...dados, uid,
-          nomeLower: (dados.nomeUsuario || dados.nome || '').toLowerCase()
-        }, true);
-        return salvo === true;
+        if (!dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
+        const ehDono = !!(_authSession && _authSession.uid === uid);
+        const ehAdmin = !ehDono && await _sessionEhAdmin();
+        if (!ehDono && !ehAdmin) return false;
+        let privado;
+        if (ehDono) {
+          const campos = ['nome','nomeUsuario','email','instrumento','profileId','criadoEm','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
+          privado = { uid, atualizadoEm: Date.now() };
+          campos.forEach(function(k) {
+            if (Object.prototype.hasOwnProperty.call(dados, k)) privado[k] = dados[k];
+          });
+          // Status não é editável pelo cliente. Somente a criação inicial recebe pendente;
+          // ativação/bloqueio posterior exige Custom Claim admin nas regras do Firestore.
+          const existente = await _get('usuarios/' + uid);
+          if (!existente) privado.status = 'pendente';
+        } else {
+          privado = { ...dados, uid };
+        }
+        if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
+          privado.nomeLower = String(privado.nomeUsuario || privado.nome || '').trim().toLowerCase();
+        }
+        const salvo = await _set('usuarios/' + uid, privado, true);
+        if (salvo !== true) return false;
+        if (ehDono) {
+          if (!(await this.salvarPerfilPublico(uid, dados || {}))) {
+            console.warn('Perfil privado salvo; sincronização do perfil público pendente.');
+            return false;
+          }
+          if (Object.prototype.hasOwnProperty.call(dados || {}, 'link')) {
+            const rawLink = String(dados.link || '').trim();
+            let linkSalvo;
+            if (rawLink) {
+              const normalized = /^https?:\/\//i.test(rawLink) ? rawLink : 'https://' + rawLink;
+              const parsed = new URL(normalized);
+              if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) return false;
+              linkSalvo = await _set('perfis_links/' + uid, { uid: uid, link: parsed.href, atualizadoEm: Date.now() }, true);
+            } else {
+              linkSalvo = await _delete('perfis_links/' + uid);
+            }
+            if (!linkSalvo) {
+              console.warn('Perfil salvo; sincronização do link social pendente.');
+              return false;
+            }
+          }
+        }
+        return true;
       } catch(e) {
         console.error('Falha ao salvar perfil no Firestore:', e && e.message ? e.message : e);
         return false;
@@ -785,26 +910,46 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async enviarSolicitacao(deUid, deNome, deInst, paraUid, paraNome, paraInst) {
       try {
-        await _set('solicitacoes/' + deUid + '_' + paraUid, {
-          de: deUid, deNome, deInst: deInst || '',
-          para: paraUid, paraNome: paraNome || '', paraInst: paraInst || '',
+        const uid = _authSession && _authSession.uid;
+        if (!uid || deUid !== uid || !paraUid || paraUid === uid ||
+            typeof paraUid !== 'string' || paraUid.indexOf('/') !== -1) return false;
+        const id = uid + '_' + paraUid;
+        const existente = await _get('solicitacoes/' + id);
+        if (existente && existente.status === 'pendente') return false;
+        if (existente && existente.status === 'aceito') return false;
+        return await _set('solicitacoes/' + id, {
+          de: uid, deNome: String(deNome || '').slice(0, 80), deInst: String(deInst || '').slice(0, 60),
+          para: paraUid, paraNome: String(paraNome || '').slice(0, 80), paraInst: String(paraInst || '').slice(0, 60),
           status: 'pendente'
-        }, false);
-        return true;
+        }, true);
       } catch(e) { return false; }
     },
     async aceitarSolicitacao(solId) {
-      try { return await _set('solicitacoes/' + solId, { status: 'aceito' }, true); } catch(e) { return false; }
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof solId !== 'string' || !solId.endsWith('_' + uid)) return false;
+        const atual = await _get('solicitacoes/' + solId);
+        if (!atual || atual.para !== uid || atual.status !== 'pendente') return false;
+        return await _set('solicitacoes/' + solId, { status: 'aceito' }, true);
+      } catch(e) { return false; }
     },
     async recusarSolicitacao(solId) {
-      try { return await _set('solicitacoes/' + solId, { status: 'recusado' }, true); } catch(e) { return false; }
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof solId !== 'string' || !solId.endsWith('_' + uid)) return false;
+        const atual = await _get('solicitacoes/' + solId);
+        if (!atual || atual.para !== uid || atual.status !== 'pendente') return false;
+        return await _set('solicitacoes/' + solId, { status: 'recusado' }, true);
+      } catch(e) { return false; }
     },
     ouvirSolicitacoes(uid, callback) {
+      if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
       return _pollQuery('solicitacoes', [['para','==',uid],['status','==','pendente']], callback, 20000);
     },
     async listarAmigos(uid) {
       const _ADMIN = ['admin_local', 'admin'];
       try {
+        if (!_authSession || uid !== _authSession.uid) return [];
         const [s1, s2] = await Promise.all([
           _query('solicitacoes', [['de','==',uid],['status','==','aceito']], null, 50),
           _query('solicitacoes', [['para','==',uid],['status','==','aceito']], null, 50)
@@ -818,7 +963,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const vistos = new Set();
         const uniq = amigos.filter(a => { if (vistos.has(a.uid)) return false; vistos.add(a.uid); return true; });
         // Busca perfil real de cada amigo para nome e foto atualizados
-        const perfis = await Promise.all(uniq.map(a => _get('usuarios/' + a.uid).catch(() => null)));
+        const perfis = await Promise.all(uniq.map(a => _get('perfis_publicos/' + a.uid).catch(() => null)));
         return uniq.map((a, i) => {
           const p = perfis[i];
           return {
@@ -836,36 +981,139 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async removerAmigo(meuUid, amigoUid) {
       try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || meuUid !== uid || !amigoUid || amigoUid === uid ||
+            typeof amigoUid !== 'string' || amigoUid.indexOf('/') !== -1) return false;
+        const ids = [uid + '_' + amigoUid, amigoUid + '_' + uid];
+        const resultados = await Promise.all(ids.map(id => _delete('solicitacoes/' + id)));
         await Promise.allSettled([
-          _delete('solicitacoes/' + meuUid + '_' + amigoUid),
-          _delete('solicitacoes/' + amigoUid + '_' + meuUid),
-          _delete('amigos/' + meuUid + '_' + amigoUid),
-          _delete('amigos/' + amigoUid + '_' + meuUid)
+          _delete('amigos/' + uid + '_' + amigoUid),
+          _delete('amigos/' + amigoUid + '_' + uid)
         ]);
-        return true;
+        return resultados.some(Boolean);
       } catch(e) { return false; }
     },
     async enviarNotifParaUsuario(paraUid, dados) {
       try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || !paraUid || typeof paraUid !== 'string' || paraUid.indexOf('/') !== -1 ||
+            !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
+        const ehAdmin = await _sessionEhAdmin();
+        const tipo = String(dados.tipo || '');
+        const convite = tipo === 'convite_sala';
+        const avisoAdmin = tipo === 'admin_msg' && (dados.origem === 'admin' || dados.origem === 'admin_global');
+        if (!convite && !avisoAdmin) return false;
+        if (avisoAdmin && !ehAdmin) return false;
+        if (convite && (dados.de && dados.de !== uid || paraUid === uid)) return false;
         const id = Date.now() + '_' + Math.random().toString(36).slice(2,7);
-        await _set('notificacoes/' + paraUid + '_' + id, { ...dados, id, para: paraUid, lida: false });
-        return true;
+        const payload = {
+          id, para: paraUid, lida: false, tipo,
+          titulo: String(dados.titulo || '').slice(0, 120),
+          desc: String(dados.desc || '').slice(0, 500),
+          criadoEm: Number(dados.criadoEm || dados.ts || Date.now())
+        };
+        if (convite) {
+          payload.codigo = String(dados.codigo || '').slice(0, 12);
+          payload.de = uid;
+          payload.deNome = String(dados.deNome || '').slice(0, 80);
+        } else {
+          payload.icone = String(dados.icone || 'msg').slice(0, 24);
+          payload.origem = 'admin';
+          payload.ts = Date.now();
+        }
+        return await _set('notificacoes/' + paraUid + '_' + id, payload, true);
       } catch(e) { return false; }
     },
 
     ouvirNotificacoes(uid, callback) {
+      if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
       return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 30000);
+    },
+    async marcarNotificacaoLida(uid, id) {
+      try {
+        if (!_authSession || uid !== _authSession.uid ||
+            typeof id !== 'string' || !id || id.indexOf('/') !== -1) return false;
+        const doc = await _get('notificacoes/' + uid + '_' + id);
+        if (!doc || doc.para !== uid) return false;
+        return await _set('notificacoes/' + uid + '_' + id, { lida: true }, true);
+      } catch(e) { return false; }
+    },
+    async criarSetlistPublico(slug, dados) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof slug !== 'string' || !/^[a-z0-9]{8,32}$/.test(slug) ||
+            !dados || typeof dados !== 'object' || dados.uid !== uid ||
+            !Array.isArray(dados.musicas) || dados.musicas.length > 100) return false;
+        const musicas = dados.musicas.map(m => ({
+          pos: Number(m.pos) || 0,
+          nome: String(m.nome || '').slice(0, 160),
+          bpm: Math.max(0, Math.min(400, Number(m.bpm) || 0)),
+          tags: String(m.tags || '').slice(0, 300)
+        }));
+        const payload = {
+          uid, nome: String(dados.nome || 'Setlist').slice(0, 160),
+          data: String(dados.data || '').slice(0, 20),
+          criadoEm: Date.now(), musicas
+        };
+        return await _set('setlists_publicos/' + slug, payload, true);
+      } catch(e) { return false; }
+    },
+    async criarMusicaPublica(slug, dados) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof slug !== 'string' || !/^[a-z0-9]{8,32}$/.test(slug) ||
+            !dados || typeof dados !== 'object' || dados.uid !== uid ||
+            !Array.isArray(dados.parts) || dados.parts.length > 100) return false;
+        const parts = dados.parts.map(p => ({
+          title: String(p.title || '').slice(0, 160),
+          content: String(p.content || '').slice(0, 12000)
+        }));
+        const payload = {
+          uid, nome: String(dados.nome || 'Música').slice(0, 160),
+          artista: String(dados.artista || '').slice(0, 160),
+          bpm: Math.max(0, Math.min(400, Number(dados.bpm) || 0)),
+          parts, criadoEm: Date.now()
+        };
+        return await _set('musicas_publicas/' + slug, payload, true);
+      } catch(e) { return false; }
+    },
+    async enviarChatGlobal(msg) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || !msg || typeof msg.texto !== 'string') return false;
+        const texto = msg.texto.trim();
+        if (!texto || texto.length > 1000) return false;
+        const payload = {
+          uid,
+          nome: String(msg.nome || 'Músico').slice(0, 80),
+          instrumento: String(msg.instrumento || '').slice(0, 60),
+          foto: (function(){ var foto = String(msg.foto || ''); return foto.length <= 100000 ? foto : ''; })(),
+          texto,
+          hora: String(msg.hora || '').slice(0, 12),
+          _t: String(Date.now())
+        };
+        return await _add('chat_global', payload);
+      } catch(e) { return false; }
+    },
+    async excluirChatGlobalMsg(id) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || typeof id !== 'string' || !id || id.indexOf('/') !== -1) return false;
+        const msg = await _get('chat_global/' + id);
+        if (!msg || (msg.uid !== uid && !(await _sessionEhAdmin()))) return false;
+        return await _delete('chat_global/' + id);
+      } catch(e) { return false; }
     },
     async sugestoes(uid) {
       try {
-        const rows = await _query('usuarios', [], 'atualizadoEm', 20);
+        const rows = await _query('perfis_publicos', [], 'atualizadoEm', 20);
         return rows.filter(u => u.uid !== uid && u.uid !== 'admin_local' && u.uid !== 'admin' && u.nomeUsuario !== 'admin' && u.nome !== 'Admin');
       } catch(e) { return []; }
     },
 
     async backupMusicas(uid, musicas) {
       try {
-        // Salva musicas preservando eventos existentes (merge)
+        if (!_authSession || uid !== _authSession.uid || !Array.isArray(musicas)) return false;
         return await _set('backups/' + uid, {
           musicas: JSON.stringify(musicas),
           total: musicas.length,
@@ -875,6 +1123,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async restaurarMusicas(uid) {
       try {
+        if (!_authSession || uid !== _authSession.uid) return null;
         const d = await _get('backups/' + uid);
         if (!d) return null;
         let musicas = [], eventos = [];
@@ -885,6 +1134,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async salvarBackupCompleto(uid, musicas, eventos) {
       try {
+        if (!_authSession || uid !== _authSession.uid ||
+            !Array.isArray(musicas || []) || !Array.isArray(eventos || [])) return false;
         return await _set('backups/' + uid, {
           musicas: JSON.stringify(musicas || []),
           eventos: JSON.stringify(eventos || []),
@@ -896,6 +1147,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async backupEventos(uid, eventos) {
       try {
+        if (!_authSession || uid !== _authSession.uid || !Array.isArray(eventos)) return false;
         return await _set('backups/' + uid, {
           eventos: JSON.stringify(eventos),
           totalEventos: eventos.length,
@@ -906,33 +1158,56 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async criarSalaFb(codigo, hostUid, hostNome, estado) {
       try {
-        // A própria gravação autenticada confirma conectividade e permissão.
-        // Evita uma consulta extra à raiz do Firestore sem necessidade.
-        const result = await _set('salas/' + codigo, {
-          codigo, hostUid, hostNome,
-          estado: JSON.stringify(estado),
-          onlineCount: 1,
-          ativa: true
-        }, false);
-        return result;
-      } catch(e) {
-        if (window._DEBUG) console.error('criarSalaFb erro:', e.message, e);
-        return false;
-      }
+        const uid = _authSession && _authSession.uid;
+        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
+        const existente = await _getComRetry('salas/' + codigo, 2);
+        if (existente.encontrado && (!existente.data || existente.data.hostUid !== uid)) return false;
+        const dados = { codigo, hostUid: uid, hostNome: String(hostNome || 'Host').slice(0, 80), estado: JSON.stringify(estado || {}), ativa: true };
+        if (!existente.encontrado) {
+          dados.onlineCount = 1;
+          // Precondição atômica: impede sobrescrever sala criada por outro host
+          // entre a leitura acima e esta gravação.
+          return await _set('salas/' + codigo, dados, true, 0, true);
+        }
+        return await _set('salas/' + codigo, dados, true);
+      } catch(e) { if (window._DEBUG) console.error('criarSalaFb erro:', e.message, e); return false; }
     },
-    async atualizarEstadoSala(codigo, estado, online) {
+    async atualizarEstadoSala(codigo, estado, online, ultimoAviso) {
       try {
-        // Não sobrescreve onlineCount aqui — é controlado exclusivamente por
-        // entrarSalaFb/sairSalaFb para evitar race condition entre viewers
-        await _set('salas/' + codigo, {
-          estado: JSON.stringify(estado),
-          online: online || []
-        }, true);
-      } catch(e) {}
+        const uid = _authSession && _authSession.uid;
+        const sala = await _get('salas/' + codigo);
+        if (!uid || !sala || sala.hostUid !== uid || sala.ativa === false) return false;
+        const dados = { estado: JSON.stringify(estado || {}) };
+        if (ultimoAviso) dados.ultimoAviso = ultimoAviso;
+        return await _set('salas/' + codigo, dados, true);
+      } catch(e) { return false; }
+    },
+    async verificarSalaReconexao(codigo, hostUid) {
+      // Resultado tipado: nunca confunde sala ausente com falha de leitura.
+      try {
+        if (typeof codigo !== 'string' || !/^\d{4}$/.test(codigo) || !hostUid || !_authSession || _authSession.uid !== hostUid) {
+          return { status: 'permissao', data: null };
+        }
+        const res = await _getComRetry('salas/' + codigo, 3);
+        if (!res.encontrado || !res.data) return { status: 'ausente', data: null };
+        if (res.data.hostUid !== hostUid) return { status: 'outro_host', data: null };
+        if (res.data.ativa === false) return { status: 'encerrada', data: res.data };
+        return { status: 'propria', data: res.data };
+      } catch(e) {
+        const status = e && e.status;
+        return { status: status === 401 || status === 403 ? 'permissao' : 'erro_rede', data: null };
+      }
     },
     async getSala(codigo) {
       try {
         var res = await _getComRetry('salas/' + codigo, 3);
+        if (!res.encontrado || !res.data) return null;
+        const participantes = await _listarParticipantesSala(codigo);
+        if (!participantes) return null;
+        const viewers = {};
+        participantes.forEach(p => { viewers[p.uid] = p.nome || 'Músico'; });
+        res.data.viewers = viewers;
+        res.data.onlineCount = participantes.length + 1;
         return res.data;
       } catch(e) { return null; }
     },
@@ -940,39 +1215,39 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async buscarPorProfileId(profileId) {
       try {
         const pid = String(profileId).replace(/[^0-9]/g,'').slice(0,8);
-        const rows = await _query('usuarios', [['profileId','==',pid]], null, 1);
+        const rows = await _query('perfis_publicos', [['profileId','==',pid]], null, 1);
         return rows && rows.length > 0 ? rows[0] : null;
       } catch(e) { return null; }
     },
         async encerrarSala(codigo) {
-      try { await _set('salas/' + codigo, { ativa: false }, true); } catch(e) {}
+      try {
+        const uid = _authSession && _authSession.uid;
+        const sala = await _get('salas/' + codigo);
+        if (!uid || !sala || sala.hostUid !== uid) return false;
+        return await _set('salas/' + codigo, { ativa: false }, true);
+      } catch(e) { return false; }
     },
     ouvirSala(codigo, callback) {
-      // NOTA: poll de sala NÃO usa _appPaused — precisa manter presença mesmo em background
-      var ms = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
-      var stopped = false;
-      var _nextTimer = null;
-      var _lastEstado = null; // compara só o campo estado (string JSON) para detectar mudança
+      // Polling com intervalo limitado: 1,5s em performance e 3s no normal.
+      var ms = (document.body && document.body.classList.contains('performance-mode')) ? 1500 : 3000;
+      var stopped = false, _nextTimer = null, _lastEstado = null;
       async function doCheck() {
         if (stopped) return;
         try {
           const data = await _get('salas/' + codigo);
           if (stopped) return;
           if (data) {
-            // Detecta mudança comparando campos relevantes (estado, viewers, onlineCount, ultimoAviso, ativa)
-            var sig = JSON.stringify([data.estado, data.onlineCount, data.ativa,
-              data.ultimoAviso && data.ultimoAviso._t,
-              data.viewers ? Object.keys(data.viewers).sort().join(',') : '']);
-            if (sig !== _lastEstado) {
-              _lastEstado = sig;
-              callback(data);
-            }
+            const participantes = await _listarParticipantesSala(codigo);
+            if (!participantes) throw new Error('Falha ao consultar participantes');
+            data.viewers = {};
+            participantes.forEach(p => { data.viewers[p.uid] = p.nome || 'Músico'; });
+            data.onlineCount = participantes.length + 1;
+            const sig = JSON.stringify([data.estado, data.onlineCount, data.ativa, data.ultimoAviso && data.ultimoAviso._t, Object.keys(data.viewers).sort().join(',')]);
+            if (sig !== _lastEstado) { _lastEstado = sig; callback(data); }
           }
         } catch(e) {}
-        // Agenda próximo APÓS receber resposta (evita sobreposição com latência alta)
         if (!stopped) {
-          var novoMs = (document.body && document.body.classList.contains('performance-mode')) ? 400 : 800;
-          ms = novoMs;
+          ms = (document.body && document.body.classList.contains('performance-mode')) ? 1500 : 3000;
           _nextTimer = setTimeout(doCheck, ms);
         }
       }
@@ -981,18 +1256,29 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
       try {
-        var res = await _getComRetry('salas/' + codigo, 4);
-        if (!res.encontrado) return { erro: 'nao_encontrada' };
-        var data = res.data;
-        if (!data || Object.keys(data).length === 0) return { erro: 'nao_encontrada' };
+        const uid = _authSession && _authSession.uid;
+        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return { erro: 'permissao' };
+        const res = await _getComRetry('salas/' + codigo, 4);
+        if (!res.encontrado || !res.data) return { erro: 'nao_encontrada' };
+        const data = res.data;
         if (data.ativa === false) return { erro: 'encerrada' };
-        var viewers = Object.assign({}, data.viewers || {});
-        viewers[viewerUid] = viewerNome;
-        var onlineCount = Object.keys(viewers).length + 1;
-        await _set('salas/' + codigo, { viewers: viewers, onlineCount: onlineCount }, true);
-        return { ok: true, data: data };
+        if (data.hostUid === uid) return { erro: 'host' };
+        const ok = await _set('salas/' + codigo + '/participantes/' + uid, { uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now() }, true);
+        if (!ok) return { erro: 'permissao' };
+        const participantes = await _listarParticipantesSala(codigo);
+        data.viewers = {};
+        if (!participantes) {
+          // A presença já foi gravada e a sala foi validada. Não transformar
+          // falha transitória da lista em falha de entrada: o listener seguirá
+          // tentando sincronizar os participantes sem apagar a presença.
+          data.onlineCount = Number(data.onlineCount) || 1;
+          return { ok: true, data, sincronizando: true };
+        }
+        participantes.forEach(p => { data.viewers[p.uid] = p.nome || 'Músico'; });
+        data.onlineCount = participantes.length + 1;
+        return { ok: true, data };
       } catch(e) {
-        var status = e && e.status;
+        const status = e && e.status;
         if (status === 403 || status === 401) return { erro: 'permissao' };
         if (status === 404) return { erro: 'nao_encontrada' };
         return { erro: 'rede' };
@@ -1000,120 +1286,124 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async sairSalaFb(codigo, viewerUid) {
       try {
-        const data = await _get('salas/' + codigo);
-        if (!data) return;
-        const viewers = Object.assign({}, data.viewers || {});
-        delete viewers[viewerUid];
-        const onlineCount = Math.max(1, Object.keys(viewers).length + 1);
-        await _set('salas/' + codigo, { viewers, onlineCount }, true);
-      } catch(e) {}
+        const uid = _authSession && _authSession.uid;
+        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
+        return await _delete('salas/' + codigo + '/participantes/' + uid);
+      } catch(e) { return false; }
     },
     _set, _get, // expostos para setlist público e outras features internas
-    async enviarMensagemSala(codigo, msg) {
-      try { return await _add('salas/' + codigo + '/mensagens', msg); } catch(e) { return false; }
-    },
     ouvirMensagensSala(codigo, callback) {
-      // Poll sala doc — deteta mudanças no campo 'viewers'
-      // NOTA: poll de sala NÃO pausa em background — manter presença dos viewers
-      let _lastViewers = '{}';
-      let _lastOnline = 1;
-      let _stopped = false;
-      let _timer = null;
+      let _lastViewers = '{}', _lastOnline = 1, _stopped = false, _timer = null;
       async function _check() {
         if (_stopped) return;
         try {
-          const data = await _get('salas/' + codigo);
+          const participantes = await _listarParticipantesSala(codigo);
           if (_stopped) return;
-          if (data) {
-            const viewers = data.viewers || {};
-            const viewersStr = JSON.stringify(viewers);
-            if (viewersStr === _lastViewers) {
-              if ((data.onlineCount || 1) !== _lastOnline) {
-                _lastOnline = data.onlineCount || 1;
-                callback([], data);
-              }
-            } else {
-              const oldV = JSON.parse(_lastViewers || '{}');
-              const newV = viewers;
-              const msgs = [];
-              Object.keys(newV).forEach(uid => {
-                if (!oldV[uid]) msgs.push({ tipo: 'join', uid, nome: newV[uid], _t: Date.now() });
-              });
-              Object.keys(oldV).forEach(uid => {
-                if (!newV[uid]) msgs.push({ tipo: 'leave', uid, nome: oldV[uid], _t: Date.now() });
-              });
-              _lastViewers = viewersStr;
-              if (msgs.length) callback(msgs, data);
-            }
+          if (!participantes) throw new Error('Falha ao consultar participantes');
+          const viewers = {};
+          participantes.forEach(p => { viewers[p.uid] = p.nome || 'Músico'; });
+          const onlineCount = participantes.length + 1;
+          const data = { viewers, onlineCount };
+          const viewersStr = JSON.stringify(viewers);
+          if (viewersStr === _lastViewers) {
+            if (onlineCount !== _lastOnline) { _lastOnline = onlineCount; callback([], data); }
+          } else {
+            const oldV = JSON.parse(_lastViewers || '{}'), msgs = [];
+            Object.keys(viewers).forEach(uid => { if (!oldV[uid]) msgs.push({ tipo: 'join', uid, nome: viewers[uid], _t: Date.now() }); });
+            Object.keys(oldV).forEach(uid => { if (!viewers[uid]) msgs.push({ tipo: 'leave', uid, nome: oldV[uid], _t: Date.now() }); });
+            _lastViewers = viewersStr; _lastOnline = onlineCount;
+            if (msgs.length) callback(msgs, data);
           }
         } catch(e) {}
-        // Agenda próximo APÓS receber resposta — evita sobreposição com latência alta
-        if (!_stopped) _timer = setTimeout(_check, 1000);
+        // A lista de participantes é consultada em intervalo moderado;
+        // eventos de entrada/saída são detectados na próxima verificação.
+        if (!_stopped) _timer = setTimeout(_check, 3000);
       }
       _check();
       return function() { _stopped = true; if (_timer) { clearTimeout(_timer); _timer = null; } };
     },
 
     async salvarEstatistica(uid, dados) {
-      try { await _set('estatisticas/' + uid, { ...dados, uid }, true); } catch(e) {}
+      try {
+        if (!_authSession || uid !== _authSession.uid || !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
+        const permitidos = ['totalMusicas','totalEventos','bpmMedio','ultimaMusica'];
+        const estatistica = { uid };
+        for (const chave of permitidos) {
+          if (!(chave in dados)) continue;
+          const valor = dados[chave];
+          if (chave === 'ultimaMusica') {
+            if (valor !== null && (typeof valor !== 'string' || valor.length > 200)) return false;
+          } else if (typeof valor !== 'number' || !Number.isFinite(valor) || valor < 0) return false;
+          estatistica[chave] = valor;
+        }
+        return await _set('estatisticas/' + uid, estatistica, true);
+      } catch(e) { return false; }
     },
     async carregarEstatistica(uid) {
-      try { return await _get('estatisticas/' + uid); } catch(e) { return null; }
+      try {
+        if (!_authSession || uid !== _authSession.uid) return null;
+        return await _get('estatisticas/' + uid);
+      } catch(e) { return null; }
     },
 
     async marcarOnline(uid, nome, instrumento, profileId) {
-      try { 
-        await _set('presenca/' + uid, { uid, nome, instrumento: instrumento || '', online: true, onlineEm: Date.now() }, true);
+      try {
+        if (!_authSession || uid !== _authSession.uid) return false;
+        const nomeSeguro = String(nome || '').trim().slice(0, 80);
+        const instrumentoSeguro = String(instrumento || '').trim().slice(0, 60);
+        const presencaOk = await _set('presenca/' + uid, {
+          uid, nome: nomeSeguro, instrumento: instrumentoSeguro, online: true, onlineEm: Date.now()
+        }, true);
+        if (!presencaOk) return false;
         if (profileId) {
-          await _set('usuarios/' + uid, { uid, nome, nomeLower: nome.toLowerCase(), instrumento: instrumento || null, profileId, atualizadoEm: Date.now() }, true);
+          const idSeguro = String(profileId).slice(0, 8);
+          const perfilOk = await _set('perfis_publicos/' + uid, {
+            uid, nome: nomeSeguro, nomeLower: nomeSeguro.toLowerCase(),
+            instrumento: instrumentoSeguro || null, profileId: idSeguro, atualizadoEm: Date.now()
+          }, true);
+          if (!perfilOk) return false;
         }
-      } catch(e) {}
+        return true;
+      } catch(e) { return false; }
     },
     async marcarOffline(uid) {
-      try { await _set('presenca/' + uid, { online: false, onlineEm: 0 }, true); } catch(e) {}
+      try {
+        if (!_authSession || uid !== _authSession.uid) return false;
+        return await _set('presenca/' + uid, { online: false, onlineEm: 0 }, true);
+      } catch(e) { return false; }
     },
     async amigosOnline(uids) {
-      if (!uids || !uids.length) return [];
+      if (!_authSession || !Array.isArray(uids) || !uids.length) return [];
       try {
-        const TIMEOUT = 6 * 60 * 1000; // 6 minutos — heartbeat a cada 4min
+        const TIMEOUT = 6 * 60 * 1000;
         const agora = Date.now();
-        const results = await Promise.all(uids.map(uid => _get('presenca/' + uid)));
-        return results.filter(d => d && d.online && (agora - (d.onlineEm || 0)) < TIMEOUT).map(d => d);
+        const validos = Array.from(new Set(uids.filter(uid =>
+          typeof uid === 'string' && uid && uid !== _authSession.uid && uid.indexOf('/') === -1
+        ))).slice(0, 50);
+        const results = await Promise.all(validos.map(uid => _get('presenca/' + uid)));
+        return results.filter(d => d && d.online && (agora - (d.onlineEm || 0)) < TIMEOUT);
       } catch(e) { return []; }
-    }
-  ,
+    },
     async listarSetlistsShow(uid) {
       try {
-        const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-          + '/databases/(default)/documents/shows_voc?pageSize=200'
-          + '&key=' + _API_KEY;
-        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) return [];
-        const data = await r.json();
-        return (data.documents || []).filter(function(doc) {
-          return doc.name.split('/').pop().startsWith(uid + '_');
-        }).map(function(doc) {
-          var docId = doc.name.split('/').pop();
-          var id = docId.slice(uid.length + 1);
-          return Object.assign({ _id: id }, _fromFirestore(doc.fields));
+        if (!_authSession || !uid || _authSession.uid !== uid) return [];
+        const rows = await _query('shows_voc', [['ownerUid','==',uid]], null, 200);
+        return rows.filter(function(row) {
+          return row.id && row.id.startsWith(uid + '_');
+        }).map(function(row) {
+          return Object.assign({ _id: row.id.slice(uid.length + 1) }, row);
         });
       } catch(e) { return []; }
     },
 
     async listarLetrasVocalista(uid) {
       try {
-        const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-          + '/databases/(default)/documents/letras_voc?pageSize=200'
-          + '&key=' + _API_KEY;
-        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) return [];
-        const data = await r.json();
-        return (data.documents || []).filter(function(doc) {
-          return doc.name.split('/').pop().startsWith(uid + '_');
-        }).map(function(doc) {
-          var docId = doc.name.split('/').pop();
-          var id = docId.slice(uid.length + 1);
-          return Object.assign({ _id: id }, _fromFirestore(doc.fields));
+        if (!_authSession || !uid || _authSession.uid !== uid) return [];
+        const rows = await _query('letras_voc', [['ownerUid','==',uid]], null, 200);
+        return rows.filter(function(row) {
+          return row.id && row.id.startsWith(uid + '_');
+        }).map(function(row) {
+          return Object.assign({ _id: row.id.slice(uid.length + 1) }, row);
         });
       } catch(e) { return []; }
     },
@@ -1136,7 +1426,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         if (!(await _sessionEhAdmin())) return false;
         if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
-            uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
+            uid === 'admin_local' || uid === 'admin' || uid === 'local' || uid === _authSession.uid) return false;
         if (['ativo', 'pendente', 'bloqueado', 'banido'].indexOf(status) === -1) return false;
         return await _set('usuarios/' + uid, { status: status, statusEm: Date.now() }, true);
       } catch(e) { return false; }
@@ -1155,13 +1445,16 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return await _set('usuarios/' + uid, dados, true);
       } catch(e) { return false; }
     },
+    // No plano Spark não existe backend confiável para excluir a conta Auth de terceiros.
+    // A exclusão administrativa deve ser processada pelo CLI local documentado no repositório.
     async admRemoverConta(uid) {
-      try {
-        if (!(await _sessionEhAdmin())) return false;
-        if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
-            uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
-        return await _delete('usuarios/' + uid);
-      } catch(e) { return false; }
+      if (!(await _sessionEhAdmin())) return false;
+      if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
+          uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
+      if (typeof showToast === 'function') {
+        showToast('No plano gratuito, a exclusão administrativa precisa ser processada pelo administrador fora do aplicativo.');
+      }
+      return false;
     },
     async removerMeuPerfil(uid) {
       try {
@@ -1171,25 +1464,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return false; }
     },
 
-    // Deleta conta do Firebase Auth usando reautenticação (para o próprio usuário)
+    // A exclusão própria via Cloud Functions não está disponível no plano Spark.
+    // Não apaga parcialmente dados nem remove Auth antes do processamento administrativo.
     async deletarContaAuth(email, senha) {
-      try {
-        // 1. Reautenticar para obter idToken fresco
-        const r1 = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + _API_KEY, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password: senha, returnSecureToken: true })
-        });
-        const d1 = await r1.json();
-        if (!r1.ok || d1.error) return { ok: false, msg: 'Senha incorreta. Tente novamente.' };
-        // 2. Deletar conta Auth com o idToken fresco
-        const r2 = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:delete?key=' + _API_KEY, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken: d1.idToken })
-        });
-        const d2 = await r2.json();
-        if (!r2.ok || d2.error) return { ok: false, msg: 'Erro ao deletar conta.' };
-        return { ok: true };
-      } catch(e) { return { ok: false, msg: 'Erro de rede.' }; }
+      return {
+        ok: false,
+        msg: 'A exclusão pelo aplicativo está temporariamente indisponível no plano gratuito. Solicite ao administrador o processamento seguro da exclusão.'
+      };
     },
     async admBuscarPorEmail(email) {
       try {
@@ -1273,6 +1554,260 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
 <!-- PeerJS removido — sala 100% Firebase -->
 <script>
+// ─── INTERNACIONALIZAÇÃO: PT / EN / ES ───────────────────────────────────────
+var _i18nLang = (function() {
+  try {
+    var saved = localStorage.getItem('map_language_v1');
+    return ['pt', 'en', 'es'].includes(saved) ? saved : 'pt';
+  } catch (e) { return 'pt'; }
+})();
+
+var _i18nTextos = {
+  pt: {
+    chooseLanguage:'Escolha seu idioma', loginTab:'Entrar', signupTab:'Criar conta',
+    email:'Email', password:'Senha', login:'Entrar', loggingIn:'Entrando...',
+    checking:'Verificando...', createPrompt:'Não tem conta? <span style="color:#0A9E6E;font-weight:700;">Criar conta</span>',
+    forgot:'Esqueci a senha', testConnection:'Testar conexão com servidor',
+    username:'Nome de usuário', verifyName:'Verificar disponibilidade', verifying:'Verificando...',
+    emailPlaceholder:'seu@email.com', usernamePlaceholder:'@nomeusuario',
+    available:'disponível', createPassword:'Criar senha (mín. 6 caracteres)',
+    confirmPassword:'Confirmar senha', quickPin:'PIN de acesso rápido (opcional)',
+    optional:'(opcional)', pinHelp:'Se deixar em branco, pode ativar depois no perfil',
+    instrument:'O que você vai usar (opcional)', guitar:'Guitarra', bass:'Baixo',
+    keyboard:'Teclado', drums:'Bateria', voice:'Voz', acoustic:'Violão',
+    producer:'Produtor', other:'Outro', back:'← Voltar', creating:'Criando conta...',
+    terms:'Os seus dados ficam seguros. A senha é gerida pelo Firebase.',
+    nameCheckHint:'Clique em verificar disponibilidade', nameMin:'Digite pelo menos 2 caracteres',
+    nameAvailable:'Nome disponível!', nameTaken:'Nome já em uso. Escolha outro.',
+    nameCheckFirst:'Verifique primeiro o nome', invalidEmail:'Email inválido — preencha o email antes de continuar',
+    passwordMin:'Mínimo 6 caracteres', passwordMismatch:'Senhas não coincidem',
+    connectionError:'Erro de conexão. Verifique sua internet e tente novamente.',
+    firebaseMissing:'Firebase não carregado. Tente novamente.',
+    invalidCredentials:'Email ou senha incorretos.', wrongPassword:'Senha incorreta. Verifique e tente novamente.',
+    emailNotFound:'Email não encontrado. Verifique ou crie uma conta.',
+    tooManyAttempts:'Muitas tentativas. Aguarde alguns minutos ou redefina a senha.',
+    userDisabled:'Esta conta foi desativada.',
+    unsupportedProtocol:'Esta forma de abertura não é compatível com o login. Abra o Map Music Pro por um endereço http://localhost ou HTTPS, não diretamente pelo arquivo HTML.',
+    checkNameError:'Erro ao verificar nome. Tente novamente.',
+    nextStepError:'Erro ao avançar. Tente novamente.',
+    songDeleteMessage:'será removida da biblioteca permanentemente.', eventDeleteMessage:'será removido permanentemente.', songDeleted:'Música excluída.', eventDeleted:'Evento removido.', favoriteAdded:'Favorita!', favoriteRemoved:'Removida dos favoritos.', songAddedEvent:'Adicionada ao evento!',
+    createEvent:'Criar Evento',
+    tabEvents:'Eventos', tabSongs:'Músicas', editSong:'Editar Música', songName:'Nome', artist:'Artista', tags:'Tags', customTag:'Tag personalizada...', add:'Adicionar', newEvent:'Novo Evento', editEventTitle:'Editar Evento', eventNameExample:'Nome do evento (ex: Show de Natal)', addToEvent:'Adicionar ao Evento', startShow:'Iniciar Show', edit:'Editar', shareSetlist:'Compartilhar setlist', exportPdf:'Exportar PDF', noSongs:'Nenhuma música salva', noSongsHint:'Salve sua primeira música', noEvents:'Nenhum evento', noEventsHint:'Crie eventos para organizar repertórios', noResults:'Nenhum resultado', emptyEvent:'Evento vazio', addSongsHint:'Toque em + para adicionar músicas', alreadyAdded:'Já adicionada', saveSong:'Salvar Música', saveChanges:'Salvar Alteração', saveSongTitle:'Salvar música', songPlaceholder:'Nome da música...', artistPlaceholder:'Nome do artista...', eventSearch:'Buscar na lista...', options:'Opções', viewSetlist:'Ver setlist', remove:'Remover', delete:'Excluir', favorite:'Favoritar', playShow:'Tocar no Show', removeFromEvent:'Remover do Evento', duplicate:'Duplicar', cancel:'Cancelar', save:'Salvar', eventCreated:'Evento criado!', eventUpdated:'Evento atualizado!', songSaved:'Música salva!', changesSaved:'Alterações salvas!', deleteSongTitle:'Excluir música?', deleteEventTitle:'Excluir evento?', deletingPermanent:'será removido permanentemente.', eventCountSong:'músicas', noDate:'Sem data', open:'Abrir', share:'Compartilhar',
+    calTitle:'Calendário', calNew:'Novo', calUpcoming:'PRÓXIMOS EVENTOS', calNoUpcoming:'Nenhum evento próximo', calEventName:'NOME DO EVENTO', calType:'TIPO', calDate:'DATA', calTime:'HORA', calPlace:'LOCAL', calNotes:'ANOTAÇÕES', calNotify:'NOTIFICAR', calOptional:'(opcional)', calSaveEvent:'Salvar Evento', calDelete:'Excluir', calCancel:'Cancelar', calMonthNames:['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'], calWeekdays:['DOM','SEG','TER','QUA','QUI','SEX','SÁB'], calToday:'HOJE', calTomorrow:'AMANHÃ', calIn:'EM', calTypeShow:'Show', calTypeCulto:'Culto', calTypeRehearsal:'Ensaio', calTypeClass:'Aula', calTypeLeisure:'Lazer', calTypeHealth:'Academia', calTypePersonal:'Pessoal', calTypeOther:'Outro', calReminderDay:'No dia (8h)', calReminder1:'1 dia antes', calReminder7:'1 semana antes', calNamePlaceholder:'Ex: Culto dominical, Ensaio da banda...', calPlacePlaceholder:'Ex: Igreja Central, Studio X...', calNotesPlaceholder:'Repertório, avisos, lembretes...', calTypeEdit:'Editar Evento', calTypeNew:'Novo Evento', calEnterName:'Digite o nome do evento', calChooseDate:'Escolha a data', calSaved:'Evento salvo!', calDeleted:'Evento excluído', setlistTitle:'Setlist', setlistCopy:'Copiar', setlistShare:'Compartilhar', setlistShareHint:'Compartilhe o link ou copie o texto acima', setlistNoSongs:'Evento sem músicas para compartilhar.', setlistShareError:'Erro ao compartilhar setlist.',
+    calStartsAt:'Começa às', calAt:'Às', calRememberEvent:'Lembre-se do evento!', calInSevenDays:'Em 7 dias:', calTodayPrefix:'Hoje:', calTomorrowPrefix:'Amanhã:', menuProfile:'Meu Perfil', menuLibrary:'Biblioteca', menuChat:'Chat Global', menuCalendar:'Calendário', menuPads:'Pads', menuStats:'Estatísticas', menuImport:'Importar Cifra', menuClear:'Limpar Seção', close:'Fechar', events:'Eventos', songs:'Músicas', searchSong:'Buscar música...', searchList:'Buscar na lista...', recent:'Recentes', mostPlayed:'Mais tocadas', emptyResults:'Nenhum resultado', emptyLibrary:'Biblioteca vazia', saveSongsHint:'Salve músicas para vê-las aqui', friends:'Amigos', pending:'Pendentes', search:'Buscar', profile:'Perfil', profileSongs:'MÚSICAS', profileEvents:'EVENTOS', changePhoto:'Alterar foto', adjustPosition:'Ajustar posição', removePhoto:'Remover foto', nameBand:'Nome / Banda', yourNameBand:'Seu nome ou banda', socialLink:'Link / Rede Social', blockPin:'Bloquear com PIN', disabled:'Desativado', change:'Alterar', saveCloud:'Salvar conta na nuvem', localDataSafe:'Os teus dados locais ficam intactos', changePassword:'Alterar Senha', cancel:'Cancelar', saveProfile:'Salvar Perfil', showHistory:'Histórico de shows', signOutProfile:'Sair do Perfil', deleteAccount:'Excluir Conta', startShow:'Iniciar Show', editEvent:'Editar evento', shareSetlist:'Compartilhar setlist', exportPdf:'Exportar PDF'
+  },
+  en: {
+    chooseLanguage:'Choose your language', loginTab:'Sign in', signupTab:'Create account',
+    email:'Email', password:'Password', login:'Sign in', loggingIn:'Signing in...',
+    checking:'Checking...', createPrompt:'No account? <span style="color:#0A9E6E;font-weight:700;">Create account</span>',
+    forgot:'Forgot password?', testConnection:'Test server connection',
+    username:'Username', verifyName:'Check availability', verifying:'Checking...',
+    emailPlaceholder:'you@email.com', usernamePlaceholder:'@username',
+    available:'available', createPassword:'Create password (min. 6 characters)',
+    confirmPassword:'Confirm password', quickPin:'Quick access PIN (optional)',
+    optional:'(optional)', pinHelp:'Leave blank and enable it later in your profile',
+    instrument:'What will you use? (optional)', guitar:'Guitar', bass:'Bass',
+    keyboard:'Keyboard', drums:'Drums', voice:'Voice', acoustic:'Acoustic guitar',
+    producer:'Producer', other:'Other', back:'← Back', creating:'Creating account...',
+    terms:'Your data is secure. Your password is managed by Firebase.',
+    nameCheckHint:'Click to check availability', nameMin:'Enter at least 2 characters',
+    nameAvailable:'Username available!', nameTaken:'Username already in use. Choose another.',
+    nameCheckFirst:'Check username availability first', invalidEmail:'Invalid email — enter your email to continue',
+    passwordMin:'At least 6 characters', passwordMismatch:'Passwords do not match',
+    connectionError:'Connection error. Check your internet and try again.',
+    firebaseMissing:'Firebase not loaded. Please try again.',
+    invalidCredentials:'Incorrect email or password.', wrongPassword:'Incorrect password. Check and try again.',
+    emailNotFound:'Email not found. Check it or create an account.',
+    tooManyAttempts:'Too many attempts. Wait a few minutes or reset your password.',
+    userDisabled:'This account has been disabled.',
+    unsupportedProtocol:'This opening method does not support sign-in. Open Map Music Pro using an http://localhost or HTTPS address, not directly from the HTML file.',
+    checkNameError:'Could not check username. Please try again.',
+    nextStepError:'Could not continue. Please try again.',
+    songDeleteMessage:'will be permanently removed from the library.', eventDeleteMessage:'will be permanently removed.', songDeleted:'Song deleted.', eventDeleted:'Event removed.', favoriteAdded:'Added to favorites!', favoriteRemoved:'Removed from favorites.', songAddedEvent:'Added to event!',
+    createEvent:'Create Event',
+    tabEvents:'Events', tabSongs:'Songs', editSong:'Edit Song', songName:'Name', artist:'Artist', tags:'Tags', customTag:'Custom tag...', add:'Add', newEvent:'New Event', editEventTitle:'Edit Event', eventNameExample:'Event name (e.g. Christmas Show)', addToEvent:'Add to Event', startShow:'Start Show', edit:'Edit', shareSetlist:'Share setlist', exportPdf:'Export PDF', noSongs:'No saved songs', noSongsHint:'Save your first song', noEvents:'No events', noEventsHint:'Create events to organize setlists', noResults:'No results', emptyEvent:'Empty event', addSongsHint:'Tap + to add songs', alreadyAdded:'Already added', saveSong:'Save Song', saveChanges:'Save Changes', saveSongTitle:'Save song', songPlaceholder:'Song name...', artistPlaceholder:'Artist name...', eventSearch:'Search list...', options:'Options', viewSetlist:'View setlist', remove:'Remove', delete:'Delete', favorite:'Add to favorites', playShow:'Play Show', removeFromEvent:'Remove from Event', duplicate:'Duplicate', cancel:'Cancel', save:'Save', eventCreated:'Event created!', eventUpdated:'Event updated!', songSaved:'Song saved!', changesSaved:'Changes saved!', deleteSongTitle:'Delete song?', deleteEventTitle:'Delete event?', deletingPermanent:'will be permanently removed.', eventCountSong:'songs', noDate:'No date', open:'Open', share:'Share',
+    calTitle:'Calendar', calNew:'New', calUpcoming:'UPCOMING EVENTS', calNoUpcoming:'No upcoming events', calEventName:'EVENT NAME', calType:'TYPE', calDate:'DATE', calTime:'TIME', calPlace:'LOCATION', calNotes:'NOTES', calNotify:'REMINDERS', calOptional:'(optional)', calSaveEvent:'Save Event', calDelete:'Delete', calCancel:'Cancel', calMonthNames:['January','February','March','April','May','June','July','August','September','October','November','December'], calWeekdays:['SUN','MON','TUE','WED','THU','FRI','SAT'], calToday:'TODAY', calTomorrow:'TOMORROW', calIn:'IN', calTypeShow:'Show', calTypeCulto:'Service', calTypeRehearsal:'Rehearsal', calTypeClass:'Class', calTypeLeisure:'Leisure', calTypeHealth:'Gym', calTypePersonal:'Personal', calTypeOther:'Other', calReminderDay:'On the day (8 AM)', calReminder1:'1 day before', calReminder7:'1 week before', calNamePlaceholder:'E.g. Sunday service, band rehearsal...', calPlacePlaceholder:'E.g. Central Church, Studio X...', calNotesPlaceholder:'Setlist, notices, reminders...', calTypeEdit:'Edit Event', calTypeNew:'New Event', calEnterName:'Enter the event name', calChooseDate:'Choose a date', calSaved:'Event saved!', calDeleted:'Event deleted', setlistTitle:'Setlist', setlistCopy:'Copy', setlistShare:'Share', setlistShareHint:'Share the link or copy the text above', setlistNoSongs:'This event has no songs to share.', setlistShareError:'Error sharing setlist.',
+    calStartsAt:'Starts at', calAt:'At', calRememberEvent:'Remember the event!', calInSevenDays:'In 7 days:', calTodayPrefix:'Today:', calTomorrowPrefix:'Tomorrow:', menuProfile:'My Profile', menuLibrary:'Library', menuChat:'Global Chat', menuCalendar:'Calendar', menuPads:'Pads', menuStats:'Statistics', menuImport:'Import Chord Sheet', menuClear:'Clear Section', close:'Close', events:'Events', songs:'Songs', searchSong:'Search songs...', searchList:'Search list...', recent:'Recent', mostPlayed:'Most played', emptyResults:'No results', emptyLibrary:'Library is empty', saveSongsHint:'Save songs to see them here', friends:'Friends', pending:'Pending', search:'Search', profile:'Profile', profileSongs:'SONGS', profileEvents:'EVENTS', changePhoto:'Change photo', adjustPosition:'Adjust position', removePhoto:'Remove photo', nameBand:'Name / Band', yourNameBand:'Your name or band', socialLink:'Link / Social Network', blockPin:'Lock with PIN', disabled:'Disabled', change:'Change', saveCloud:'Save account to cloud', localDataSafe:'Your local data will remain intact', changePassword:'Change Password', cancel:'Cancel', saveProfile:'Save Profile', showHistory:'Show history', signOutProfile:'Sign out of profile', deleteAccount:'Delete Account', startShow:'Start Show', editEvent:'Edit event', shareSetlist:'Share setlist', exportPdf:'Export PDF'
+  },
+  es: {
+    chooseLanguage:'Elige tu idioma', loginTab:'Iniciar sesión', signupTab:'Crear cuenta',
+    email:'Correo electrónico', password:'Contraseña', login:'Entrar', loggingIn:'Iniciando sesión...',
+    checking:'Verificando...', createPrompt:'¿No tienes cuenta? <span style="color:#0A9E6E;font-weight:700;">Crear cuenta</span>',
+    forgot:'Olvidé mi contraseña', testConnection:'Probar conexión con el servidor',
+    username:'Nombre de usuario', verifyName:'Verificar disponibilidad', verifying:'Verificando...',
+    emailPlaceholder:'tu@email.com', usernamePlaceholder:'@nombreusuario',
+    available:'disponible', createPassword:'Crear contraseña (mín. 6 caracteres)',
+    confirmPassword:'Confirmar contraseña', quickPin:'PIN de acceso rápido (opcional)',
+    optional:'(opcional)', pinHelp:'Si lo dejas en blanco, puedes activarlo después en tu perfil',
+    instrument:'¿Qué vas a utilizar? (opcional)', guitar:'Guitarra', bass:'Bajo',
+    keyboard:'Teclado', drums:'Batería', voice:'Voz', acoustic:'Guitarra acústica',
+    producer:'Productor', other:'Otro', back:'← Volver', creating:'Creando cuenta...',
+    terms:'Tus datos están seguros. Firebase administra tu contraseña.',
+    nameCheckHint:'Haz clic para verificar la disponibilidad', nameMin:'Escribe al menos 2 caracteres',
+    nameAvailable:'¡Nombre disponible!', nameTaken:'El nombre ya está en uso. Elige otro.',
+    nameCheckFirst:'Verifica primero el nombre', invalidEmail:'Correo no válido — complétalo para continuar',
+    passwordMin:'Mínimo 6 caracteres', passwordMismatch:'Las contraseñas no coinciden',
+    connectionError:'Error de conexión. Comprueba tu internet e inténtalo de nuevo.',
+    firebaseMissing:'Firebase no está cargado. Inténtalo de nuevo.',
+    invalidCredentials:'Correo o contraseña incorrectos.', wrongPassword:'Contraseña incorrecta. Verifica e inténtalo de nuevo.',
+    emailNotFound:'Correo no encontrado. Verifícalo o crea una cuenta.',
+    tooManyAttempts:'Demasiados intentos. Espera unos minutos o restablece la contraseña.',
+    userDisabled:'Esta cuenta ha sido desactivada.',
+    unsupportedProtocol:'Este método no permite iniciar sesión. Abre Map Music Pro desde una dirección http://localhost o HTTPS, no directamente desde el archivo HTML.',
+    checkNameError:'No se pudo verificar el nombre. Inténtalo de nuevo.',
+    nextStepError:'No se pudo continuar. Inténtalo de nuevo.',
+    songDeleteMessage:'se eliminará permanentemente de la biblioteca.', eventDeleteMessage:'se eliminará permanentemente.', songDeleted:'Canción eliminada.', eventDeleted:'Evento eliminado.', favoriteAdded:'¡Añadida a favoritos!', favoriteRemoved:'Eliminada de favoritos.', songAddedEvent:'¡Añadida al evento!',
+    createEvent:'Crear evento',
+    tabEvents:'Eventos', tabSongs:'Canciones', editSong:'Editar canción', songName:'Nombre', artist:'Artista', tags:'Etiquetas', customTag:'Etiqueta personalizada...', add:'Añadir', newEvent:'Nuevo evento', editEventTitle:'Editar evento', eventNameExample:'Nombre del evento (p. ej. Show de Navidad)', addToEvent:'Añadir al evento', startShow:'Iniciar Show', edit:'Editar', shareSetlist:'Compartir setlist', exportPdf:'Exportar PDF', noSongs:'No hay canciones guardadas', noSongsHint:'Guarda tu primera canción', noEvents:'No hay eventos', noEventsHint:'Crea eventos para organizar repertorios', noResults:'Sin resultados', emptyEvent:'Evento vacío', addSongsHint:'Pulsa + para añadir canciones', alreadyAdded:'Ya añadida', saveSong:'Guardar canción', saveChanges:'Guardar cambios', saveSongTitle:'Guardar canción', songPlaceholder:'Nombre de la canción...', artistPlaceholder:'Nombre del artista...', eventSearch:'Buscar en la lista...', options:'Opciones', viewSetlist:'Ver setlist', remove:'Eliminar', delete:'Eliminar', favorite:'Añadir a favoritos', playShow:'Tocar en el Show', removeFromEvent:'Eliminar del evento', duplicate:'Duplicar', cancel:'Cancelar', save:'Guardar', eventCreated:'¡Evento creado!', eventUpdated:'¡Evento actualizado!', songSaved:'¡Canción guardada!', changesSaved:'¡Cambios guardados!', deleteSongTitle:'¿Eliminar canción?', deleteEventTitle:'¿Eliminar evento?', deletingPermanent:'se eliminará permanentemente.', eventCountSong:'canciones', noDate:'Sin fecha', open:'Abrir', share:'Compartir',
+    calTitle:'Calendario', calNew:'Nuevo', calUpcoming:'PRÓXIMOS EVENTOS', calNoUpcoming:'No hay próximos eventos', calEventName:'NOMBRE DEL EVENTO', calType:'TIPO', calDate:'FECHA', calTime:'HORA', calPlace:'LUGAR', calNotes:'NOTAS', calNotify:'AVISAR', calOptional:'(opcional)', calSaveEvent:'Guardar evento', calDelete:'Eliminar', calCancel:'Cancelar', calMonthNames:['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'], calWeekdays:['DOM','LUN','MAR','MIÉ','JUE','VIE','SÁB'], calToday:'HOY', calTomorrow:'MAÑANA', calIn:'EN', calTypeShow:'Show', calTypeCulto:'Culto', calTypeRehearsal:'Ensayo', calTypeClass:'Clase', calTypeLeisure:'Ocio', calTypeHealth:'Gimnasio', calTypePersonal:'Personal', calTypeOther:'Otro', calReminderDay:'El mismo día (8 h)', calReminder1:'1 día antes', calReminder7:'1 semana antes', calNamePlaceholder:'Ej.: Culto dominical, ensayo de banda...', calPlacePlaceholder:'Ej.: Iglesia Central, Estudio X...', calNotesPlaceholder:'Repertorio, avisos, recordatorios...', calTypeEdit:'Editar evento', calTypeNew:'Nuevo evento', calEnterName:'Escribe el nombre del evento', calChooseDate:'Elige la fecha', calSaved:'¡Evento guardado!', calDeleted:'Evento eliminado', setlistTitle:'Setlist', setlistCopy:'Copiar', setlistShare:'Compartir', setlistShareHint:'Comparte el enlace o copia el texto de arriba', setlistNoSongs:'El evento no tiene canciones para compartir.', setlistShareError:'Error al compartir el setlist.',
+    calStartsAt:'Empieza a las', calAt:'A las', calRememberEvent:'¡Recuerda el evento!', calInSevenDays:'En 7 días:', calTodayPrefix:'Hoy:', calTomorrowPrefix:'Mañana:', menuProfile:'Mi Perfil', menuLibrary:'Biblioteca', menuChat:'Chat Global', menuCalendar:'Calendario', menuPads:'Pads', menuStats:'Estadísticas', menuImport:'Importar Cifra', menuClear:'Limpiar Sección', close:'Cerrar', events:'Eventos', songs:'Canciones', searchSong:'Buscar canciones...', searchList:'Buscar en la lista...', recent:'Recientes', mostPlayed:'Más escuchadas', emptyResults:'Sin resultados', emptyLibrary:'Biblioteca vacía', saveSongsHint:'Guarda canciones para verlas aquí', friends:'Amigos', pending:'Pendientes', search:'Buscar', profile:'Perfil', profileSongs:'CANCIONES', profileEvents:'EVENTOS', changePhoto:'Cambiar foto', adjustPosition:'Ajustar posición', removePhoto:'Eliminar foto', nameBand:'Nombre / Banda', yourNameBand:'Tu nombre o banda', socialLink:'Enlace / Red social', blockPin:'Bloquear con PIN', disabled:'Desactivado', change:'Cambiar', saveCloud:'Guardar cuenta en la nube', localDataSafe:'Tus datos locales permanecerán intactos', changePassword:'Cambiar contraseña', cancel:'Cancelar', saveProfile:'Guardar perfil', showHistory:'Historial de shows', signOutProfile:'Salir del perfil', deleteAccount:'Eliminar cuenta', startShow:'Iniciar Show', editEvent:'Editar evento', shareSetlist:'Compartir setlist', exportPdf:'Exportar PDF'
+  }
+};
+
+function _i18n(key) {
+  var lang = _i18nTextos[_i18nLang] ? _i18nLang : 'pt';
+  return _i18nTextos[lang][key] || _i18nTextos.pt[key] || key;
+}
+
+function _i18nAplicarOnboarding() {
+  var setText = function(id, key) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = _i18n(key);
+  };
+  setText('tab-login', 'loginTab');
+  setText('tab-cadastro', 'signupTab');
+  setText('ob-link-esqueci', 'forgot');
+  setText('ob-btn-verificar', 'verifyName');
+  setText('ob-nome-confirmado-label', 'available');
+  setText('ob-cta', 'signupTab');
+  setText('ob-lang-select-title', 'chooseLanguage');
+  setText('ob-pin-help', 'pinHelp');
+  setText('ob-terms-text', 'terms');
+
+  var loginBtn = document.getElementById('btn-login');
+  if (loginBtn && !loginBtn.disabled) loginBtn.textContent = _i18n('login');
+  else if (loginBtn && loginBtn.textContent !== _i18n('loggingIn') && loginBtn.textContent !== _i18n('checking')) loginBtn.textContent = _i18n('login');
+
+  var prompt = document.getElementById('ob-link-criar');
+  if (prompt) prompt.innerHTML = _i18n('createPrompt');
+  var testBtn = document.querySelector('#ob-painel-login button[onclick="obDiagnosticarConexao()"]');
+  if (testBtn) testBtn.textContent = _i18n('testConnection');
+
+  var loginLabels = document.querySelectorAll('#ob-painel-login .ob-label');
+  if (loginLabels[0]) loginLabels[0].textContent = _i18n('email');
+  if (loginLabels[1]) loginLabels[1].textContent = _i18n('password');
+  var signupLabels = document.querySelectorAll('#ob-painel-cadastro .ob-label');
+  var signupKeys = ['username','email','createPassword','confirmPassword','quickPin','instrument'];
+  signupLabels.forEach(function(el, i) { if (signupKeys[i]) el.textContent = _i18n(signupKeys[i]); });
+
+  var chips = document.querySelectorAll('#ob-chips .ob-chip');
+  ['guitar','bass','keyboard','drums','voice','acoustic','producer','other'].forEach(function(key, i) {
+    if (chips[i]) chips[i].textContent = _i18n(key);
+  });
+
+  var placeholders = [
+    ['login-email','emailPlaceholder'], ['ob-email','emailPlaceholder'],
+    ['ob-nome','usernamePlaceholder']
+  ];
+  placeholders.forEach(function(pair) {
+    var el = document.getElementById(pair[0]);
+    if (el) el.placeholder = _i18n(pair[1]);
+  });
+
+  var tagline = document.getElementById('ob-tagline');
+  if (tagline && tagline.firstChild && tagline.firstChild.nodeType === 3) {
+    tagline.firstChild.nodeValue = ({
+      pt:'A ferramenta profissional para músicos ao vivo',
+      en:'The professional tool for live musicians',
+      es:'La herramienta profesional para músicos en vivo'
+    })[_i18nLang] + ' ';
+  }
+
+  ['pt','en','es'].forEach(function(code) {
+    var btn = document.getElementById('ob-lang-' + code);
+    if (btn) {
+      btn.style.opacity = code === _i18nLang ? '1' : '0.4';
+      btn.setAttribute('aria-pressed', code === _i18nLang ? 'true' : 'false');
+    }
+  });
+  var langButtons = document.querySelectorAll('#ob-lang-select .ob-lang-btn');
+  langButtons.forEach(function(btn) {
+    var selected = btn.getAttribute('data-lang') === _i18nLang;
+    btn.classList.toggle('sel', selected);
+    btn.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  });
+}
+
+
+function _i18nAplicarInterface() {
+  var map = {
+    'menu-profile':'menuProfile','menu-library':'menuLibrary','menu-chat':'menuChat',
+    'menu-calendar':'menuCalendar','menu-pads':'menuPads','menu-stats':'menuStats',
+    'menu-import':'menuImport','menu-clear':'menuClear',
+    'biblioteca-titulo':'menuLibrary','biblioteca-close':'close',
+    'tab-eventos':'events','tab-musicas':'songs',
+    'atab-amigos-label':'friends','atab-pendentes-label':'pending','atab-buscar-label':'search',
+    'perfil-label':'profile','perfil-stat-musicas-label':'profileSongs',
+    'perfil-stat-eventos-label':'profileEvents','foto-alterar-label':'changePhoto',
+    'foto-ajustar-label':'adjustPosition','foto-remover-label':'removePhoto',
+    'perfil-nome-label':'nameBand','perfil-link-label':'socialLink',
+    'perfil-pin-label':'blockPin','perfil-pin-status-txt':'disabled',
+    'perfil-pin-alterar-label':'change','perfil-formalizar-label':'saveCloud',
+    'perfil-formalizar-hint':'localDataSafe','perfil-btn-alterar-senha':'changePassword',
+    'perfil-btn-cancelar':'cancel','perfil-btn-salvar':'saveProfile',
+    'btn-historico-shows-label':'showHistory','perfil-btn-sair':'signOutProfile',
+    'perfil-btn-excluir':'deleteAccount',
+    'btn-save-vitro':'saveSong','tab-eventos-label':'tabEvents','tab-musicas-label':'tabSongs',
+    'modal-editar-musica-title':'editSong','editar-musica-label-nome':'songName',
+    'editar-musica-label-artista':'artist','editar-musica-label-bpm':'BPM',
+    'editar-musica-label-tags':'tags','tag-custom-add-label':'add',
+    'editar-musica-cancel':'cancel','editar-musica-save':'save',
+    'modal-evento-cancel':'cancel','modal-evento-save':'save',
+    'modal-addmusica-title':'addToEvent',
+    'evento-more-start':'startShow','evento-more-edit':'editEvent','evento-more-share':'shareSetlist','evento-more-pdf':'exportPdf',
+    'ctx-abrir-label':'open','ctx-editar-label':'edit','ctx-fav-label':'favorite','ctx-show-label':'playShow','ctx-remover-label':'removeFromEvent','ctx-duplicar-label':'duplicate','ctx-compartilhar-label':'share','ctx-deletar-label':'delete',
+    'setlist-pub-titulo':'setlistTitle','setlist-copy-label':'setlistCopy','setlist-share-label':'setlistShare','setlist-share-hint':'setlistShareHint'
+  };
+  Object.keys(map).forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = _i18n(map[id]);
+  });
+  if (typeof _calAplicarIdioma === 'function') _calAplicarIdioma();
+  var profileName = document.getElementById('perfil-nome-input');
+  if (profileName) profileName.placeholder = _i18n('yourNameBand');
+  var songNameInput = document.getElementById('editar-musica-nome');
+  if (songNameInput) songNameInput.placeholder = _i18n('songName');
+  var artistInput = document.getElementById('editar-musica-artista');
+  if (artistInput) artistInput.placeholder = _i18n('artist');
+  var eventNameInput = document.getElementById('evento-nome-input');
+  if (eventNameInput) eventNameInput.placeholder = _i18n('eventNameExample');
+  var customTagInput = document.getElementById('tag-custom-input');
+  if (customTagInput) customTagInput.placeholder = _i18n('customTag');
+  var songSearch = document.getElementById('biblioteca-search');
+  if (songSearch) songSearch.placeholder = _i18n('searchSong');
+  var eventSearch = document.getElementById('evento-search');
+  if (eventSearch) eventSearch.placeholder = _i18n('searchList');
+  var sortRecent = document.getElementById('sort-btn-criacao');
+  if (sortRecent) sortRecent.childNodes[0].nodeValue = _i18n('recent') + ' ';
+  var sortPlayed = document.getElementById('sort-btn-tocadas');
+  if (sortPlayed) sortPlayed.childNodes[0].nodeValue = _i18n('mostPlayed') + ' ';
+}
+
+function obSelecionarIdioma(lang) {
+  if (!['pt','en','es'].includes(lang)) return;
+  _i18nLang = lang;
+  try { localStorage.setItem('map_language_v1', lang); } catch (e) {}
+  _i18nAplicarOnboarding();
+  _i18nAplicarInterface();
+}
+
+function _i18nIniciarOnboarding() {
+  _i18nAplicarOnboarding();
+  _i18nAplicarInterface();
+}
+</script>
+
+<script>
 // ─── ONBOARDING & AUTH ───────────────────────────────────────────────────────
 let _obNomeDisponivel   = false;
 let _obEmail            = '';
@@ -1303,7 +1838,7 @@ function obNomeInput() {
   const msg = document.getElementById('ob-nome-msg');
   const st  = document.getElementById('ob-nome-status');
   if (btn) { btn.disabled = val.length < 2; btn.style.opacity = val.length >= 2 ? '1' : '0.4'; }
-  if (msg) msg.textContent = val.length >= 2 ? 'Clique em verificar disponibilidade' : '';
+  if (msg) msg.textContent = val.length >= 2 ? _i18n('nameCheckHint') : '';
   if (st)  st.textContent = '';
   _obValidarCta();
 }
@@ -1316,18 +1851,18 @@ async function obVerificarNome() {
   const btn = document.getElementById('ob-btn-verificar');
   const msg = document.getElementById('ob-nome-msg');
   const st  = document.getElementById('ob-nome-status');
-  if (btn) { btn.disabled = true; btn.textContent = 'Verificando...'; }
+  if (btn) { btn.disabled = true; btn.textContent = _i18n('verifying'); }
   if (!window._fb) {
     if (msg) msg.textContent = 'Carregando... tente em 1 segundo.';
-    if (btn) { btn.disabled = false; btn.textContent = 'Verificar disponibilidade'; }
+    if (btn) { btn.disabled = false; btn.textContent = _i18n('verifyName'); }
     setTimeout(obVerificarNome, 1000);
     return;
   }
   const disponivel = await window._fb.verificarNomeDisponivel(val);
   _obNomeDisponivel = disponivel;
   if (st) { st.textContent = disponivel ? '✓' : '✗'; st.style.color = disponivel ? '#0A9E6E' : '#ff5555'; }
-  if (msg) { msg.textContent = disponivel ? 'Nome disponível!' : 'Nome já em uso. Escolhe outro.'; msg.style.color = disponivel ? '#0A9E6E' : '#ff5555'; }
-  if (btn) { btn.disabled = false; btn.textContent = 'Verificar disponibilidade'; }
+  if (msg) { msg.textContent = disponivel ? _i18n('nameAvailable') : _i18n('nameTaken'); msg.style.color = disponivel ? '#0A9E6E' : '#ff5555'; }
+  if (btn) { btn.disabled = false; btn.textContent = _i18n('verifyName'); }
   if (disponivel) {
     const tag = document.getElementById('ob-nome-tag');
     if (tag) tag.textContent = '@' + val;
@@ -1335,7 +1870,7 @@ async function obVerificarNome() {
   _obValidarCta();
 
   } catch(e) {
-    showToast('Erro ao verificar nome. Tente novamente.');
+    showToast(_i18n('checkNameError'));
   }
 }
 
@@ -1385,8 +1920,8 @@ function _obValidarCta() {
   let ok = _obNomeDisponivel && senha.length >= 6 && senha === senha2; // PIN é opcional
 
   if (senhaMsg) {
-    if (senha.length > 0 && senha.length < 6) senhaMsg.textContent = 'Mínimo 6 caracteres';
-    else if (senha2.length > 0 && senha !== senha2) senhaMsg.textContent = 'Senhas não coincidem';
+    if (senha.length > 0 && senha.length < 6) senhaMsg.textContent = _i18n('passwordMin');
+    else if (senha2.length > 0 && senha !== senha2) senhaMsg.textContent = _i18n('passwordMismatch');
     else senhaMsg.textContent = '';
   }
 
@@ -1401,7 +1936,7 @@ async function obVerificarNomeEAvancar() {
   if (_obNomeDisponivel) _obAvancarStep2();
 
   } catch(e) {
-    showToast('Erro ao avançar. Tente novamente.');
+    showToast(_i18n('nextStepError'));
   }
 }
 
@@ -1411,14 +1946,14 @@ function _obAvancarStep2() {
   const email = (emailEl?.value || '').trim();
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   if (!emailOk) {
-    if (emailMsg) { emailMsg.textContent = 'Email inválido — preencha o email antes de continuar'; emailMsg.style.color = '#ff4444'; }
+    if (emailMsg) { emailMsg.textContent = _i18n('invalidEmail'); emailMsg.style.color = '#ff4444'; }
     emailEl?.focus();
     emailEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
   if (!_obNomeDisponivel) {
     const msg = document.getElementById('ob-nome-msg');
-    if (msg) msg.textContent = 'Verifique primeiro o nome';
+    if (msg) msg.textContent = _i18n('nameCheckFirst');
     return;
   }
   _obEmail = email;
@@ -1442,7 +1977,7 @@ async function terminarOnboarding() {
   // PIN é opcional — só salva se preenchido
   if (!_obEmail) return;
 
-  if (cta) { cta.disabled = true; cta.textContent = 'Criando conta...'; }
+  if (cta) { cta.disabled = true; cta.textContent = _i18n('creating'); }
 
   // 1. Registar no Firebase Auth
   if (!window._fb) {
@@ -1686,43 +2221,43 @@ async function obFazerLogin() {
   const msg   = document.getElementById('login-msg');
 
   if (msg) msg.textContent = '';
-  if (btn) { btn.disabled = true; btn.textContent = 'Entrando...'; btn.style.opacity = '0.7'; }
+  if (btn) { btn.disabled = true; btn.textContent = _i18n('loggingIn'); btn.style.opacity = '0.7'; }
 
   // Detectar about:/file: — Safari bloqueia fetch cross-origin nesses contextos
   var _proto = window.location.protocol;
   if (_proto === 'file:' || _proto === 'about:' || _proto === 'blob:') {
-    if (msg) msg.textContent = 'Esta forma de abertura não é compatível com o login. Abra o Map Music Pro por um endereço http://localhost ou HTTPS, não diretamente pelo arquivo HTML.';
+    if (msg) msg.textContent = _i18n('unsupportedProtocol');
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
     return;
   }
 
   if (!window._fb) {
-    if (msg) msg.textContent = 'Firebase não carregado. Tenta novamente.';
+    if (msg) msg.textContent = _i18n('firebaseMissing');
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
     return;
   }
 
-  if (btn) btn.textContent = 'Verificando...';
+  if (btn) btn.textContent = _i18n('verifying');
   let result;
   try {
     result = await window._fb.loginComEmail(email, senha);
   } catch(err) {
-    if (msg) msg.textContent = 'Erro de conexão. Verifique sua internet e tente novamente.';
+    if (msg) msg.textContent = _i18n('connectionError');
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
     return;
   }
   if (!result || !result.ok) {
     var _errMsg = (result && result.msg) || '';
     if (_errMsg.includes('INVALID_PASSWORD') || _errMsg.includes('INVALID_LOGIN_CREDENTIALS') || _errMsg.includes('wrong-password')) {
-      _errMsg = 'Senha incorreta. Verifique e tente novamente.';
+      _errMsg = _i18n('wrongPassword');
     } else if (_errMsg.includes('EMAIL_NOT_FOUND') || _errMsg.includes('user-not-found')) {
-      _errMsg = 'Email não encontrado. Verifique ou crie uma conta.';
+      _errMsg = _i18n('emailNotFound');
     } else if (_errMsg.includes('TOO_MANY_ATTEMPTS') || _errMsg.includes('too-many-requests')) {
-      _errMsg = 'Muitas tentativas. Aguarde alguns minutos ou redefina a senha.';
+      _errMsg = _i18n('tooManyAttempts');
     } else if (_errMsg.includes('USER_DISABLED')) {
-      _errMsg = 'Esta conta foi desativada.';
+      _errMsg = _i18n('userDisabled');
     } else if (!_errMsg) {
-      _errMsg = 'Email ou senha incorretos.';
+      _errMsg = _i18n('invalidCredentials');
     }
     if (msg) msg.textContent = _errMsg;
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
@@ -2206,8 +2741,9 @@ if (!localStorage.getItem('map_autofocus_done_v1')) {
 }
 
 // ─── ADMIN ACCESS ─────────────────────────────────────────────────────────────
-// A custom claim do token Firebase é a única fonte de autorização administrativa.
-// Perfil local, UID especial ou PIN digitado não concedem privilégios.
+// Checagem apenas para controlar a interface. A autorização real deve ser imposta
+// pelas regras Firestore com request.auth.token.admin (claim assinada pelo Firebase).
+// Perfil local, UID especial ou PIN digitado não concedem privilégios no servidor.
 async function _adminAutorizado() {
   if (!window._fb || !window._fb.sessaoEhAdmin || !window._fb.sessaoUid()) return false;
   try { return await window._fb.sessaoEhAdmin(); }
@@ -6683,7 +7219,7 @@ body.auth-pending #toast {
 
     <!-- ── SELEÇÃO DE IDIOMA (aparece só na primeira vez) ──── -->
     <div id="ob-lang-select" style="display:none;flex-direction:column;align-items:center;gap:16px;padding:8px 0 4px;">
-      <div style="font-size:11px;font-weight:800;letter-spacing:2px;color:rgba(255,255,255,0.3);text-transform:uppercase;margin-bottom:4px;">Choose your language</div>
+      <div id="ob-lang-select-title" style="font-size:11px;font-weight:800;letter-spacing:2px;color:rgba(255,255,255,0.3);text-transform:uppercase;margin-bottom:4px;">Choose your language</div>
       <div style="display:flex;flex-direction:column;gap:10px;width:100%;">
         <button onclick="obSelecionarIdioma('pt')" class="ob-lang-btn" data-lang="pt">
           <span style="font-size:13px;font-weight:900;">PT</span>
@@ -6793,7 +7329,7 @@ body.auth-pending #toast {
         <div id="ob-nome-confirmado" style="display:flex;align-items:center;gap:8px;background:rgba(10,158,110,0.08);border:1px solid rgba(10,158,110,0.2);border-radius:10px;padding:10px 14px;">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0A9E6E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
           <span style="font-size:13px;font-weight:700;color:#fff;" id="ob-nome-tag"></span>
-          <span style="font-size:11px;color:rgba(255,255,255,0.4);margin-left:auto;">disponível</span>
+          <span id="ob-nome-confirmado-label" style="font-size:11px;color:rgba(255,255,255,0.4);margin-left:auto;">disponível</span>
         </div>
         <div class="ob-field">
           <label class="ob-label">Criar senha (mín. 6 caracteres)</label>
@@ -6826,7 +7362,7 @@ body.auth-pending #toast {
             <input id="ob-pin-2" type="tel" maxlength="1" class="ob-pin-input" oninput="obPinNext(2)" onkeydown="obPinKey(event,2)">
             <input id="ob-pin-3" type="tel" maxlength="1" class="ob-pin-input" oninput="obPinNext(3)" onkeydown="obPinKey(event,3)">
           </div>
-          <div style="font-size:9px;color:rgba(255,255,255,0.2);text-align:center;margin-top:6px;">Se deixar em branco, pode ativar depois no perfil</div>
+          <div id="ob-pin-help" style="font-size:9px;color:rgba(255,255,255,0.2);text-align:center;margin-top:6px;">Se deixar em branco, pode ativar depois no perfil</div>
         </div>
         <div class="ob-field">
           <label class="ob-label">O que você vai usar <span style="font-weight:400;opacity:0.4;font-size:10px;">(opcional)</span></label>
@@ -6845,7 +7381,7 @@ body.auth-pending #toast {
           <button onclick="document.getElementById('ob-step-1').style.display='block';document.getElementById('ob-step-2').style.display='none';" style="flex:0 0 auto;padding:14px 20px;border-radius:12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.6);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">← Voltar</button>
           <button class="ob-cta" id="ob-cta" style="flex:1;opacity:0.5;transition:opacity 0.2s;margin-top:0;" onclick="terminarOnboarding()">Criar conta</button>
         </div>
-        <p class="ob-terms">Os seus dados ficam seguros. A senha é gerida pelo Firebase.</p>
+        <p class="ob-terms" id="ob-terms-text">Os seus dados ficam seguros. A senha é gerida pelo Firebase.</p>
       </div><!-- /ob-step-2 -->
 
     </div><!-- /ob-painel-cadastro -->
@@ -6883,16 +7419,16 @@ body.auth-pending #toast {
       <div style="position:absolute;top:-40px;left:50%;z-index:2;transform:translateX(-50%);width:220px;height:220px;border-radius:50%;background:radial-gradient(circle,rgba(10,158,110,0.12) 0%,transparent 70%);pointer-events:none;"></div>
       
       <!-- Label -->
-      <div style="position:absolute;top:16px;left:20px;z-index:2;font-size:9px;font-weight:900;letter-spacing:3px;color:rgba(10,158,110,0.6);text-transform:uppercase;">Perfil</div>
+      <div id="perfil-label" style="position:absolute;top:16px;left:20px;z-index:2;font-size:9px;font-weight:900;letter-spacing:3px;color:rgba(10,158,110,0.6);text-transform:uppercase;">Perfil</div>
       <!-- Stats row inside hero -->
       <div style="position:absolute;bottom:14px;right:20px;z-index:2;display:flex;gap:20px;">
         <div style="text-align:right;">
           <div id="perfil-stat-musicas" style="font-size:20px;font-weight:900;color:#fff;line-height:1;"></div>
-          <div style="font-size:8px;font-weight:700;color:rgba(255,255,255,0.3);letter-spacing:1.5px;margin-top:1px;">MÚSICAS</div>
+          <div id="perfil-stat-musicas-label" style="font-size:8px;font-weight:700;color:rgba(255,255,255,0.3);letter-spacing:1.5px;margin-top:1px;">MÚSICAS</div>
         </div>
         <div style="text-align:right;">
           <div id="perfil-stat-eventos" style="font-size:20px;font-weight:900;color:#fff;line-height:1;"></div>
-          <div style="font-size:8px;font-weight:700;color:rgba(255,255,255,0.3);letter-spacing:1.5px;margin-top:1px;">EVENTOS</div>
+          <div id="perfil-stat-eventos-label" style="font-size:8px;font-weight:700;color:rgba(255,255,255,0.3);letter-spacing:1.5px;margin-top:1px;">EVENTOS</div>
         </div>
       </div>
     </div>
@@ -6912,15 +7448,15 @@ body.auth-pending #toast {
           <div id="foto-menu" style="display:none;position:absolute;top:80px;left:0;z-index:10;background:#1a1a28;border:1px solid rgba(255,255,255,0.1);border-radius:12px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,0.6);min-width:155px;">
             <div onclick="document.getElementById('perfil-foto-input').click();fecharFotoMenu()" style="padding:11px 16px;font-size:11px;font-weight:700;color:#fff;cursor:pointer;display:flex;align-items:center;gap:10px;border-bottom:1px solid rgba(255,255,255,0.06);" onmouseenter="this.style.background='rgba(255,255,255,0.06)'" onmouseleave="this.style.background=''">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-              Alterar foto
+              <span id="foto-alterar-label">Alterar foto</span>
             </div>
             <div id="foto-editar-btn" onclick="abrirEditorFoto();fecharFotoMenu()" style="display:none;padding:11px 16px;font-size:11px;font-weight:700;color:#fff;cursor:pointer;align-items:center;gap:10px;border-bottom:1px solid rgba(255,255,255,0.06);" onmouseenter="this.style.background='rgba(255,255,255,0.06)'" onmouseleave="this.style.background=''">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-              Ajustar posição
+              <span id="foto-ajustar-label">Ajustar posição</span>
             </div>
             <div id="foto-remover-btn" onclick="removerFotoPerfil();fecharFotoMenu()" style="display:none;padding:11px 16px;font-size:11px;font-weight:700;color:#ff6b6b;cursor:pointer;align-items:center;gap:10px;" onmouseenter="this.style.background='rgba(255,255,255,0.06)'" onmouseleave="this.style.background=''">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
-              Remover foto
+              <span id="foto-remover-label">Remover foto</span>
             </div>
           </div>
         </div>
@@ -6940,7 +7476,7 @@ body.auth-pending #toast {
       <!-- ID do Perfil -->
       <!-- Nome -->
       <div style="display:flex;flex-direction:column;gap:6px;">
-        <label style="font-size:9px;font-weight:800;letter-spacing:2px;color:rgba(255,255,255,0.3);text-transform:uppercase;">Nome / Banda</label>
+        <label id="perfil-nome-label" style="font-size:9px;font-weight:800;letter-spacing:2px;color:rgba(255,255,255,0.3);text-transform:uppercase;">Nome / Banda</label>
         <div style="position:relative;">
           <input id="perfil-nome-input" type="text" autocomplete="off" placeholder="Seu nome ou banda"
             style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);border-radius:12px;color:#fff;font-size:14px;font-weight:600;padding:13px 16px 13px 44px;outline:none;width:100%;box-sizing:border-box;font-family:inherit;transition:border-color 0.2s,background 0.2s;"
@@ -6964,7 +7500,7 @@ body.auth-pending #toast {
 
       <!-- Link / Rede Social -->
       <div style="display:flex;flex-direction:column;gap:6px;">
-        <label style="font-size:9px;font-weight:800;letter-spacing:2px;color:rgba(255,255,255,0.3);text-transform:uppercase;">Link / Rede Social</label>
+        <label id="perfil-link-label" style="font-size:9px;font-weight:800;letter-spacing:2px;color:rgba(255,255,255,0.3);text-transform:uppercase;">Link / Rede Social</label>
         <div style="position:relative;">
           <input id="perfil-link-input" type="url" autocomplete="off" placeholder="instagram.com/seu_perfil"
             style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);border-radius:12px;color:#fff;font-size:14px;font-weight:600;padding:13px 16px 13px 44px;outline:none;width:100%;box-sizing:border-box;font-family:inherit;transition:border-color 0.2s,background 0.2s;"
@@ -6987,7 +7523,7 @@ body.auth-pending #toast {
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
             </div>
             <div>
-              <div style="font-size:12px;font-weight:800;color:rgba(255,255,255,0.8);">Bloquear com PIN</div>
+              <div id="perfil-pin-label" style="font-size:12px;font-weight:800;color:rgba(255,255,255,0.8);">Bloquear com PIN</div>
               <div id="perfil-pin-status-txt" style="font-size:10px;color:rgba(255,255,255,0.3);margin-top:1px;">Desativado</div>
             </div>
           </div>
@@ -7002,7 +7538,7 @@ body.auth-pending #toast {
             <span style="font-size:11px;color:rgba(255,255,255,0.35);font-weight:700;letter-spacing:1px;">PIN</span>
             <span style="font-size:16px;letter-spacing:6px;color:rgba(167,139,250,0.7);font-weight:900;">••••</span>
           </div>
-          <button onclick="perfilAlterarPin()" style="background:none;border:1px solid rgba(138,92,246,0.3);color:rgba(167,139,250,0.7);padding:5px 12px;border-radius:8px;font-size:9px;font-weight:900;letter-spacing:1px;cursor:pointer;text-transform:uppercase;touch-action:manipulation;font-family:inherit;transition:0.15s;" onmouseenter="this.style.background='rgba(138,92,246,0.1)'" onmouseleave="this.style.background='none'">Alterar</button>
+          <button id="perfil-pin-alterar-label" onclick="perfilAlterarPin()" style="background:none;border:1px solid rgba(138,92,246,0.3);color:rgba(167,139,250,0.7);padding:5px 12px;border-radius:8px;font-size:9px;font-weight:900;letter-spacing:1px;cursor:pointer;text-transform:uppercase;touch-action:manipulation;font-family:inherit;transition:0.15s;" onmouseenter="this.style.background='rgba(138,92,246,0.1)'" onmouseleave="this.style.background='none'">Alterar</button>
         </div>
       </div>
 
@@ -7010,13 +7546,13 @@ body.auth-pending #toast {
       <div style="padding-top:8px;padding-bottom:2px;">
         <!-- Formalizar conta — só aparece se usuário sem conta Firebase -->
         <div id="perfil-formalizar-wrap" style="display:none;margin-bottom:2px;">
-          <button onclick="abrirFormalizarConta()"
+          <button id="perfil-formalizar-label" onclick="abrirFormalizarConta()"
             style="width:100%;padding:10px 14px;border-radius:12px;background:rgba(255,200,50,0.06);border:1px dashed rgba(255,200,50,0.25);color:rgba(255,200,50,0.65);font-size:10px;font-weight:700;cursor:pointer;font-family:inherit;letter-spacing:0.8px;display:flex;align-items:center;justify-content:center;gap:8px;transition:0.2s;touch-action:manipulation;"
             onmouseenter="this.style.background='rgba(255,200,50,0.11)'" onmouseleave="this.style.background='rgba(255,200,50,0.06)'">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg>
             Salvar conta na nuvem
           </button>
-          <div style="font-size:9px;color:rgba(255,255,255,0.18);text-align:center;margin-top:5px;padding:0 4px;">Os teus dados locais ficam intactos</div>
+          <div id="perfil-formalizar-hint" style="font-size:9px;color:rgba(255,255,255,0.18);text-align:center;margin-top:5px;padding:0 4px;">Os teus dados locais ficam intactos</div>
         </div>
         <button id="perfil-btn-alterar-senha" onclick="abrirAlterarSenha()" style="width:100%;padding:11px;border-radius:12px;background:rgba(10,158,110,0.06);border:1px solid rgba(10,158,110,0.15);color:rgba(10,158,110,0.7);font-size:11px;font-weight:800;cursor:pointer;letter-spacing:1px;text-transform:uppercase;font-family:inherit;transition:0.2s;margin-bottom:6px;" onmouseenter="this.style.background='rgba(10,158,110,0.12)'" onmouseleave="this.style.background='rgba(10,158,110,0.06)'">Alterar Senha</button>
         
@@ -7026,8 +7562,8 @@ body.auth-pending #toast {
 
       <!-- Botões ação -->
       <div style="display:flex;align-items:center;gap:12px;padding-top:4px;">
-        <button onclick="fecharModalPerfil()" style="padding:12px 18px;border-radius:999px;background:#000;border:1px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.4);font-size:11px;font-weight:800;cursor:pointer;letter-spacing:1px;text-transform:uppercase;font-family:inherit;white-space:nowrap;">Cancelar</button>
-        <button onclick="salvarPerfil()" style="flex:1;padding:14px;border-radius:999px;background:#16a34a;border:none;color:#000;font-size:13px;font-weight:900;cursor:pointer;letter-spacing:0.5px;font-family:inherit;transition:background 0.2s;" onmouseenter="this.style.background='#22c55e'" onmouseleave="this.style.background='#16a34a'">Salvar Perfil</button>
+        <button id="perfil-btn-cancelar" onclick="fecharModalPerfil()" style="padding:12px 18px;border-radius:999px;background:#000;border:1px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.4);font-size:11px;font-weight:800;cursor:pointer;letter-spacing:1px;text-transform:uppercase;font-family:inherit;white-space:nowrap;">Cancelar</button>
+        <button id="perfil-btn-salvar" onclick="salvarPerfil()" style="flex:1;padding:14px;border-radius:999px;background:#16a34a;border:none;color:#000;font-size:13px;font-weight:900;cursor:pointer;letter-spacing:0.5px;font-family:inherit;transition:background 0.2s;" onmouseenter="this.style.background='#22c55e'" onmouseleave="this.style.background='#16a34a'">Salvar Perfil</button>
       </div>
 
     </div>
@@ -7036,7 +7572,7 @@ body.auth-pending #toast {
       <button id="btn-historico-shows" onclick="abrirHistoricoShows()" style="width:100%;padding:9px 14px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);color:rgba(255,255,255,0.3);font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:space-between;touch-action:manipulation;transition:background 0.15s;" onmouseenter="this.style.background='rgba(255,255,255,0.065)'" onmouseleave="this.style.background='rgba(255,255,255,0.03)'">
         <span style="display:flex;align-items:center;gap:7px;">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          Histórico de shows
+          <span id="btn-historico-shows-label">Histórico de shows</span>
           <span id="hist-shows-count" style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.18);"></span>
         </span>
         <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
@@ -7046,7 +7582,7 @@ body.auth-pending #toast {
     <!-- Rodapé fixo com botões de conta -->
     <div style="padding:14px 20px 20px;border-top:1px solid rgba(255,255,255,0.05);display:flex;flex-direction:column;gap:8px;flex-shrink:0;">
       <button id="perfil-btn-sair" onclick="sairDaConta()" style="width:100%;padding:11px;border-radius:12px;background:rgba(255,60,60,0.07);border:1px solid rgba(255,60,60,0.18);color:rgba(255,100,100,0.8);font-size:11px;font-weight:800;cursor:pointer;letter-spacing:1px;text-transform:uppercase;font-family:inherit;transition:0.2s;touch-action:manipulation;" onmouseenter="this.style.background='rgba(255,60,60,0.14)'" onmouseleave="this.style.background='rgba(255,60,60,0.07)'">Sair do Perfil</button>
-      <button onclick="excluirConta()" style="width:100%;padding:11px;border-radius:12px;background:rgba(255,30,30,0.05);border:1px solid rgba(255,30,30,0.12);color:rgba(255,70,70,0.5);font-size:11px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;letter-spacing:0.5px;">Excluir Conta</button>
+      <button id="perfil-btn-excluir" onclick="excluirConta()" style="width:100%;padding:11px;border-radius:12px;background:rgba(255,30,30,0.05);border:1px solid rgba(255,30,30,0.12);color:rgba(255,70,70,0.5);font-size:11px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;letter-spacing:0.5px;">Excluir Conta</button>
     </div>
     <!-- hidden badge for compat -->
     <div id="perfil-google-badge" style="display:none !important;"></div>
@@ -7183,15 +7719,15 @@ body.auth-pending #toast {
     <!-- Tabs -->
     <div class="amigos-tabs">
       <div class="amigos-tab active" id="atab-amigos" onclick="amigoTab('amigos')">
-        Amigos
+        <span id="atab-amigos-label">Amigos</span>
         <span class="amigos-tab-badge" id="atab-amigos-badge"></span>
       </div>
       <div class="amigos-tab" id="atab-pendentes" onclick="amigoTab('pendentes')">
-        Pendentes
+        <span id="atab-pendentes-label">Pendentes</span>
         <span class="amigos-tab-badge" id="atab-pendentes-badge"></span>
       </div>
       <div class="amigos-tab" id="atab-buscar" onclick="amigoTab('buscar');document.getElementById('amigos-add-input').focus()">
-        Buscar
+        <span id="atab-buscar-label">Buscar</span>
       </div>
     </div>
 
@@ -7312,36 +7848,36 @@ body.auth-pending #toast {
         <div id="m-drop" class="dropdown-menu">
           <div class="menu-item" onclick="event.stopPropagation();fecharMenu({target:document.body});abrirModalPerfil()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-            Meu Perfil
+            <span id="menu-profile">Meu Perfil</span>
           </div>
           <div class="menu-item" onclick="event.stopPropagation();fecharMenu({target:document.body});abrirBiblioteca()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-            Biblioteca
+            <span id="menu-library">Biblioteca</span>
           </div>
           <div class="menu-item" onclick="event.stopPropagation();fecharMenu({target:document.body});abrirChatGlobal()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            Chat Global
+            <span id="menu-chat">Chat Global</span>
             <span id="chat-global-badge" style="display:none;margin-left:auto;background:rgba(138,92,246,0.85);color:#fff;font-size:9px;font-weight:900;border-radius:10px;min-width:16px;height:16px;padding:0 4px;align-items:center;justify-content:center;line-height:1;box-sizing:border-box;"></span>
           </div>
           <div class="menu-item" onclick="event.stopPropagation();fecharMenu({target:document.body});abrirCalendario()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-            Calendário
+            <span id="menu-calendar">Calendário</span>
           </div>
           <div class="menu-item" onclick="event.stopPropagation();fecharMenu({target:document.body});abrirPads()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="9" height="9" rx="2"/><rect x="13" y="3" width="9" height="9" rx="2"/><rect x="2" y="13" width="9" height="9" rx="2"/><rect x="13" y="13" width="9" height="9" rx="2"/></svg>
-            Pads
+            <span id="menu-pads">Pads</span>
           </div>
           <div class="menu-item" onclick="event.stopPropagation();fecharMenu({target:document.body});abrirModalStats()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-            Estatísticas
+            <span id="menu-stats">Estatísticas</span>
           </div>
           <div class="menu-item" onclick="event.stopPropagation();fecharMenu({target:document.body});abrirModalCifra()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-            Importar Cifra
+            <span id="menu-import">Importar Cifra</span>
           </div>
           <div class="menu-item danger" onclick="event.stopPropagation();fecharMenu({target:document.body});resetSection()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
-            Limpar Seção
+            <span id="menu-clear">Limpar Seção</span>
           </div>
         </div>
       </div>
@@ -7457,13 +7993,13 @@ body.auth-pending #toast {
     <div style="padding:14px 20px 20px;border-top:1px solid var(--glass-border);flex-shrink:0;display:flex;flex-direction:column;gap:8px;">
       <div style="display:flex;align-items:center;gap:8px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);border-radius:10px;padding:10px 12px;">
         <span id="setlist-pub-link" style="font-size:11px;color:rgba(255,255,255,0.5);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:monospace;"></span>
-        <button onclick="copiarLinkSetlist()" style="background:rgba(10,158,110,0.12);border:1px solid rgba(10,158,110,0.3);border-radius:7px;color:#0A9E6E;font-size:10px;font-weight:800;padding:5px 10px;cursor:pointer;flex-shrink:0;font-family:inherit;touch-action:manipulation;">Copiar</button>
+        <button id="setlist-copy-label" onclick="copiarLinkSetlist()" style="background:rgba(10,158,110,0.12);border:1px solid rgba(10,158,110,0.3);border-radius:7px;color:#0A9E6E;font-size:10px;font-weight:800;padding:5px 10px;cursor:pointer;flex-shrink:0;font-family:inherit;touch-action:manipulation;">Copiar</button>
       </div>
       <button id="btn-share-nativo" onclick="compartilharNativo()" style="width:100%;padding:12px;border-radius:12px;background:rgba(10,158,110,0.15);border:1px solid rgba(10,158,110,0.35);color:#0A9E6E;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;display:flex;align-items:center;justify-content:center;gap:8px;">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-        Compartilhar
+        <span id="setlist-share-label">Compartilhar</span>
       </button>
-      <p style="font-size:10px;color:rgba(255,255,255,0.2);text-align:center;margin:0;">Compartilhe o link ou copie o texto acima</p>
+      <p id="setlist-share-hint" style="font-size:10px;color:rgba(255,255,255,0.2);text-align:center;margin:0;">Compartilhe o link ou copie o texto acima</p>
     </div>
   </div>
 </div>
@@ -7724,15 +8260,15 @@ body.auth-pending #toast {
 <!-- BIBLIOTECA -->
 <div class="biblioteca-overlay" id="biblioteca-overlay">
   <div class="biblioteca-header">
-    <div class="biblioteca-titulo">Biblioteca</div>
-    <button class="biblioteca-close" onclick="fecharBiblioteca()">Fechar</button>
+    <div class="biblioteca-titulo" id="biblioteca-titulo">Biblioteca</div>
+    <button class="biblioteca-close" id="biblioteca-close" onclick="fecharBiblioteca()">Fechar</button>
   </div>
 
   <!-- MAIN: tabs + conteúdo -->
   <div class="biblioteca-main" id="biblioteca-main">
     <div class="biblioteca-tabs">
-      <div class="biblioteca-tab active" id="tab-eventos" onclick="bibTab('eventos')">Eventos</div>
-      <div class="biblioteca-tab" id="tab-musicas" onclick="bibTab('musicas')">Músicas</div>
+      <div class="biblioteca-tab active" id="tab-eventos" onclick="bibTab('eventos')"><span id="tab-eventos-label">Eventos</span></div>
+      <div class="biblioteca-tab" id="tab-musicas" onclick="bibTab('musicas')"><span id="tab-musicas-label">Músicas</span></div>
     </div>
     <div class="biblioteca-search">
       <input type="text" id="biblioteca-search" placeholder="Buscar música..."
@@ -7763,19 +8299,19 @@ body.auth-pending #toast {
         <div class="ev-more-drop" id="ev-more-drop">
           <button class="ev-more-item" onclick="_evMoreAcao('show')" style="color:#0A9E6E;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="#0A9E6E"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-            Iniciar Show
+            <span id="evento-more-start">Iniciar Show</span>
           </button>
           <button class="ev-more-item" onclick="_evMoreAcao('editar')">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-            Editar evento
+            <span id="evento-more-edit">Editar evento</span>
           </button>
           <button class="ev-more-item" onclick="_evMoreAcao('compartilhar')">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-            Compartilhar setlist
+            <span id="evento-more-share">Compartilhar setlist</span>
           </button>
           <button class="ev-more-item" onclick="_evMoreAcao('pdf')">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
-            Exportar PDF
+            <span id="evento-more-pdf">Exportar PDF</span>
           </button>
         </div>
       </div>
@@ -7800,23 +8336,23 @@ body.auth-pending #toast {
 <!-- MODAL EDITAR MÚSICA -->
 <div class="modal-editar" id="modal-editar-musica" ontouchend="if(event.target===this){event.preventDefault();_bloquearFantasma();fecharEditarMusica();}" onclick="if(event.target===this)fecharEditarMusica()">
   <div class="modal-editar-box">
-    <div class="modal-editar-title">Editar Música</div>
-    <div class="modal-editar-label">Nome</div>
+    <div class="modal-editar-title" id="modal-editar-musica-title">Editar Música</div>
+    <div class="modal-editar-label" id="editar-musica-label-nome">Nome</div>
     <input type="text" id="editar-musica-nome" placeholder="Nome da música">
-    <div class="modal-editar-label">Artista</div>
+    <div class="modal-editar-label" id="editar-musica-label-artista">Artista</div>
     <input type="text" id="editar-musica-artista" placeholder="Nome do artista">
-    <div class="modal-editar-label">BPM</div>
+    <div class="modal-editar-label" id="editar-musica-label-bpm">BPM</div>
     <input type="number" id="editar-musica-bpm" placeholder="BPM" min="40" max="300" inputmode="numeric">
-    <div class="modal-editar-label" style="margin-top:10px;">Tags</div>
+    <div class="modal-editar-label" id="editar-musica-label-tags" style="margin-top:10px;">Tags</div>
     <div class="tag-editor-wrap" id="tag-editor-chips"></div>
     <div class="tag-custom-row">
       <input class="tag-custom-input" id="tag-custom-input" placeholder="Tag personalizada..." maxlength="20"
         onkeydown="if(event.key==='Enter'){event.preventDefault();_tagCustomAdicionar();}">
-      <button class="tag-custom-add" onclick="_tagCustomAdicionar()">+ Adicionar</button>
+      <button class="tag-custom-add" id="tag-custom-add-label" onclick="_tagCustomAdicionar()">+ Adicionar</button>
     </div>
     <div class="modal-editar-btns" style="margin-top:14px;">
-      <button class="modal-editar-cancel" onclick="fecharEditarMusica()">Cancelar</button>
-      <button class="modal-editar-save" onclick="salvarEditarMusica()">Salvar</button>
+      <button class="modal-editar-cancel" id="editar-musica-cancel" onclick="fecharEditarMusica()">Cancelar</button>
+      <button class="modal-editar-save" id="editar-musica-save" onclick="salvarEditarMusica()">Salvar</button>
     </div>
   </div>
 </div>
@@ -7828,8 +8364,8 @@ body.auth-pending #toast {
     <input type="text" id="evento-nome-input" placeholder="Nome do evento (ex: Show de Natal)">
     <input type="date" id="evento-data-input">
     <div class="modal-evento-btns">
-      <button class="modal-evento-cancel" onclick="fecharModalEvento()">Cancelar</button>
-      <button class="modal-evento-save" onclick="salvarEvento()">Salvar</button>
+      <button class="modal-evento-cancel" id="modal-evento-cancel" onclick="fecharModalEvento()">Cancelar</button>
+      <button class="modal-evento-save" id="modal-evento-save" onclick="salvarEvento()">Salvar</button>
     </div>
   </div>
 </div>
@@ -7838,7 +8374,7 @@ body.auth-pending #toast {
 <div class="modal-addmusica" id="modal-addmusica" ontouchend="if(event.target===this){event.preventDefault();_bloquearFantasma();fecharAddMusica();}" onclick="if(event.target===this)fecharAddMusica()">
   <div class="modal-addmusica-box">
     <div class="modal-addmusica-header">
-      <span style="font-size:13px;font-weight:900;color:#fff;">Adicionar ao Evento</span>
+      <span id="modal-addmusica-title" style="font-size:13px;font-weight:900;color:#fff;">Adicionar ao Evento</span>
       <button onclick="fecharAddMusica()" style="background:none;border:none;color:rgba(255,255,255,0.4);font-size:18px;cursor:pointer;">&times;</button>
     </div>
     <div class="modal-addmusica-list" id="modal-addmusica-list"></div>
@@ -8459,7 +8995,7 @@ async function confirmarFormalizarConta() {
 
   if (!window._fb) { setMsg('Firebase não disponível. Tenta novamente.', '#ff5555'); return; }
 
-  if (btn) { btn.disabled = true; btn.textContent = 'Criando conta...'; }
+  if (btn) { btn.disabled = true; btn.textContent = _i18n('creating'); }
   setMsg('', null);
 
   // 1. Regista no Firebase Auth
@@ -8515,7 +9051,7 @@ async function confirmarFormalizarConta() {
       instrumento: perfil.instrumento || null,
       profileId:   perfil.profileId   || '',
       criadoEm:    perfil.criadoEm    || Date.now(),
-      status:      'ativo'
+      status:      'pendente'
     });
   } catch(e) {}
 
@@ -8880,18 +9416,19 @@ async function verPerfilUsuario(uid) {
     const amigosUids = _amigosCache.map(a => a.uid);
     const ehAmigo = amigosUids.includes(uid);
 
-    // Link social — só exibe para amigos
+    // Link social fica em coleção separada e só é lido após validar amizade.
+    const linkAmigo = ehAmigo ? await window._fb.carregarLinkPerfilAmigo(uid) : null;
     var ppLinkEl = document.getElementById('pp-link');
     var ppLinkLabel = document.getElementById('pp-link-label');
-    if (ppLinkEl && u.link && ehAmigo) {
-      var link = u.link.trim();
+    if (ppLinkEl && linkAmigo && ehAmigo) {
+      var link = linkAmigo.trim();
       if (!/^https?:\/\//i.test(link)) link = 'https://' + link;
       ppLinkEl.href = link;
       ppLinkEl.style.display = 'flex';
       // Detecta a rede para o label
       var redes = { instagram:'Instagram', youtube:'YouTube', tiktok:'TikTok', spotify:'Spotify', twitter:'X / Twitter', facebook:'Facebook' };
       var labelRede = 'Ver perfil';
-      var vLower = u.link.toLowerCase();
+      var vLower = linkAmigo.toLowerCase();
       for (var kr in redes) { if (vLower.indexOf(kr) !== -1) { labelRede = redes[kr]; break; } }
       if (ppLinkLabel) ppLinkLabel.textContent = labelRede;
     } else if (ppLinkEl) {
@@ -9063,8 +9600,8 @@ async function criarSala() {
   if (!_fbReady && window._fbReady && window._fb) _fbReady = true;
   if (!window._fb) { showToast('Firebase indisponivel. Verifique a conexao.'); return; }
   _fbReady = true; // sincroniza variável local
-  const code = gerarCodigo4();
-  myRoomCode = code;
+  let code = null;
+  myRoomCode = null;
 
   const el = document.getElementById('my-room-code');
   el.classList.add('loading');
@@ -9076,15 +9613,35 @@ async function criarSala() {
   const estado = capturarEstado();
 
   let ok = false;
+  let colisao = false;
   try {
-    ok = await window._fb.criarSalaFb(code, uid, perfil.nome || 'Host', estado);
+    // Tenta novos códigos apenas quando confirma que outro anfitrião
+    // ocupou o código. Falha de rede/permissão não vira falso retry.
+    for (let tentativa = 0; tentativa < 5; tentativa++) {
+      code = gerarCodigo4();
+      document.getElementById('criar-status').innerText =
+        tentativa ? 'Código ocupado. Tentando outro (' + (tentativa + 1) + '/5)...' : 'Criando sala...';
+
+      ok = await window._fb.criarSalaFb(code, uid, perfil.nome || 'Host', estado);
+      if (ok) break;
+
+      const verificacao = await window._fb.verificarSalaReconexao(code, uid);
+      if (verificacao && verificacao.status === 'outro_host') {
+        colisao = true;
+        continue;
+      }
+      // Ausente, erro de rede ou permissão: não assumir que foi colisão.
+      break;
+    }
   } catch(e) {
     if (window._DEBUG) console.error('criarSala exception:', e);
   }
   if (!ok) {
-    const msg = navigator.onLine
-      ? 'Erro Firestore. Vê o console para detalhes.'
-      : 'Sem internet. Liga a rede e tenta novamente.';
+    const msg = !navigator.onLine
+      ? 'Sem internet. Liga a rede e tenta novamente.'
+      : colisao
+        ? 'Não foi possível encontrar um código livre agora. Tente novamente.'
+        : 'Não foi possível criar a sala. Verifique a conexão e sua conta.';
     document.getElementById('criar-status').innerText = msg;
     showToast(msg);
     el.classList.remove('loading');
@@ -9092,6 +9649,8 @@ async function criarSala() {
     myRoomCode = null;
     return;
   }
+
+  myRoomCode = code;
 
   isHost = true;
   atualizarLetreiroDrumCam();
@@ -9109,7 +9668,7 @@ async function criarSala() {
   // Escuta mensagens dos viewers (join/leave/ping)
   _iniciarListenerMensagens(code, uid);
 
-  // Keepalive — atualiza estado a cada 15s e lê onlineCount do Firestore
+  // Keepalive — sincroniza estado e contador a cada 15s para reduzir leituras.
   // Bug fix: limpa timer anterior para evitar múltiplos intervals sobrepostos
   if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
   _salaOnlineTimer = setInterval(async () => {
@@ -9137,7 +9696,7 @@ async function criarSala() {
         }
       }
     } catch(e) {}
-  }, 5000);
+  }, 15000);
 }
 
 function copiarCodigo() {
@@ -9158,15 +9717,7 @@ function broadcastEstado() {
     perfMode: estado.perfMode
   }));
   if (_fbReady && window._fb && myRoomCode) {
-    const onlineUids = Object.keys(_viewersOnline || {});
-    // FIX: inclui ultimoAviso no payload principal para que viewers recebam aviso via ouvirSala
-    var _bPayload = { estado: JSON.stringify(estado), online: [_getUid(), ...onlineUids] };
-    if (window._ultimoAvisoHost) _bPayload.ultimoAviso = window._ultimoAvisoHost;
-    if (window._fb._set) {
-      window._fb._set('salas/' + myRoomCode, _bPayload, true).catch(function(){});
-    } else {
-      window._fb.atualizarEstadoSala(myRoomCode, estado, [_getUid(), ...onlineUids]).catch(() => {});
-    }
+    window._fb.atualizarEstadoSala(myRoomCode, estado, null, window._ultimoAvisoHost || null).catch(function(){});
   }
 }
 
@@ -9188,12 +9739,7 @@ function enviarAvisoSala() {
   // Persiste estado + ultimoAviso em uma única chamada atômica — sem race condition
   if (window._fb && myRoomCode) {
     var estado = capturarEstado ? capturarEstado() : {};
-    var onlineUids = [uid, ...Object.keys(_viewersOnline || {})];
-    window._fb._set && window._fb._set('salas/' + myRoomCode, {
-      estado: JSON.stringify(estado),
-      online: onlineUids,
-      ultimoAviso: avisoObj
-    }, true).catch(function(){});
+    window._fb.atualizarEstadoSala(myRoomCode, estado, null, avisoObj).catch(function(){});
   }
   // Registra localmente e atualiza lista
   _salaAvisos.unshift({ texto, hora });
@@ -9440,7 +9986,7 @@ async function entrarNaSala() {
   fecharModal();
   document.getElementById('app-body').classList.add('viewer-mode');
   atualizarSyncBar(code);
-  showToast('Sala ' + code + ' — modo visualização');
+  showToast(resultado.sincronizando ? 'Sala ' + code + ' — sincronizando participantes' : 'Sala ' + code + ' — modo visualização');
 
   // Join registado pelo entrarSalaFb (campo viewers no doc da sala)
 
@@ -10784,9 +11330,9 @@ function atualizarBtnSalvar() {
   const btn = document.getElementById('btn-save-vitro');
   if (!btn) return;
   if (currentSongIndex >= 0 && songs[currentSongIndex]) {
-    btn.textContent = 'Salvar Alteração';
+    btn.textContent = _i18n('saveChanges');
   } else {
-    btn.textContent = 'Salvar Música';
+    btn.textContent = _i18n('saveSong');
   }
 }
 function saveSong() {
@@ -10801,7 +11347,7 @@ function saveSong() {
     songs[currentSongIndex].parts = parts;
     updateStorage();
     _markClean();
-    showToast('Alterações salvas!');
+    showToast(_i18n('changesSaved'));
   } else {
     // Nova música — usa modal customizado em vez de prompt() nativo (bloqueado no iOS)
     var _prevSave = document.querySelector('[data-confirm-modal]');
@@ -10814,24 +11360,24 @@ function saveSong() {
     var _inpStyle = 'width:100%;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);color:#fff;font-size:14px;font-family:inherit;outline:none;box-sizing:border-box;';
     var _labelStyle = 'font-size:9px;font-weight:800;letter-spacing:2px;color:rgba(255,255,255,0.35);text-transform:uppercase;margin-bottom:-8px;';
     overlay.innerHTML = '<div style="' + _boxBg('padding:24px 20px;width:100%;max-width:320px;display:flex;flex-direction:column;gap:12px;') + '">'
-      + '<div style="font-size:15px;font-weight:900;color:' + _txtColor() + ';">Salvar música</div>'
-      + '<div style="' + _labelStyle + '">Nome</div>'
-      + '<input id="_save-name-input" type="text" placeholder="Nome da música..." maxlength="80"'
+      + '<div style="font-size:15px;font-weight:900;color:' + _txtColor() + ';">' + _i18n('saveSongTitle') + '</div>'
+      + '<div style="' + _labelStyle + '">' + _i18n('songName') + '</div>'
+      + '<input id="_save-name-input" type="text" placeholder="' + _i18n('songPlaceholder') + '" maxlength="80"'
       +   ' style="' + _inpStyle + '">'
-      + '<div style="' + _labelStyle + '">Artista</div>'
-      + '<input id="_save-artista-input" type="text" placeholder="Nome do artista..." maxlength="80"'
+      + '<div style="' + _labelStyle + '">' + _i18n('artist') + '</div>'
+      + '<input id="_save-artista-input" type="text" placeholder="' + _i18n('artistPlaceholder') + '" maxlength="80"'
       +   ' style="' + _inpStyle + '">'
       + '<div style="' + _labelStyle + '">BPM</div>'
       + '<input id="_save-bpm-input" type="number" placeholder="BPM" min="40" max="300" inputmode="numeric"'
       +   ' value="' + (bpm || '') + '"'
       +   ' style="' + _inpStyle + '">'
-      + '<div style="' + _labelStyle + 'margin-bottom:2px;">Tags</div>'
+      + '<div style="' + _labelStyle + 'margin-bottom:2px;">' + _i18n('tags') + '</div>'
       + '<div class="tag-editor-wrap" id="_save-tag-chips"></div>'
-      + '<div class="tag-custom-row"><input class="tag-custom-input" id="_save-tag-custom-input" placeholder="Tag personalizada..." maxlength="20" onkeydown="if(event.key===\'Enter\'){event.preventDefault();_saveTagCustomAdicionar();}">'
-      +   '<button class="tag-custom-add" onclick="_saveTagCustomAdicionar()">+ Adicionar</button></div>'
+      + '<div class="tag-custom-row"><input class="tag-custom-input" id="_save-tag-custom-input" placeholder="' + _i18n('customTag') + '" maxlength="20" onkeydown="if(event.key===\'Enter\'){event.preventDefault();_saveTagCustomAdicionar();}">'
+      +   '<button class="tag-custom-add" onclick="_saveTagCustomAdicionar()">+ ' + _i18n('add') + '</button></div>'
       + '<div style="display:flex;gap:10px;margin-top:2px;">'
-      + '<button id="_save-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>'
-      + '<button id="_save-confirm" style="flex:2;padding:12px;border-radius:12px;background:#0A9E6E;border:none;color:#000;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Salvar</button>'
+      + '<button id="_save-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">' + _i18n('cancel') + '</button>'
+      + '<button id="_save-confirm" style="flex:2;padding:12px;border-radius:12px;background:#0A9E6E;border:none;color:#000;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">' + _i18n('save') + '</button>'
       + '</div></div>';
     document.body.appendChild(overlay);
     overlay.addEventListener('click', function(e){ if(e.target===overlay) overlay.remove(); });
@@ -10887,7 +11433,7 @@ function saveSong() {
       currentSongIndex = songs.length - 1;
       updateStorage();
       _fbBackupMusicas();
-      showToast('Música salva!', 'success');
+      showToast(_i18n('songSaved'), 'success');
       atualizarBtnSalvar();
     };
     document.getElementById('_save-cancel').onclick  = function(){ overlay.remove(); };
@@ -10939,7 +11485,7 @@ function renderSetlist() {
     document.getElementById('song-list').innerHTML =
       '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px 16px;gap:10px;">'
       + '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>'
-      + '<div style="color:rgba(255,255,255,0.25);font-size:12px;font-weight:700;text-align:center;">Nenhuma música salva<br><span style="font-size:11px;font-weight:400;opacity:0.7;">Salve sua primeira música</span></div>'
+      + '<div style="color:rgba(255,255,255,0.25);font-size:12px;font-weight:700;text-align:center;">' + _i18n('noSongs') + '<br><span style="font-size:11px;font-weight:400;opacity:0.7;">' + _i18n('noSongsHint') + '</span></div>'
       + '</div>';
     return;
   }
@@ -11127,7 +11673,6 @@ function desconectar() {
           window._fb.encerrarSala(code).catch(() => {});
         } else if (isViewer) {
           window._fb.sairSalaFb(code, uid).catch(() => {});
-          window._fb.enviarMensagemSala(code, { tipo: 'leave', uid, nome: (_getPerfilLocal().nome || 'Músico'), _t: Date.now() }).catch(() => {});
         }
       }
     } catch(e) { if (window._DEBUG) console.warn('desconectar FB:', e); }
@@ -11231,28 +11776,36 @@ var _setlistPubSlug = null;
 
 function _gerarSlug() {
   var chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  var bytes = new Uint8Array(8);
+  if (window.crypto && window.crypto.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (var j = 0; j < bytes.length; j++) bytes[j] = Math.floor(Math.random() * 256);
+  }
   var slug = '';
-  for (var i = 0; i < 8; i++) slug += chars[Math.floor(Math.random() * chars.length)];
+  for (var i = 0; i < bytes.length; i++) slug += chars[bytes[i] % chars.length];
   return slug;
 }
 
 async function compartilharSetlist() {
   try {
+    if (typeof _calAplicarIdioma === 'function') _calAplicarIdioma();
     var ev = eventos.find(function(e) { return e.id === eventoAbertoId; });
     if (!ev) return;
     var lista = (ev.musicIds || []).map(function(id) {
       return songs.find(function(s) { return s.id === id; });
     }).filter(Boolean);
-    if (!lista.length) { showToast('Evento sem músicas para compartilhar.'); return; }
+    if (!lista.length) { showToast(_i18n('setlistNoSongs')); return; }
 
     // ── Monta texto do setlist para share nativo ──────────────────────────────
+    var locale = _i18nLang === 'en' ? 'en-US' : (_i18nLang === 'es' ? 'es-ES' : 'pt-BR');
     var dataStr = ev.data
-      ? new Date(ev.data + 'T12:00:00').toLocaleDateString('pt-BR', {day:'2-digit',month:'long',year:'numeric'})
+      ? new Date(ev.data + 'T12:00:00').toLocaleDateString(locale, {day:'2-digit',month:'long',year:'numeric'})
       : '';
     var linhas = lista.map(function(s, i) {
       return (i + 1) + '. ' + s.name + (s.bpm ? ' — ' + s.bpm + ' BPM' : '');
     });
-    var textoShare = 'Setlist: ' + ev.nome
+    var textoShare = _i18n('setlistTitle') + ': ' + ev.nome
       + (dataStr ? '\n ' + dataStr : '')
       + '\n\n' + linhas.join('\n')
       + '\n\n— Map Music PRO';
@@ -11263,12 +11816,12 @@ async function compartilharSetlist() {
       try {
         var slug = ev._pubSlug || _gerarSlug();
         var dados = {
-          nome: ev.nome, data: ev.data || '', criadoEm: Date.now(),
+          uid: _getUid(), nome: ev.nome, data: ev.data || '', criadoEm: Date.now(),
           musicas: lista.map(function(s, i) {
             return { pos: i+1, nome: s.name, bpm: s.bpm || 0, tags: (s.tags||[]).join(', ') };
           })
         };
-        var ok = await window._fb._set('setlists_publicos/' + slug, dados, false);
+        var ok = await window._fb.criarSetlistPublico(slug, dados);
         if (ok) {
           ev._pubSlug = slug;
           _setlistPubSlug = slug;
@@ -11280,7 +11833,7 @@ async function compartilharSetlist() {
 
     // ── Web Share API (sheet nativa iOS/Android/desktop) ─────────────────────
     if (navigator.share) {
-      var shareData = { title: 'Setlist — ' + ev.nome, text: textoShare };
+      var shareData = { title: _i18n('setlistTitle') + ' — ' + ev.nome, text: textoShare };
       if (link) shareData.url = link;
       try {
         await navigator.share(shareData);
@@ -11312,7 +11865,7 @@ async function compartilharSetlist() {
 
   } catch(e) {
     if (window._DEBUG) console.error('compartilharSetlist:', e);
-    showToast('Erro ao compartilhar setlist.');
+    showToast(_i18n('setlistShareError'));
   }
 }
 
@@ -11335,11 +11888,11 @@ async function compartilharMusica(id) {
       try {
         var slug = _gerarSlug();
         var dados = {
-          nome: s.name, artista: s.artista || '', bpm: s.bpm || 0,
+          uid: _getUid(), nome: s.name, artista: s.artista || '', bpm: s.bpm || 0,
           parts: (s.parts || []).map(function(p) { return { title: p.title || '', content: p.content || '' }; }),
           criadoEm: Date.now()
         };
-        var ok = await window._fb._set('musicas_publicas/' + slug, dados, false);
+        var ok = await window._fb.criarMusicaPublica(slug, dados);
         if (ok) {
           link = window.location.origin + window.location.pathname + '?musica=' + slug;
           textoShare += (link ? '\n\n' + link : '');
@@ -11365,7 +11918,7 @@ async function compartilharMusica(id) {
     document.getElementById('setlist-pub-lista').innerHTML = (s.parts || []).map(function(p, i) {
       return '<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:9px;">'
         + '<span style="font-size:11px;font-weight:800;color:rgba(255,255,255,0.25);min-width:18px;text-align:center;">' + (i+1) + '</span>'
-        + '<div style="flex:1;min-width:0;font-size:13px;font-weight:700;color:#fff;">' + ((p.title||'Parte').replace(/</g,'&lt;')) + '</div>'
+        + '<div style="flex:1;min-width:0;font-size:13px;font-weight:700;color:#fff;">' + escapeHtml(String(p.title || 'Parte')) + '</div>'
         + '</div>';
     }).join('');
     document.getElementById('setlist-pub-link').innerText = link || 'Toque em Compartilhar para enviar';
@@ -11385,6 +11938,7 @@ async function _verificarMusicaPublica() {
     var params = new URLSearchParams(window.location.search);
     var slug = params.get('musica');
     if (!slug) return false;
+    if (!/^[a-z0-9]{8,32}$/.test(slug)) { showToast('Link inválido.'); return true; }
 
     var view = document.getElementById('musica-recebida-view');
     if (!view) return false;
@@ -11495,6 +12049,7 @@ async function _verificarSetlistPublico() {
   var params = new URLSearchParams(window.location.search);
   var slug = params.get('setlist');
   if (!slug) return false;
+  if (!/^[a-z0-9]{8,32}$/.test(slug)) { showToast('Link inválido.'); return true; }
 
   var view = document.getElementById('setlist-readonly-view');
   if (!view) return false;
@@ -11521,14 +12076,14 @@ async function _verificarSetlistPublico() {
 
   var musicas = dados.musicas || [];
   document.getElementById('srv-lista').innerHTML = musicas.map(function(m) {
-    var tags = m.tags ? '<div style="font-size:10px;color:#0A9E6E;margin-top:2px;">' + m.tags + '</div>' : '';
+    var tags = m.tags ? '<div style="font-size:10px;color:#0A9E6E;margin-top:2px;">' + escapeHtml(String(m.tags)) + '</div>' : '';
     return '<div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);border-radius:10px;">'
-      + '<span style="font-size:12px;font-weight:800;color:rgba(255,255,255,0.25);min-width:22px;text-align:center;">' + (m.pos||'') + '</span>'
+      + '<span style="font-size:12px;font-weight:800;color:rgba(255,255,255,0.25);min-width:22px;text-align:center;">' + (Number(m.pos) || '') + '</span>'
       + '<div style="flex:1;min-width:0;">'
-      +   '<div style="font-size:15px;font-weight:800;color:#fff;">' + (m.nome||'').replace(/</g,'&lt;') + '</div>'
+      +   '<div style="font-size:15px;font-weight:800;color:#fff;">' + escapeHtml(String(m.nome || '')) + '</div>'
       +   tags
       + '</div>'
-      + '<span style="font-size:12px;font-weight:700;color:rgba(255,62,62,0.65);white-space:nowrap;">' + (m.bpm||'—') + ' BPM</span>'
+      + '<span style="font-size:12px;font-weight:700;color:rgba(255,62,62,0.65);white-space:nowrap;">' + (Number(m.bpm) || '—') + ' BPM</span>'
       + '</div>';
   }).join('');
   return true;
@@ -12324,8 +12879,8 @@ function renderBiblioteca(filtro) {
   if (!lista.length) {
     grid.innerHTML = '<div class="biblioteca-vazia" style="grid-column:1/-1">'
       + '<div class="biblioteca-vazia-icon" style="font-size:28px;opacity:0.3;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>'
-      + '<div>' + (filtro ? 'Nenhum resultado' : 'Biblioteca vazia') + '</div>'
-      + '<div style="font-size:10px;opacity:0.6;font-weight:500;">Salve músicas para vê-las aqui</div>'
+      + '<div>' + (filtro ? _i18n('emptyResults') : _i18n('emptyLibrary')) + '</div>'
+      + '<div style="font-size:10px;opacity:0.6;font-weight:500;">' + _i18n('saveSongsHint') + '</div>'
       + '</div>';
     return;
   }
@@ -12598,7 +13153,7 @@ function abrirEditarEvento(id, e) {
   editarEventoId = id;
   const ev = eventos.find(x => x.id === id);
   if (!ev) return;
-  document.getElementById('modal-evento-title').textContent = 'Editar Evento';
+  document.getElementById('modal-evento-title').textContent = _i18n('editEventTitle');
   document.getElementById('evento-nome-input').value = ev.nome;
   document.getElementById('evento-data-input').value = ev.data || '';
   document.getElementById('modal-evento').classList.add('show');
@@ -12616,7 +13171,7 @@ function favoritarBiblioteca(id, e) {
   if (s) {
     s.favorite = !s.favorite;
     updateStorage();
-    showToast(s.favorite ? 'Favorita!' : 'Removida dos favoritos.');
+    showToast(s.favorite ? _i18n('favoriteAdded') : _i18n('favoriteRemoved'));
     var filtro = (document.getElementById('biblioteca-search') || {}).value || '';
     renderBiblioteca(filtro);
   }
@@ -12641,19 +13196,19 @@ function deleteSongBiblioteca(id, e) {
   box.addEventListener('click', function(ev) { ev.stopPropagation(); });
   var title = document.createElement('div');
   title.style.cssText = 'font-size:15px;font-weight:900;color:' + _txtColor() + ';';
-  title.textContent = 'Excluir música?';
+  title.textContent = _i18n('deleteSongTitle');
   var msg = document.createElement('div');
   msg.style.cssText = 'font-size:13px;color:' + _txtSecColor() + ';line-height:1.5;';
-  msg.innerHTML = '<b style="color:' + _txtColor() + ';">' + nome.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</b> será removida da biblioteca permanentemente.';
+  msg.innerHTML = '<b style="color:' + _txtColor() + ';">' + nome.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</b> ' + _i18n('songDeleteMessage') + '';
   var btns = document.createElement('div');
   btns.style.cssText = 'display:flex;gap:10px;margin-top:4px;';
   var btnCancel = document.createElement('button');
   btnCancel.style.cssText = 'flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;';
-  btnCancel.textContent = 'Cancelar';
+  btnCancel.textContent = _i18n('cancel');
   btnCancel.onclick = function() { overlay.remove(); _antiGhostClick(); };
   var btnConfirm = document.createElement('button');
   btnConfirm.style.cssText = 'flex:2;padding:12px;border-radius:12px;background:rgba(255,60,60,0.8);border:none;color:#fff;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;';
-  btnConfirm.textContent = 'Excluir';
+  btnConfirm.textContent = _i18n('delete');
   btnConfirm.onclick = function() {
     overlay.remove();
     songs = songs.filter(function(s) { return s.id !== id; });
@@ -12665,7 +13220,7 @@ function deleteSongBiblioteca(id, e) {
     }
     var searchEl = document.getElementById('biblioteca-search');
     renderBiblioteca(searchEl ? searchEl.value : '');
-    showToast('Música excluída.', 'warning');
+    showToast(_i18n('songDeleted'), 'warning');
   };
   btns.appendChild(btnCancel); btns.appendChild(btnConfirm);
   box.appendChild(title); box.appendChild(msg); box.appendChild(btns);
@@ -12691,7 +13246,7 @@ function renderEventos(filtro = '') {
       background:rgba(10,158,110,0.1);border:1px dashed rgba(10,158,110,0.3);
       color:var(--accent-primary);font-size:12px;font-weight:800;letter-spacing:1px;
       cursor:pointer;text-transform:uppercase;">
-      + Criar Evento
+      + ${_i18n('createEvent')}
     </button>
   </div>`;
 
@@ -12699,8 +13254,8 @@ function renderEventos(filtro = '') {
     grid.classList.remove('eventos-mode');
     grid.innerHTML = btnCriar + `<div class="biblioteca-vazia" style="grid-column:1/-1">
       <div class="biblioteca-vazia-icon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>
-      <div>Nenhum evento</div>
-      <div style="font-size:10px;opacity:0.6;font-weight:500;">Crie eventos para organizar repertórios</div>
+      <div>${_i18n('noEvents')}</div>
+      <div style="font-size:10px;opacity:0.6;font-weight:500;">${_i18n('noEventsHint')}</div>
     </div>`;
     return;
   }
@@ -12715,13 +13270,13 @@ function renderEventos(filtro = '') {
       <div class="evento-cover" style="--ac1:${cor.ac1};--ac2:${cor.ac2}">
         <div class="evento-cover-bg"></div>
         <div class="evento-cover-nome">${ev.nome}</div>
-        <div class="evento-cover-count">${qtd} música${qtd !== 1 ? 's' : ''}</div>
+        <div class="evento-cover-count">${qtd} ${_i18n('eventCountSong')}</div>
       </div>
       <div class="evento-info">
         <div class="evento-nome">${ev.nome}</div>
-        <div class="evento-meta">${dataFmt || 'Sem data'} · ${qtd} música${qtd !== 1 ? 's' : ''}</div>
+        <div class="evento-meta">${dataFmt || _i18n('noDate')} · ${qtd} música${qtd !== 1 ? 's' : ''}</div>
       </div>
-      <button class="evento-menu-btn" onclick="abrirMenuEvento(${ev.id}, event)" title="Opções">
+      <button class="evento-menu-btn" onclick="abrirMenuEvento(${ev.id}, event)" title="${_i18n('options')}">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>
       </button>
     </div>`;
@@ -12745,13 +13300,13 @@ function abrirMenuEvento(evId, e) {
   drop.innerHTML =
     '<button class="evento-menu-item" onclick="_evMenuVer(' + evId + ')">'
     + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>'
-    + 'Ver setlist</button>'
+    + _i18n('viewSetlist') + '</button>'
     + '<button class="evento-menu-item" onclick="_evMenuEditar(' + evId + ')">'
     + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>'
-    + 'Editar</button>'
+    + _i18n('edit') + '</button>'
     + '<button class="evento-menu-item danger" onclick="_evMenuDeletar(' + evId + ')">'
     + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>'
-    + 'Excluir</button>';
+    + _i18n('delete') + '</button>';
 
   document.body.appendChild(drop);
   _evMenuAberto = drop;
@@ -12781,7 +13336,7 @@ function _evMenuDeletar(id){ _fecharMenuEvento(); deletarEvento(id, { stopPropag
 function abrirModalEvento() {
   _lockScroll();
   editarEventoId = null;
-  document.getElementById('modal-evento-title').textContent = 'Novo Evento';
+  document.getElementById('modal-evento-title').textContent = _i18n('newEvent');
   document.getElementById('evento-nome-input').value = '';
   document.getElementById('evento-data-input').value = '';
   document.getElementById('modal-evento').classList.add('show');
@@ -12807,11 +13362,11 @@ function salvarEvento() {
     if (eventoAbertoId === editarEventoId) {
       document.getElementById('evento-detalhe-title').textContent = nome;
     }
-    showToast('Evento atualizado!');
+    showToast(_i18n('eventUpdated'));
   } else {
     // Novo evento
     eventos.push({ id: Date.now(), nome, data, musicIds: [] });
-    showToast('Evento criado!');
+    showToast(_i18n('eventCreated'));
   }
   salvarEventos();
   _fbBackupEventos();
@@ -12840,10 +13395,10 @@ function deletarEvento(id, e) {
   box.addEventListener('click', function(ev) { ev.stopPropagation(); });
   var title = document.createElement('div');
   title.style.cssText = 'font-size:15px;font-weight:900;color:' + _txtColor() + ';';
-  title.textContent = 'Excluir evento?';
+  title.textContent = _i18n('deleteEventTitle');
   var msg = document.createElement('div');
   msg.style.cssText = 'font-size:13px;color:' + _txtSecColor() + ';line-height:1.5;';
-  msg.innerHTML = '<b style="color:' + _txtColor() + ';">' + nome.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</b> será removido permanentemente.';
+  msg.innerHTML = '<b style="color:' + _txtColor() + ';">' + nome.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</b> ' + _i18n('eventDeleteMessage') + '';
   var btns = document.createElement('div');
   btns.style.cssText = 'display:flex;gap:10px;margin-top:4px;';
   var btnCancel = document.createElement('button');
@@ -12861,7 +13416,7 @@ function deletarEvento(id, e) {
     var searchEl = document.getElementById('biblioteca-search');
     renderEventos(searchEl ? searchEl.value : '');
     mostrarBibMain();
-    showToast('Evento removido.', 'warning');
+    showToast(_i18n('eventDeleted'), 'warning');
   };
   btns.appendChild(btnCancel); btns.appendChild(btnConfirm);
   box.appendChild(title); box.appendChild(msg); box.appendChild(btns);
@@ -12934,8 +13489,8 @@ function renderEventoDetalhe() {
   if (!lista.length) {
     grid.innerHTML = '<div class="biblioteca-vazia" style="grid-column:1/-1">'
       + '<div class="biblioteca-vazia-icon" style="font-size:28px;opacity:0.3;"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></div>'
-      + '<div>' + (filtro ? 'Nenhum resultado' : 'Evento vazio') + '</div>'
-      + '<div style="font-size:10px;opacity:0.6;font-weight:500;">Toque em + para adicionar músicas</div>'
+      + '<div>' + (filtro ? _i18n('noResults') : _i18n('emptyEvent')) + '</div>'
+      + '<div style="font-size:10px;opacity:0.6;font-weight:500;">' + _i18n('addSongsHint') + '</div>'
       + '</div>';
     return;
   }
@@ -13196,12 +13751,12 @@ function abrirAddMusica() {
   if (!ev) return;
   const lista = document.getElementById('modal-addmusica-list');
   lista.innerHTML = songs.length === 0
-    ? `<div style="padding:20px;text-align:center;color:rgba(255,255,255,0.3);font-size:12px;">Nenhuma música salva</div>`
+    ? `<div style="padding:20px;text-align:center;color:rgba(255,255,255,0.3);font-size:12px;">${_i18n('noSongs')}</div>`
     : songs.map(s => {
         const added = (ev.musicIds || []).includes(s.id);
         return `<div class="modal-addmusica-item ${added ? 'added' : ''}" onclick="adicionarAoEvento(${s.id})">
           <div><span>${s.name}</span><br><small>${s.bpm} BPM</small></div>
-          ${added ? '<small style="color:rgba(255,255,255,0.25)">Já adicionada</small>' : '<button class="modal-addmusica-plus">+</button>'}
+          ${added ? '<small style="color:rgba(255,255,255,0.25)">' + _i18n('alreadyAdded') + '</small>' : '<button class="modal-addmusica-plus">+</button>'}
         </div>`;
       }).join('');
   document.getElementById('modal-addmusica').classList.add('show');
@@ -13220,7 +13775,7 @@ function adicionarAoEvento(songId) {
     ev.musicIds.push(songId);
     salvarEventos();
     renderEventoDetalhe();
-    showToast('Adicionada ao evento!');
+    showToast(_i18n('songAddedEvent'));
     // Atualiza o item no modal sem fechar — marca como "Já adicionada"
     const lista = document.getElementById('modal-addmusica-list');
     if (lista) {
@@ -13291,13 +13846,7 @@ function enviarFrasePronta(frase) {
   // Salva estado + ultimoAviso em chamada única — sem race condition
   if (window._fb && myRoomCode) {
     var estado = capturarEstado ? capturarEstado() : {};
-    var onlineUids = [uid, ...Object.keys(_viewersOnline || {})];
-    window._fb._set && window._fb._set('salas/' + myRoomCode, {
-      estado: JSON.stringify(estado),
-      online: onlineUids,
-      // onlineCount NÃO é sobrescrito aqui — gerido por entrar/sairSalaFb
-      ultimoAviso: avisoObj
-    }, true).catch(function(){});
+    window._fb.atualizarEstadoSala(myRoomCode, estado, null, avisoObj).catch(function(){});
   }
   _salaAvisos && _salaAvisos.unshift({ texto: frase, hora: hora });
   _renderAvisosChat && _renderAvisosChat();
@@ -13892,8 +14441,8 @@ function enviarChatGlobal() {
   _chatGlobalAppendMsg(Object.assign({}, msg, { id: tempId }), true);
 
   // Envia para o Firebase
-  if (window._fb && window._fb._add) {
-    window._fb._add(_CHAT_GLOBAL_COL, msg).then(function(ok) {
+  if (window._fb && window._fb.enviarChatGlobal) {
+    window._fb.enviarChatGlobal(msg).then(function(ok) {
       if (!ok) {
         // Falhou — remove a mensagem temporária
         var el = document.querySelector('[data-id="' + tempId + '"]');
@@ -13953,8 +14502,8 @@ function _chatGlobalAppendMsg(msg, isTemp) {
 }
 
 function excluirChatGlobalMsg(id, btnEl) {
-  if (!id || !window._fb || !window._fb._delete) return;
-  window._fb._delete(_CHAT_GLOBAL_COL + '/' + id).then(function(ok) {
+  if (!id || !window._fb || !window._fb.excluirChatGlobalMsg) return;
+  window._fb.excluirChatGlobalMsg(id).then(function(ok) {
     if (ok && btnEl) {
       var msgEl = btnEl.closest('.chat-global-msg');
       if (msgEl) msgEl.remove();
@@ -15245,17 +15794,43 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
     const uid = _getUid();
     const estado = capturarEstado();
 
-    // Verifica se sala ainda existe (pode ter sido apagada)
-    const salaExistente = await window._fb.getSala(savedCode);
-
-    let ok;
-    if (salaExistente && salaExistente.hostUid === uid) {
-      // Sala ainda existe e é nossa — reativa com merge
-      ok = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
-    } else {
-      // Sala não existe ou é de outro host — recria do zero
-      ok = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
+    // Verifica a propriedade sem depender da consulta de participantes.
+    // Erro de rede/permissão NUNCA é tratado como sala inexistente.
+    const verificacao = await window._fb.verificarSalaReconexao(savedCode, uid);
+    if (!verificacao || verificacao.status === 'erro_rede') {
+      throw new Error('Não foi possível verificar a sala por falha de comunicação.');
     }
+    if (verificacao.status === 'permissao') {
+      isHost = false;
+      myRoomCode = null;
+      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+      if (st) st.innerText = 'Acesso negado ao verificar a sala. Entre novamente na sua conta.';
+      showToast('Não foi possível confirmar a propriedade da sala.');
+      return;
+    }
+    if (verificacao.status === 'outro_host') {
+      isHost = false;
+      myRoomCode = null;
+      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+      if (st) st.innerText = 'Este código agora pertence a outro anfitrião. Crie uma nova sala.';
+      showToast('Código de sala pertence a outro anfitrião.');
+      return;
+    }
+    if (verificacao.status === 'encerrada') {
+      isHost = false;
+      myRoomCode = null;
+      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+      if (st) st.innerText = 'A sala já foi encerrada. Crie uma nova sala.';
+      showToast('A sala já foi encerrada.');
+      return;
+    }
+    if (verificacao.status !== 'propria' && verificacao.status !== 'ausente') {
+      throw new Error('Estado de sala não reconhecido.');
+    }
+
+    // criarSalaFb faz nova leitura protegida antes de gravar: se outro host
+    // ocupar o código entre a verificação e a gravação, a operação é recusada.
+    const ok = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
 
     if (ok) {
       isHost = true;
@@ -15374,7 +15949,7 @@ function _iniciarListenerSolicitacoes() {
       if (!jaExiste) {
         adicionarNotif(n.tipo || 'event', n.titulo || 'Mensagem do Administrador', n.desc || '', n.id);
         // Marca como lida no Firebase
-        try { _fb._set && _fb._set('notificacoes/' + uid + '_' + n.id, { lida: true }, true); } catch(e) {}
+        try { _fb.marcarNotificacaoLida(uid, n.id).catch(function(){}); } catch(e) {}
       }
     });
   });
@@ -18988,10 +19563,15 @@ async function admGerarLinkInline() {
     var valMs = { '1h':3600000, '6h':21600000, '24h':86400000, '7d':604800000 };
     var expTs = Date.now() + (valMs[_admNavVal2] || 3600000);
     var link  = await window._fb.admCriarLinkSeguro(codigo, expTs);
+    if (!link) {
+      showToast('Links seguros estão temporariamente indisponíveis enquanto o fluxo de validação é implementado.', 'error');
+      if (btn) { btn.textContent = 'Gerar Link'; btn.disabled = false; }
+      return;
+    }
 
     var res = document.getElementById('adm-link-resultado');
     var box = document.getElementById('adm-link-box');
-    if (box) box.textContent = link || ('?' + codigo);
+    if (box) box.textContent = link;
     if (res) res.style.display = 'block';
     window._admLinkGerado = link;
     if (btn) { btn.textContent = 'Gerar Novo'; btn.disabled = false; }
@@ -19051,13 +19631,13 @@ async function admLibRemoverInline() {
     if (ok) {
       _admCache = _admCache.filter(function(x){ return x.uid !== _admLibUID; });
       admAtualizarStats(); admBuscar();
-      if (res) res.textContent = 'Conta removida. Delete no Firebase Auth Console.';
+      if (res) res.textContent = 'Conta e dados da autenticação removidos com sucesso.';
       var inp = document.getElementById('adm-lib-email');
       if (inp) inp.value = '';
       var btn = document.getElementById('adm-lib-remover-btn');
       if (btn) btn.style.display = 'none';
       _admLibUID = null;
-    } else { if (res) res.textContent = 'Erro ao remover — verifique as regras do Firestore.'; }
+    } else { if (res) res.textContent = 'Não foi possível concluir a exclusão no servidor. A operação pode estar pendente; verifique o status antes de tentar novamente.'; }
   } catch(e) { if (res) res.textContent = 'Erro: ' + e.message; }
 }
 
@@ -19361,7 +19941,7 @@ function admAcao(tipo) {
         admAtualizarStats(); admBuscar();
         showToast('Conta removida');
       } else {
-        showToast('Erro ao remover — verifique as regras do Firestore');
+        showToast('Não foi possível concluir a exclusão no servidor');
       }
       return;
     }
@@ -19402,7 +19982,7 @@ function admAbrirLiberarEmail() {
   overlay.innerHTML =
     '<div style="background:#111119;border:1px solid rgba(80,200,255,0.2);border-radius:18px;padding:24px 20px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:14px;">'
   + '<div style="font-size:15px;font-weight:900;color:#fff;">Liberar Email para Novo Cadastro</div>'
-  + '<div style="font-size:12px;color:rgba(255,255,255,0.4);line-height:1.5;">Busca o usuário pelo email e remove o registro do Firestore. Depois delete manualmente no Firebase Auth Console.</div>'
+  + '<div style="font-size:12px;color:rgba(255,255,255,0.4);line-height:1.5;">Busca o usuário pelo email e solicita a exclusão completa da conta e dos dados associados.</div>'
   + '<input id="_lib-email-input" type="email" inputmode="email" placeholder="email@exemplo.com" style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.05);border:1px solid rgba(80,200,255,0.3);border-radius:10px;color:#fff;font-size:13px;padding:11px 14px;outline:none;font-family:inherit;">'
   + '<div id="_lib-resultado" style="min-height:40px;font-size:12px;color:rgba(255,255,255,0.4);"></div>'
   + '<div style="display:flex;gap:10px;">'
@@ -19440,8 +20020,7 @@ async function admBuscarPorEmail() {
     + '<div style="color:rgba(255,255,255,0.4);margin-top:3px;">Status: ' + (encontrado.status||'ativo') + '</div>'
     + '<div style="color:rgba(255,255,255,0.4);">UID: ' + encontrado.uid + '</div>'
     + '</div>'
-    + '<button onclick="admConfirmarLiberar(\'' + encontrado.uid + '\',\'' + email + '\')" style="width:100%;padding:11px;border-radius:10px;background:#50c8ff;border:none;color:#000;font-size:13px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Remover do Firestore</button>'
-    + '<div style="margin-top:8px;font-size:10px;color:rgba(255,200,80,0.7);line-height:1.4;">Após isso, delete também no Firebase Auth Console para liberar completamente o email.</div>';
+    + '<div style="width:100%;padding:12px;border-radius:10px;background:rgba(255,170,0,0.08);border:1px solid rgba(255,170,0,0.2);color:rgba(255,200,80,0.9);font-size:12px;line-height:1.5;">Exclusão indisponível pelo aplicativo no plano Spark. O administrador deve usar o CLI local documentado, após prévia e backup verificado. Nenhum dado será removido por esta tela.</div>';
   } catch(e) {
     res.innerHTML = '<span style="color:#ff4444;">Erro: ' + _ve(e.message||String(e)) + '</span>';
   }
@@ -19458,15 +20037,15 @@ async function admConfirmarLiberar(uid, email) {
     admAtualizarStats(); admBuscar();
     if (res) res.innerHTML =
       '<div style="background:rgba(10,158,110,0.1);border:1px solid rgba(10,158,110,0.3);border-radius:8px;padding:12px;font-size:12px;line-height:1.6;">'
-    + '<b style="color:#fff;">Registro removido do Firestore!</b><br><br>'
-    + 'Agora acesse:<br>'
-    + '<b style="color:#ffaa00;">console.firebase.google.com</b><br>'
-    + '→ Authentication → Users<br>'
-    + '→ Busque: <b style="color:#50c8ff;">' + email + '</b><br>'
-    + '→ Clique nos 3 pontos → Delete account'
+    + '<b style="color:#fff;">Conta e dados removidos com sucesso!</b><br><br>'
+    + ''
+    + ''
+    + ''
+    + ''
+    + ''
     + '</div>';
   } else {
-    if (res) res.innerHTML = '<span style="color:#ff4444;">Erro ao remover. Verifique as regras do Firestore.</span>';
+    if (res) res.innerHTML = '<span style="color:#ff4444;">Nada foi excluído. No plano Spark, use o procedimento administrativo pelo CLI local após verificar o backup e confirmar o UID.</span>';
   }
 
   } catch(e) {
@@ -19487,39 +20066,26 @@ async function admReativarEmail() {
   overlay.style.cssText = _overlayBg().replace('100020','100025');
   overlay.innerHTML =
     '<div style="background:#111119;border:1px solid rgba(80,200,255,0.2);border-radius:18px;padding:24px 20px;width:100%;max-width:340px;display:flex;flex-direction:column;gap:14px;">'
-  + '<div style="font-size:15px;font-weight:900;color:#fff;">Liberar email para novo cadastro</div>'
+  + '<div style="font-size:15px;font-weight:900;color:#fff;">Exclusão de conta — plano Spark</div>'
   + '<div style="font-size:13px;color:rgba(255,255,255,0.5);line-height:1.6;">'
-  + 'Isso vai <b style="color:#fff;">apagar o registro</b> de <b style="color:#50c8ff;">' + nome + '</b> no Firestore.<br><br>'
+  + 'Conta selecionada: <b style="color:#50c8ff;">' + nome + '</b><br><br>'
   + 'Email: <b style="color:#fff;">' + (email||'não disponível') + '</b><br><br>'
-  + 'Para liberar completamente o email, você também precisa deletar o usuário no <b style="color:#ffaa00;">Firebase Console → Authentication</b>.'
+  + 'Esta tela não executa a exclusão. No plano Spark, o administrador precisa usar o CLI local documentado no repositório. A operação exige prévia, backup verificado e confirmação explícita do UID.'
   + '</div>'
   + '<div style="background:rgba(255,170,0,0.08);border:1px solid rgba(255,170,0,0.2);border-radius:10px;padding:12px;font-size:11px;color:rgba(255,200,80,0.9);line-height:1.5;">'
-  + '<b>Passo a passo:</b><br>'
-  + '1. Clique "Confirmar" abaixo (apaga do Firestore)<br>'
-  + '2. Acesse console.firebase.google.com<br>'
-  + '3. Authentication → Users<br>'
-  + '4. Busque o email e delete o usuário'
+  + '<b>Nenhuma alteração será feita nesta tela.</b><br>'
+  + 'Não será removido perfil, backup nem usuário do Firebase Authentication.'
   + '</div>'
   + '<div style="display:flex;gap:10px;margin-top:4px;">'
   + '<button id="_re-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>'
-  + '<button id="_re-confirm" style="flex:2;padding:12px;border-radius:12px;background:#50c8ff;border:none;color:#000;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Confirmar</button>'
+  + '<button id="_re-confirm" style="flex:2;padding:12px;border-radius:12px;background:#50c8ff;border:none;color:#000;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Entendi</button>'
   + '</div></div>';
   document.body.appendChild(overlay);
 
   document.getElementById('_re-cancel').onclick = function() { overlay.remove(); };
-  document.getElementById('_re-confirm').onclick = async function() {
+  document.getElementById('_re-confirm').onclick = function() {
     overlay.remove();
     admFecharAcao();
-    if (!u.uid) { showToast('UID não encontrado'); return; }
-    showToast('Removendo registro...');
-    var ok = await window._fb.admRemoverConta(u.uid);
-    if (ok) {
-      _admCache = _admCache.filter(function(x){ return x.uid !== u.uid; });
-      admAtualizarStats(); admBuscar();
-      showToast('Registro removido — delete o email no Firebase Auth Console');
-    } else {
-      showToast('Erro ao remover registro');
-    }
   };
 
   } catch(e) {
@@ -19587,39 +20153,26 @@ async function _excluirConfirmar() {
   if (btn) { btn.disabled = true; btn.textContent = 'Excluindo...'; }
 
   // 1. Deletar conta Firebase Auth (requer senha para reautenticar)
-  if (uid && !uid.startsWith('u_') && uid !== 'local' && uid !== 'admin_local' && window._fb) {
-    if (email && senha) {
-      const authResult = await window._fb.deletarContaAuth(email, senha);
-      if (!authResult.ok) {
-        if (msgEl) { msgEl.textContent = authResult.msg || 'Senha incorreta.'; msgEl.style.display = 'block'; }
-        if (btn) { btn.disabled = false; btn.textContent = 'Excluir permanentemente'; }
-        return; // não prossegue se senha errada
-      }
-    }
-    // 2. Deletar dados do Firestore (perfil + backup)
-    try {
-      var perfilRemovido = await window._fb.removerMeuPerfil(uid);
-      if (!perfilRemovido) throw new Error('Não foi possível remover o perfil do Firestore.');
-    } catch(e) {
-      if (msgEl) { msgEl.textContent = 'Não foi possível remover os dados do perfil. Tente novamente.'; msgEl.style.display = 'block'; }
+  if (uid && !uid.startsWith('u_') && uid !== 'local' && uid !== 'admin_local') {
+    if (!window._fb || typeof window._fb.deletarContaAuth !== 'function') {
+      if (msgEl) { msgEl.textContent = 'Firebase indisponível. Nenhum dado foi excluído; tente novamente quando a conexão voltar.'; msgEl.style.display = 'block'; }
       if (btn) { btn.disabled = false; btn.textContent = 'Excluir permanentemente'; }
       return;
     }
-    try {
-      var backupRemovido = await window._fb._delete('backups/' + uid);
-      if (!backupRemovido) throw new Error('Não foi possível remover o backup.');
-    } catch(e) {
-      if (msgEl) { msgEl.textContent = 'O perfil foi removido, mas o backup não pôde ser excluído. Solicite suporte antes de continuar.'; msgEl.style.display = 'block'; }
+    const authResult = await window._fb.deletarContaAuth(email, senha);
+    if (!authResult.ok) {
+      if (msgEl) { msgEl.textContent = authResult.msg || 'Não foi possível concluir a exclusão.'; msgEl.style.display = 'block'; }
       if (btn) { btn.disabled = false; btn.textContent = 'Excluir permanentemente'; }
       return;
     }
+    // A limpeza integral do Firestore e do Firebase Auth é feita pelo backend.
+    // Não executar exclusões adicionais no cliente após a confirmação do job.
   }
 
   _fecharExcluirConta();
   fecharModalPerfil();
 
-  // Marcar offline
-  if (typeof _fbMarcarOffline === 'function') _fbMarcarOffline();
+  // O backend já removeu presença e demais dados; não gravar novamente após a exclusão.
 
   // 3. Limpar TODO o localStorage
   const keysParaLimpar = [
@@ -19683,11 +20236,11 @@ async function _fbFazerBackupAgora(btn) {
 <div class="album-ctx-menu" id="album-ctx-menu">
   <div class="ctx-item" id="ctx-abrir" onclick="ctxAcao('abrir')">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
-    Abrir
+    <span id="ctx-abrir-label">Abrir</span>
   </div>
   <div class="ctx-item" id="ctx-editar" onclick="ctxAcao('editar')">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-    Editar
+    <span id="ctx-editar-label">Editar</span>
   </div>
   <div class="ctx-item ctx-fav" id="ctx-fav" onclick="ctxAcao('fav')">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
@@ -19696,23 +20249,23 @@ async function _fbFazerBackupAgora(btn) {
 
   <div class="ctx-item" id="ctx-show" onclick="ctxAcao('show')" style="display:none;">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#0A9E6E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3" fill="#0A9E6E" stroke="none"/></svg>
-    <span style="color:#0A9E6E;">Tocar no Show</span>
+    <span id="ctx-show-label" style="color:#0A9E6E;">Tocar no Show</span>
   </div>
   <div class="ctx-item ctx-danger" id="ctx-remover" onclick="ctxAcao('remover')" style="display:none;">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-    Remover do Evento
+    <span id="ctx-remover-label">Remover do Evento</span>
   </div>
   <div class="ctx-item" id="ctx-duplicar" onclick="ctxAcao('duplicar')" style="display:none;">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-    Duplicar
+    <span id="ctx-duplicar-label">Duplicar</span>
   </div>
   <div class="ctx-item" id="ctx-compartilhar" onclick="ctxAcao('compartilhar')">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-    Compartilhar
+    <span id="ctx-compartilhar-label">Compartilhar</span>
   </div>
   <div class="ctx-item ctx-danger" id="ctx-deletar" onclick="ctxAcao('deletar')">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-    Excluir
+    <span id="ctx-deletar-label">Excluir</span>
   </div>
 </div>
 
@@ -20410,12 +20963,12 @@ async function _fbFazerBackupAgora(btn) {
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
     </button>
     <div style="flex:1;">
-      <div style="font-size:15px;font-weight:900;color:#fff;letter-spacing:0.3px;">Calendário</div>
+      <div id="cal-title" style="font-size:15px;font-weight:900;color:#fff;letter-spacing:0.3px;">Calendário</div>
       <div id="cal-mes-label" style="font-size:10px;color:rgba(255,255,255,0.35);font-weight:600;margin-top:1px;text-transform:uppercase;letter-spacing:1px;"></div>
     </div>
     <button onclick="abrirFormEvento()" style="display:flex;align-items:center;gap:6px;padding:8px 14px;border-radius:20px;background:rgba(10,158,110,0.15);border:1px solid rgba(10,158,110,0.35);color:#0A9E6E;font-size:11px;font-weight:900;cursor:pointer;touch-action:manipulation;letter-spacing:0.5px;">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      Novo
+      <span id="cal-new-label">Novo</span>
     </button>
   </div>
 
@@ -20432,13 +20985,13 @@ async function _fbFazerBackupAgora(btn) {
 
   <!-- Dias da semana -->
   <div style="display:grid;grid-template-columns:repeat(7,1fr);padding:0 12px;flex-shrink:0;">
-    <div style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">DOM</div>
-    <div style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">SEG</div>
-    <div style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">TER</div>
-    <div style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">QUA</div>
-    <div style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">QUI</div>
-    <div style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">SEX</div>
-    <div style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,80,80,0.4);letter-spacing:1px;padding:4px 0;">SÁB</div>
+    <div id="cal-week-0" style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">DOM</div>
+    <div id="cal-week-1" style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">SEG</div>
+    <div id="cal-week-2" style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">TER</div>
+    <div id="cal-week-3" style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">QUA</div>
+    <div id="cal-week-4" style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">QUI</div>
+    <div id="cal-week-5" style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:1px;padding:4px 0;">SEX</div>
+    <div id="cal-week-6" style="text-align:center;font-size:9px;font-weight:800;color:rgba(255,80,80,0.4);letter-spacing:1px;padding:4px 0;">SÁB</div>
   </div>
 
   <!-- Grid do mês -->
@@ -20446,7 +20999,7 @@ async function _fbFazerBackupAgora(btn) {
 
   <!-- Lista de eventos do mês -->
   <div style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:16px 16px 100px;">
-    <div style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:2px;text-transform:uppercase;margin-bottom:10px;">PRÓXIMOS EVENTOS</div>
+    <div id="cal-upcoming-label" style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.2);letter-spacing:2px;text-transform:uppercase;margin-bottom:10px;">PRÓXIMOS EVENTOS</div>
     <div id="cal-lista-eventos" style="display:flex;flex-direction:column;gap:8px;"></div>
   </div>
 </div>
@@ -20461,53 +21014,53 @@ async function _fbFazerBackupAgora(btn) {
 
     <!-- Nome -->
     <div style="margin-bottom:14px;">
-      <div style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;">NOME DO EVENTO</div>
+      <div id="cal-label-name" style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;">NOME DO EVENTO</div>
       <input id="cal-inp-nome" type="text" maxlength="60" placeholder="Ex: Culto dominical, Ensaio da banda..."
         style="width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:11px 14px;color:#fff;font-size:14px;font-weight:600;outline:none;font-family:inherit;box-sizing:border-box;">
     </div>
 
     <!-- Tipo -->
     <div style="margin-bottom:14px;">
-      <div style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:8px;">TIPO</div>
+      <div id="cal-label-type" style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:8px;">TIPO</div>
       <div id="cal-tipos" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
     </div>
 
     <!-- Data e hora -->
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">
       <div>
-        <div style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;">DATA</div>
+        <div id="cal-label-date" style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;">DATA</div>
         <input id="cal-inp-data" type="date" style="width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:11px 12px;color:#fff;font-size:13px;font-weight:700;outline:none;font-family:inherit;box-sizing:border-box;color-scheme:dark;">
       </div>
       <div>
-        <div style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;">HORA</div>
+        <div id="cal-label-time" style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;">HORA</div>
         <input id="cal-inp-hora" type="time" style="width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:11px 12px;color:#fff;font-size:13px;font-weight:700;outline:none;font-family:inherit;box-sizing:border-box;color-scheme:dark;">
       </div>
     </div>
 
     <!-- Local -->
     <div style="margin-bottom:14px;">
-      <div style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;">LOCAL <span style="opacity:0.4;font-weight:600;letter-spacing:0;">(opcional)</span></div>
+      <div id="cal-label-place" style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;">LOCAL <span style="opacity:0.4;font-weight:600;letter-spacing:0;">(opcional)</span></div>
       <input id="cal-inp-local" type="text" maxlength="80" placeholder="Ex: Igreja Central, Studio X..."
         style="width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:11px 14px;color:#fff;font-size:13px;font-weight:600;outline:none;font-family:inherit;box-sizing:border-box;">
     </div>
 
     <!-- Notas -->
     <div style="margin-bottom:20px;">
-      <div style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;">ANOTAÇÕES <span style="opacity:0.4;font-weight:600;letter-spacing:0;">(opcional)</span></div>
+      <div id="cal-label-notes" style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:6px;">ANOTAÇÕES <span style="opacity:0.4;font-weight:600;letter-spacing:0;">(opcional)</span></div>
       <textarea id="cal-inp-notas" rows="3" maxlength="300" placeholder="Repertório, avisos, lembretes..."
         style="width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:12px;padding:11px 14px;color:#fff;font-size:13px;font-weight:600;outline:none;font-family:inherit;resize:none;box-sizing:border-box;"></textarea>
     </div>
 
     <!-- Notificações -->
     <div style="margin-bottom:20px;">
-      <div style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:8px;">NOTIFICAR</div>
+      <div id="cal-label-notify" style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.3);letter-spacing:2px;text-transform:uppercase;margin-bottom:8px;">NOTIFICAR</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;" id="cal-notif-chips"></div>
     </div>
 
     <!-- Botões -->
     <div style="display:flex;gap:10px;">
-      <button id="cal-btn-deletar" onclick="calDeletarEvento()" style="display:none;flex:1;padding:13px;border-radius:14px;background:rgba(255,60,60,0.08);border:1px solid rgba(255,60,60,0.25);color:rgba(255,100,100,0.8);font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Excluir</button>
-      <button onclick="calSalvarEvento()" style="flex:2;padding:13px;border-radius:14px;background:rgba(10,158,110,0.15);border:1px solid rgba(10,158,110,0.4);color:#0A9E6E;font-size:13px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;transition:0.15s;" onmouseenter="this.style.background='rgba(10,158,110,0.25)'" onmouseleave="this.style.background='rgba(10,158,110,0.15)'">Salvar Evento</button>
+      <button id="cal-btn-deletar" onclick="calDeletarEvento()" style="display:none;flex:1;padding:13px;border-radius:14px;background:rgba(255,60,60,0.08);border:1px solid rgba(255,60,60,0.25);color:rgba(255,100,100,0.8);font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;" id="cal-delete-label">Excluir</button>
+      <button id="cal-save-label" onclick="calSalvarEvento()" style="flex:2;padding:13px;border-radius:14px;background:rgba(10,158,110,0.15);border:1px solid rgba(10,158,110,0.4);color:#0A9E6E;font-size:13px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;transition:0.15s;" onmouseenter="this.style.background='rgba(10,158,110,0.25)'" onmouseleave="this.style.background='rgba(10,158,110,0.15)'">Salvar Evento</button>
     </div>
   </div>
 </div>
@@ -20561,6 +21114,26 @@ var CAL_NOTIFS = [
 
 var MESES_PT = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
 
+function _calMeses() { return _i18n('calMonthNames'); }
+function _calTipoLabel(id) {
+  var keys = {show:'calTypeShow',culto:'calTypeCulto',ensaio:'calTypeRehearsal',aula:'calTypeClass',lazer:'calTypeLeisure',saude:'calTypeHealth',pessoal:'calTypePersonal',outro:'calTypeOther'};
+  return _i18n(keys[id] || 'calTypeOther');
+}
+function _calNotifLabel(id) {
+  var keys = {dia:'calReminderDay',antes1d:'calReminder1',antes7d:'calReminder7'};
+  return _i18n(keys[id] || id);
+}
+function _calAplicarIdioma() {
+  var map = {'cal-title':'calTitle','cal-new-label':'calNew','cal-upcoming-label':'calUpcoming','cal-label-name':'calEventName','cal-label-type':'calType','cal-label-date':'calDate','cal-label-time':'calTime','cal-label-place':'calPlace','cal-label-notes':'calNotes','cal-label-notify':'calNotify','cal-delete-label':'calDelete','cal-save-label':'calSaveEvent','setlist-pub-titulo':'setlistTitle','setlist-copy-label':'setlistCopy','setlist-share-label':'setlistShare','setlist-share-hint':'setlistShareHint'};
+  Object.keys(map).forEach(function(id){var el=document.getElementById(id);if(el)el.textContent=_i18n(map[id]);});
+  var weeks=_i18n('calWeekdays');
+  for(var i=0;i<7;i++){var day=document.getElementById('cal-week-'+i);if(day)day.textContent=weeks[i];}
+  var fields=[['cal-inp-nome','calNamePlaceholder'],['cal-inp-local','calPlacePlaceholder'],['cal-inp-notas','calNotesPlaceholder']];
+  fields.forEach(function(pair){var el=document.getElementById(pair[0]);if(el)el.placeholder=_i18n(pair[1]);});
+  if(typeof _calRenderizar==='function' && document.getElementById('cal-nav-label')) _calRenderizar();
+  if(typeof _renderTiposForm==='function' && document.getElementById('cal-tipos')) _renderTiposForm();
+  if(typeof _renderNotifsForm==='function' && document.getElementById('cal-notif-chips')) _renderNotifsForm();
+}
 function _calCarregar() {
   try { _calEventos = _lsGet(CAL_KEY, []) || []; } catch(e) { _calEventos = []; }
 }
@@ -20570,6 +21143,7 @@ function _calSalvarLS() {
 
 function abrirCalendario() {
   _calCarregar();
+  if (typeof _calAplicarIdioma === 'function') _calAplicarIdioma();
   var el = document.getElementById('cal-overlay');
   el.style.display = 'flex';
   requestAnimationFrame(function(){ el.style.opacity = '1'; });
@@ -20591,7 +21165,7 @@ function calNavMes(dir) {
 
 function _calRenderizar() {
   // Labels
-  var label = MESES_PT[_calMes] + ' ' + _calAno;
+  var label = _calMeses()[_calMes] + ' ' + _calAno;
   document.getElementById('cal-nav-label').innerText = label;
   document.getElementById('cal-mes-label').innerText = label;
 
@@ -20658,7 +21232,7 @@ function _calRenderLista() {
     .slice(0, 20);
 
   if (!proximos.length) {
-    lista.innerHTML = '<div style="text-align:center;padding:32px 0;color:rgba(255,255,255,0.2);font-size:13px;">Nenhum evento próximo</div>';
+    lista.innerHTML = '<div style="text-align:center;padding:32px 0;color:rgba(255,255,255,0.2);font-size:13px;">' + _i18n('calNoUpcoming') + '</div>';
     return;
   }
 
@@ -20666,7 +21240,7 @@ function _calRenderLista() {
     var tipo = CAL_TIPOS.find(function(t){ return t.id === ev.tipo; }) || CAL_TIPOS[7];
     var dataFmt = _calFormatarData(ev.data);
     return '<div onclick="abrirFormEvento(\'' + ev.id + '\')" style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);border-radius:14px;cursor:pointer;touch-action:manipulation;" onmouseenter="this.style.background=\'rgba(255,255,255,0.06)\'" onmouseleave="this.style.background=\'rgba(255,255,255,0.03)\'">'
-      + '<div style="width:36px;height:36px;border-radius:10px;background:' + tipo.cor.replace('0.7','0.15') + ';border:1px solid ' + tipo.cor + ';display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">' + tipo.label.split(' ')[0] + '</div>'
+      + '<div style="width:36px;height:36px;border-radius:10px;background:' + tipo.cor.replace('0.7','0.15') + ';border:1px solid ' + tipo.cor + ';display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">' + _calTipoLabel(ev.tipo).split(' ')[0] + '</div>'
       + '<div style="flex:1;min-width:0;">'
       + '<div style="font-size:13px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + _ve(ev.nome) + '</div>'
       + '<div style="font-size:10px;color:rgba(255,255,255,0.35);margin-top:2px;">' + dataFmt + (ev.hora ? ' · ' + ev.hora : '') + (ev.local ? ' · ' + _ve(ev.local) : '') + '</div>'
@@ -20682,11 +21256,11 @@ function _calFormatarData(dataStr) {
   var d = new Date(parseInt(partes[0]), parseInt(partes[1])-1, parseInt(partes[2]));
   var hoje = new Date(); hoje.setHours(0,0,0,0);
   var diff = Math.round((d - hoje) / 86400000);
-  var diasSem = ['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
+  var diasSem = _i18n('calWeekdays');
   var base = diasSem[d.getDay()] + ', ' + partes[2] + '/' + partes[1];
-  if (diff === 0) return 'HOJE — ' + base;
-  if (diff === 1) return 'AMANHÃ — ' + base;
-  if (diff <= 7)  return 'EM ' + diff + 'D — ' + base;
+  if (diff === 0) return _i18n('calToday') + ' — ' + base;
+  if (diff === 1) return _i18n('calTomorrow') + ' — ' + base;
+  if (diff <= 7)  return _i18n('calIn') + ' ' + diff + 'D — ' + base;
   return base;
 }
 
@@ -20695,7 +21269,7 @@ function abrirFormEvento(id, dataPreSel) {
   _calEditId = id || null;
   var ev = id ? _calEventos.find(function(e){ return e.id === id; }) : null;
 
-  document.getElementById('cal-form-titulo').innerText = ev ? 'Editar Evento' : 'Novo Evento';
+  document.getElementById('cal-form-titulo').innerText = _i18n(ev ? 'calTypeEdit' : 'calTypeNew');
   document.getElementById('cal-inp-nome').value  = ev ? ev.nome  : '';
   document.getElementById('cal-inp-data').value  = ev ? ev.data  : (dataPreSel || '');
   document.getElementById('cal-inp-hora').value  = ev ? (ev.hora || '') : '';
@@ -20721,7 +21295,7 @@ function _renderTiposForm() {
   var cont = document.getElementById('cal-tipos');
   cont.innerHTML = CAL_TIPOS.map(function(t) {
     var sel = t.id === _calTipoSel;
-    return '<button onclick="_calSelecionarTipo(\'' + t.id + '\')" style="display:flex;align-items:center;gap:5px;padding:7px 12px;border-radius:20px;border:1px solid ' + (sel ? t.cor : 'rgba(255,255,255,0.1)') + ';background:' + (sel ? t.cor.replace('0.7','0.15') : 'rgba(255,255,255,0.04)') + ';color:' + (sel ? t.cor.replace('0.7','1') : 'rgba(255,255,255,0.4)') + ';font-size:11px;font-weight:' + (sel ? '900' : '600') + ';cursor:pointer;font-family:inherit;touch-action:manipulation;transition:0.15s;" id="cal-tipo-' + t.id + '">' + _calTipoIcon(t.id) + t.label + '</button>';
+    return '<button onclick="_calSelecionarTipo(\'' + t.id + '\')" style="display:flex;align-items:center;gap:5px;padding:7px 12px;border-radius:20px;border:1px solid ' + (sel ? t.cor : 'rgba(255,255,255,0.1)') + ';background:' + (sel ? t.cor.replace('0.7','0.15') : 'rgba(255,255,255,0.04)') + ';color:' + (sel ? t.cor.replace('0.7','1') : 'rgba(255,255,255,0.4)') + ';font-size:11px;font-weight:' + (sel ? '900' : '600') + ';cursor:pointer;font-family:inherit;touch-action:manipulation;transition:0.15s;" id="cal-tipo-' + t.id + '">' + _calTipoIcon(t.id) + _calTipoLabel(t.id) + '</button>';
   }).join('');
 }
 
@@ -20734,7 +21308,7 @@ function _renderNotifsForm() {
   var cont = document.getElementById('cal-notif-chips');
   cont.innerHTML = CAL_NOTIFS.map(function(n) {
     var sel = _calNotifSel.indexOf(n.id) !== -1;
-    return '<button onclick="_calToggleNotif(\'' + n.id + '\')" style="padding:7px 12px;border-radius:20px;border:1px solid ' + (sel ? 'rgba(138,92,246,0.6)' : 'rgba(255,255,255,0.1)') + ';background:' + (sel ? 'rgba(138,92,246,0.15)' : 'rgba(255,255,255,0.04)') + ';color:' + (sel ? '#a78bfa' : 'rgba(255,255,255,0.4)') + ';font-size:11px;font-weight:' + (sel ? '800' : '600') + ';cursor:pointer;font-family:inherit;touch-action:manipulation;transition:0.15s;">' + n.label + '</button>';
+    return '<button onclick="_calToggleNotif(\'' + n.id + '\')" style="padding:7px 12px;border-radius:20px;border:1px solid ' + (sel ? 'rgba(138,92,246,0.6)' : 'rgba(255,255,255,0.1)') + ';background:' + (sel ? 'rgba(138,92,246,0.15)' : 'rgba(255,255,255,0.04)') + ';color:' + (sel ? '#a78bfa' : 'rgba(255,255,255,0.4)') + ';font-size:11px;font-weight:' + (sel ? '800' : '600') + ';cursor:pointer;font-family:inherit;touch-action:manipulation;transition:0.15s;">' + _calNotifLabel(n.id) + '</button>';
   }).join('');
 }
 
@@ -20752,8 +21326,8 @@ function calSalvarEvento() {
   var local = (document.getElementById('cal-inp-local').value || '').trim();
   var notas = (document.getElementById('cal-inp-notas').value || '').trim();
 
-  if (!nome) { showToast('Digite o nome do evento'); return; }
-  if (!data) { showToast('Escolha a data'); return; }
+  if (!nome) { showToast(_i18n('calEnterName')); return; }
+  if (!data) { showToast(_i18n('calChooseDate')); return; }
 
   if (_calEditId) {
     var idx = _calEventos.findIndex(function(e){ return e.id === _calEditId; });
@@ -20776,7 +21350,7 @@ function calSalvarEvento() {
 
   // Notif in-app
   adicionarNotif('event', nome, _calFormatarData(data) + (hora ? ' · ' + hora : ''), 'cal_' + data + '_' + nome);
-  showToast('Evento salvo!', 'success');
+  showToast(_i18n('calSaved'), 'success');
 }
 
 function calDeletarEvento() {
@@ -20785,7 +21359,7 @@ function calDeletarEvento() {
   _calSalvarLS();
   fecharFormEvento();
   _calRenderizar();
-  showToast('Evento excluído');
+  showToast(_i18n('calDeleted'));
 }
 
 // ── Push notifications para o calendário ─────────────────────
@@ -20806,13 +21380,13 @@ function _calAgendarPushEventos() {
         var h = ev.hora ? parseInt(ev.hora.split(':')[0]) : 8;
         var m = ev.hora ? parseInt(ev.hora.split(':')[1]) : 0;
         ts = new Date(diaEv.getFullYear(), diaEv.getMonth(), diaEv.getDate(), h > 0 ? h - 1 : 8, m, 0).getTime();
-        tag = 'cal-dia-' + ev.id; titulo = 'Hoje: ' + ev.nome; body = ev.hora ? 'Começa às ' + ev.hora + (ev.local ? ' · ' + ev.local : '') : (ev.local || 'Lembre-se do evento!');
+        tag = 'cal-dia-' + ev.id; titulo = _i18n('calTodayPrefix') + ' ' + ev.nome; body = ev.hora ? _i18n('calStartsAt') + ' ' + ev.hora + (ev.local ? ' · ' + ev.local : '') : (ev.local || _i18n('calRememberEvent'));
       } else if (notifId === 'antes1d' && diff === 1) {
         ts = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate(), 20, 0, 0).getTime();
-        tag = 'cal-ant1-' + ev.id; titulo = 'Amanhã: ' + ev.nome; body = ev.hora ? 'Às ' + ev.hora + (ev.local ? ' · ' + ev.local : '') : (ev.local || '');
+        tag = 'cal-ant1-' + ev.id; titulo = _i18n('calTomorrowPrefix') + ' ' + ev.nome; body = ev.hora ? _i18n('calAt') + ' ' + ev.hora + (ev.local ? ' · ' + ev.local : '') : (ev.local || '');
       } else if (notifId === 'antes7d' && diff === 7) {
         ts = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate(), 9, 0, 0).getTime();
-        tag = 'cal-ant7-' + ev.id; titulo = 'Em 7 dias: ' + ev.nome; body = _calFormatarData(ev.data) + (ev.local ? ' · ' + ev.local : '');
+        tag = 'cal-ant7-' + ev.id; titulo = _i18n('calInSevenDays') + ' ' + ev.nome; body = _calFormatarData(ev.data) + (ev.local ? ' · ' + ev.local : '');
       }
       if (ts && ts > Date.now()) _pushEnviarParaSW(titulo, body, ts, tag);
     });
@@ -20833,11 +21407,11 @@ function _calChecarNotificacoesHoje() {
     var diff   = Math.round((diaEv - hoje) / 86400000);
 
     if (ev.notifs.indexOf('dia') !== -1 && diff === 0)
-      adicionarNotif('event', 'Hoje: ' + ev.nome, ev.hora ? 'Às ' + ev.hora + (ev.local ? ' · ' + ev.local : '') : (ev.local || ''), 'calh_' + ev.id);
+      adicionarNotif('event', _i18n('calTodayPrefix') + ' ' + ev.nome, ev.hora ? _i18n('calAt') + ' ' + ev.hora + (ev.local ? ' · ' + ev.local : '') : (ev.local || ''), 'calh_' + ev.id);
     if (ev.notifs.indexOf('antes1d') !== -1 && diff === 1)
-      adicionarNotif('event', 'Amanhã: ' + ev.nome, ev.hora ? 'Às ' + ev.hora : (ev.local || ''), 'cala1_' + ev.id);
+      adicionarNotif('event', _i18n('calTomorrowPrefix') + ' ' + ev.nome, ev.hora ? _i18n('calAt') + ' ' + ev.hora : (ev.local || ''), 'cala1_' + ev.id);
     if (ev.notifs.indexOf('antes7d') !== -1 && diff === 7)
-      adicionarNotif('event', 'Em 7 dias: ' + ev.nome, _calFormatarData(ev.data), 'cala7_' + ev.id);
+      adicionarNotif('event', _i18n('calInSevenDays') + ' ' + ev.nome, _calFormatarData(ev.data), 'cala7_' + ev.id);
   });
 }
 
