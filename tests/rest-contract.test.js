@@ -33,7 +33,7 @@ test('leituras públicas sem autenticação são limitadas a links por slug e re
   const directPublicReads = source.match(/_ftFirestore\(_url\('nomes_usuarios\//g) || [];
   assert.equal(anonymousReads.length, 2);
   assert.equal(anonymousOptions.length, 2);
-  assert.equal(directPublicReads.length, 0); // URL é montada com encodeURIComponent no método dedicado.
+  assert.equal(directPublicReads.length, 1);
   assert.match(source, /_ftFirestore\(_url\('nomes_usuarios\/' \+ encodeURIComponent\(t\)\), \{ method: 'GET' \}, false\)/);
   assert.match(source, /_get\('musicas_publicas\/' \+ slug, \{ auth: false \}\)/);
   assert.match(source, /_get\('setlists_publicos\/' \+ slug, \{ auth: false \}\)/);
