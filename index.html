@@ -20449,13 +20449,15 @@ async function admEnviarMensagem(uid) {
 function admAcao(tipo) {
   var u = _admSelected;
   if (!u || !u.uid) return;
+  if (['liberar', 'renovar', 'bloquear', 'desbloquear'].indexOf(tipo) === -1) {
+    showToast('Ação administrativa indisponível.', 'error');
+    return;
+  }
   var nomeU = '@' + (u.nomeUsuario || u.nome || 'usuario');
 
   var cfg = {
-    bloquear:    { titulo: 'Bloquear usuario',    msg: 'Bloquear ' + nomeU + '? O acesso sera impedido ate restauracao.', cor: '#ffaa00' },
-    banir:       { titulo: 'Banir usuario',        msg: 'Banir ' + nomeU + ' permanentemente? Esta acao e grave e definitiva.', cor: '#ff4444' },
-    desbloquear: { titulo: 'Restaurar acesso',     msg: 'Restaurar o acesso de ' + nomeU + '?', cor: '#0A9E6E' },
-    remover:     { titulo: 'Remover conta',        msg: 'Remover a conta de ' + nomeU + '? Todos os dados serao apagados. Irreversivel!', cor: '#ff4444' }
+    bloquear:    { titulo: 'Bloquear usuário', msg: 'Bloquear ' + nomeU + '? O acesso será impedido até a restauração.', cor: '#ffaa00' },
+    desbloquear: { titulo: 'Restaurar acesso', msg: 'Restaurar o acesso de ' + nomeU + '? A validade será renovada por 35 dias.', cor: '#0A9E6E' }
   };
   var c = cfg[tipo] || { titulo: 'Confirmar', msg: 'Confirmar acao?', cor: '#fff' };
 
@@ -20491,7 +20493,7 @@ function admAcao(tipo) {
       return;
     }
 
-    if (tipo === 'liberar' || tipo === 'renovar') {
+    if (tipo === 'liberar' || tipo === 'renovar' || tipo === 'desbloquear') {
       var _35dias = Date.now() + (35 * 24 * 3600 * 1000);
       var ok3 = await window._fb.admSetAcesso(u.uid, 'ativo', _35dias);
       if (ok3) {
@@ -20499,20 +20501,20 @@ function admAcao(tipo) {
         if (idx3 >= 0) { _admCache[idx3].status = 'ativo'; _admCache[idx3].acessoExpiraEm = _35dias; }
         admAtualizarStats(); admBuscar();
         var expData = new Date(_35dias).toLocaleDateString('pt-BR');
-        showToast(tipo === 'liberar' ? 'Acesso liberado até ' + expData : 'Renovado até ' + expData, 'success');
+        showToast(tipo === 'liberar' ? 'Acesso liberado até ' + expData : tipo === 'desbloquear' ? 'Acesso restaurado até ' + expData : 'Renovado até ' + expData, 'success');
       } else {
         showToast('Erro ao atualizar acesso');
       }
       return;
     }
 
-    var novoStatus = tipo==='bloquear' ? 'bloqueado' : tipo==='banir' ? 'banido' : 'ativo';
+    var novoStatus = 'bloqueado';
     var ok2 = await window._fb.admSetStatus(u.uid, novoStatus);
     if (ok2) {
       var idx = _admCache.findIndex(function(x){ return x.uid===u.uid; });
       if (idx>=0) _admCache[idx].status = novoStatus;
       admAtualizarStats(); admBuscar();
-      var msgs = { bloqueado:'Usuario bloqueado', banido:'Usuario banido', ativo:'Acesso restaurado' };
+      var msgs = { bloqueado:'Usuário bloqueado' };
       showToast(msgs[novoStatus] || 'Atualizado');
     } else {
       showToast('Erro ao atualizar status');
@@ -21242,22 +21244,9 @@ async function _fbFazerBackupAgora(btn) {
         style="width:100%;padding:13px;border-radius:13px;background:rgba(255,170,0,0.08);border:1.5px solid rgba(255,170,0,0.2);color:#ffaa00;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;display:flex;align-items:center;gap:10px;text-align:left;">
         <div><div>Bloquear temporariamente</div><div style="font-size:10px;opacity:0.6;">Impede acesso até ser restaurado</div></div>
       </button>
-      <button id="adm-btn-banir" onclick="admAcao('banir')"
-        style="width:100%;padding:13px;border-radius:13px;background:rgba(255,50,50,0.08);border:1.5px solid rgba(255,50,50,0.2);color:#ff4444;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;display:flex;align-items:center;gap:10px;text-align:left;">
-        <div><div>Banir permanentemente</div><div style="font-size:10px;opacity:0.6;">Banimento definitivo da plataforma</div></div>
-      </button>
       <button id="adm-btn-desbloquear" onclick="admAcao('desbloquear')"
         style="display:none;width:100%;padding:13px;border-radius:13px;background:rgba(10,158,110,0.08);border:1.5px solid rgba(10,158,110,0.2);color:#0A9E6E;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;align-items:center;gap:10px;text-align:left;">
-        <div><div>Desbloquear / Restaurar acesso</div><div style="font-size:10px;opacity:0.6;">Volta ao estado ativo</div></div>
-      </button>
-      <button id="adm-btn-remover" onclick="admAcao('remover')"
-        style="width:100%;padding:13px;border-radius:13px;background:rgba(255,50,50,0.04);border:1.5px solid rgba(255,50,50,0.1);color:rgba(255,80,80,0.6);font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;display:flex;align-items:center;gap:10px;text-align:left;">
-        <div><div>Remover conta</div><div style="font-size:10px;opacity:0.6;">Apaga todos os dados do usuário</div></div>
-      </button>
-      <button id="adm-btn-reativar-email" onclick="admReativarEmail()"
-        style="width:100%;padding:13px;border-radius:13px;background:rgba(80,200,255,0.06);border:1.5px solid rgba(80,200,255,0.2);color:#50c8ff;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;display:flex;align-items:center;gap:10px;text-align:left;">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.11 12 19.79 19.79 0 0 1 1.07 3.37 2 2 0 0 1 3 1h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L7.09 8.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-        <div><div>Orientações para remover conta</div><div style="font-size:10px;opacity:0.6;">Consulta o procedimento seguro de exclusão</div></div>
+        <div><div>Restaurar acesso por 35 dias</div><div style="font-size:10px;opacity:0.6;">Reativa e renova a validade</div></div>
       </button>
     </div>
     <button id="adm-btn-mensagem" onclick="admAbrirMensagem()"
