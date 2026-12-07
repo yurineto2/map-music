@@ -117,3 +117,29 @@ test('profile save awaits cloud synchronization and does not claim success on fa
   assert.match(save, /Perfil salvo neste aparelho, mas não foi sincronizado/);
   assert.match(save, /finally/);
 });
+
+
+test('modal layer manager raises a newly opened dialog above visible fixed panels', () => {
+  assert.match(source, /function _mapElevarCamada\(elemento\)/);
+  assert.match(source, /document\.querySelectorAll\('body \\*'\)/);
+  assert.match(source, /maiorZ \+ 10/);
+  assert.match(source, /_mapElevarCamada\(overlay\)/);
+});
+
+test('profile-related dialogs use the shared layer manager when opened', () => {
+  const requiredCalls = [
+    "_mapElevarCamada(document.getElementById('modal-perfil'))",
+    '_mapElevarCamada(modal)'
+  ];
+  for (const call of requiredCalls) assert.ok(source.includes(call), call);
+  assert.match(source, /'z-index:2147483000'/);
+});
+
+test('logout confirmation is dynamically elevated above the profile panel', () => {
+  const start = source.indexOf('async function sairDaConta()');
+  const end = source.indexOf('async function _executarSaida()', start);
+  const logout = source.slice(start, end);
+  assert.notEqual(start, -1);
+  assert.match(logout, /_mapElevarCamada\(overlay\)/);
+  assert.ok(logout.indexOf('document.body.appendChild(overlay)') < logout.indexOf('_mapElevarCamada(overlay)'));
+});
