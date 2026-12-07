@@ -8852,29 +8852,74 @@ function abrirModalPerfil() {
 }
 
 async function sairDaConta() {
-  // confirm() nativo bloqueado em iOS em contextos de overlay — usar modal próprio
-  var existing = document.querySelector('[data-confirm-modal]');
-  if (existing) existing.remove();
-  const overlay = document.createElement('div');
-  overlay.setAttribute('data-confirm-modal', '1');
-  overlay.style.cssText = _overlayBg();
-  overlay.addEventListener('click', function(e) { if (e.target === overlay) overlay.remove(); });
-  overlay.innerHTML =
-    '<div style="' + _boxBg('padding:26px 22px;width:100%;max-width:320px;display:flex;flex-direction:column;gap:14px;') + '">'
-  + '<div style="font-size:16px;font-weight:900;color:' + _txtColor() + ';">Sair do perfil?</div>'
-  + '<div style="font-size:13px;color:rgba(255,255,255,0.45);line-height:1.5;">Os dados locais serão apagados. As músicas e eventos guardados na nuvem ficam seguros.</div>'
-  + '<div style="display:flex;gap:10px;margin-top:4px;">'
-  + '<button id="_sair-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>'
-  + '<button id="_sair-confirm" style="flex:2;padding:12px;border-radius:12px;background:rgba(255,60,60,0.85);border:none;color:#fff;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Sair</button>'
-  + '</div></div>';
-  document.body.appendChild(overlay);
-  document.getElementById('_sair-cancel').onclick = function() { overlay.remove(); };
-  document.getElementById('_sair-confirm').onclick = async function() {
-    overlay.remove();
-    fecharModalPerfil();
-    await _executarSaida();
-  };
+  // Modal próprio com estilos independentes: não depende de helpers externos.
+  try {
+    var existing = document.querySelector('[data-confirm-modal]');
+    if (existing) existing.remove();
+
+    var overlay = document.createElement('div');
+    overlay.setAttribute('data-confirm-modal', '1');
+    overlay.style.cssText = [
+      'position:fixed','inset:0','z-index:100020','display:flex',
+      'align-items:center','justify-content:center','padding:20px',
+      'background:rgba(0,0,0,0.78)','backdrop-filter:blur(8px)',
+      '-webkit-backdrop-filter:blur(8px)'
+    ].join(';');
+
+    var box = document.createElement('div');
+    box.style.cssText = [
+      'background:#111119','border:1px solid rgba(255,255,255,0.1)',
+      'border-radius:20px','padding:26px 22px','width:100%',
+      'max-width:320px','display:flex','flex-direction:column','gap:14px',
+      'box-shadow:0 18px 60px rgba(0,0,0,0.5)'
+    ].join(';');
+
+    var title = document.createElement('div');
+    title.textContent = 'Sair do perfil?';
+    title.style.cssText = 'font-size:16px;font-weight:900;color:#fff;';
+
+    var message = document.createElement('div');
+    message.textContent = 'Os dados locais serão apagados. As músicas e eventos guardados na nuvem ficam seguros.';
+    message.style.cssText = 'font-size:13px;color:rgba(255,255,255,0.55);line-height:1.5;';
+
+    var actions = document.createElement('div');
+    actions.style.cssText = 'display:flex;gap:10px;margin-top:4px;';
+
+    var cancel = document.createElement('button');
+    cancel.id = '_sair-cancel';
+    cancel.type = 'button';
+    cancel.textContent = 'Cancelar';
+    cancel.style.cssText = 'flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.65);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;';
+
+    var confirm = document.createElement('button');
+    confirm.id = '_sair-confirm';
+    confirm.type = 'button';
+    confirm.textContent = 'Sair';
+    confirm.style.cssText = 'flex:2;padding:12px;border-radius:12px;background:rgba(255,60,60,0.85);border:none;color:#fff;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;';
+
+    actions.appendChild(cancel);
+    actions.appendChild(confirm);
+    box.appendChild(title);
+    box.appendChild(message);
+    box.appendChild(actions);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+
+    overlay.addEventListener('click', function(e) {
+      if (e.target === overlay) overlay.remove();
+    });
+    cancel.addEventListener('click', function() { overlay.remove(); });
+    confirm.addEventListener('click', async function() {
+      overlay.remove();
+      fecharModalPerfil();
+      await _executarSaida();
+    });
+  } catch (e) {
+    if (typeof showToast === 'function') showToast('Não foi possível abrir a confirmação de saída. Tente novamente.', 'error');
+    if (window._DEBUG) console.error('sairDaConta:', e);
+  }
 }
+window.sairDaConta = sairDaConta;
 async function _executarSaida() {
   const musicasLocais = _lsGet('map_pro_elite_v1', []);
   const eventosLocais = _lsGet('map_pro_eventos_v1', []);
