@@ -143,3 +143,46 @@ test('logout confirmation is dynamically elevated above the profile panel', () =
   assert.match(logout, /_mapElevarCamada\(overlay\)/);
   assert.ok(logout.indexOf('document.body.appendChild(overlay)') < logout.indexOf('_mapElevarCamada(overlay)'));
 });
+
+
+test('disponibilidade de username consulta somente o documento público de reserva', () => {
+  const start = source.indexOf('async verificarNomeDisponivel(nomeUsuario)');
+  const end = source.indexOf('async reservarNomeUsuario', start);
+  const fn = source.slice(start, end);
+  assert.match(fn, /nomes_usuarios\/' \+ encodeURIComponent\(t\)/);
+  assert.match(fn, /_ftFirestore\(_url\([\s\S]*?\), \{ method: 'GET' \}, false\)/);
+  assert.match(fn, /r\.status === 404/);
+  assert.doesNotMatch(fn, /_query\('perfis_publicos'/);
+});
+
+test('reserva de username valida perfis legados e usa criação exclusiva', () => {
+  const start = source.indexOf('async reservarNomeUsuario(nomeUsuario, uid)');
+  const end = source.indexOf('async excluirContaRecemCriada', start);
+  const fn = source.slice(start, end);
+  assert.match(fn, /_query\('perfis_publicos'/);
+  assert.match(fn, /currentDocument\.exists=false/);
+  assert.match(fn, /code: 'TAKEN'/);
+  assert.match(fn, /code: 'PERMISSION'/);
+  assert.match(fn, /code: 'NETWORK'/);
+});
+
+test('cadastro reserva o username após autenticar e antes de gravar o perfil local', () => {
+  const start = source.indexOf('async function terminarOnboarding()');
+  const end = source.indexOf('// ── PIN lock screen', start);
+  const fn = source.slice(start, end);
+  assert.ok(fn.indexOf('registarComEmail') < fn.indexOf('reservarNomeUsuario'));
+  assert.ok(fn.indexOf('reservarNomeUsuario') < fn.indexOf("_lsSet('map_perfil_v1'"));
+  assert.match(fn, /excluirContaRecemCriada/);
+});
+
+test('rules limit username registry to direct public get and authenticated immutable create', () => {
+  const rules = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules.draft'), 'utf8');
+  const start = rules.indexOf('match /nomes_usuarios/{nomeId}');
+  const end = rules.indexOf('match /usuarios/{uid}', start);
+  const block = rules.slice(start, end);
+  assert.match(block, /allow get: if nomeId\.matches/);
+  assert.match(block, /allow list: if false/);
+  assert.match(block, /allow create: if signedIn\(\)/);
+  assert.match(block, /request\.resource\.data\.uid == request\.auth\.uid/);
+  assert.match(block, /allow update, delete: if false/);
+});
