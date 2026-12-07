@@ -5637,6 +5637,7 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
 .pads-local-status{font-size:9px;color:rgba(255,255,255,.4);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:13px}
 .pads-local-card-actions{display:flex;gap:5px;flex-wrap:wrap}
 .pads-local-card-actions button{padding:6px 7px;font-size:9px}
+.pads-local-card-actions .pads-local-play{border-color:rgba(10,158,110,.3);color:#40c99a}.pads-local-card-actions .pads-local-play:disabled{opacity:.35;cursor:default}
 .pads-local-card .remove{color:#e58b8b}
 .pads-grid-wrap.local-hidden{display:none}
 @media(max-width:520px){.pads-local-panel{padding:9px}.pads-local-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.pads-local-toolbar{align-items:flex-start}.pads-local-actions{width:100%}.pads-local-actions button{flex:1}}
@@ -12802,16 +12803,16 @@ function iniciarPad(el) {
 // ── Biblioteca de pads locais: áudio permanece no dispositivo ──
 const PADS_LOCAL_NOTAS=[
  {key:'C',name:'Dó',aliases:['c','do','ut']},
- {key:'C#',name:'Dó sustenido',aliases:['c#','csharp','cs','db','dob','do bemol','reb']},
+ {key:'C#',name:'Dó sustenido',aliases:['c#','do#','do sustenido','csharp','cs','db','dob','do bemol','reb','re bemol']},
  {key:'D',name:'Ré',aliases:['d','re']},
- {key:'D#',name:'Ré sustenido',aliases:['d#','dsharp','ds','eb','mib','mi bemol','re#']},
+ {key:'D#',name:'Ré sustenido',aliases:['d#','re#','re sustenido','dsharp','ds','eb','mib','mi bemol']},
  {key:'E',name:'Mi',aliases:['e','mi','fb','fa bemol']},
  {key:'F',name:'Fá',aliases:['f','fa','e#']},
- {key:'F#',name:'Fá sustenido',aliases:['f#','fsharp','fs','gb','solb','sol bemol']},
+ {key:'F#',name:'Fá sustenido',aliases:['f#','fa#','fa sustenido','fsharp','fs','gb','solb','sol bemol']},
  {key:'G',name:'Sol',aliases:['g','sol']},
- {key:'G#',name:'Sol sustenido',aliases:['g#','gsharp','gs','ab','lab','la bemol']},
+ {key:'G#',name:'Sol sustenido',aliases:['g#','sol#','sol sustenido','gsharp','gs','ab','lab','la bemol']},
  {key:'A',name:'Lá',aliases:['a','la']},
- {key:'A#',name:'Lá sustenido',aliases:['a#','asharp','as','bb','sib','si bemol']},
+ {key:'A#',name:'Lá sustenido',aliases:['a#','la#','la sustenido','asharp','as','bb','sib','si bemol']},
  {key:'B',name:'Si',aliases:['b','si','cb','do bemol']}
 ];
 let _padsLocalDbPromise=null;
@@ -12842,12 +12843,9 @@ function _padsLocalNorm(v){
  return String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\.(wav|mp3|ogg|oga|m4a|aac|flac|aiff?|opus)$/i,'').replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();
 }
 function _padsLocalDetect(fileName){
- let n=_padsLocalNorm(fileName).replace(/\b(pad|pads|ambient|audio|sample|loop|stereo|mono)\b/g,' ').replace(/\s+/g,' ').trim();
- const tokens=n.split(/[^a-z0-9#]+/).filter(Boolean);
- for(const note of PADS_LOCAL_NOTAS){
-  const aliases=[note.key.toLowerCase(),...note.aliases].map(_padsLocalNorm);
-  if(aliases.some(a=>tokens.includes(a)||n===a||n.startsWith(a+' ')||n.endsWith(' '+a)))return note;
- }
+ const n=_padsLocalNorm(fileName).replace(/\b(pad|pads|ambient|audio|sample|loop|stereo|mono)\b/g,' ').replace(/\s+/g,' ').trim();
+ const candidates=PADS_LOCAL_NOTAS.flatMap(note=>[note.key.toLowerCase(),...note.aliases].map(_padsLocalNorm).map(alias=>({note,alias}))).sort((a,b)=>b.alias.length-a.alias.length);
+ for(const item of candidates){const a=item.alias;if(n===a||n.startsWith(a+' ')||n.endsWith(' '+a)||n.includes(' '+a+' '))return item.note;}
  return null;
 }
 async function padsLocaisImportar(fileList){
@@ -12883,7 +12881,7 @@ async function padsLocaisRenderizar(){
  grid.innerHTML=PADS_LOCAL_NOTAS.map((note,i)=>{
   const r=byKey.get(note.key);
   const safe=r?String(r.name).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])):'Sem áudio associado';
-  return '<div class="pads-local-card"><div class="pads-local-card-top"><span class="pads-local-note">'+note.name+'</span><span class="pads-local-note">'+note.key+'</span></div><div class="pads-local-status" title="'+safe+'">'+safe+'</div><div class="pads-local-card-actions"><button type="button" onclick="document.getElementById(\'pads-note-file-'+i+'\').click()">'+(r?'Substituir':'Adicionar')+'</button>'+(r?'<button type="button" onclick="padsLocalRemover(\''+note.key+'\')" class="remove">Remover</button>':'')+'</div><input id="pads-note-file-'+i+'" type="file" accept="audio/*" style="display:none" onchange="padsLocalSelecionarNota(\''+note.key+'\',this)"></div>';
+  return '<div class="pads-local-card"><div class="pads-local-card-top"><span class="pads-local-note">'+note.name+'</span><span class="pads-local-note">'+note.key+'</span></div><div class="pads-local-status" title="'+safe+'">'+safe+'</div><div class="pads-local-card-actions"><button type="button" class="pads-local-play" data-idx="'+i+'" data-midi="'+((padsOitava+1)*12+i)+'" '+(r?'':'disabled')+' onclick="iniciarPad(this)">'+(r?'Tocar':'Sem áudio')+'</button><button type="button" onclick="document.getElementById(\'pads-note-file-'+i+'\').click()">'+(r?'Substituir':'Adicionar')+'</button>'+(r?'<button type="button" onclick="padsLocalRemover(\''+note.key+'\')" class="remove">Remover</button>':'')+'</div><input id="pads-note-file-'+i+'" type="file" accept="audio/*" style="display:none" onchange="padsLocalSelecionarNota(\''+note.key+'\',this)"></div>';
  }).join('');
 }
 async function padsLocalTocar(el){
