@@ -8258,7 +8258,7 @@ body.auth-pending #toast {
     <button class="pads-timbre-tab" onclick="setPadType('choir',this)" data-type="choir">Heavenly Choir</button>
     <button class="pads-timbre-tab" onclick="setPadType('drone',this)" data-type="drone">Deep Ambient</button>
     <button class="pads-timbre-tab" onclick="setPadType('bell',this)" data-type="bell">Soft Shimmer</button>
-    <button class="pads-timbre-tab" onclick="setPadType('celestial',this)" data-type="celestial">Celestial Motion</button>
+    <button class="pads-timbre-tab" onclick="setPadType('celestial',this)" data-type="celestial">Strings + Synth</button>
     <button class="pads-timbre-tab" onclick="setPadType('glass',this)" data-type="glass">Air Pad</button>
     <button class="pads-timbre-tab" onclick="setPadType('tape',this)" data-type="tape">Vintage Strings</button>
     <button class="pads-timbre-tab" onclick="setPadType('pluck',this)" data-type="pluck">Warm Pad</button>
@@ -12755,66 +12755,98 @@ function iniciarPad(el) {
     });
 
   } else if (padTipoAtual === 'celestial') {
-    // Celestial Motion: brilho aéreo com ondas suaves e pequenas rajadas lentas.
-    // As oscilações modulam volume e filtro sem criar ataques percussivos.
-    volScale = 0.30;
-    master.gain.linearRampToValueAtTime(vol * volScale, now + 2.8);
-    wet.gain.value = 0.72;
+    // Strings + Synth: cama de cordas macias com synth brilhante e pulsante ao fundo.
+    volScale = 0.34;
+    master.gain.linearRampToValueAtTime(vol * volScale, now + 2.4);
+    wet.gain.value = 0.62;
 
-    const shimmerFilter = ctx.createBiquadFilter();
-    shimmerFilter.type = 'lowpass';
-    shimmerFilter.frequency.setValueAtTime(1750, now);
-    shimmerFilter.Q.value = 0.45;
-    shimmerFilter.connect(master);
+    // Camada de strings: larga, quente e contínua.
+    const stringFilter = ctx.createBiquadFilter();
+    stringFilter.type = 'lowpass';
+    stringFilter.frequency.value = 1450;
+    stringFilter.Q.value = 0.45;
+    stringFilter.connect(master);
 
-    const filterLfo = ctx.createOscillator();
-    filterLfo.type = 'sine';
-    filterLfo.frequency.value = 0.16;
-    const filterDepth = ctx.createGain();
-    filterDepth.gain.value = 950;
-    filterLfo.connect(filterDepth);
-    filterDepth.connect(shimmerFilter.frequency);
-    filterLfo.start(now);
-    oscs.push(filterLfo);
-
-    const swellLfo = ctx.createOscillator();
-    swellLfo.type = 'sine';
-    swellLfo.frequency.value = 0.21;
-    const swellDepth = ctx.createGain();
-    swellDepth.gain.value = 0.10;
-    swellLfo.connect(swellDepth);
-    swellDepth.connect(master.gain);
-    swellLfo.start(now);
-    oscs.push(swellLfo);
-
-    // Camada central macia e duas camadas altas que criam o brilho.
     [
-      {m:1,   d:-4, g:0.24, type:'sine',     pan:-0.25},
-      {m:1,   d:4,  g:0.22, type:'triangle', pan:0.25},
-      {m:2,   d:-7, g:0.075,type:'sine',     pan:-0.62},
-      {m:2,   d:7,  g:0.07, type:'sine',     pan:0.62},
-      {m:3,   d:2,  g:0.022,type:'sine',    pan:0.12}
+      {detune:-8, gain:0.15, pan:-0.58, type:'triangle'},
+      {detune:0,  gain:0.19, pan:0,     type:'sawtooth'},
+      {detune:8,  gain:0.15, pan:0.58, type:'triangle'},
+      {detune:-3, gain:0.055,pan:-0.2, type:'sine'}
     ].forEach(layer => {
       const osc = ctx.createOscillator();
       osc.type = layer.type;
-      osc.frequency.value = freq * layer.m;
-      osc.detune.value = layer.d;
-
-      const layerGain = ctx.createGain();
-      layerGain.gain.value = layer.g;
-
+      osc.frequency.value = freq * (layer.type === 'sine' ? 2 : 1);
+      osc.detune.value = layer.detune;
+      const gain = ctx.createGain();
+      gain.gain.value = layer.gain;
       const pan = ctx.createStereoPanner();
       pan.pan.value = layer.pan;
-
-      osc.connect(layerGain);
-      layerGain.connect(pan);
-      pan.connect(shimmerFilter);
+      osc.connect(stringFilter);
+      stringFilter.connect; // mantém a cadeia de cordas independente do synth
+      // Cada voz ganha seu próprio controle de volume e posição estéreo.
+      stringFilter.disconnect();
+      osc.disconnect();
+      osc.connect(gain);
+      gain.connect(pan);
+      pan.connect(stringFilter);
       osc.start(now);
       oscs.push(osc);
     });
 
-  } else if (padTipoAtual === 'keys') {
-    volScale = 0.28;
+    // Synth superior: mais presente, com harmônicos definidos e brilho controlado.
+    const synthFilter = ctx.createBiquadFilter();
+    synthFilter.type = 'lowpass';
+    synthFilter.frequency.setValueAtTime(1900, now);
+    synthFilter.frequency.linearRampToValueAtTime(3400, now + 1.1);
+    synthFilter.Q.value = 0.9;
+    synthFilter.connect(master);
+
+    const filterMotion = ctx.createOscillator();
+    filterMotion.type = 'sine';
+    filterMotion.frequency.value = 0.23;
+    const filterMotionDepth = ctx.createGain();
+    filterMotionDepth.gain.value = 1150;
+    filterMotion.connect(filterMotionDepth);
+    filterMotionDepth.connect(synthFilter.frequency);
+    filterMotion.start(now);
+    oscs.push(filterMotion);
+
+    // Pulsação lenta e irregular em sensação: pequenas rajadas que surgem e recuam.
+    const pulse = ctx.createOscillator();
+    pulse.type = 'sine';
+    pulse.frequency.value = 0.38;
+    const pulseDepth = ctx.createGain();
+    pulseDepth.gain.value = 0.055;
+    pulse.connect(pulseDepth);
+    pulse.start(now);
+    oscs.push(pulse);
+
+    [
+      {mult:2, detune:-5, gain:0.105, pan:-0.42, type:'sawtooth'},
+      {mult:2, detune:5,  gain:0.095, pan:0.42,  type:'sawtooth'},
+      {mult:3, detune:-3, gain:0.052, pan:0.18,  type:'triangle'},
+      {mult:4, detune:4,  gain:0.022, pan:-0.18, type:'sine'}
+    ].forEach(layer => {
+      const osc = ctx.createOscillator();
+      osc.type = layer.type;
+      osc.frequency.value = freq * layer.mult;
+      osc.detune.value = layer.detune;
+
+      const voiceGain = ctx.createGain();
+      voiceGain.gain.setValueAtTime(0.008, now);
+      voiceGain.gain.linearRampToValueAtTime(layer.gain, now + 0.75);
+      pulseDepth.connect(voiceGain.gain);
+
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = layer.pan;
+      osc.connect(voiceGain);
+      voiceGain.connect(pan);
+      pan.connect(synthFilter);
+      osc.start(now);
+      oscs.push(osc);
+    });
+
+  } else if (padTipoAtual === 'keys') {    volScale = 0.28;
     master.gain.linearRampToValueAtTime(vol * volScale, now + 0.01);
     master.gain.linearRampToValueAtTime(vol * volScale * 0.5, now + 0.8);
     wet.gain.value = 0.3;
