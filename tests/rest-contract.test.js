@@ -58,3 +58,17 @@ test('restauração da sessão renova o token antes de liberar o aplicativo', ()
 test('login e cadastro aguardam a gravação da sessão persistente', () => {
   assert.equal((source.match(/await _sessionIniciar\(d\)/g) || []).length, 2);
 });
+
+test('validade expirada bloqueia acesso sem tentar alterar status com permissão administrativa', () => {
+  assert.match(source, /function _acessoExpirado\(perfil\)/);
+  assert.match(source, /function _statusAcessoEfetivo\(perfil\)/);
+  assert.match(source, /const statusConta = _statusAcessoEfetivo\(perfil\)/);
+  assert.match(source, /var st = _statusAcessoEfetivo\(perfilAtual\)/);
+  assert.match(source, /var st2 = _statusAcessoEfetivo\(pf2\)/);
+  assert.doesNotMatch(source, /admSetStatus\((?:uid|uid2),\s*'pendente'\)/);
+});
+
+test('painel administrativo apresenta contas ativas expiradas como pendentes para renovação', () => {
+  assert.match(source, /_admCache = Array\.isArray\(users\) \? users\.map/);
+  assert.match(source, /Object\.assign\(\{\}, u, \{ status: 'pendente' \}\)/);
+});
