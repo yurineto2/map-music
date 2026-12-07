@@ -165,17 +165,72 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   const _BASE = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents';
 
   // ── Sessão Firebase (REST) ───────────────────────────────────────────────────
-  // A sessão fica restrita à aba atual. O token nunca é gravado no localStorage.
+  // Persistência durável no IndexedDB: somente refresh token + UID.
+  // O ID token permanece em memória e é renovado ao reabrir o aplicativo.
   const _AUTH_SESSION_KEY = 'map_firebase_session_v1';
+  const _AUTH_DB_NAME = 'map_music_auth_v1';
+  const _AUTH_STORE = 'sessions';
+  let _authDbPromise = null;
   let _authSession = null;
   let _authRefreshTimer = null;
 
-  function _sessionPersistir() {
+  function _authDb() {
+    if (_authDbPromise) return _authDbPromise;
+    _authDbPromise = new Promise(function(resolve, reject) {
+      if (!window.indexedDB) { reject(new Error('IndexedDB indisponível')); return; }
+      const req = indexedDB.open(_AUTH_DB_NAME, 1);
+      req.onupgradeneeded = function() {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(_AUTH_STORE)) db.createObjectStore(_AUTH_STORE);
+      };
+      req.onsuccess = function() { resolve(req.result); };
+      req.onerror = function() { reject(req.error || new Error('Falha ao abrir armazenamento seguro')); };
+      req.onblocked = function() { reject(new Error('Armazenamento de sessão bloqueado')); };
+    }).catch(function(err) {
+      _authDbPromise = null;
+      throw err;
+    });
+    return _authDbPromise;
+  }
+
+  async function _authDbGet() {
+    const db = await _authDb();
+    return await new Promise(function(resolve, reject) {
+      const tx = db.transaction(_AUTH_STORE, 'readonly');
+      const req = tx.objectStore(_AUTH_STORE).get('current');
+      req.onsuccess = function() { resolve(req.result || null); };
+      req.onerror = function() { reject(req.error || new Error('Falha ao ler sessão')); };
+    });
+  }
+
+  async function _authDbSet(value) {
+    const db = await _authDb();
+    return await new Promise(function(resolve, reject) {
+      const tx = db.transaction(_AUTH_STORE, 'readwrite');
+      tx.objectStore(_AUTH_STORE).put(value, 'current');
+      tx.oncomplete = function() { resolve(true); };
+      tx.onerror = function() { reject(tx.error || new Error('Falha ao salvar sessão')); };
+      tx.onabort = function() { reject(tx.error || new Error('Gravação de sessão cancelada')); };
+    });
+  }
+
+  function _authDbDelete() {
+    _authDb().then(function(db) {
+      const tx = db.transaction(_AUTH_STORE, 'readwrite');
+      tx.objectStore(_AUTH_STORE).delete('current');
+    }).catch(function() {});
+  }
+
+  async function _sessionPersistir() {
     if (!_authSession) {
-      sessionStorage.removeItem(_AUTH_SESSION_KEY);
+      try { sessionStorage.removeItem(_AUTH_SESSION_KEY); } catch(e) {}
+      _authDbDelete();
       return;
     }
-    sessionStorage.setItem(_AUTH_SESSION_KEY, JSON.stringify(_authSession));
+    const persistente = { uid: _authSession.uid, refreshToken: _authSession.refreshToken, savedAt: Date.now() };
+    await _authDbSet(persistente);
+    // Remove cópia antiga temporária; não guardar ID token no storage.
+    try { sessionStorage.removeItem(_AUTH_SESSION_KEY); } catch(e) {}
   }
 
   function _sessionAgendarRenovacao() {
@@ -187,7 +242,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     }, atraso);
   }
 
-  function _sessionIniciar(authData) {
+  async function _sessionIniciar(authData) {
     if (!authData || !authData.idToken || !authData.refreshToken || !authData.localId && !authData.uid) {
       throw new Error('Resposta de autenticação incompleta.');
     }
@@ -198,7 +253,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       refreshToken: authData.refreshToken,
       expiresAt: Date.now() + segundos * 1000
     };
-    _sessionPersistir();
+    await _sessionPersistir();
     _sessionAgendarRenovacao();
     return { uid: _authSession.uid, expiresAt: _authSession.expiresAt };
   }
@@ -242,7 +297,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       refreshToken: d.refresh_token,
       expiresAt: Date.now() + segundos * 1000
     };
-    _sessionPersistir();
+    await _sessionPersistir();
     _sessionAgendarRenovacao();
     return _authSession.idToken;
   }
@@ -259,23 +314,33 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   async function _sessionRestaurar() {
     if (_authSession) return true;
     try {
-      const salvo = sessionStorage.getItem(_AUTH_SESSION_KEY);
-      if (!salvo) return false;
-      const dados = JSON.parse(salvo);
-      if (!dados || !dados.uid || !dados.idToken || !dados.refreshToken || !dados.expiresAt) {
-        _sessionEncerrar();
-        return false;
+      let dados = await _authDbGet();
+      // Migra sessão da versão anterior, que só sobrevivia enquanto a aba existia.
+      if (!dados) {
+        try {
+          const legado = sessionStorage.getItem(_AUTH_SESSION_KEY);
+          if (legado) {
+            const antigo = JSON.parse(legado);
+            if (antigo && antigo.uid && antigo.refreshToken) {
+              dados = { uid: antigo.uid, refreshToken: antigo.refreshToken, savedAt: Date.now() };
+              await _authDbSet(dados);
+            }
+            sessionStorage.removeItem(_AUTH_SESSION_KEY);
+          }
+        } catch(e) {}
       }
-      _authSession = dados;
-      if (_authSession.expiresAt <= Date.now() + 60 * 1000) {
+      if (!dados || !dados.uid || !dados.refreshToken) return false;
+      // O ID token não é persistido. Solicita um token novo usando o refresh token.
+      _authSession = { uid: dados.uid, refreshToken: dados.refreshToken, idToken: '', expiresAt: 0 };
+      try {
         await _sessionRenovar();
-      } else {
-        _sessionAgendarRenovacao();
+      } catch(e) {
+        // Falha de rede não encerra a conta: mantém refresh token para nova tentativa.
+        if (!_authSession) return false;
       }
       return !!_authSession;
     } catch(e) {
-      // Falha temporária de rede não deve apagar uma sessão ainda recuperável.
-      // Tokens inválidos já são limpos por _sessionRenovar/_sessionEncerrar.
+      // IndexedDB indisponível não deve transformar um perfil local em sessão autenticada.
       return !!_authSession;
     }
   }
@@ -300,7 +365,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     if (_authRefreshTimer) clearTimeout(_authRefreshTimer);
     _authRefreshTimer = null;
     _authSession = null;
-    sessionStorage.removeItem(_AUTH_SESSION_KEY);
+    try { sessionStorage.removeItem(_AUTH_SESSION_KEY); } catch(e) {}
+    _authDbDelete();
   }
 
   // Todas as operações internas do Firestore passam por este wrapper.
@@ -740,7 +806,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         }
         const d = await r.json();
         if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-        _sessionIniciar(d);
+        await _sessionIniciar(d);
         return { ok: true, uid: d.localId, idToken: d.idToken };
       } catch(e) {
         const isTimeout = e.message === 'timeout';
