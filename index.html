@@ -4886,8 +4886,10 @@ body.performance-mode .chord-area { pointer-events: none; overflow: hidden; }
 ─────────────────────────────────────────────────────────────────────────── */
 @media (orientation: landscape) and (max-height: 500px) {
 
-  /* Header mais compacto */
-  .app-header { height: 44px !important; padding: 0 12px !important; }
+  /* Header compacto, mas com altura flexível para controles não se sobreporem */
+  .app-header { height: auto !important; min-height: 44px; padding: 6px 12px !important; }
+  .header-content { flex-wrap: wrap; gap: 6px 10px; }
+  .header-actions { flex-wrap: wrap; max-width: 100%; gap: 6px !important; justify-content: flex-end; }
   .logo-tag { display: none !important; }
   #btn-sala { padding: 5px 10px !important; font-size: 9px !important; }
 
@@ -7831,11 +7833,11 @@ body.auth-pending #toast {
         <svg id="theme-icon-light" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:none"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
       </button>
       <!-- Botão rápido de sala -->
-      <button type="button" onclick="abrirModalSala()" id="btn-sala" aria-label="Abrir sala" style="background:rgba(10,158,110,0.12); border:1px solid rgba(10,158,110,0.3); color:var(--accent-primary); padding:8px 16px; border-radius:var(--radius-full); font-size:10px; font-weight:800; cursor:pointer; letter-spacing:1px; text-transform:uppercase; transition:0.2s;">
+      <button type="button" onclick="abrirModalSala()" id="btn-sala" aria-label="Abrir sala" aria-haspopup="dialog" aria-expanded="false" style="background:rgba(10,158,110,0.12); border:1px solid rgba(10,158,110,0.3); color:var(--accent-primary); padding:8px 16px; border-radius:var(--radius-full); font-size:10px; font-weight:800; cursor:pointer; letter-spacing:1px; text-transform:uppercase; transition:0.2s;">
         SALA
       </button>
       <!-- Botão Amigos -->
-      <button type="button" onclick="abrirModalAmigos()" id="btn-amigos-header" title="Amigos" aria-label="Abrir amigos"
+      <button type="button" onclick="abrirModalAmigos()" id="btn-amigos-header" title="Amigos" aria-label="Abrir amigos" aria-haspopup="dialog" aria-expanded="false"
         style="position:relative;background:none;border:none;color:rgba(255,255,255,0.55);cursor:pointer;padding:8px;border-radius:10px;transition:0.2s;display:flex;align-items:center;justify-content:center;">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         <span id="menu-amigos-badge" style="display:none;position:absolute;top:2px;right:2px;background:rgba(10,158,110,0.85);color:#fff;font-size:8px;font-weight:900;border-radius:10px;min-width:14px;height:14px;padding:0 4px;align-items:center;justify-content:center;line-height:1;box-sizing:border-box;"></span>
@@ -10561,9 +10563,16 @@ function abrirModalSala() {
     showToast('Não foi possível abrir a sala.');
     return;
   }
+  // Mantém apenas um modal principal aberto por vez.
+  var _amigos = document.getElementById('modal-amigos');
+  if (_amigos && _amigos.classList.contains('show')) fecharModalAmigos();
+  if (typeof fecharNotifPanel === 'function') fecharNotifPanel();
+  if (typeof fecharMenu === 'function') fecharMenu({target: document.body});
   _lockScroll();
   _mso.style.pointerEvents = '';
   _mso.classList.add('show');
+  var _btnSala = document.getElementById('btn-sala');
+  if (_btnSala) _btnSala.setAttribute('aria-expanded', 'true');
   if (isHost) {
     mostrarTabsSala('criar');
   } else if (isViewer) {
@@ -10629,6 +10638,8 @@ function fecharModal() {
   if (!_ms) return;
   _ms.classList.remove('show');
   _ms.style.pointerEvents = '';
+  var _btnSala = document.getElementById('btn-sala');
+  if (_btnSala) _btnSala.setAttribute('aria-expanded', 'false');
   // Apenas fecha o modal — a sala continua ativa em background
   if (!isHost && !isViewer) mostrarEscolhaSala();
 }
@@ -16000,11 +16011,17 @@ async function abrirModalAmigos() {
     showToast('Não foi possível abrir amigos.');
     return;
   }
+  // Evita empilhar Amigos sobre Sala e fecha os painéis do cabeçalho.
+  var _sala = document.getElementById('modal-sala');
+  if (_sala && _sala.classList.contains('show')) fecharModal();
+  if (typeof fecharNotifPanel === 'function') fecharNotifPanel();
+  if (typeof fecharMenu === 'function') fecharMenu({target: document.body});
   _lockScroll();
   try {
     _mao.style.pointerEvents = '';
     _mao.classList.add('show');
-    if (typeof fecharMenu === 'function') fecharMenu({target: document.body});
+    var _btnAmigos = document.getElementById('btn-amigos-header');
+    if (_btnAmigos) _btnAmigos.setAttribute('aria-expanded', 'true');
     _atualizarBannerSala();
     await _renderAmigos();
     // Inicia listener se ainda não iniciado
@@ -16021,7 +16038,25 @@ function fecharModalAmigos() {
   if (!_ma) return;
   _ma.classList.remove('show');
   _ma.style.pointerEvents = '';
+  var _btnAmigos = document.getElementById('btn-amigos-header');
+  if (_btnAmigos) _btnAmigos.setAttribute('aria-expanded', 'false');
 }
+
+// Escape fecha somente o modal principal que estiver visível.
+document.addEventListener('keydown', function(e) {
+  if (e.key !== 'Escape') return;
+  var _amigos = document.getElementById('modal-amigos');
+  var _sala = document.getElementById('modal-sala');
+  if (_amigos && _amigos.classList.contains('show')) {
+    e.preventDefault();
+    e.stopPropagation();
+    fecharModalAmigos();
+  } else if (_sala && _sala.classList.contains('show')) {
+    e.preventDefault();
+    e.stopPropagation();
+    fecharModal();
+  }
+});
 
 function amigoTab(tab) {
   _amigoTab = tab;
