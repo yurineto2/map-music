@@ -8258,6 +8258,7 @@ body.auth-pending #toast {
     <button class="pads-timbre-tab" onclick="setPadType('choir',this)" data-type="choir">Heavenly Choir</button>
     <button class="pads-timbre-tab" onclick="setPadType('drone',this)" data-type="drone">Deep Ambient</button>
     <button class="pads-timbre-tab" onclick="setPadType('bell',this)" data-type="bell">Soft Shimmer</button>
+    <button class="pads-timbre-tab" onclick="setPadType('celestial',this)" data-type="celestial">Celestial Motion</button>
     <button class="pads-timbre-tab" onclick="setPadType('glass',this)" data-type="glass">Air Pad</button>
     <button class="pads-timbre-tab" onclick="setPadType('tape',this)" data-type="tape">Vintage Strings</button>
     <button class="pads-timbre-tab" onclick="setPadType('pluck',this)" data-type="pluck">Warm Pad</button>
@@ -12751,6 +12752,65 @@ function iniciarPad(el) {
       o.frequency.value = i < 3 ? freq : freq * 0.5; o.detune.value=det;
       const g = ctx.createGain(); g.gain.value=0.055;
       o.connect(g); g.connect(filt); o.start(now); oscs.push(o);
+    });
+
+  } else if (padTipoAtual === 'celestial') {
+    // Celestial Motion: brilho aéreo com ondas suaves e pequenas rajadas lentas.
+    // As oscilações modulam volume e filtro sem criar ataques percussivos.
+    volScale = 0.30;
+    master.gain.linearRampToValueAtTime(vol * volScale, now + 2.8);
+    wet.gain.value = 0.72;
+
+    const shimmerFilter = ctx.createBiquadFilter();
+    shimmerFilter.type = 'lowpass';
+    shimmerFilter.frequency.setValueAtTime(1750, now);
+    shimmerFilter.Q.value = 0.45;
+    shimmerFilter.connect(master);
+
+    const filterLfo = ctx.createOscillator();
+    filterLfo.type = 'sine';
+    filterLfo.frequency.value = 0.16;
+    const filterDepth = ctx.createGain();
+    filterDepth.gain.value = 950;
+    filterLfo.connect(filterDepth);
+    filterDepth.connect(shimmerFilter.frequency);
+    filterLfo.start(now);
+    oscs.push(filterLfo);
+
+    const swellLfo = ctx.createOscillator();
+    swellLfo.type = 'sine';
+    swellLfo.frequency.value = 0.21;
+    const swellDepth = ctx.createGain();
+    swellDepth.gain.value = 0.10;
+    swellLfo.connect(swellDepth);
+    swellDepth.connect(master.gain);
+    swellLfo.start(now);
+    oscs.push(swellLfo);
+
+    // Camada central macia e duas camadas altas que criam o brilho.
+    [
+      {m:1,   d:-4, g:0.24, type:'sine',     pan:-0.25},
+      {m:1,   d:4,  g:0.22, type:'triangle', pan:0.25},
+      {m:2,   d:-7, g:0.075,type:'sine',     pan:-0.62},
+      {m:2,   d:7,  g:0.07, type:'sine',     pan:0.62},
+      {m:3,   d:2,  g:0.022,type:'sine',    pan:0.12}
+    ].forEach(layer => {
+      const osc = ctx.createOscillator();
+      osc.type = layer.type;
+      osc.frequency.value = freq * layer.m;
+      osc.detune.value = layer.d;
+
+      const layerGain = ctx.createGain();
+      layerGain.gain.value = layer.g;
+
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = layer.pan;
+
+      osc.connect(layerGain);
+      layerGain.connect(pan);
+      pan.connect(shimmerFilter);
+      osc.start(now);
+      oscs.push(osc);
     });
 
   } else if (padTipoAtual === 'keys') {
