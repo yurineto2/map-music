@@ -8715,6 +8715,24 @@ function _lsSet(key, val) {
   catch(e) { return false; }
 }
 
+// ── Gerenciador global de camadas: qualquer diálogo novo fica acima do que já está aberto.
+function _mapElevarCamada(elemento) {
+  if (!elemento || !document.body.contains(elemento)) return false;
+  var maiorZ = 1000;
+  document.querySelectorAll('body *').forEach(function(no) {
+    if (no === elemento || elemento.contains(no) || no.contains(elemento)) return;
+    var estilo = window.getComputedStyle(no);
+    if (estilo.display === 'none' || estilo.visibility === 'hidden') return;
+    if (estilo.position !== 'fixed' && estilo.position !== 'absolute' && estilo.position !== 'sticky') return;
+    var z = Number.parseInt(estilo.zIndex, 10);
+    if (Number.isFinite(z)) maiorZ = Math.max(maiorZ, z);
+  });
+  // Limite abaixo do máximo CSS para manter margem para uma camada posterior.
+  elemento.style.zIndex = String(Math.min(2147483000, maiorZ + 10));
+  return true;
+}
+window._mapElevarCamada = _mapElevarCamada;
+
 // ── Tema claro/escuro ─────────────────────────────────────────────────────────
 function toggleTheme() {
   var isLight = document.body.classList.toggle('theme-light');
@@ -8841,6 +8859,7 @@ function abrirModalPerfil() {
   _mostrarBotaoFormalizar();
   _perfilRenderTogglePin(); // sincroniza estado do toggle PIN
   document.getElementById('modal-perfil').style.display = 'flex';
+  _mapElevarCamada(document.getElementById('modal-perfil'));
   document.getElementById('m-drop').classList.remove('show');
   // Se nome vazio, foca o campo para o utilizador preencher
   if (!nome) {
@@ -8860,7 +8879,7 @@ async function sairDaConta() {
     var overlay = document.createElement('div');
     overlay.setAttribute('data-confirm-modal', '1');
     overlay.style.cssText = [
-      'position:fixed','inset:0','z-index:100020','display:flex',
+      'position:fixed','inset:0','z-index:2147483000','display:flex',
       'align-items:center','justify-content:center','padding:20px',
       'background:rgba(0,0,0,0.78)','backdrop-filter:blur(8px)',
       '-webkit-backdrop-filter:blur(8px)'
@@ -8904,6 +8923,7 @@ async function sairDaConta() {
     box.appendChild(actions);
     overlay.appendChild(box);
     document.body.appendChild(overlay);
+    _mapElevarCamada(overlay);
 
     overlay.addEventListener('click', function(e) {
       if (e.target === overlay) overlay.remove();
@@ -9046,6 +9066,7 @@ function abrirAlterarSenha() {
   const btn = document.getElementById('btn-alterar-senha-confirmar');
   if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; btn.textContent = 'Alterar senha'; }
   modal.style.display = 'flex';
+  _mapElevarCamada(modal);
   setTimeout(function() {
     const f = document.getElementById('alterar-senha-atual');
     if (f) f.focus();
@@ -9192,6 +9213,7 @@ function abrirFormalizarConta() {
   const emailEl = document.getElementById('formalizar-email');
   if (emailEl && perfil.email) emailEl.value = perfil.email;
   modal.style.display = 'flex';
+  _mapElevarCamada(modal);
   // Re-valida depois de pré-preencher email
   setTimeout(_formalizarValidar, 50);
 }
@@ -9341,6 +9363,7 @@ function abrirEsqueciSenha() {
   const pinScreen = document.getElementById('pin-lock-screen');
   if (pinScreen) pinScreen.style.display = 'none';
   modal.style.display = 'flex';
+  _mapElevarCamada(modal);
   _esqueciValidar();
   // Foca no campo após animação
   setTimeout(function() { if (emailEl) emailEl.focus(); }, 200);
@@ -9472,6 +9495,7 @@ function abrirHistoricoShows() {
   if (!modal) return;
   _renderHistoricoShow();
   modal.style.display = 'flex';
+  _mapElevarCamada(modal);
 }
 
 function fecharHistoricoShows() {
@@ -17695,6 +17719,7 @@ function _abrirEditor(src, offX, offY, zoom, titulo) {
 
   tit.textContent = titulo;
   modal.style.display = 'flex';
+  _mapElevarCamada(modal);
 
   img.src = src;
   img.onload = function() {
