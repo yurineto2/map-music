@@ -115,3 +115,46 @@ test('os formulários de músicas e eventos possuem alvos de tradução', () => 
     'ctx-deletar-label'];
   for (const id of ids) assert.ok(html.includes('id="' + id + '"'), 'alvo ausente: ' + id);
 });
+
+test('calendário e compartilhamento de setlists possuem traduções completas em PT, EN e ES', () => {
+  const { context } = loadI18n();
+  const keys = ['calTitle', 'calNew', 'calUpcoming', 'calNoUpcoming',
+    'calEventName', 'calType', 'calDate', 'calTime', 'calPlace', 'calNotes',
+    'calNotify', 'calOptional', 'calSaveEvent', 'calDelete', 'calCancel',
+    'calMonthNames', 'calWeekdays', 'calToday', 'calTomorrow', 'calIn',
+    'calTypeShow', 'calTypeCulto', 'calTypeRehearsal', 'calTypeClass',
+    'calTypeLeisure', 'calTypeHealth', 'calTypePersonal', 'calTypeOther',
+    'calReminderDay', 'calReminder1', 'calReminder7', 'calNamePlaceholder',
+    'calPlacePlaceholder', 'calNotesPlaceholder', 'calTypeEdit', 'calTypeNew',
+    'calEnterName', 'calChooseDate', 'calSaved', 'calDeleted', 'setlistTitle',
+    'setlistCopy', 'setlistShare', 'setlistShareHint', 'setlistNoSongs',
+    'setlistShareError'];
+  for (const lang of ['pt', 'en', 'es']) {
+    context.obSelecionarIdioma(lang);
+    for (const key of keys) {
+      const value = context._i18n(key);
+      assert.ok(value && value !== key, lang + ':' + key + ' precisa de tradução');
+    }
+    assert.equal(context._i18n('calMonthNames').length, 12, lang + ': meses');
+    assert.equal(context._i18n('calWeekdays').length, 7, lang + ': dias da semana');
+  }
+});
+
+test('calendário e modal de compartilhamento possuem alvos de tradução', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const ids = ['cal-title', 'cal-new-label', 'cal-upcoming-label',
+    'cal-week-0', 'cal-week-1', 'cal-week-2', 'cal-week-3', 'cal-week-4',
+    'cal-week-5', 'cal-week-6', 'cal-label-name', 'cal-label-type',
+    'cal-label-date', 'cal-label-time', 'cal-label-place', 'cal-label-notes',
+    'cal-label-notify', 'cal-delete-label', 'cal-save-label',
+    'setlist-pub-titulo', 'setlist-copy-label', 'setlist-share-label',
+    'setlist-share-hint'];
+  for (const id of ids) {
+    assert.ok(html.includes('id="' + id + '"'), 'alvo ausente: ' + id);
+  }
+  assert.match(html, /_calMeses\(\)\[_calMes\]/);
+  assert.match(html, /_calTipoLabel\(t\.id\)/);
+  assert.match(html, /_calNotifLabel\(n\.id\)/);
+  assert.match(html, /toLocaleDateString\(locale/);
+  assert.match(html, /_i18n\('setlistNoSongs'\)/);
+});
