@@ -85,3 +85,35 @@ test('restauração administrativa renova a validade por 35 dias', () => {
   assert.match(source, /tipo === 'liberar' \|\| tipo === 'renovar' \|\| tipo === 'desbloquear'/);
   assert.match(source, /admSetAcesso\(u\.uid, 'ativo', _35dias\)/);
 });
+
+
+test('logout preserves local data when cloud backup cannot be confirmed', () => {
+  const start = source.indexOf('async function _executarSaida()');
+  const end = source.indexOf('function _voltarAoCadastro()', start);
+  assert.notEqual(start, -1);
+  const logout = source.slice(start, end);
+  assert.match(logout, /await window\\._fb\\.salvarBackupCompleto\\(uid, musicasLocais, eventosLocais\\)/);
+  assert.match(logout, /if \(backupOk !== true\) \{[\\s\\S]*?return;/);
+  assert.ok(logout.indexOf('if (backupOk !== true)') < logout.indexOf("'map_perfil_v1'"));
+});
+
+test('logout confirms backup and finishes room operations before clearing the session', () => {
+  const start = source.indexOf('async function _executarSaida()');
+  const end = source.indexOf('function _voltarAoCadastro()', start);
+  const logout = source.slice(start, end);
+  assert.match(logout, /await window\\._fb\\.marcarOffline\\(uid\\)/);
+  assert.match(logout, /await encerrarSala\\(\\)/);
+  assert.match(logout, /await _sairDaSala\\(\\)/);
+  assert.ok(logout.indexOf('sessaoEncerrar') > logout.indexOf('salvarBackupCompleto'));
+});
+
+test('profile save awaits cloud synchronization and does not claim success on failure', () => {
+  const start = source.indexOf('async function salvarPerfil()');
+  const end = source.indexOf('// ── Banner foto', start);
+  assert.notEqual(start, -1);
+  const save = source.slice(start, end);
+  assert.match(save, /await window\\._fb\\.salvarPerfilCompleto\\(uid, fbData\\)/);
+  assert.match(save, /if \(sincronizado !== true\)/);
+  assert.match(save, /Perfil salvo neste aparelho, mas não foi sincronizado/);
+  assert.match(save, /finally/);
+});
