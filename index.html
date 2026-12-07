@@ -1766,7 +1766,7 @@ function obNomeInput() {
   const msg = document.getElementById('ob-nome-msg');
   const st  = document.getElementById('ob-nome-status');
   if (btn) { btn.disabled = val.length < 2; btn.style.opacity = val.length >= 2 ? '1' : '0.4'; }
-  if (msg) msg.textContent = val.length >= 2 ? 'Clique em verificar disponibilidade' : '';
+  if (msg) msg.textContent = val.length >= 2 ? _i18n('nameCheckHint') : '';
   if (st)  st.textContent = '';
   _obValidarCta();
 }
@@ -1789,7 +1789,7 @@ async function obVerificarNome() {
   const disponivel = await window._fb.verificarNomeDisponivel(val);
   _obNomeDisponivel = disponivel;
   if (st) { st.textContent = disponivel ? '✓' : '✗'; st.style.color = disponivel ? '#0A9E6E' : '#ff5555'; }
-  if (msg) { msg.textContent = disponivel ? 'Nome disponível!' : 'Nome já em uso. Escolhe outro.'; msg.style.color = disponivel ? '#0A9E6E' : '#ff5555'; }
+  if (msg) { msg.textContent = disponivel ? _i18n('nameAvailable') : _i18n('nameTaken'); msg.style.color = disponivel ? '#0A9E6E' : '#ff5555'; }
   if (btn) { btn.disabled = false; btn.textContent = 'Verificar disponibilidade'; }
   if (disponivel) {
     const tag = document.getElementById('ob-nome-tag');
@@ -1798,7 +1798,7 @@ async function obVerificarNome() {
   _obValidarCta();
 
   } catch(e) {
-    showToast('Erro ao verificar nome. Tente novamente.');
+    showToast(_i18n('checkNameError'));
   }
 }
 
@@ -1848,8 +1848,8 @@ function _obValidarCta() {
   let ok = _obNomeDisponivel && senha.length >= 6 && senha === senha2; // PIN é opcional
 
   if (senhaMsg) {
-    if (senha.length > 0 && senha.length < 6) senhaMsg.textContent = 'Mínimo 6 caracteres';
-    else if (senha2.length > 0 && senha !== senha2) senhaMsg.textContent = 'Senhas não coincidem';
+    if (senha.length > 0 && senha.length < 6) senhaMsg.textContent = _i18n('passwordMin');
+    else if (senha2.length > 0 && senha !== senha2) senhaMsg.textContent = _i18n('passwordMismatch');
     else senhaMsg.textContent = '';
   }
 
@@ -1874,14 +1874,14 @@ function _obAvancarStep2() {
   const email = (emailEl?.value || '').trim();
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   if (!emailOk) {
-    if (emailMsg) { emailMsg.textContent = 'Email inválido — preencha o email antes de continuar'; emailMsg.style.color = '#ff4444'; }
+    if (emailMsg) { emailMsg.textContent = _i18n('invalidEmail'); emailMsg.style.color = '#ff4444'; }
     emailEl?.focus();
     emailEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
   if (!_obNomeDisponivel) {
     const msg = document.getElementById('ob-nome-msg');
-    if (msg) msg.textContent = 'Verifique primeiro o nome';
+    if (msg) msg.textContent = _i18n('nameCheckFirst');
     return;
   }
   _obEmail = email;
@@ -1905,7 +1905,7 @@ async function terminarOnboarding() {
   // PIN é opcional — só salva se preenchido
   if (!_obEmail) return;
 
-  if (cta) { cta.disabled = true; cta.textContent = 'Criando conta...'; }
+  if (cta) { cta.disabled = true; cta.textContent = _i18n('creating'); }
 
   // 1. Registar no Firebase Auth
   if (!window._fb) {
@@ -2149,18 +2149,18 @@ async function obFazerLogin() {
   const msg   = document.getElementById('login-msg');
 
   if (msg) msg.textContent = '';
-  if (btn) { btn.disabled = true; btn.textContent = 'Entrando...'; btn.style.opacity = '0.7'; }
+  if (btn) { btn.disabled = true; btn.textContent = _i18n('loggingIn'); btn.style.opacity = '0.7'; }
 
   // Detectar about:/file: — Safari bloqueia fetch cross-origin nesses contextos
   var _proto = window.location.protocol;
   if (_proto === 'file:' || _proto === 'about:' || _proto === 'blob:') {
-    if (msg) msg.textContent = 'Esta forma de abertura não é compatível com o login. Abra o Map Music Pro por um endereço http://localhost ou HTTPS, não diretamente pelo arquivo HTML.';
+    if (msg) msg.textContent = _i18n('unsupportedProtocol');
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
     return;
   }
 
   if (!window._fb) {
-    if (msg) msg.textContent = 'Firebase não carregado. Tenta novamente.';
+    if (msg) msg.textContent = _i18n('firebaseMissing');
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
     return;
   }
@@ -2170,22 +2170,22 @@ async function obFazerLogin() {
   try {
     result = await window._fb.loginComEmail(email, senha);
   } catch(err) {
-    if (msg) msg.textContent = 'Erro de conexão. Verifique sua internet e tente novamente.';
+    if (msg) msg.textContent = _i18n('connectionError');
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
     return;
   }
   if (!result || !result.ok) {
     var _errMsg = (result && result.msg) || '';
     if (_errMsg.includes('INVALID_PASSWORD') || _errMsg.includes('INVALID_LOGIN_CREDENTIALS') || _errMsg.includes('wrong-password')) {
-      _errMsg = 'Senha incorreta. Verifique e tente novamente.';
+      _errMsg = _i18n('wrongPassword');
     } else if (_errMsg.includes('EMAIL_NOT_FOUND') || _errMsg.includes('user-not-found')) {
-      _errMsg = 'Email não encontrado. Verifique ou crie uma conta.';
+      _errMsg = _i18n('emailNotFound');
     } else if (_errMsg.includes('TOO_MANY_ATTEMPTS') || _errMsg.includes('too-many-requests')) {
-      _errMsg = 'Muitas tentativas. Aguarde alguns minutos ou redefina a senha.';
+      _errMsg = _i18n('tooManyAttempts');
     } else if (_errMsg.includes('USER_DISABLED')) {
-      _errMsg = 'Esta conta foi desativada.';
+      _errMsg = _i18n('userDisabled');
     } else if (!_errMsg) {
-      _errMsg = 'Email ou senha incorretos.';
+      _errMsg = _i18n('invalidCredentials');
     }
     if (msg) msg.textContent = _errMsg;
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
@@ -8923,7 +8923,7 @@ async function confirmarFormalizarConta() {
 
   if (!window._fb) { setMsg('Firebase não disponível. Tenta novamente.', '#ff5555'); return; }
 
-  if (btn) { btn.disabled = true; btn.textContent = 'Criando conta...'; }
+  if (btn) { btn.disabled = true; btn.textContent = _i18n('creating'); }
   setMsg('', null);
 
   // 1. Regista no Firebase Auth
