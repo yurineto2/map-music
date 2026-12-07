@@ -54,3 +54,29 @@ test('o módulo mantém fallback em português para chaves ausentes', () => {
   context.obSelecionarIdioma('es');
   assert.equal(context._i18n('key_that_does_not_exist'), 'key_that_does_not_exist');
 });
+
+test('as traduções das áreas principais existem nos três idiomas', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const { context } = loadI18n();
+  const keys = ['menuProfile', 'menuLibrary', 'menuChat', 'menuCalendar',
+    'menuPads', 'menuStats', 'menuImport', 'menuClear', 'events', 'songs',
+    'friends', 'pending', 'emptyLibrary', 'emptyResults'];
+  for (const lang of ['pt', 'en', 'es']) {
+    context.obSelecionarIdioma(lang);
+    for (const key of keys) {
+      assert.equal(typeof context._i18n(key), 'string', lang + ':' + key);
+      assert.ok(context._i18n(key).length > 0, lang + ':' + key + ' não pode ficar vazio');
+    }
+  }
+  for (const id of ['menu-profile', 'menu-library', 'menu-chat', 'menu-calendar',
+    'menu-pads', 'menu-stats', 'menu-import', 'menu-clear', 'biblioteca-titulo',
+    'biblioteca-close', 'atab-amigos-label', 'atab-pendentes-label', 'atab-buscar-label']) {
+    assert.ok(html.includes('id="' + id + '"'), 'elemento de interface ausente: ' + id);
+  }
+});
+
+test('os badges das abas de amigos permanecem separados dos rótulos traduzidos', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /id="atab-amigos"[^>]*>[\s\S]*?id="atab-amigos-label"[^>]*>[\s\S]*?id="atab-amigos-badge"/);
+  assert.match(html, /id="atab-pendentes"[^>]*>[\s\S]*?id="atab-pendentes-label"[^>]*>[\s\S]*?id="atab-pendentes-badge"/);
+});
