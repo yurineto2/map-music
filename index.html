@@ -5621,6 +5621,26 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
   border-bottom-color: #0A9E6E;
 }
 
+/* ── Biblioteca de pads locais ── */
+.pads-local-panel{flex:1;min-height:0;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+.pads-local-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.pads-local-toolbar strong{display:block;color:rgba(255,255,255,.88);font-size:12px;letter-spacing:.5px}
+.pads-local-toolbar small{display:block;color:rgba(255,255,255,.42);font-size:10px;margin-top:4px}
+.pads-local-actions{display:flex;gap:6px;flex-wrap:wrap}
+.pads-local-actions button,.pads-local-card button{border:1px solid rgba(255,255,255,.1);border-radius:8px;background:rgba(255,255,255,.05);color:rgba(255,255,255,.78);padding:8px 10px;font-size:10px;font-weight:700;cursor:pointer}
+.pads-local-actions button:first-child{border-color:rgba(10,158,110,.35);color:#40c99a}
+.pads-local-hint{font-size:10px;line-height:1.5;color:rgba(255,255,255,.38)}
+.pads-local-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pads-local-card{min-width:0;border:1px solid rgba(255,255,255,.08);background:rgba(255,255,255,.025);border-radius:10px;padding:9px;display:flex;flex-direction:column;gap:6px}
+.pads-local-card-top{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.pads-local-note{font-size:12px;font-weight:800;color:#0A9E6E}
+.pads-local-status{font-size:9px;color:rgba(255,255,255,.4);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:13px}
+.pads-local-card-actions{display:flex;gap:5px;flex-wrap:wrap}
+.pads-local-card-actions button{padding:6px 7px;font-size:9px}
+.pads-local-card .remove{color:#e58b8b}
+.pads-grid-wrap.local-hidden{display:none}
+@media(max-width:520px){.pads-local-panel{padding:9px}.pads-local-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.pads-local-toolbar{align-items:flex-start}.pads-local-actions{width:100%}.pads-local-actions button{flex:1}}
+
 /* ── Grid ── */
 .pads-grid-wrap {
   flex: 1; display: flex; align-items: center; justify-content: center;
@@ -8102,6 +8122,15 @@ body.auth-pending #toast {
     <button class="pads-timbre-tab" onclick="setPadType('tape',this)" data-type="tape">Mellotron</button>
     <button class="pads-timbre-tab" onclick="setPadType('pluck',this)" data-type="pluck">Warm</button>
     <button class="pads-timbre-tab" onclick="setPadType('sub',this)" data-type="sub">Strings</button>
+    <button class="pads-timbre-tab" onclick="setPadType('local',this)" data-type="local">Pads Locais</button>
+  </div>
+
+  <div class="pads-local-panel" id="pads-local-panel" style="display:none">
+    <div class="pads-local-toolbar"><div><strong>Biblioteca local</strong><small>Associe automaticamente os arquivos pelo nome da nota. Os áudios ficam neste dispositivo.</small></div><div class="pads-local-actions"><button type="button" onclick="document.getElementById('pads-local-folder').click()">Importar pasta</button><button type="button" onclick="document.getElementById('pads-local-files').click()">Selecionar arquivos</button></div></div>
+    <input id="pads-local-folder" type="file" accept="audio/*" multiple webkitdirectory directory style="display:none" onchange="padsLocaisImportar(this.files)">
+    <input id="pads-local-files" type="file" accept="audio/*" multiple style="display:none" onchange="padsLocaisImportar(this.files)">
+    <div class="pads-local-hint" id="pads-local-hint">Exemplos de nomes reconhecidos: Do.mp3, C_sharp.wav, Ré sustenido.ogg, Fá#.wav.</div>
+    <div class="pads-local-grid" id="pads-local-grid"></div>
   </div>
 
   <!-- Pads grid -->
@@ -12315,6 +12344,11 @@ function setPadType(tipo, el) {
   padTipoAtual = tipo;
   document.querySelectorAll('.pads-timbre-tab').forEach(t => t.classList.remove('active'));
   if (el) el.classList.add('active');
+  const localPanel=document.getElementById('pads-local-panel');
+  const gridWrap=document.querySelector('.pads-grid-wrap');
+  if(localPanel)localPanel.style.display=tipo==='local'?'flex':'none';
+  if(gridWrap)gridWrap.classList.toggle('local-hidden',tipo==='local');
+  if(tipo==='local')padsLocaisRenderizar();
 
   // Crossfade: relança os pads activos com o novo timbre
   const activosBefore = Object.keys(padNodes).map(i => parseInt(i));
@@ -12346,6 +12380,7 @@ function atualizarVolumePads(val) {
   // Rampa suave de 1.2s para subir, 0.8s para baixar — evita saltos bruscos
   Object.values(padNodes).forEach(node => {
     const ctx = _getAudioCtx();
+    if (!ctx || !node.masterGain) return;
     const now = ctx.currentTime;
     const alvo = vol * node.volScale;
     const atual = node.masterGain.gain.value;
@@ -12382,6 +12417,7 @@ function abrirPads() {
   if (ctx.state === 'suspended') ctx.resume();
   overlay.classList.add('show');
   renderPads();
+  if(padTipoAtual==='local')padsLocaisRenderizar();
 }
 
 function fecharPads() {
@@ -12429,6 +12465,7 @@ function padsOitavaChange(val) {
     if (!node) return;
     const newMidi = (padsOitava + 1) * 12 + idx;
     const newFreq = midiToFreq(newMidi);
+    if(node.isLocal&&node.source){try{node.source.playbackRate.setTargetAtTime(Math.pow(2,padsOitava-3),_getAudioCtx().currentTime,0.08);}catch(e){}if(node.el)node.el.dataset.midi=newMidi;return;}
     // Porta suave de frequência em 80 ms
     node.oscs.forEach(o => {
       try {
@@ -12461,7 +12498,7 @@ function renderPads() {
   const grid = document.getElementById('pads-grid');
   if (!grid) return;
   const NOTA_DISPLAY = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
-  const NOTA_ALT     = ['Dó','Ré','Ré','Mi','Mi','Fá','Sol','Sol','Lá','Lá','Si','Si'];
+  const NOTA_ALT     = ['Dó','Dó sustenido','Ré','Ré sustenido','Mi','Fá','Fá sustenido','Sol','Sol sustenido','Lá','Lá sustenido','Si'];
   const isBlack      = [false,true,false,true,false,false,true,false,true,false,true,false];
 
   const existingPads = grid.querySelectorAll('.pad');
@@ -12497,6 +12534,7 @@ function renderPads() {
 
 function iniciarPad(el) {
   if (!el || !el.dataset) return;
+  if(padTipoAtual==='local'){padsLocalTocar(el);return;}
   const ctx = _getAudioCtx();
   if (!ctx) { showToast('Audio nao disponivel neste dispositivo.'); return; }
   if (ctx.state === 'suspended') ctx.resume();
@@ -12761,9 +12799,120 @@ function iniciarPad(el) {
   atualizarBtnPad();
 }
 
+// ── Biblioteca de pads locais: áudio permanece no dispositivo ──
+const PADS_LOCAL_NOTAS=[
+ {key:'C',name:'Dó',aliases:['c','do','ut']},
+ {key:'C#',name:'Dó sustenido',aliases:['c#','csharp','cs','db','dob','do bemol','reb']},
+ {key:'D',name:'Ré',aliases:['d','re']},
+ {key:'D#',name:'Ré sustenido',aliases:['d#','dsharp','ds','eb','mib','mi bemol','re#']},
+ {key:'E',name:'Mi',aliases:['e','mi','fb','fa bemol']},
+ {key:'F',name:'Fá',aliases:['f','fa','e#']},
+ {key:'F#',name:'Fá sustenido',aliases:['f#','fsharp','fs','gb','solb','sol bemol']},
+ {key:'G',name:'Sol',aliases:['g','sol']},
+ {key:'G#',name:'Sol sustenido',aliases:['g#','gsharp','gs','ab','lab','la bemol']},
+ {key:'A',name:'Lá',aliases:['a','la']},
+ {key:'A#',name:'Lá sustenido',aliases:['a#','asharp','as','bb','sib','si bemol']},
+ {key:'B',name:'Si',aliases:['b','si','cb','do bemol']}
+];
+let _padsLocalDbPromise=null;
+const _padsLocalBufferCache=new Map();
+function _padsLocalDb(){
+ if(_padsLocalDbPromise)return _padsLocalDbPromise;
+ _padsLocalDbPromise=new Promise((resolve,reject)=>{
+  if(!window.indexedDB){reject(new Error('Armazenamento local não disponível neste navegador.'));return;}
+  const req=indexedDB.open('map_music_local_pads_v1',1);
+  req.onupgradeneeded=()=>{const db=req.result;if(!db.objectStoreNames.contains('samples'))db.createObjectStore('samples',{keyPath:'key'});};
+  req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||new Error('Não foi possível abrir a biblioteca local.'));
+ });
+ return _padsLocalDbPromise;
+}
+async function _padsLocalGetAll(){
+ const db=await _padsLocalDb();
+ return new Promise((resolve,reject)=>{const tx=db.transaction('samples','readonly');const req=tx.objectStore('samples').getAll();req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error);});
+}
+async function _padsLocalPut(record){
+ const db=await _padsLocalDb();
+ return new Promise((resolve,reject)=>{const tx=db.transaction('samples','readwrite');tx.objectStore('samples').put(record);tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error||new Error('Falha ao salvar áudio.'));tx.onabort=()=>reject(tx.error||new Error('Armazenamento local indisponível.'));});
+}
+async function _padsLocalDelete(key){
+ const db=await _padsLocalDb();
+ return new Promise((resolve,reject)=>{const tx=db.transaction('samples','readwrite');tx.objectStore('samples').delete(key);tx.oncomplete=()=>resolve(true);tx.onerror=()=>reject(tx.error);});
+}
+function _padsLocalNorm(v){
+ return String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\.(wav|mp3|ogg|oga|m4a|aac|flac|aiff?|opus)$/i,'').replace(/[_-]+/g,' ').replace(/\s+/g,' ').trim();
+}
+function _padsLocalDetect(fileName){
+ let n=_padsLocalNorm(fileName).replace(/\b(pad|pads|ambient|audio|sample|loop|stereo|mono)\b/g,' ').replace(/\s+/g,' ').trim();
+ const tokens=n.split(/[^a-z0-9#]+/).filter(Boolean);
+ for(const note of PADS_LOCAL_NOTAS){
+  const aliases=[note.key.toLowerCase(),...note.aliases].map(_padsLocalNorm);
+  if(aliases.some(a=>tokens.includes(a)||n===a||n.startsWith(a+' ')||n.endsWith(' '+a)))return note;
+ }
+ return null;
+}
+async function padsLocaisImportar(fileList){
+ const files=Array.from(fileList||[]).filter(f=>f&&(String(f.type||'').startsWith('audio/')||/\.(wav|mp3|ogg|oga|m4a|aac|flac|aiff?|opus)$/i.test(f.name)));
+ const hint=document.getElementById('pads-local-hint');
+ if(!files.length){if(hint)hint.textContent='Nenhum arquivo de áudio reconhecido. Selecione arquivos de áudio compatíveis.';return;}
+ let saved=0,unmatched=[];
+ for(const file of files){
+  const note=_padsLocalDetect(file.name);
+  if(!note){unmatched.push(file.name);continue;}
+  try{await _padsLocalPut({key:note.key,name:file.name,blob:file,type:file.type||'audio/*',updatedAt:Date.now()});_padsLocalBufferCache.delete(note.key);saved++;}
+  catch(e){if(hint)hint.textContent='Não foi possível salvar '+file.name+'. Verifique o espaço disponível no dispositivo.';}
+ }
+ if(hint)hint.textContent=saved+' pad(s) associado(s) automaticamente.'+(unmatched.length?' Arquivos sem nota reconhecida: '+unmatched.slice(0,4).join(', ')+(unmatched.length>4?'…':'')+'.':'');
+ const folder=document.getElementById('pads-local-folder'),multi=document.getElementById('pads-local-files');if(folder)folder.value='';if(multi)multi.value='';
+ padsLocaisRenderizar();
+}
+async function padsLocalSelecionarNota(key,input){
+ const file=input&&input.files&&input.files[0];if(!file)return;
+ try{await _padsLocalPut({key,name:file.name,blob:file,type:file.type||'audio/*',updatedAt:Date.now()});_padsLocalBufferCache.delete(key);padsLocaisRenderizar();showToast('Áudio associado ao pad '+key+'.');}
+ catch(e){showToast('Não foi possível salvar o áudio neste dispositivo.','error');}
+ input.value='';
+}
+async function padsLocalRemover(key){
+ try{await _padsLocalDelete(key);_padsLocalBufferCache.delete(key);const idx=PADS_LOCAL_NOTAS.findIndex(n=>n.key===key);if(idx>=0&&padNodes[idx]&&padNodes[idx].isLocal)pararPad(idx);padsLocaisRenderizar();showToast('Áudio removido da nota '+key+'.');}
+ catch(e){showToast('Não foi possível remover este áudio.','error');}
+}
+async function padsLocaisRenderizar(){
+ const grid=document.getElementById('pads-local-grid');if(!grid)return;
+ grid.innerHTML='<div class="pads-local-hint">Carregando biblioteca…</div>';
+ let records=[];try{records=await _padsLocalGetAll();}catch(e){grid.innerHTML='<div class="pads-local-hint">O navegador não disponibilizou armazenamento local para os áudios.</div>';return;}
+ const byKey=new Map(records.map(r=>[r.key,r]));
+ grid.innerHTML=PADS_LOCAL_NOTAS.map((note,i)=>{
+  const r=byKey.get(note.key);
+  const safe=r?String(r.name).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])):'Sem áudio associado';
+  return '<div class="pads-local-card"><div class="pads-local-card-top"><span class="pads-local-note">'+note.name+'</span><span class="pads-local-note">'+note.key+'</span></div><div class="pads-local-status" title="'+safe+'">'+safe+'</div><div class="pads-local-card-actions"><button type="button" onclick="document.getElementById(\'pads-note-file-'+i+'\').click()">'+(r?'Substituir':'Adicionar')+'</button>'+(r?'<button type="button" onclick="padsLocalRemover(\''+note.key+'\')" class="remove">Remover</button>':'')+'</div><input id="pads-note-file-'+i+'" type="file" accept="audio/*" style="display:none" onchange="padsLocalSelecionarNota(\''+note.key+'\',this)"></div>';
+ }).join('');
+}
+async function padsLocalTocar(el){
+ const idx=parseInt(el.dataset.idx,10);if(!Number.isFinite(idx))return;
+ if(padNodes[idx]){pararPad(idx);return;}
+ const ctx=_getAudioCtx();if(!ctx){showToast('Áudio não disponível neste dispositivo.');return;}if(ctx.state==='suspended')await ctx.resume();
+ const note=PADS_LOCAL_NOTAS[idx];let rec;
+ try{const all=await _padsLocalGetAll();rec=all.find(r=>r.key===note.key);}catch(e){showToast('Não foi possível acessar os pads locais.','error');return;}
+ if(!rec){showToast('Adicione um áudio para '+note.name+' primeiro.');return;}
+ el.classList.add('playing');
+ try{
+  let buffer=_padsLocalBufferCache.get(note.key);
+  if(!buffer){buffer=await ctx.decodeAudioData(await rec.blob.arrayBuffer());_padsLocalBufferCache.set(note.key,buffer);}
+  if(!el.isConnected||padTipoAtual!=='local'){el.classList.remove('playing');return;}
+  const source=ctx.createBufferSource();source.buffer=buffer;source.loop=true;source.playbackRate.value=Math.pow(2,padsOitava-3);
+  const master=ctx.createGain(),volEl=document.getElementById('pads-vol'),vol=volEl?parseInt(volEl.value,10)/100:.7,volScale=.62;
+  master.gain.setValueAtTime(0,ctx.currentTime);master.gain.linearRampToValueAtTime(vol*volScale,ctx.currentTime+1.25);
+  const filter=ctx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=12000;filter.Q.value=.35;
+  source.connect(filter);filter.connect(master);master.connect(ctx.destination);source.start();
+  padNodes[idx]={isLocal:true,source,oscs:[source],masterGain:master,el,volScale};
+  source.onended=()=>{if(padNodes[idx]&&padNodes[idx].source===source){delete padNodes[idx];el.classList.remove('playing');atualizarBtnPad();}};
+  atualizarBtnPad();
+ }catch(e){el.classList.remove('playing');showToast('Não foi possível decodificar este áudio. Tente WAV, MP3 ou OGG.','error');}
+}
+
 function pararPad(idx) {
   const node = padNodes[idx];
   if (!node) return;
+  if(node.isLocal){const c=_getAudioCtx();if(c){const t=c.currentTime;try{node.masterGain.gain.cancelScheduledValues(t);node.masterGain.gain.setValueAtTime(node.masterGain.gain.value,t);node.masterGain.gain.linearRampToValueAtTime(0,t+1.1);}catch(e){}try{node.source.stop(t+1.15);}catch(e){}}else{try{node.source.stop();}catch(e){}}if(node.el)node.el.classList.remove('playing');delete padNodes[idx];atualizarBtnPad();return;}
   const ctx = _getAudioCtx();
   if (!ctx) {
     node.oscs.forEach(o => { try { o.stop(); } catch(e){} });
