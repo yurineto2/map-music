@@ -2136,6 +2136,18 @@ function _pinGetSaved() {
   try { return _lsGet('map_perfil_v1', {}).pin || ''; } catch(e) { return ''; }
 }
 
+// A validade é calculada localmente a partir do perfil lido do Firestore.
+// O usuário não precisa (e não pode) alterar o próprio status administrativo.
+function _acessoExpirado(perfil) {
+  const expiraEm = Number(perfil && perfil.acessoExpiraEm);
+  return Number.isFinite(expiraEm) && expiraEm > 0 && expiraEm <= Date.now();
+}
+
+function _statusAcessoEfetivo(perfil) {
+  const status = perfil && perfil.status ? perfil.status : 'ativo';
+  return status === 'ativo' && _acessoExpirado(perfil) ? 'pendente' : status;
+}
+
 function _verificarPinNaEntrada() {
   const perfil = _lsGet('map_perfil_v1', {});
   const temPin   = !!(perfil.pin && perfil.pin.length === 4);
@@ -2188,12 +2200,7 @@ function _pinVerificar() {
         var uid = localStorage.getItem('map_uid_v1');
         if (uid && window._fb) {
           var perfilAtual = await window._fb.carregarPerfilPorUid(uid);
-          var st = perfilAtual && perfilAtual.status ? perfilAtual.status : 'ativo';
-          // Verifica expiração
-          if (st === 'ativo' && perfilAtual && perfilAtual.acessoExpiraEm && perfilAtual.acessoExpiraEm < Date.now()) {
-            await window._fb.admSetStatus(uid, 'pendente');
-            st = 'pendente';
-          }
+          var st = _statusAcessoEfetivo(perfilAtual);
           if (st === 'pendente') {
             if (screen) screen.style.display = 'none';
             _mostrarTelaPendente(perfilAtual.nome || '');
@@ -2356,7 +2363,7 @@ async function obFazerLogin() {
 
   if (perfil && perfil.nome) {
     // ── BLOQUEIO: verificar status antes de dar acesso ──
-    const statusConta = perfil.status || 'ativo';
+    const statusConta = _statusAcessoEfetivo(perfil);
     if (statusConta === 'pendente') {
       if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; }
       _mostrarTelaPendente(perfil.nome);
@@ -2750,12 +2757,7 @@ document.addEventListener('DOMContentLoaded', async function() {
           if (!uid2 || !window._fb) return;
           var pf2 = await window._fb.carregarPerfilPorUid(uid2);
           if (!pf2) return;
-          var st2 = pf2.status || 'ativo';
-          // Verifica expiração do acesso
-          if (st2 === 'ativo' && pf2.acessoExpiraEm && pf2.acessoExpiraEm < Date.now()) {
-            await window._fb.admSetStatus(uid2, 'pendente');
-            st2 = 'pendente';
-          }
+          var st2 = _statusAcessoEfetivo(pf2);
           if (st2 === 'pendente') {
             _mostrarTelaPendente(pf2.nome || '');
             return;
@@ -20225,7 +20227,12 @@ async function admCarregar() {
   try {
     var users = await window._fb.listarTodosUsuarios(200);
     var elapsed = Date.now() - t0;
-    _admCache = Array.isArray(users) ? users : [];
+    _admCache = Array.isArray(users) ? users.map(function(u) {
+      if (u && _statusAcessoEfetivo(u) === 'pendente' && (u.status || 'ativo') === 'ativo') {
+        return Object.assign({}, u, { status: 'pendente' });
+      }
+      return u;
+    }) : [];
     admAtualizarStats();
     if (!_admCache.length) {
       if (list) list.innerHTML = '<div style="text-align:center;padding:60px 20px;color:rgba(255,255,255,0.2);font-size:13px;">Nenhum usuário cadastrado</div>';
