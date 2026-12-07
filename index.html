@@ -761,7 +761,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async verificarNomeDisponivel(nomeUsuario) {
       const t = String(nomeUsuario || '').trim().toLowerCase();
-      if (!t) throw new Error('INVALID_USERNAME');
+      if (!/^[a-z0-9._-]{2,24}$/.test(t)) throw new Error('INVALID_USERNAME');
       // Consulta pública somente ao documento mínimo de reserva; nunca lista perfis.
       const r = await _ftFirestore(_url('nomes_usuarios/' + encodeURIComponent(t)), { method: 'GET' }, false);
       if (r.status === 404) return true;
@@ -773,7 +773,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async reservarNomeUsuario(nomeUsuario, uid) {
       const t = String(nomeUsuario || '').trim().toLowerCase();
-      if (!uid || !_authSession || _authSession.uid !== uid || !t || t.length > 24 || t.indexOf('/') !== -1) {
+      if (!uid || !_authSession || _authSession.uid !== uid || !/^[a-z0-9._-]{2,24}$/.test(t)) {
         return { ok: false, code: 'INVALID' };
       }
       // Depois do Auth, a consulta autenticada protege também nomes de perfis legados
@@ -2004,7 +2004,14 @@ async function obVerificarNome() {
   _obValidarCta();
 
   } catch(e) {
-    showToast(_i18n('checkNameError'));
+    _obNomeDisponivel = false;
+    const btn = document.getElementById('ob-btn-verificar');
+    const msg = document.getElementById('ob-nome-msg');
+    const st = document.getElementById('ob-nome-status');
+    if (btn) { btn.disabled = false; btn.textContent = _i18n('verifyName'); }
+    if (st) { st.textContent = '!'; st.style.color = '#ffb454'; }
+    if (msg) { msg.textContent = 'Não foi possível verificar agora. Confira a conexão e tente novamente.'; msg.style.color = '#ffb454'; }
+    _obValidarCta();
   }
 }
 
