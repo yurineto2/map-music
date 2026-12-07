@@ -760,12 +760,67 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async verificarNomeDisponivel(nomeUsuario) {
+      const t = String(nomeUsuario || '').trim().toLowerCase();
+      if (!t) throw new Error('INVALID_USERNAME');
+      // Consulta pública somente ao documento mínimo de reserva; nunca lista perfis.
+      const r = await _ftFirestore(_url('nomes_usuarios/' + encodeURIComponent(t)), { method: 'GET' }, false);
+      if (r.status === 404) return true;
+      if (r.ok) return false;
+      const err = new Error('USERNAME_CHECK_HTTP_' + r.status);
+      err.status = r.status;
+      throw err;
+    },
+
+    async reservarNomeUsuario(nomeUsuario, uid) {
+      const t = String(nomeUsuario || '').trim().toLowerCase();
+      if (!uid || !_authSession || _authSession.uid !== uid || !t || t.length > 24 || t.indexOf('/') !== -1) {
+        return { ok: false, code: 'INVALID' };
+      }
+      // Depois do Auth, a consulta autenticada protege também nomes de perfis legados
+      // que ainda não tenham sido migrados para nomes_usuarios.
+      let rows;
       try {
-        const t = String(nomeUsuario || '').toLowerCase().trim();
-        if (!t) return false;
-        // Consulta estrita: falha de rede/permissão não pode ser confundida com nome livre.
-        const rows = await _query('perfis_publicos', [['nomeLower','==',t]], null, 1, true);
-        return rows.length === 0;
+        rows = await _query('perfis_publicos', [['nomeLower','==',t]], null, 2, true);
+      } catch(e) {
+        return { ok: false, code: e && e.status === 403 ? 'PERMISSION' : 'NETWORK' };
+      }
+      if (rows.some(function(p) { return p.uid !== uid; })) return { ok: false, code: 'TAKEN' };
+
+      const path = 'nomes_usuarios/' + encodeURIComponent(t);
+      let atual;
+      try {
+        const check = await _ftFirestore(_url(path), { method: 'GET' });
+        if (check.status === 200) {
+          atual = await check.json();
+          const dono = atual && atual.fields && atual.fields.uid && atual.fields.uid.stringValue;
+          return dono === uid ? { ok: true, nome: t } : { ok: false, code: 'TAKEN' };
+        }
+        if (check.status !== 404) return { ok: false, code: check.status === 403 ? 'PERMISSION' : 'NETWORK' };
+      } catch(e) { return { ok: false, code: 'NETWORK' }; }
+
+      try {
+        const create = await _ftFirestore(_url(path, '&currentDocument.exists=false'), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields: _toFirestore({ uid: uid, criadoEm: Date.now() }) })
+        });
+        if (create.ok) return { ok: true, nome: t };
+        if (create.status === 409 || create.status === 400) return { ok: false, code: 'TAKEN' };
+        return { ok: false, code: create.status === 403 ? 'PERMISSION' : 'NETWORK' };
+      } catch(e) { return { ok: false, code: 'NETWORK' }; }
+    },
+
+    async excluirContaRecemCriada() {
+      if (!_authSession || !_authSession.idToken) return false;
+      try {
+        const r = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:delete?key=' + _API_KEY, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: _authSession.idToken })
+        });
+        if (!r.ok) return false;
+        _sessionEncerrar();
+        return true;
       } catch(e) { return false; }
     },
 
@@ -2081,11 +2136,35 @@ async function terminarOnboarding() {
 
   const uid = authResult.uid;
 
-  // 2. Gera profileId numérico
+  // 2. Reserva o nome após autenticar. A criação create-only impede duplicidade
+  // mesmo quando dois cadastros verificam o mesmo nome quase simultaneamente.
+  let reserva;
+  try {
+    reserva = await window._fb.reservarNomeUsuario(nomeUsuario, uid);
+  } catch(e) {
+    reserva = { ok: false, code: 'NETWORK' };
+  }
+  if (!reserva || !reserva.ok) {
+    const removida = await window._fb.excluirContaRecemCriada();
+    if (cta) { cta.disabled = false; cta.textContent = 'Criar conta'; }
+    const mensagens = {
+      TAKEN: 'Este nome de usuário já está em uso. Escolha outro.',
+      PERMISSION: 'O Firestore não autorizou a reserva do nome. O cadastro foi interrompido.',
+      NETWORK: 'Não foi possível confirmar a reserva do nome. Verifique sua conexão e tente novamente.',
+      INVALID: 'Nome de usuário inválido.'
+    };
+    if (typeof showToast === 'function') {
+      showToast(removida ? (mensagens[reserva && reserva.code] || 'Não foi possível reservar o nome.') :
+        'Não foi possível concluir a reserva e remover a conta recém-criada. Não tente cadastrar novamente com o mesmo e-mail; entre em contato com o suporte.');
+    }
+    return;
+  }
+
+  // 3. Gera profileId numérico
   let profileId = '';
   for (let i = 0; i < 8; i++) profileId += Math.floor(Math.random() * 10);
 
-  // 3. Guarda perfil localmente (sem senha, sem idToken)
+  // 4. Guarda perfil localmente (sem senha, sem idToken)
   const perfil = {
     nome: nomeUsuario,
     nomeUsuario,
@@ -2099,7 +2178,7 @@ async function terminarOnboarding() {
   _lsSet('map_perfil_v1', perfil);
   localStorage.setItem('map_uid_v1', uid);
 
-  // 4. Guarda perfil no Firestore (sem PIN, sem senha)
+  // 5. Guarda perfil no Firestore (sem PIN, sem senha)
   let perfilSalvoNoFirestore = false;
   try {
     perfilSalvoNoFirestore = await window._fb.salvarPerfilCompleto(uid, {
@@ -2118,7 +2197,7 @@ async function terminarOnboarding() {
     showToast('Conta criada, mas o perfil não foi gravado no Firestore. Os dados locais foram preservados.');
   }
 
-  // 5. Toda conta recém-criada aguarda aprovação. Nenhum valor local
+  // 6. Toda conta recém-criada aguarda aprovação. Nenhum valor local
   // de instrumento ou perfil pode conceder acesso administrativo.
   const ov = document.getElementById('onboarding-overlay');
   if (ov) ov.classList.add('done');
