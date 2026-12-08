@@ -12995,8 +12995,7 @@ function renderPads() {
       const playing = padNodes[i] ? 'playing' : '';
       return '<div class="pad ' + (black ? 'pad-black' : 'pad-white') + ' ' + playing + '"' +
         ' data-midi="' + midi + '" data-qual="" data-idx="' + i + '"' +
-        ' onmousedown="iniciarPad(this)"' +
-        ' ontouchstart="iniciarPad(this); event.preventDefault()">' +
+        ' onclick="iniciarPad(this)">' +
         '<span class="pad-chord">' + sharp + '</span>' +
         '<span class="pad-type">' + NOTA_ALT[i] + '</span>' +
         '</div>';
@@ -13378,7 +13377,7 @@ function iniciarPad(el) {
   volScale *= _padCalibration[padTipoAtual] || 1;
   master.gain.cancelScheduledValues(now);
   master.gain.setValueAtTime(0, now);
-  const _padAttack = padTipoAtual === 'drone' ? 3.5 : (padTipoAtual === 'ambient' ? 2.6 : 2.0);
+  const _padAttack = 0.18; // resposta rápida com fade suave
   master.gain.linearRampToValueAtTime(vol * volScale, now + _padAttack);
 
   padNodes[idx] = { oscs, masterGain: master, dA, dB, el, volScale };
@@ -13402,7 +13401,18 @@ const PADS_LOCAL_NOTAS=[
 ];
 let _padsLocalDbPromise=null;
 const _padsLocalBufferCache=new Map();
+const _padsLocalDecodePromises=new Map();
 const _padsLocalNormalizationCache=new WeakMap();
+function _padsLocalGetDecodedBuffer(ctx,rec,cacheKey){
+ if(_padsLocalBufferCache.has(cacheKey))return Promise.resolve(_padsLocalBufferCache.get(cacheKey));
+ if(_padsLocalDecodePromises.has(cacheKey))return _padsLocalDecodePromises.get(cacheKey);
+ const task=rec.blob.arrayBuffer().then(data=>ctx.decodeAudioData(data)).then(buffer=>{_padsLocalBufferCache.set(cacheKey,buffer);return buffer;}).finally(()=>_padsLocalDecodePromises.delete(cacheKey));
+ _padsLocalDecodePromises.set(cacheKey,task);return task;
+}
+function _padsLocalPreloadBank(ctx,bankId,records){
+ if(!ctx||!records)return;
+ records.forEach((rec,i)=>{if(rec){const key=bankId+':'+PADS_LOCAL_NOTAS[i].key;_padsLocalGetDecodedBuffer(ctx,rec,key).catch(()=>{});}});
+}
 function _padsLocalDb(){
  if(_padsLocalDbPromise)return _padsLocalDbPromise;
  _padsLocalDbPromise=new Promise((resolve,reject)=>{
