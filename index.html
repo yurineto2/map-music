@@ -8476,9 +8476,11 @@ body.auth-pending #toast {
 
   <div class="pads-local-panel" id="pads-local-panel" style="display:none">
     <div class="pads-local-toolbar">
-      <div><strong>Meus bancos de pads</strong><small>Crie bancos para organizar seus sons. Cada banco fica salvo neste dispositivo.</small></div>
+      <div><strong>Meus bancos de pads</strong><small>Organize seus sons por banco. Os arquivos ficam salvos neste dispositivo.</small></div>
       <div class="pads-local-actions">
         <button type="button" onclick="padsLocalCriarBanco()">+ Criar banco</button>
+        <button type="button" onclick="padsLocalRenomearBanco()">Renomear</button>
+        <button type="button" onclick="padsLocalExcluirBanco()">Excluir banco</button>
         <button type="button" onclick="document.getElementById('pads-local-folder').click()">Importar pasta</button>
         <button type="button" onclick="document.getElementById('pads-local-files').click()">Selecionar áudios</button>
       </div>
@@ -13460,7 +13462,32 @@ async function padsLocalCriarBanco(){
  const raw=window.prompt('Nome do novo banco de pads:');const name=String(raw||'').trim();if(!name)return;
  if(name.length>32){showToast('Use um nome com até 32 caracteres.','error');return;}
  try{const bank={id:'bank_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8),name,createdAt:Date.now()};await _padsLocalPutBank(bank);padsLocalBancoAtual=bank.id;padsLocaisPararAtivos();await padsLocaisRenderizar();showToast('Banco "'+name+'" criado.');}
- catch(e){showToast('Não foi possível criar o banco neste dispositivo.','error');}
+ catch(e){showToast('Não foi possível criar um banco neste dispositivo.','error');}
+}
+async function padsLocalRenomearBanco(){
+ const id=padsLocalBancoAtual;if(!id||id==='legacy'){showToast('A biblioteca anterior não pode ser renomeada.');return;}
+ try{const banks=await _padsLocalGetBanks(),bank=banks.find(b=>b.id===id);if(!bank)return;
+  const raw=window.prompt('Novo nome para o banco:',bank.name);const name=String(raw||'').trim();if(!name)return;
+  if(name.length>32){showToast('Use um nome com até 32 caracteres.','error');return;}
+  bank.name=name;await _padsLocalPutBank(bank);await padsLocaisRenderizar();showToast('Banco renomeado.');
+ }catch(e){showToast('Não foi possível renomear o banco.','error');}
+}
+async function padsLocalExcluirBanco(){
+ const id=padsLocalBancoAtual;if(!id||id==='legacy'){showToast('A biblioteca anterior está protegida para preservar seus áudios antigos.');return;}
+ try{
+  const banks=await _padsLocalGetBanks(),bank=banks.find(b=>b.id===id);if(!bank)return;
+  if(!window.confirm('Excluir o banco "'+bank.name+'" e todos os áudios dele? Esta ação não pode ser desfeita.'))return;
+  padsLocaisPararAtivos();const db=await _padsLocalDb();
+  await new Promise((resolve,reject)=>{
+   const tx=db.transaction(['banks','samples'],'readwrite');tx.objectStore('banks').delete(id);
+   const store=tx.objectStore('samples'),req=store.getAll();
+   req.onsuccess=()=>req.result.forEach(rec=>{if(rec.bankId===id||String(rec.key||'').startsWith('sample:'+id+':'))store.delete(rec.key);});
+   req.onerror=()=>{try{tx.abort();}catch(e){}reject(req.error);};
+   tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('Exclusão cancelada.'));
+  });
+  PADS_LOCAL_NOTAS.forEach(note=>{const key=id+':'+note.key;_padsLocalBufferCache.delete(key);_padsLocalDecodePromises.delete(key);});
+  padsLocalBancoAtual=null;await padsLocaisRenderizar();showToast('Banco e áudios excluídos.');
+ }catch(e){showToast('Não foi possível excluir o banco.','error');}
 }
 function padsLocalSelecionarBanco(id){if(!id||id===padsLocalBancoAtual)return;padsLocaisPararAtivos();padsLocalBancoAtual=id;padsLocaisRenderizar();}
 function padsLocaisPararAtivos(){Object.keys(padNodes).forEach(k=>{const n=padNodes[k];if(n&&n.isLocal)pararPad(parseInt(k,10));});}
