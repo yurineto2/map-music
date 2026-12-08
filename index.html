@@ -13526,43 +13526,53 @@ async function padsLocaisRenderizar(){
  }).join('');
  const preloadCtx=_getAudioCtx();if(preloadCtx&&preloadCtx.state!=='closed')_padsLocalPreloadBank(preloadCtx,padsLocalBancoAtual,records);
 }
+const padsLocalPending=new Set();
 async function padsLocalTocar(el){
- const idx=parseInt(el.dataset.idx,10),bankId=el.dataset.bankId,noteKey=el.dataset.noteKey;if(!Number.isFinite(idx)||!bankId||!noteKey)return;
+ const idx=parseInt(el.dataset.idx,10),bankId=el.dataset.bankId,noteKey=el.dataset.noteKey;
+ if(!Number.isFinite(idx)||!bankId||!noteKey)return;
  if(padNodes[idx]){pararPad(idx);return;}
- const ctx=_getAudioCtx();if(!ctx){showToast('Áudio não disponível neste dispositivo.');return;}if(ctx.state==='suspended')await ctx.resume();
- let rec;try{rec=await _padsLocalGetSample(bankId,noteKey);}catch(e){showToast('Não foi possível acessar este banco.','error');return;}
- if(!rec){const input=document.getElementById('pads-note-file-'+idx);if(input)input.click();return;}
- el.classList.add('playing');
- try{const cacheKey=bankId+':'+noteKey;let buffer=_padsLocalBufferCache.get(cacheKey);if(!buffer){buffer=await ctx.decodeAudioData(await rec.blob.arrayBuffer());_padsLocalBufferCache.set(cacheKey,buffer);}
-  if(!el.isConnected||padTipoAtual!=='local'||el.dataset.bankId!==padsLocalBancoAtual){el.classList.remove('playing');return;}
-  // Normalização não destrutiva em memória; calcula uma vez por amostra decodificada.
-  let _normalization = _padsLocalNormalizationCache.get(buffer);
-  if (_normalization == null) {
-    let _sumSquares = 0, _sampleCount = 0, _samplePeak = 0;
-    for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-      const data = buffer.getChannelData(ch);
-      for (let i = 0; i < data.length; i++) {
-        const value = Math.abs(data[i]);
-        if (value > _samplePeak) _samplePeak = value;
-        _sumSquares += data[i] * data[i];
-        _sampleCount++;
-      }
-    }
-    const _sampleRms = Math.sqrt(_sumSquares / Math.max(1, _sampleCount));
-    const _targetRms = Math.pow(10, -22 / 20);
-    const _peakCeiling = Math.pow(10, -6 / 20);
-    _normalization = Math.min(2.5, _targetRms / Math.max(_sampleRms, 0.000001), _peakCeiling / Math.max(_samplePeak, 0.000001));
-    _padsLocalNormalizationCache.set(buffer, _normalization);
+ if(padsLocalPending.has(idx))return;
+ padsLocalPending.add(idx);el.classList.add('loading');
+ const ctx=_getAudioCtx();
+ if(!ctx){padsLocalPending.delete(idx);el.classList.remove('loading');showToast('Áudio não disponível neste dispositivo.');return;}
+ try{
+  if(ctx.state==='suspended')await ctx.resume();
+  const rec=await _padsLocalGetSample(bankId,noteKey);
+  if(!rec){const input=document.getElementById('pads-note-file-'+idx);if(input)input.click();return;}
+  const cacheKey=bankId+':'+noteKey;
+  const buffer=await _padsLocalGetDecodedBuffer(ctx,rec,cacheKey);
+  if(!el.isConnected||padTipoAtual!=='local'||el.dataset.bankId!==padsLocalBancoAtual)return;
+
+  let normalization=_padsLocalNormalizationCache.get(buffer);
+  if(normalization==null){
+   let sumSquares=0,sampleCount=0,samplePeak=0;
+   for(let ch=0;ch<buffer.numberOfChannels;ch++){
+    const data=buffer.getChannelData(ch);
+    for(let i=0;i<data.length;i++){const value=Math.abs(data[i]);if(value>samplePeak)samplePeak=value;sumSquares+=data[i]*data[i];sampleCount++;}
+   }
+   const sampleRms=Math.sqrt(sumSquares/Math.max(1,sampleCount));
+   const targetRms=Math.pow(10,-22/20),peakCeiling=Math.pow(10,-6/20);
+   normalization=Math.min(2.5,targetRms/Math.max(sampleRms,0.000001),peakCeiling/Math.max(samplePeak,0.000001));
+   _padsLocalNormalizationCache.set(buffer,normalization);
   }
 
   const source=ctx.createBufferSource();source.buffer=buffer;source.loop=true;source.playbackRate.value=Math.pow(2,padsOitava-3);
   const master=ctx.createGain(),volEl=document.getElementById('pads-vol'),vol=volEl?parseInt(volEl.value,10)/100:.7,volScale=.55;
-  master.gain.setValueAtTime(0,ctx.currentTime);master.gain.linearRampToValueAtTime(vol*volScale,ctx.currentTime+1.25);
+  master.gain.setValueAtTime(0,ctx.currentTime);master.gain.linearRampToValueAtTime(vol*volScale,ctx.currentTime+0.12);
   const filter=ctx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=12000;filter.Q.value=.35;
-  const normalize=ctx.createGain();normalize.gain.value=_normalization;
-  source.connect(filter);filter.connect(normalize);normalize.connect(master);master.connect(_getPadsAudioBus(ctx));source.start();
-  padNodes[idx]={isLocal:true,source,oscs:[source],masterGain:master,el,volScale,bankId,noteKey};source.onended=()=>{if(padNodes[idx]&&padNodes[idx].source===source){delete padNodes[idx];el.classList.remove('playing');atualizarBtnPad();}};atualizarBtnPad();
- }catch(e){el.classList.remove('playing');showToast('Não foi possível decodificar este áudio. Tente WAV, MP3 ou OGG.','error');}
+  const normalize=ctx.createGain();normalize.gain.value=normalization;
+  source.connect(filter);filter.connect(normalize);normalize.connect(master);master.connect(_getPadsAudioBus(ctx));
+  source.start();
+  el.classList.add('playing');
+  padNodes[idx]={isLocal:true,source,oscs:[source],masterGain:master,el,volScale,bankId,noteKey};
+  source.onended=()=>{if(padNodes[idx]&&padNodes[idx].source===source){delete padNodes[idx];el.classList.remove('playing');atualizarBtnPad();}};
+  atualizarBtnPad();
+ }catch(e){
+  el.classList.remove('playing');
+  showToast(e&&e.message?e.message:'Não foi possível decodificar este áudio. Tente WAV, MP3 ou OGG.','error');
+ }finally{
+  padsLocalPending.delete(idx);el.classList.remove('loading');
+ }
 }
 function pararPad(idx) {
   const node = padNodes[idx];
