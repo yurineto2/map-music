@@ -5222,7 +5222,7 @@ body.performance-mode .mode-show-container {
   border-color: rgba(255,62,62,0.4);
   color: #ff3e3e;
   animation: pulseBorder 1.6s ease-in-out infinite;
-  z-index: 200010 !important; /* acima de qualquer overlay incluindo biblioteca (5500) e modais (100020) */
+  z-index: 200010 !important; /* abaixo da confirmação de saída do modo show */
 }
 body.performance-mode .mode-show-container:hover {
   background: rgba(255,62,62,0.15);
@@ -8901,9 +8901,9 @@ body.auth-pending #toast {
   </div>
 </div>
 <!-- Botao SAIR DO SHOW separado — posicao fixa independente do teleprompter -->
-<button class="mode-show-container" id="mode-show-btn" 
-  ontouchstart="_togglePerfTouch=Date.now();togglePerf();event.preventDefault();event.stopPropagation();" 
-  onclick="if(!window._togglePerfTouch||Date.now()-_togglePerfTouch>600)togglePerf();" 
+<button class="mode-show-container" id="mode-show-btn"
+  type="button" aria-label="Alternar modo show"
+  onclick="togglePerf();"
   style="touch-action:manipulation;background:none;border:none;font-family:inherit;cursor:pointer;">
   <span id="mode-text">MODO SHOW</span>
 </button>
@@ -10681,12 +10681,11 @@ function togglePerf() {
 
   var overlay = document.createElement('div');
   overlay.id = '_confirm-sair-show';
-  overlay.style.cssText = _overlayBg().replace('100020','200000');
+  overlay.style.cssText = _overlayBg().replace('100020','200020');
 
   var box = document.createElement('div');
   box.style.cssText = _boxBg('padding:28px 24px;width:100%;max-width:300px;display:flex;flex-direction:column;gap:14px;text-align:center;');
   box.addEventListener('click', function(e) { e.stopPropagation(); });
-  box.addEventListener('touchend', function(e) { e.stopPropagation(); });
 
   var titulo = document.createElement('div');
   titulo.style.cssText = 'font-size:16px;font-weight:900;color:' + _txtColor() + ';margin-top:4px;';
@@ -10702,14 +10701,24 @@ function togglePerf() {
   var btnNao = document.createElement('button');
   btnNao.style.cssText = 'flex:1;padding:13px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.5);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;';
   btnNao.textContent = 'Cancelar';
-  btnNao.addEventListener('click', function(e) { e.stopPropagation(); overlay.remove(); });
-  btnNao.addEventListener('touchend', function(e) { e.preventDefault(); e.stopPropagation(); overlay.remove(); });
+  btnNao.addEventListener('click', function(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (overlay.isConnected) overlay.remove();
+  });
 
   var btnSim = document.createElement('button');
   btnSim.style.cssText = 'flex:2;padding:13px;border-radius:12px;background:rgba(220,50,50,0.85);border:none;color:#fff;font-size:13px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;';
   btnSim.textContent = 'Encerrar show';
-  btnSim.addEventListener('click', function(e) { e.stopPropagation(); overlay.remove(); _desativarModoShow(); });
-  btnSim.addEventListener('touchend', function(e) { e.preventDefault(); e.stopPropagation(); overlay.remove(); _desativarModoShow(); });
+  btnSim.addEventListener('click', function(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!overlay.isConnected) return;
+    overlay.remove();
+    if (document.getElementById('app-body').classList.contains('performance-mode')) {
+      _desativarModoShow();
+    }
+  });
 
   row.appendChild(btnNao);
   row.appendChild(btnSim);
@@ -10719,12 +10728,10 @@ function togglePerf() {
   overlay.appendChild(box);
   document.body.appendChild(overlay);
 
-  // Toque fora cancela — só arma depois de um instante, pra não fechar
-  // sozinho com o touchend do MESMO toque que abriu o diálogo
-  setTimeout(function() {
-    overlay.addEventListener('click', function(e) { if (e.target === overlay) overlay.remove(); });
-    overlay.addEventListener('touchend', function(e) { if (e.target === overlay) { e.preventDefault(); overlay.remove(); } });
-  }, 350);
+  // Um único evento click atende mouse, toque e caneta; evita fechamento duplicado.
+  overlay.addEventListener('click', function(e) {
+    if (e.target === overlay && overlay.isConnected) overlay.remove();
+  });
 }
 
 function _ativarModoShow() {
