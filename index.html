@@ -810,6 +810,76 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return { ok: false, code: 'NETWORK' }; }
     },
 
+    async migrarNomesUsuariosLegados(limite) {
+      if (!(await _sessionEhAdmin())) return { ok: false, code: 'ADMIN_REQUIRED' };
+      let users;
+      try {
+        users = await this.listarTodosUsuarios(limite || 200);
+      } catch(e) {
+        return { ok: false, code: 'READ_FAILED' };
+      }
+      if (!Array.isArray(users) || !users.length) return { ok: false, code: 'NO_USERS' };
+
+      const candidatos = [];
+      const vistos = Object.create(null);
+      const conflitos = [];
+      let ignorados = 0;
+      users.forEach(function(user) {
+        if (!user || !user.uid || ['admin_local','admin','local'].indexOf(user.uid) !== -1) {
+          ignorados++;
+          return;
+        }
+        const nome = String(user.nomeUsuario || '').trim().toLowerCase();
+        if (nome.length < 2 || nome.length > 24 || nome.indexOf('/') !== -1) {
+          ignorados++;
+          return;
+        }
+        if (vistos[nome] && vistos[nome] !== user.uid) {
+          conflitos.push({ nome: nome, code: 'DUPLICATE_LEGACY', uids: [vistos[nome], user.uid] });
+          return;
+        }
+        vistos[nome] = user.uid;
+        candidatos.push({ nome: nome, uid: user.uid });
+      });
+      if (conflitos.length) return { ok: false, code: 'DUPLICATE_LEGACY', conflitos: conflitos, ignorados: ignorados };
+
+      let criados = 0;
+      let existentes = 0;
+      for (const item of candidatos) {
+        const path = 'nomes_usuarios/' + encodeURIComponent(item.nome);
+        let atual;
+        try {
+          const check = await _ftFirestore(_url(path), { method: 'GET' });
+          if (check.status === 200) {
+            atual = await check.json();
+            const dono = atual && atual.fields && atual.fields.uid && atual.fields.uid.stringValue;
+            if (dono !== item.uid) {
+              conflitos.push({ nome: item.nome, code: 'RESERVATION_OWNER_MISMATCH' });
+              continue;
+            }
+            existentes++;
+            continue;
+          }
+          if (check.status !== 404) return { ok: false, code: check.status === 403 ? 'PERMISSION' : 'READ_FAILED', criados: criados, existentes: existentes, ignorados: ignorados };
+          const create = await _ftFirestore(_url(path, '&currentDocument.exists=false'), {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fields: _toFirestore({ uid: item.uid, criadoEm: Date.now() }) })
+          });
+          if (create.ok) {
+            criados++;
+          } else if (create.status === 409 || create.status === 400) {
+            conflitos.push({ nome: item.nome, code: 'RESERVATION_RACE' });
+          } else {
+            return { ok: false, code: create.status === 403 ? 'PERMISSION' : 'WRITE_FAILED', criados: criados, existentes: existentes, ignorados: ignorados };
+          }
+        } catch(e) {
+          return { ok: false, code: 'NETWORK', criados: criados, existentes: existentes, ignorados: ignorados };
+        }
+      }
+      return { ok: conflitos.length === 0, code: conflitos.length ? 'CONFLICT' : 'OK', criados: criados, existentes: existentes, ignorados: ignorados, conflitos: conflitos };
+    },
+
     async excluirContaRecemCriada() {
       if (!_authSession || !_authSession.idToken) return false;
       try {
