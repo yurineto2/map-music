@@ -186,6 +186,31 @@ test('rules limit username registry to direct public get and authenticated immut
   assert.match(block, /allow get: if nomeId\.size\(\) >= 2 && nomeId\.size\(\) <= 24/);
   assert.match(block, /allow list: if false/);
   assert.match(block, /allow create: if signedIn\(\)/);
-  assert.match(block, /request\.resource\.data\.uid == request\.auth\.uid/);
+  assert.match(block, /admin\(\) \|\| \(signedIn\(\) && request\.resource\.data\.uid == request\.auth\.uid\)/);
   assert.match(block, /allow update, delete: if false/);
+});
+
+test('migração de usernames antigos exige admin, valida duplicidades e cria reservas imutáveis', () => {
+  const start = source.indexOf('async migrarNomesUsuariosLegados(limite)');
+  const end = source.indexOf('async excluirContaRecemCriada()', start);
+  assert.notEqual(start, -1);
+  const fn = source.slice(start, end);
+  assert.match(fn, /_sessionEhAdmin\(\)/);
+  assert.match(fn, /this\.listarTodosUsuarios\(limite \|\| 200\)/);
+  assert.match(fn, /user\.nomeUsuario/);
+  assert.match(fn, /DUPLICATE_LEGACY/);
+  assert.match(fn, /RESERVATION_OWNER_MISMATCH/);
+  assert.match(fn, /currentDocument\.exists=false/);
+  assert.match(fn, /LIMIT_REACHED/);
+  assert.doesNotMatch(fn, /method: 'DELETE'/);
+});
+
+test('painel administrativo exige confirmação manual antes de proteger usernames legados', () => {
+  assert.match(source, /id="adm-migrate-usernames-btn" onclick="admMigrarNomesLegados\(\)"/);
+  const start = source.indexOf('async function admMigrarNomesLegados()');
+  const end = source.indexOf('async function admCarregar()', start);
+  const fn = source.slice(start, end);
+  assert.match(fn, /_adminAutorizado\(\)/);
+  assert.match(fn, /confirm\('Proteger os nomes de usuário/);
+  assert.match(fn, /migrarNomesUsuariosLegados\(200\)/);
 });
