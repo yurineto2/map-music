@@ -13402,6 +13402,7 @@ const PADS_LOCAL_NOTAS=[
 ];
 let _padsLocalDbPromise=null;
 const _padsLocalBufferCache=new Map();
+const _padsLocalNormalizationCache=new WeakMap();
 function _padsLocalDb(){
  if(_padsLocalDbPromise)return _padsLocalDbPromise;
  _padsLocalDbPromise=new Promise((resolve,reject)=>{
@@ -13495,21 +13496,25 @@ async function padsLocalTocar(el){
  el.classList.add('playing');
  try{const cacheKey=bankId+':'+noteKey;let buffer=_padsLocalBufferCache.get(cacheKey);if(!buffer){buffer=await ctx.decodeAudioData(await rec.blob.arrayBuffer());_padsLocalBufferCache.set(cacheKey,buffer);}
   if(!el.isConnected||padTipoAtual!=='local'||el.dataset.bankId!==padsLocalBancoAtual){el.classList.remove('playing');return;}
-  // Normalização não destrutiva em memória: RMS semelhante e teto de pico por amostra.
-  let _sumSquares = 0, _sampleCount = 0, _samplePeak = 0;
-  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-    const data = buffer.getChannelData(ch);
-    for (let i = 0; i < data.length; i++) {
-      const value = Math.abs(data[i]);
-      if (value > _samplePeak) _samplePeak = value;
-      _sumSquares += data[i] * data[i];
-      _sampleCount++;
+  // Normalização não destrutiva em memória; calcula uma vez por amostra decodificada.
+  let _normalization = _padsLocalNormalizationCache.get(buffer);
+  if (_normalization == null) {
+    let _sumSquares = 0, _sampleCount = 0, _samplePeak = 0;
+    for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+      const data = buffer.getChannelData(ch);
+      for (let i = 0; i < data.length; i++) {
+        const value = Math.abs(data[i]);
+        if (value > _samplePeak) _samplePeak = value;
+        _sumSquares += data[i] * data[i];
+        _sampleCount++;
+      }
     }
+    const _sampleRms = Math.sqrt(_sumSquares / Math.max(1, _sampleCount));
+    const _targetRms = Math.pow(10, -22 / 20);
+    const _peakCeiling = Math.pow(10, -6 / 20);
+    _normalization = Math.min(2.5, _targetRms / Math.max(_sampleRms, 0.000001), _peakCeiling / Math.max(_samplePeak, 0.000001));
+    _padsLocalNormalizationCache.set(buffer, _normalization);
   }
-  const _sampleRms = Math.sqrt(_sumSquares / Math.max(1, _sampleCount));
-  const _targetRms = Math.pow(10, -22 / 20);
-  const _peakCeiling = Math.pow(10, -6 / 20);
-  const _normalization = Math.min(2.5, _targetRms / Math.max(_sampleRms, 0.000001), _peakCeiling / Math.max(_samplePeak, 0.000001));
 
   const source=ctx.createBufferSource();source.buffer=buffer;source.loop=true;source.playbackRate.value=Math.pow(2,padsOitava-3);
   const master=ctx.createGain(),volEl=document.getElementById('pads-vol'),vol=volEl?parseInt(volEl.value,10)/100:.7,volScale=.55;
