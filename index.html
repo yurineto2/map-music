@@ -819,6 +819,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return { ok: false, code: 'READ_FAILED' };
       }
       if (!Array.isArray(users) || !users.length) return { ok: false, code: 'NO_USERS' };
+      if (users.length >= (limite || 200)) return { ok: false, code: 'LIMIT_REACHED' };
 
       const candidatos = [];
       const vistos = Object.create(null);
@@ -20449,6 +20450,43 @@ async function adminMostrarAba(aba) {
   return true;
 }
 
+async function admMigrarNomesLegados() {
+  if (!(await _adminAutorizado())) {
+    showToast('Acesso administrativo não autorizado.', 'error');
+    return;
+  }
+  if (!window._fb || !window._fb.migrarNomesUsuariosLegados) {
+    showToast('Rotina de proteção indisponível.', 'error');
+    return;
+  }
+  if (!confirm('Proteger os nomes de usuário de todas as contas cadastradas? Esta ação cria reservas permanentes e não altera os perfis.')) return;
+  var btn = document.getElementById('adm-migrate-usernames-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Protegendo…'; }
+  try {
+    var resultado = await window._fb.migrarNomesUsuariosLegados(200);
+    if (resultado && resultado.ok) {
+      showToast('Proteção concluída: ' + resultado.criados + ' novos, ' + resultado.existentes + ' já protegidos; ' + resultado.ignorados + ' ignorados.', 'success');
+    } else {
+      var mensagens = {
+        ADMIN_REQUIRED: 'Sessão administrativa não confirmada.',
+        NO_USERS: 'Nenhuma conta foi encontrada para migrar.',
+        LIMIT_REACHED: 'Há 200 ou mais contas. A migração foi interrompida para evitar proteção incompleta.',
+        PERMISSION: 'O Firebase ainda não permite a reserva administrativa. As regras precisam ser atualizadas primeiro.',
+        DUPLICATE_LEGACY: 'Foram encontrados nomes repetidos nas contas antigas. Nenhuma reserva foi criada.',
+        CONFLICT: 'Há reservas que pertencem a outra conta. Verifique os conflitos antes de continuar.'
+      };
+      showToast(mensagens[resultado && resultado.code] || 'Não foi possível concluir a proteção. Código: ' + (resultado && resultado.code || 'DESCONHECIDO'), 'error');
+      if (resultado && resultado.conflitos && resultado.conflitos.length) {
+        console.error('Conflitos na migração de usernames:', resultado.conflitos);
+      }
+    }
+  } catch(e) {
+    showToast('Falha ao proteger os nomes. Nenhuma alteração de perfil foi feita.', 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Proteger nomes'; }
+  }
+}
+
 async function admCarregar() {
   if (!(await _adminAutorizado())) {
     var painelNegado = document.getElementById('admin-painel');
@@ -21337,6 +21375,7 @@ async function _fbFazerBackupAgora(btn) {
       <option value="bloqueados">Bloqueados</option>
       <option value="banidos">Banidos</option>
     </select>
+    <button id="adm-migrate-usernames-btn" onclick="admMigrarNomesLegados()" style="height:36px;padding:0 9px;border-radius:10px;background:rgba(10,158,110,0.08);border:1px solid rgba(10,158,110,0.2);color:#0A9E6E;cursor:pointer;font-size:10px;font-weight:800;white-space:nowrap;flex-shrink:0;touch-action:manipulation;" title="Proteger os nomes de usuário já cadastrados">Proteger nomes</button>
     <button id="adm-reload-btn" onclick="admCarregar()" style="width:36px;height:36px;border-radius:10px;background:rgba(10,158,110,0.08);border:1px solid rgba(10,158,110,0.2);color:#0A9E6E;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;touch-action:manipulation;" title="Recarregar">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
     </button>
