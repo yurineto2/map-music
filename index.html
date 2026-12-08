@@ -836,7 +836,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           return;
         }
         if (vistos[nome] && vistos[nome] !== user.uid) {
-          conflitos.push({ nome: nome, code: 'DUPLICATE_LEGACY', uids: [vistos[nome], user.uid] });
+          conflitos.push({ nome: nome, code: 'DUPLICATE_LEGACY' });
           return;
         }
         vistos[nome] = user.uid;
@@ -844,24 +844,32 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       });
       if (conflitos.length) return { ok: false, code: 'DUPLICATE_LEGACY', conflitos: conflitos, ignorados: ignorados };
 
-      let criados = 0;
+      // Pré-valida todas as reservas antes de gravar qualquer documento.
+      const pendentes = [];
       let existentes = 0;
       for (const item of candidatos) {
         const path = 'nomes_usuarios/' + encodeURIComponent(item.nome);
-        let atual;
         try {
           const check = await _ftFirestore(_url(path), { method: 'GET' });
           if (check.status === 200) {
-            atual = await check.json();
+            const atual = await check.json();
             const dono = atual && atual.fields && atual.fields.uid && atual.fields.uid.stringValue;
-            if (dono !== item.uid) {
-              conflitos.push({ nome: item.nome, code: 'RESERVATION_OWNER_MISMATCH' });
-              continue;
-            }
-            existentes++;
+            if (dono !== item.uid) conflitos.push({ nome: item.nome, code: 'RESERVATION_OWNER_MISMATCH' });
+            else existentes++;
             continue;
           }
-          if (check.status !== 404) return { ok: false, code: check.status === 403 ? 'PERMISSION' : 'READ_FAILED', criados: criados, existentes: existentes, ignorados: ignorados };
+          if (check.status !== 404) return { ok: false, code: check.status === 403 ? 'PERMISSION' : 'READ_FAILED', existentes: existentes, ignorados: ignorados };
+          pendentes.push(item);
+        } catch(e) {
+          return { ok: false, code: 'NETWORK', existentes: existentes, ignorados: ignorados };
+        }
+      }
+      if (conflitos.length) return { ok: false, code: 'CONFLICT', existentes: existentes, ignorados: ignorados, conflitos: conflitos };
+
+      let criados = 0;
+      for (const item of pendentes) {
+        const path = 'nomes_usuarios/' + encodeURIComponent(item.nome);
+        try {
           const create = await _ftFirestore(_url(path, '&currentDocument.exists=false'), {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
