@@ -10013,6 +10013,29 @@ function _setScroll(speed) {
 }
 let tapTimes = [];
 let audioCtx = null;
+let _padsAudioBus = null;
+
+// Saída exclusiva dos pads: headroom + compressor/limitador para picos combinados.
+function _getPadsAudioBus(ctx) {
+  if (!ctx) return null;
+  if (!_padsAudioBus || _padsAudioBus.ctx !== ctx) {
+    const input = ctx.createGain();
+    const limiter = ctx.createDynamicsCompressor();
+    const output = ctx.createGain();
+    input.gain.value = 0.62;
+    limiter.threshold.value = -8;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.22;
+    output.gain.value = 0.88;
+    input.connect(limiter);
+    limiter.connect(output);
+    output.connect(ctx.destination);
+    _padsAudioBus = { ctx, input, limiter, output };
+  }
+  return _padsAudioBus.input;
+}
 
 function atualizarLetreiroDrumCam() {} // Drum Pad removido — mantido como no-op para não quebrar chamadas existentes
 
@@ -13004,7 +13027,7 @@ function iniciarPad(el) {
 
   const master = ctx.createGain();
   master.gain.setValueAtTime(0, now);
-  master.connect(ctx.destination);
+  master.connect(_getPadsAudioBus(ctx));
 
   // Reverb
   const dA = ctx.createDelay(3); dA.delayTime.value = 0.25;
@@ -13014,7 +13037,7 @@ function iniciarPad(el) {
   dA.connect(fbA); fbA.connect(dA); dB.connect(fbB); fbB.connect(dB);
   const wet = ctx.createGain();
   master.connect(dA); master.connect(dB);
-  dA.connect(wet); dB.connect(wet); wet.connect(ctx.destination);
+  dA.connect(wet); dB.connect(wet); wet.connect(_getPadsAudioBus(ctx));
 
   let oscs = [];
   let volScale = 0.4; // usado pelo slider de volume em tempo real
@@ -13350,6 +13373,14 @@ function iniciarPad(el) {
     });
   }
 
+  // Compensação inicial entre os três timbres internos disponíveis.
+  const _padCalibration = { ambient: 0.82, choir: 1.08, drone: 0.48 };
+  volScale *= _padCalibration[padTipoAtual] || 1;
+  master.gain.cancelScheduledValues(now);
+  master.gain.setValueAtTime(0, now);
+  const _padAttack = padTipoAtual === 'drone' ? 3.5 : (padTipoAtual === 'ambient' ? 2.6 : 2.0);
+  master.gain.linearRampToValueAtTime(vol * volScale, now + _padAttack);
+
   padNodes[idx] = { oscs, masterGain: master, dA, dB, el, volScale };
   atualizarBtnPad();
 }
@@ -13464,9 +13495,28 @@ async function padsLocalTocar(el){
  el.classList.add('playing');
  try{const cacheKey=bankId+':'+noteKey;let buffer=_padsLocalBufferCache.get(cacheKey);if(!buffer){buffer=await ctx.decodeAudioData(await rec.blob.arrayBuffer());_padsLocalBufferCache.set(cacheKey,buffer);}
   if(!el.isConnected||padTipoAtual!=='local'||el.dataset.bankId!==padsLocalBancoAtual){el.classList.remove('playing');return;}
+  // Normalização não destrutiva em memória: RMS semelhante e teto de pico por amostra.
+  let _sumSquares = 0, _sampleCount = 0, _samplePeak = 0;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < data.length; i++) {
+      const value = Math.abs(data[i]);
+      if (value > _samplePeak) _samplePeak = value;
+      _sumSquares += data[i] * data[i];
+      _sampleCount++;
+    }
+  }
+  const _sampleRms = Math.sqrt(_sumSquares / Math.max(1, _sampleCount));
+  const _targetRms = Math.pow(10, -22 / 20);
+  const _peakCeiling = Math.pow(10, -6 / 20);
+  const _normalization = Math.min(2.5, _targetRms / Math.max(_sampleRms, 0.000001), _peakCeiling / Math.max(_samplePeak, 0.000001));
+
   const source=ctx.createBufferSource();source.buffer=buffer;source.loop=true;source.playbackRate.value=Math.pow(2,padsOitava-3);
-  const master=ctx.createGain(),volEl=document.getElementById('pads-vol'),vol=volEl?parseInt(volEl.value,10)/100:.7,volScale=.62;master.gain.setValueAtTime(0,ctx.currentTime);master.gain.linearRampToValueAtTime(vol*volScale,ctx.currentTime+1.25);
-  const filter=ctx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=12000;filter.Q.value=.35;source.connect(filter);filter.connect(master);master.connect(ctx.destination);source.start();
+  const master=ctx.createGain(),volEl=document.getElementById('pads-vol'),vol=volEl?parseInt(volEl.value,10)/100:.7,volScale=.55;
+  master.gain.setValueAtTime(0,ctx.currentTime);master.gain.linearRampToValueAtTime(vol*volScale,ctx.currentTime+1.25);
+  const filter=ctx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=12000;filter.Q.value=.35;
+  const normalize=ctx.createGain();normalize.gain.value=_normalization;
+  source.connect(filter);filter.connect(normalize);normalize.connect(master);master.connect(_getPadsAudioBus(ctx));source.start();
   padNodes[idx]={isLocal:true,source,oscs:[source],masterGain:master,el,volScale,bankId,noteKey};source.onended=()=>{if(padNodes[idx]&&padNodes[idx].source===source){delete padNodes[idx];el.classList.remove('playing');atualizarBtnPad();}};atualizarBtnPad();
  }catch(e){el.classList.remove('playing');showToast('Não foi possível decodificar este áudio. Tente WAV, MP3 ou OGG.','error');}
 }
