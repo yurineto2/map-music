@@ -7527,8 +7527,43 @@ body.auth-pending #toast {
   }
 </style>
 
+
+<style id="mm-fullscreen-style">
+  #mm-fullscreen-toggle {
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 12px);
+    right: 12px;
+    z-index: 99990;
+    width: 42px;
+    height: 42px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(10,158,110,.42);
+    border-radius: 13px;
+    background: rgba(8,18,18,.88);
+    color: #31c995;
+    box-shadow: 0 5px 20px rgba(0,0,0,.28);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  body:not(.auth-pending) #mm-fullscreen-toggle { display: flex; }
+  body.performance-mode #mm-fullscreen-toggle { display: none; }
+  #mm-fullscreen-toggle:active { transform: scale(.94); }
+  #mm-fullscreen-toggle svg { width: 20px; height: 20px; }
+</style>
+
 </head>
 <body id="app-body" class="auth-pending" style="background:#06060c;margin:0;padding:0;">
+
+<button id="mm-fullscreen-toggle" type="button" aria-label="Ativar tela cheia" title="Tela cheia">
+  <svg id="mm-fullscreen-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M3 16v3a2 2 0 0 0 2 2h3"/>
+  </svg>
+</button>
+
 
 <div class="toast" id="toast"></div>
 
@@ -12700,7 +12735,53 @@ function exportarSetlistPDF() {
     +   '<div class="footer-note">Gerado em ' + new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTimeString('pt-BR', {hour:'2-digit',minute:'2-digit'}) + '</div>'
     +   '<div class="footer-brand">MAP MUSIC PRO</div>'
     + '</div>'
-    + '</body></html>';
+    + '
+<script id="mm-fullscreen-controller">
+(function () {
+  var btn = document.getElementById('mm-fullscreen-toggle');
+  var icon = document.getElementById('mm-fullscreen-icon');
+  if (!btn || !icon) return;
+
+  function isFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+  function render() {
+    var active = isFullscreen();
+    btn.setAttribute('aria-label', active ? 'Sair da tela cheia' : 'Ativar tela cheia');
+    btn.title = active ? 'Sair da tela cheia' : 'Tela cheia';
+    icon.innerHTML = active
+      ? '<path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/>'
+      : '<path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M3 16v3a2 2 0 0 0 2 2h3"/>';
+  }
+  btn.addEventListener('click', async function () {
+    try {
+      if (isFullscreen()) {
+        var exit = document.exitFullscreen || document.webkitExitFullscreen;
+        if (exit) await exit.call(document);
+        return;
+      }
+      var target = document.documentElement;
+      var enter = target.requestFullscreen || target.webkitRequestFullscreen;
+      if (enter) {
+        await enter.call(target);
+      } else if (typeof showToast === 'function') {
+        showToast('Neste navegador, use o Map Music instalado na tela inicial para abrir sem as barras do navegador');
+      } else {
+        window.alert('Este navegador não oferece tela cheia por botão. Instale o Map Music na tela inicial para abrir como aplicativo.');
+      }
+    } catch (err) {
+      if (typeof showToast === 'function') {
+        showToast('Não foi possível ativar a tela cheia neste navegador');
+      }
+    }
+  });
+  document.addEventListener('fullscreenchange', render);
+  document.addEventListener('webkitfullscreenchange', render);
+  render();
+})();
+</script>
+
+</body></html>';
 
   var janela = window.open('', '_blank', 'width=860,height=1020,noopener,noreferrer');
   if (!janela) { showToast('Permita popups para exportar o PDF.'); return; }
