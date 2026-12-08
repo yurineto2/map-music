@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Map Music Pro — Teste isolado do modo Show</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#101216;color:#f4f5f7}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;padding:24px 16px 40px;background:radial-gradient(ellipse at top,#252b35,#101216 65%)}
+main{max-width:620px;margin:0 auto}
+h1{font-size:22px;margin:0 0 8px}
+p{color:#b7bdc8;line-height:1.5}
+.notice{border:1px solid #475569;background:#1b2430;padding:14px;border-radius:12px;margin:18px 0}
+.panel{margin-top:24px;padding:20px;border:1px solid #394150;border-radius:16px;background:#191d25}
+button{font:inherit;cursor:pointer;touch-action:manipulation}
+.primary{width:100%;padding:16px;border:0;border-radius:12px;background:#315bdb;color:white;font-weight:800}
+#show-toggle{display:none;position:fixed;z-index:200010;right:16px;bottom:18px;padding:15px 20px;border:0;border-radius:14px;background:#e5e7eb;color:#111827;font-weight:900;box-shadow:0 8px 28px #0008}
+#app-body.performance-mode{outline:3px solid #22c55e;outline-offset:-3px}
+#app-body.performance-mode .show-state{display:block}
+.show-state{display:none;margin-top:20px;padding:18px;border-radius:12px;background:#12251b;border:1px solid #286b43}
+#log{white-space:pre-wrap;font:13px/1.5 ui-monospace,monospace;background:#0b0d11;border-radius:10px;padding:12px;min-height:90px;color:#b8c4d8}
+#_confirm-sair-show button{min-height:46px}
+</style>
+</head>
+<body>
+<main>
+<h1>Teste isolado — saída do modo Show</h1>
+<p>Esta página usa a rotina de confirmação de saída da branch de testes. Ela não conecta ao Firebase e não altera músicas, contas ou dados do aplicativo.</p>
+<div class="notice"><strong>O que testar:</strong><br>1. Entrar na simulação.<br>2. Tocar em “SAIR DO SHOW”.<br>3. Tocar em “Cancelar” e confirmar que o Show continua ativo.<br>4. Abrir novamente e tocar em “Encerrar show”.<br>5. Confirmar que o botão volta para “MODO SHOW”.</div>
+<section class="panel" id="app-body">
+<strong>Estado da simulação</strong>
+<div class="show-state">● MODO SHOW ATIVO — tela de teste</div>
+<p id="state-label">O modo Show está desligado.</p>
+<button class="primary" id="enter" type="button">Entrar em modo Show (simulação)</button>
+</section>
+<h2 style="font-size:16px;margin-top:24px">Registro dos testes</h2>
+<div id="log" role="status" aria-live="polite">Aguardando início do teste…</div>
+</main>
+<button id="show-toggle" class="perf-bottom-panel" type="button" aria-label="Sair do modo Show" onclick="togglePerf()"><span id="mode-text">MODO SHOW</span></button>
+<script>
+var _showReentryGuardMs = 0;
+var _alertaProximaTimer = null;
+var showSetlistEventoId = null;
+var _wakeLock = null;
+function logTeste(m){var el=document.getElementById('log');el.textContent += '\\n'+m;}
+function _overlayBg(){return 'position:fixed;inset:0;z-index:100020;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.78);';}
+function _boxBg(extra){return 'background:#202630;border:1px solid #46505e;border-radius:18px;color:#f8fafc;'+extra;}
+function _txtColor(){return '#f8fafc';}
+function _salvarHistoricoShow(){}
+function atualizarLetreiroDrumCam(){}
+function stopScroll(){logTeste('OK: stopScroll() executado.');}
+function limparShowEvento(){}
+function broadcastEstado(){}
+function _frasesAtualizarVisibilidade(){}
+function togglePerf() {
+  const appBody = document.getElementById('app-body');
+  const isPerf = appBody.classList.contains('performance-mode');
+  if (!isPerf) {
+    if (Date.now() - _showReentryGuardMs < 600) return;
+    _ativarModoShow();
+    return;
+  }
+  var _prev = document.getElementById('_confirm-sair-show');
+  if (_prev) return;
+  var overlay = document.createElement('div');
+  overlay.id = '_confirm-sair-show';
+  overlay.style.cssText = _overlayBg().replace('100020','200020');
+  var box = document.createElement('div');
+  box.style.cssText = _boxBg('padding:28px 24px;width:100%;max-width:300px;display:flex;flex-direction:column;gap:14px;text-align:center;');
+  box.addEventListener('click', function(e) { e.stopPropagation(); });
+  var titulo = document.createElement('div');
+  titulo.style.cssText = 'font-size:16px;font-weight:900;color:' + _txtColor() + ';margin-top:4px;';
+  titulo.textContent = 'Encerrar o show?';
+  var sub = document.createElement('div');
+  sub.style.cssText = 'font-size:13px;color:rgba(255,255,255,0.65);line-height:1.5;';
+  sub.textContent = 'O modo show será desativado e a rolagem será parada.';
+  var row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:10px;margin-top:4px;';
+  var btnNao = document.createElement('button');
+  btnNao.style.cssText = 'flex:1;padding:13px;border-radius:12px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);color:#f8fafc;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;';
+  btnNao.textContent = 'Cancelar';
+  btnNao.addEventListener('click', function(e) {
+    e.preventDefault(); e.stopPropagation();
+    if (overlay.isConnected) overlay.remove();
+    logTeste('CANCELAR: modal fechou; modo Show continua ativo.');
+  });
+  var btnSim = document.createElement('button');
+  btnSim.style.cssText = 'flex:2;padding:13px;border-radius:12px;background:rgba(220,50,50,0.9);border:none;color:#fff;font-size:13px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;';
+  btnSim.textContent = 'Encerrar show';
+  btnSim.addEventListener('click', function(e) {
+    e.preventDefault(); e.stopPropagation();
+    if (!overlay.isConnected) return;
+    overlay.remove();
+    if (document.getElementById('app-body').classList.contains('performance-mode')) {
+      _desativarModoShow();
+    }
+  });
+  row.appendChild(btnNao); row.appendChild(btnSim);
+  box.appendChild(titulo); box.appendChild(sub); box.appendChild(row);
+  overlay.appendChild(box); document.body.appendChild(overlay);
+  overlay.addEventListener('click', function(e) {
+    if (e.target === overlay && overlay.isConnected) {
+      overlay.remove(); logTeste('FUNDO: modal fechou; modo Show continua ativo.');
+    }
+  });
+}
+function _ativarModoShow(){
+  document.getElementById('app-body').classList.add('performance-mode');
+  document.getElementById('mode-text').innerText='SAIR DO SHOW';
+  document.getElementById('show-toggle').style.display='block';
+  document.getElementById('state-label').innerText='O modo Show está ativo.';
+  logTeste('ENTRADA: modo Show simulado como ativo.');
+}
+function _desativarModoShow() {
+  var alerta = document.getElementById('show-proxima-alerta');
+  if (alerta) alerta.classList.remove('show');
+  if (_alertaProximaTimer) { clearTimeout(_alertaProximaTimer); _alertaProximaTimer = null; }
+  _salvarHistoricoShow();
+  if (showSetlistEventoId != null) { window._lastShowEventoId = showSetlistEventoId; }
+  setTimeout(atualizarLetreiroDrumCam, 50);
+  document.getElementById('app-body').classList.remove('performance-mode');
+  document.getElementById('mode-text').innerText = 'MODO SHOW';
+  document.getElementById('show-toggle').style.display='none';
+  document.getElementById('state-label').innerText='O modo Show foi encerrado.';
+  stopScroll();
+  window.scrollTo(0, 0);
+  if (_wakeLock) { try { _wakeLock.release(); } catch(e) {} _wakeLock = null; }
+  limparShowEvento();
+  const _b = document.getElementById('perf-evento-badge');
+  if (_b) _b.style.display = 'none';
+  broadcastEstado();
+  _frasesAtualizarVisibilidade();
+  requestAnimationFrame(function() {
+    setTimeout(function() {
+      document.querySelectorAll('.chord-area').forEach(function(ta) {
+        ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px';
+      });
+    }, 80);
+  });
+  _showReentryGuardMs = Date.now();
+  var _pbp = document.querySelector('.perf-bottom-panel');
+  if (_pbp) {
+    _pbp.style.pointerEvents = 'none';
+    setTimeout(function() { _pbp.style.pointerEvents = ''; }, 600);
+  }
+  logTeste('ENCERRAR: modo Show desativado e estado do botão restaurado.');
+}
+document.getElementById('enter').addEventListener('click', function(){
+  if (document.getElementById('app-body').classList.contains('performance-mode')) return;
+  _ativarModoShow();
+});
+</script>
+</body>
+</html>
