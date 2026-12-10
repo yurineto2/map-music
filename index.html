@@ -500,9 +500,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ fields })
         });
-        if (r.ok) return true;
+        if (r.ok) { window._fbLastWriteError = null; return true; }
         const err = await r.json().catch(() => ({}));
         const code = err.error && err.error.code;
+        window._fbLastWriteError = { status: r.status, code: code || null, message: (err.error && err.error.message) || '' };
         // 403 = regras bloqueiam, não adianta tentar novamente
         if (code === 403 || code === 401) {
           if (window._DEBUG) console.error('Firebase 403: operação negada pelas regras atuais do Firestore. Revise a regra específica sem ampliar permissões globalmente.');
@@ -2310,7 +2311,9 @@ function _acessoExpirado(perfil) {
 }
 
 function _statusAcessoEfetivo(perfil) {
-  const status = perfil && perfil.status ? perfil.status : 'ativo';
+  // Fail closed: perfil sem status explícito nunca recebe acesso automaticamente.
+  // Contas antigas sem status precisam de aprovação administrativa.
+  const status = perfil && perfil.status ? perfil.status : 'pendente';
   return status === 'ativo' && _acessoExpirado(perfil) ? 'pendente' : status;
 }
 
@@ -15601,9 +15604,9 @@ var _MAP_NOVIDADES_VER = '16b';
 var _MAP_NOVIDADES_KEY = 'map_novidades_visto_v';
 
 function _mapNovidadesCheck() {
-  var visto = localStorage.getItem(_MAP_NOVIDADES_KEY + _MAP_NOVIDADES_VER);
-  if (visto) return;
-  _mapNovidadesMostrar();
+  // O aviso de novidades no primeiro acesso após atualização foi desativado.
+  try { localStorage.setItem(_MAP_NOVIDADES_KEY + _MAP_NOVIDADES_VER, '1'); } catch(e) {}
+  return;
 }
 
 function _mapNovidadesMostrar() {
@@ -20773,12 +20776,12 @@ async function admCarregar() {
   try {
     var users = await window._fb.listarTodosUsuarios(200);
     var elapsed = Date.now() - t0;
-    _admCache = Array.isArray(users) ? users.map(function(u) {
-      if (u && _statusAcessoEfetivo(u) === 'pendente' && (u.status || 'ativo') === 'ativo') {
-        return Object.assign({}, u, { status: 'pendente' });
-      }
-      return u;
-    }) : [];
+    _admCache = Array.isArray(users) ? users
+      .filter(function(u) { return u && u.uid && ['admin_local','admin','local'].indexOf(u.uid) === -1; })
+      .map(function(u) {
+        var statusEfetivo = _statusAcessoEfetivo(u);
+        return statusEfetivo !== u.status ? Object.assign({}, u, { status: statusEfetivo }) : u;
+      }) : [];
     admAtualizarStats();
     if (!_admCache.length) {
       if (list) list.innerHTML = '<div style="text-align:center;padding:60px 20px;color:rgba(255,255,255,0.2);font-size:13px;">Nenhum usuário cadastrado</div>';
@@ -20817,10 +20820,24 @@ function admBuscar() {
 }
 
 function admAtualizarStats() {
-  var total   = _admCache.length;
-  var banidos = _admCache.filter(function(u){ return u.status==='banido'; }).length;
-  var bloq    = _admCache.filter(function(u){ return u.status==='bloqueado'; }).length;
-  var ativos  = _admCache.filter(function(u){ return _statusAcessoEfetivo(u) === 'ativo'; }).length;
+  // Uma conta Auth corresponde a um e-mail. Registros legados com UIDs
+  // diferentes, mas o mesmo e-mail, não podem inflar os indicadores.
+  var grupos = Object.create(null);
+  _admCache.forEach(function(u) {
+    if (!u || !u.uid || ['admin_local','admin','local'].indexOf(u.uid) !== -1) return;
+    var email = String(u.email || '').trim().toLowerCase();
+    var chave = email ? 'email:' + email : 'uid:' + u.uid;
+    var status = _statusAcessoEfetivo(u);
+    var prioridade = { pendente: 4, banido: 3, bloqueado: 2, ativo: 1 };
+    if (!grupos[chave] || (prioridade[status] || 4) > (prioridade[grupos[chave]] || 4)) {
+      grupos[chave] = status;
+    }
+  });
+  var statuses = Object.keys(grupos).map(function(k){ return grupos[k]; });
+  var total = statuses.length;
+  var banidos = statuses.filter(function(s){ return s === 'banido'; }).length;
+  var bloq = statuses.filter(function(s){ return s === 'bloqueado'; }).length;
+  var ativos = statuses.filter(function(s){ return s === 'ativo'; }).length;
   var el = function(id){ return document.getElementById(id); };
   if (el('adm-stat-total'))   el('adm-stat-total').textContent   = total >= 200 ? '200+' : total;
   if (el('adm-stat-ativos'))  el('adm-stat-ativos').textContent  = ativos;
@@ -20839,7 +20856,7 @@ function admRenderizar(lista) {
   list.innerHTML = '';
 
   lista.forEach(function(u) {
-    var status = u.status || 'ativo';
+    var status = _statusAcessoEfetivo(u);
     var nome = String(u.nome || u.nomeUsuario || 'Sem nome');
     var inicial = nome.charAt(0).toUpperCase();
     var dataCad = u.criadoEm ? new Date(u.criadoEm).toLocaleDateString('pt-BR') : '';
@@ -20876,8 +20893,9 @@ function admRenderizar(lista) {
   });
 }
 function admAbrirAcao(u) {
-  _admSelected = u;
-  var status = u.status || 'ativo';
+  _admSelected = Object.assign({}, u, { status: _statusAcessoEfetivo(u) });
+  u = _admSelected;
+  var status = _statusAcessoEfetivo(u);
   var el = function(id){ return document.getElementById(id); };
   if (el('adm-acao-avatar')) el('adm-acao-avatar').textContent = ((u.nome||'?').charAt(0)).toUpperCase();
   if (el('adm-acao-nome'))   el('adm-acao-nome').textContent   = u.nome || 'Sem nome';
@@ -21037,7 +21055,13 @@ function admAcao(tipo) {
       if (!ok) {
         btn.disabled = false;
         btn.textContent = 'Tentar novamente';
-        showToast('Não foi possível atualizar. Confira a sessão administrativa e as regras do Firestore.', 'error');
+        var detalhe = window._fbLastWriteError || null;
+        var mensagem = detalhe && (detalhe.status === 403 || detalhe.code === 403)
+          ? 'O Firebase recusou a liberação (403). As regras publicadas precisam permitir atualização de usuarios/{uid} para admin().'
+          : detalhe && (detalhe.status === 401 || detalhe.code === 401)
+          ? 'A sessão perdeu a autorização administrativa. Saia e entre novamente com a conta administradora.'
+          : 'Não foi possível gravar a liberação. Verifique a conexão e tente novamente.';
+        showToast(mensagem, 'error');
         return;
       }
       await admCarregar();
