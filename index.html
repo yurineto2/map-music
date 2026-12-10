@@ -918,10 +918,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async carregarPerfilPorUid(uid) {
       if (!uid || uid === 'admin_local' || uid === 'admin') return null;
-      // 404 significa perfil inexistente; 401/403/rede devem continuar como erro.
-      // Nunca transformar falha de leitura em "conta sem perfil".
-      if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) return await _get('usuarios/' + uid);
-      return await _get('perfis_publicos/' + uid);
+      // Distingue 404 (perfil ausente) de 401/403/rede. _get mascara falhas
+      // de transporte como null; _getComRetry preserva o erro para o login.
+      const caminho = _authSession && (_authSession.uid === uid || await _sessionEhAdmin())
+        ? 'usuarios/' + uid
+        : 'perfis_publicos/' + uid;
+      const resultado = await _getComRetry(caminho, 2);
+      return resultado && resultado.encontrado ? resultado.data : null;
     },
 
     async carregarLinkPerfilAmigo(uid) {
