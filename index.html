@@ -146,15 +146,67 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     });
   }
 
-  function _ft(url, opts) {
+  // Sessão Firebase Auth em memória; o refresh token fica restrito à sessão da aba.
+  let _authIdToken = '';
+  let _authRefreshToken = '';
+  let _authExpiresAt = 0;
+  let _authRefreshPromise = null;
+
+  function _guardarSessaoAuth(sessao) {
+    if (!sessao || !sessao.idToken) return false;
+    _authIdToken = sessao.idToken;
+    _authRefreshToken = sessao.refreshToken || _authRefreshToken;
+    _authExpiresAt = Date.now() + Math.max(60, Number(sessao.expiresIn || 3600) - 60) * 1000;
+    try {
+      if (_authRefreshToken) sessionStorage.setItem('map_fb_refresh_v1', _authRefreshToken);
+    } catch(e) {}
+    return true;
+  }
+
+  async function _tokenFirestore() {
+    if (!_authRefreshToken) {
+      try { _authRefreshToken = sessionStorage.getItem('map_fb_refresh_v1') || ''; } catch(e) {}
+    }
+    if (_authIdToken && Date.now() < _authExpiresAt) return _authIdToken;
+    if (!_authRefreshToken) return '';
+
+    if (!_authRefreshPromise) {
+      _authRefreshPromise = (async function() {
+        const body = 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(_authRefreshToken);
+        const r = await _xhrFetch('https://securetoken.googleapis.com/v1/token?key=' + _API_KEY, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body
+        });
+        const d = await r.json();
+        if (!r.ok || !d.access_token) {
+          _authIdToken = '';
+          _authRefreshToken = '';
+          _authExpiresAt = 0;
+          try { sessionStorage.removeItem('map_fb_refresh_v1'); } catch(e) {}
+          return '';
+        }
+        _guardarSessaoAuth({ idToken: d.access_token, refreshToken: d.refresh_token || _authRefreshToken, expiresIn: d.expires_in });
+        return _authIdToken;
+      })().finally(function() { _authRefreshPromise = null; });
+    }
+    return await _authRefreshPromise;
+  }
+
+  async function _ft(url, opts) {
     var reqOpts = Object.assign({}, opts || {});
     delete reqOpts.signal;
     delete reqOpts.mode; // Remover mode:'cors' — causa preflight que Safari bloqueia
+    reqOpts.headers = Object.assign({}, reqOpts.headers || {});
+    if (url.indexOf('https://firestore.googleapis.com/') === 0) {
+      var token = await _tokenFirestore();
+      if (token) reqOpts.headers.Authorization = 'Bearer ' + token;
+    }
     // Tenta fetch primeiro; se falhar com erro de rede, usa XHR como fallback
     var timeoutMs = 15000;
     var fetchPromise = fetch(url, reqOpts).catch(function(fetchErr) {
       // fetch falhou (Load failed, CORS, etc.) — tenta XHR
-      return _xhrFetch(url, opts);
+      return _xhrFetch(url, reqOpts);
     });
     var timeoutPromise = new Promise(function(_, reject) {
       setTimeout(function() { reject(new Error('timeout')); }, timeoutMs);
@@ -417,6 +469,8 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
   window._fb = {
 
+    definirSessaoAuth(sessao) { return _guardarSessaoAuth(sessao); },
+
     async salvarPerfil(uid, dados) {
       try {
         await _set('usuarios/' + uid, {
@@ -483,7 +537,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         }
         const d = await r.json();
         if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-        return { ok: true, uid: d.localId, idToken: d.idToken };
+        return { ok: true, uid: d.localId, idToken: d.idToken, refreshToken: d.refreshToken, expiresIn: d.expiresIn };
       } catch(e) {
         const isTimeout = e.message === 'timeout';
         const isLoadFailed = /load failed|failed to fetch|networkerror|network request failed/i.test(e.message || '');
@@ -508,7 +562,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           }
           const d = await r.json();
           if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-          return { ok: true, uid: d.localId, idToken: d.idToken };
+          return { ok: true, uid: d.localId, idToken: d.idToken, refreshToken: d.refreshToken, expiresIn: d.expiresIn };
         } catch(e) {
           const isTimeout = e.message === 'timeout';
           const isNetworkErr = isTimeout || /load failed|failed to fetch|networkerror|network request failed/i.test(e.message || '');
@@ -1502,6 +1556,9 @@ async function obFazerLogin() {
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
     return;
   }
+
+  // Mantém a sessão Firebase e permite que as chamadas REST ao Firestore usem Bearer token.
+  if (window._fb.definirSessaoAuth) window._fb.definirSessaoAuth(result);
 
   // Login OK — reconhecer a conta administrativa real pelo UID e pela custom claim.
   // A leitura do token abaixo serve apenas para direcionar a interface; a autorização
