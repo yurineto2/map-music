@@ -1359,6 +1359,20 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return { musicas, eventos, updatedAt: d.updatedAt || null, schemaVersion: d.schemaVersion || 1 };
       } catch(e) { return null; }
     },
+    async verificarBackup(uid) {
+      if (!_authSession || uid !== _authSession.uid) return { status: 'error' };
+      try {
+        const resultado = await _getComRetry('backups/' + uid);
+        if (!resultado.encontrado) return { status: 'empty' };
+        const d = resultado.data || {};
+        const musicas = JSON.parse(d.musicas || '[]');
+        const eventos = JSON.parse(d.eventos || '[]');
+        if (!Array.isArray(musicas) || !Array.isArray(eventos)) return { status: 'invalid' };
+        return { status: 'ok', backup: { musicas, eventos, updatedAt: d.updatedAt || null } };
+      } catch(e) {
+        return { status: 'error' };
+      }
+    },
     async salvarBackupCompleto(uid, musicas, eventos) {
       try {
         if (!_authSession || uid !== _authSession.uid ||
@@ -16649,13 +16663,18 @@ async function abrirModalStats() {
   // Busca dados do Firebase em segundo plano e atualiza se necessário
   if (_isFbReady()) {
     try {
-      var backupCloud = await window._fb.restaurarMusicas(uid);
-      if (backupCloud && document.getElementById('modal-stats')) {
+      var resultadoBackup = await window._fb.verificarBackup(uid);
+      if (resultadoBackup.status === 'ok' && document.getElementById('modal-stats')) {
+        var backupCloud = resultadoBackup.backup;
         var backupData = backupCloud.updatedAt ? new Date(backupCloud.updatedAt).toLocaleString('pt-BR') : 'data não informada';
         backupInfo.textContent = 'Backup confirmado na nuvem: ' + backupData +
-          ' | ' + (backupCloud.musicas || []).length + ' músicas | ' + (backupCloud.eventos || []).length + ' eventos';
+          ' | ' + backupCloud.musicas.length + ' músicas | ' + backupCloud.eventos.length + ' eventos';
       } else if (document.getElementById('modal-stats')) {
-        backupInfo.textContent = 'Nenhum backup válido encontrado na nuvem para esta conta.';
+        backupInfo.textContent = resultadoBackup.status === 'empty'
+          ? 'Nenhum backup encontrado na nuvem para esta conta.'
+          : resultadoBackup.status === 'invalid'
+            ? 'O backup encontrado está inválido. Nenhum dado foi alterado.'
+            : 'Não foi possível verificar a nuvem. Confira a conexão e tente novamente.';
       }
     } catch(e) {}
   }
