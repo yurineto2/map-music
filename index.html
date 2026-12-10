@@ -1327,10 +1327,15 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async backupMusicas(uid, musicas) {
       try {
         if (!_authSession || uid !== _authSession.uid || !Array.isArray(musicas)) return false;
+        const json = JSON.stringify(musicas);
+        const bytes = new TextEncoder().encode(json).length;
+        if (bytes > 850000) {
+          if (typeof showToast === 'function') showToast('Backup muito grande para um único documento. Reduza o conteúdo antes de tentar novamente.');
+          return false;
+        }
         return await _set('backups/' + uid, {
-          musicas: JSON.stringify(musicas),
-          total: musicas.length,
-          updatedAt: Date.now()
+          musicas: json, total: musicas.length, schemaVersion: 2,
+          musicasBytes: bytes, updatedAt: Date.now()
         }, true);
       } catch(e) { return false; }
     },
@@ -1340,31 +1345,50 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const d = await _get('backups/' + uid);
         if (!d) return null;
         let musicas = [], eventos = [];
-        try { musicas = JSON.parse(d.musicas || '[]'); } catch(e) { musicas = []; }
-        try { eventos = JSON.parse(d.eventos || '[]'); } catch(e) { eventos = []; }
-        return { musicas, eventos, updatedAt: d.updatedAt || null };
+        try {
+          musicas = JSON.parse(d.musicas || '[]');
+          eventos = JSON.parse(d.eventos || '[]');
+        } catch(e) {
+          if (typeof showToast === 'function') showToast('Backup inválido: não foi possível ler os dados. Nada foi restaurado.');
+          return null;
+        }
+        if (!Array.isArray(musicas) || !Array.isArray(eventos)) {
+          if (typeof showToast === 'function') showToast('Backup inválido: estrutura inesperada. Nada foi restaurado.');
+          return null;
+        }
+        return { musicas, eventos, updatedAt: d.updatedAt || null, schemaVersion: d.schemaVersion || 1 };
       } catch(e) { return null; }
     },
     async salvarBackupCompleto(uid, musicas, eventos) {
       try {
         if (!_authSession || uid !== _authSession.uid ||
             !Array.isArray(musicas || []) || !Array.isArray(eventos || [])) return false;
+        const musicasJson = JSON.stringify(musicas || []);
+        const eventosJson = JSON.stringify(eventos || []);
+        const bytes = new TextEncoder().encode(musicasJson + eventosJson).length;
+        if (bytes > 850000) {
+          if (typeof showToast === 'function') showToast('Backup muito grande para um único documento. Reduza o conteúdo antes de tentar novamente.');
+          return false;
+        }
         return await _set('backups/' + uid, {
-          musicas: JSON.stringify(musicas || []),
-          eventos: JSON.stringify(eventos || []),
-          total: (musicas || []).length,
-          totalEventos: (eventos || []).length,
-          updatedAt: Date.now()
+          musicas: musicasJson, eventos: eventosJson,
+          total: (musicas || []).length, totalEventos: (eventos || []).length,
+          schemaVersion: 2, payloadBytes: bytes, updatedAt: Date.now()
         }, true);
       } catch(e) { return false; }
     },
     async backupEventos(uid, eventos) {
       try {
         if (!_authSession || uid !== _authSession.uid || !Array.isArray(eventos)) return false;
+        const json = JSON.stringify(eventos);
+        const bytes = new TextEncoder().encode(json).length;
+        if (bytes > 850000) {
+          if (typeof showToast === 'function') showToast('Backup de eventos muito grande para um único documento.');
+          return false;
+        }
         return await _set('backups/' + uid, {
-          eventos: JSON.stringify(eventos),
-          totalEventos: eventos.length,
-          updatedAt: Date.now()
+          eventos: json, totalEventos: eventos.length, schemaVersion: 2,
+          eventosBytes: bytes, updatedAt: Date.now()
         }, true);
       } catch(e) { return false; }
     },
@@ -16255,7 +16279,10 @@ async function _fbBackupMusicas() {
       } else {
         ok = await window._fb.backupMusicas(uid, songs);
       }
-      if (ok) _fbAtualizarStats();
+      if (ok) {
+        try { localStorage.setItem('map_backup_ts_v1', String(Date.now())); } catch(e) {}
+        _fbAtualizarStats();
+      }
     } catch(e) {}
   }, 2000);
 }
@@ -16527,8 +16554,7 @@ async function abrirModalStats() {
   var totalShows    = hist.length;
   var totalMusicasShows = hist.reduce(function(acc, h) { return acc + (h.musicas ? h.musicas.length : 0); }, 0);
   var ultimoShow    = hist.length ? hist[0].data + (hist[0].eventoNome ? ' — ' + hist[0].eventoNome : '') : '—';
-  var backupTs      = parseInt(localStorage.getItem('map_backup_ts_v1') || '0');
-  var backupStr     = backupTs ? new Date(backupTs).toLocaleString('pt-BR') : 'Nunca';
+  var backupStr     = 'Verificando backup na nuvem…';
 
   // Cria o modal via DOM (sem innerHTML/insertAdjacentHTML para evitar problemas de aspas)
   var overlay = document.createElement('div');
@@ -16598,8 +16624,9 @@ async function abrirModalStats() {
   sheet.appendChild(_statsSecao('BACKUP NA NUVEM'));
 
   var backupInfo = document.createElement('div');
-  backupInfo.style.cssText = 'font-size:10px;color:rgba(255,255,255,0.25);margin-bottom:12px;';
-  backupInfo.textContent = 'Último backup: ' + backupStr;
+  backupInfo.style.cssText = 'font-size:10px;color:rgba(255,255,255,0.45);margin-bottom:12px;line-height:1.5;';
+  backupInfo.setAttribute('data-backup-info', 'true');
+  backupInfo.textContent = 'Verificando backup na nuvem…';
   sheet.appendChild(backupInfo);
 
   var btns = document.createElement('div');
@@ -16622,10 +16649,13 @@ async function abrirModalStats() {
   // Busca dados do Firebase em segundo plano e atualiza se necessário
   if (_isFbReady()) {
     try {
-      var fbStats = await window._fb.carregarEstatistica(uid);
-      if (fbStats && document.getElementById('modal-stats')) {
-        backupInfo.textContent = 'Último backup: ' + backupStr +
-          (fbStats.ultimaMusica ? ' | Última: ' + fbStats.ultimaMusica : '');
+      var backupCloud = await window._fb.restaurarMusicas(uid);
+      if (backupCloud && document.getElementById('modal-stats')) {
+        var backupData = backupCloud.updatedAt ? new Date(backupCloud.updatedAt).toLocaleString('pt-BR') : 'data não informada';
+        backupInfo.textContent = 'Backup confirmado na nuvem: ' + backupData +
+          ' | ' + (backupCloud.musicas || []).length + ' músicas | ' + (backupCloud.eventos || []).length + ' eventos';
+      } else if (document.getElementById('modal-stats')) {
+        backupInfo.textContent = 'Nenhum backup válido encontrado na nuvem para esta conta.';
       }
     } catch(e) {}
   }
@@ -21270,12 +21300,17 @@ async function _fbFazerBackupAgora(btn) {
     if (window._fb.salvarBackupCompleto) {
       ok = await window._fb.salvarBackupCompleto(uid, songs, eventosAtuais);
     } else {
-      ok = await window._fb.backupMusicas(uid, songs);
-      if (eventosAtuais.length) await window._fb.backupEventos(uid, eventosAtuais);
-      ok = true;
+      const okMusicas = await window._fb.backupMusicas(uid, songs);
+      const okEventos = await window._fb.backupEventos(uid, eventosAtuais);
+      ok = okMusicas && okEventos;
     }
     if (ok) {
-      showToast(songs.length + ' músicas salvas na nuvem');
+      const backupAgora = Date.now();
+      try { localStorage.setItem('map_backup_ts_v1', String(backupAgora)); } catch(e) {}
+      const infoBackup = document.querySelector('#modal-stats [data-backup-info]');
+      if (infoBackup) infoBackup.textContent = 'Backup confirmado na nuvem: ' + new Date(backupAgora).toLocaleString('pt-BR') +
+        ' | ' + songs.length + ' músicas | ' + eventosAtuais.length + ' eventos';
+      showToast(songs.length + ' músicas e ' + eventosAtuais.length + ' eventos salvos na nuvem');
       _fbAtualizarStats();
       if (btn) { btn.textContent = 'Salvo!'; setTimeout(function(){ if(btn){ btn.disabled=false; btn.textContent='Fazer Backup'; }}, 2000); }
     } else {
