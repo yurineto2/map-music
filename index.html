@@ -1649,6 +1649,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } while (pageToken && documentos.length < maxDocs);
       return documentos.map(function(doc) {
         return Object.assign({ uid: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
+      }).filter(function(user) {
+        // IDs internos/legados não representam contas de músicos no painel administrativo.
+        return user.uid !== 'admin_local' && user.uid !== 'admin' && user.uid !== 'local';
       });
     },
     async admSetStatus(uid, status) {
@@ -20816,7 +20819,8 @@ function admAtualizarStats() {
   var total   = _admCache.length;
   var banidos = _admCache.filter(function(u){ return u.status==='banido'; }).length;
   var bloq    = _admCache.filter(function(u){ return u.status==='bloqueado'; }).length;
-  var ativos  = total - banidos - bloq;
+  // Pendentes e acessos expirados não entram na contagem de usuários ativos.
+  var ativos  = _admCache.filter(function(u){ return _statusAcessoEfetivo(u) === 'ativo'; }).length;
   var el = function(id){ return document.getElementById(id); };
   if (el('adm-stat-total'))   el('adm-stat-total').textContent   = total >= 5000 ? '5.000+' : total;
   if (el('adm-stat-ativos'))  el('adm-stat-ativos').textContent  = ativos;
