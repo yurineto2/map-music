@@ -10833,42 +10833,52 @@ function _ativarModoShow() {
 }
 
 function _desativarModoShow() {
-  var alerta = document.getElementById('show-proxima-alerta');
-  if (alerta) alerta.classList.remove('show');
-  if (_alertaProximaTimer) { clearTimeout(_alertaProximaTimer); _alertaProximaTimer = null; }
-  // Salvar histórico antes de limpar o estado do show
-  _salvarHistoricoShow();
-  // Persiste o ID do evento para restaurar ao re-entrar no show
-  if (showSetlistEventoId != null) {
-    window._lastShowEventoId = showSetlistEventoId;
-  }
-  setTimeout(atualizarLetreiroDrumCam, 50);
-  document.getElementById('app-body').classList.remove('performance-mode');
-  document.getElementById('mode-text').innerText = 'MODO SHOW';
-  stopScroll();
-  window.scrollTo(0, 0);
-  // Libera apenas Screen Wake Lock API — mantém fallback de áudio/vídeo ativo
-  // para evitar hibernação fora do show também (iOS/Safari precisam disso)
-  if (_wakeLock) { try { _wakeLock.release(); } catch(e) {} _wakeLock = null; }
-  limparShowEvento();
-  const _b = document.getElementById('perf-evento-badge');
-  if (_b) _b.style.display = 'none';
-  broadcastEstado();
-  _frasesAtualizarVisibilidade();
-  requestAnimationFrame(function() {
-    setTimeout(function() {
-      document.querySelectorAll('.chord-area').forEach(function(ta) {
-        ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px';
-      });
-    }, 80);
-  });
-  // Guarda timestamp de saida — impede ghost click reativar o show por 600ms
-  _showReentryGuardMs = Date.now();
-  // Bloqueia pointer-events no botao por 600ms como camada extra de protecao
-  var _pbp = document.querySelector('.perf-bottom-panel');
-  if (_pbp) {
-    _pbp.style.pointerEvents = 'none';
-    setTimeout(function() { _pbp.style.pointerEvents = ''; }, 600);
+  if (window._showExitInProgress) return;
+  window._showExitInProgress = true;
+  var app = document.getElementById('app-body');
+  try {
+    var alerta = document.getElementById('show-proxima-alerta');
+    if (alerta) alerta.classList.remove('show');
+    if (_alertaProximaTimer) { clearTimeout(_alertaProximaTimer); _alertaProximaTimer = null; }
+    try { _salvarHistoricoShow(); } catch(e) {}
+    if (showSetlistEventoId != null) window._lastShowEventoId = showSetlistEventoId;
+    try { stopScroll(); } catch(e) {
+      try { _setScroll(0); } catch(_) {}
+      if (typeof scrollInterval !== 'undefined' && scrollInterval && scrollInterval !== true) clearInterval(scrollInterval);
+      scrollInterval = null;
+    }
+    if (app) app.classList.remove('performance-mode');
+    var modeText = document.getElementById('mode-text');
+    if (modeText) modeText.innerText = 'MODO SHOW';
+    try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch(e) { window.scrollTo(0, 0); }
+    try { liberarWakeLock(); } catch(e) {}
+    try { limparShowEvento(); } catch(e) {}
+    var badge = document.getElementById('perf-evento-badge');
+    if (badge) badge.style.display = 'none';
+    var painel = document.getElementById('frases-prontas-painel');
+    if (painel) painel.style.display = 'none';
+    _frasesPainelAberto = false;
+    var confirm = document.getElementById('_confirm-sair-show');
+    if (confirm) confirm.remove();
+    try { broadcastEstado(); } catch(e) {}
+    try { _frasesAtualizarVisibilidade(); } catch(e) {}
+    requestAnimationFrame(function() {
+      setTimeout(function() {
+        document.querySelectorAll('.chord-area').forEach(function(ta) {
+          ta.style.height = 'auto';
+          ta.style.height = ta.scrollHeight + 'px';
+        });
+      }, 80);
+    });
+    _showIniciadoEm = 0;
+    _showReentryGuardMs = Date.now();
+    var bottomPanel = document.querySelector('.perf-bottom-panel');
+    if (bottomPanel) {
+      bottomPanel.style.pointerEvents = 'none';
+      setTimeout(function() { bottomPanel.style.pointerEvents = ''; }, 600);
+    }
+  } finally {
+    setTimeout(function() { window._showExitInProgress = false; }, 650);
   }
 }
 
@@ -17751,32 +17761,31 @@ function liberarWakeLock() {
 
 // Re-ativa ao voltar ao tab ou desbloquear ecrã
 document.addEventListener('visibilitychange', function() {
-  if (document.visibilityState === 'visible') {
-    // Re-adquire Screen Wake Lock API se foi perdido pelo sistema
-    if (!_wakeLock && 'wakeLock' in navigator && navigator.wakeLock) {
-      navigator.wakeLock.request('screen').then(function(lock) {
-        _wakeLock = lock;
-        lock.addEventListener('release', function() { _wakeLock = null; });
-      }).catch(function() {});
-    }
-    // Re-ativa vídeo fallback iOS se parou
-    if (_noSleepVideo && _noSleepVideo.paused) {
-      _noSleepVideo.play().catch(function() {});
-    }
-    // Reconecta AudioContext do WakeLock se o sistema suspendeu
-    if (_audioWakeLockCtx && _audioWakeLockCtx.state === 'suspended') {
-      _audioWakeLockCtx.resume().catch(function() {});
-    }
-    // Fallback completamente destruído (ex: saiu do show) — relança tudo
-    if (!_wakeLock && !_noSleepVideo && !_audioWakeLockCtx && !_wakeLockTimer) {
-      ativarWakeLock();
-    }
+  var app = document.getElementById('app-body');
+  var showAtivo = !!(app && app.classList.contains('performance-mode'));
+  if (!showAtivo) {
+    if (_wakeLock || _noSleepVideo || _audioWakeLockCtx || _wakeLockTimer) liberarWakeLock();
+    return;
   }
+  if (document.visibilityState !== 'visible') return;
+  if (!_wakeLock && 'wakeLock' in navigator && navigator.wakeLock) {
+    navigator.wakeLock.request('screen').then(function(lock) {
+      var atual = document.getElementById('app-body');
+      if (!atual || !atual.classList.contains('performance-mode')) {
+        lock.release().catch(function() {});
+        return;
+      }
+      _wakeLock = lock;
+      lock.addEventListener('release', function() { _wakeLock = null; });
+    }).catch(function() {});
+  }
+  if (_noSleepVideo && _noSleepVideo.paused) _noSleepVideo.play().catch(function() {});
+  if (_audioWakeLockCtx && _audioWakeLockCtx.state === 'suspended') _audioWakeLockCtx.resume().catch(function() {});
+  if (!_wakeLock && !_noSleepVideo && !_audioWakeLockCtx && !_wakeLockTimer) ativarWakeLock();
 });
 
 window.addEventListener('load', function() {
-  // Activa Wake Lock ao abrir o app
-  ativarWakeLock();
+  // Wake Lock é ativado somente ao entrar no modo show.
   renderNotifPanel();
   atualizarBadge();
   verificarAtualizacoes();
