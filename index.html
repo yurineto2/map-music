@@ -1516,8 +1516,38 @@ async function obFazerLogin() {
     return;
   }
 
-  // Login OK — carregar perfil do Firestore
+  // Login OK — identificar primeiro uma sessão administrativa autenticada.
   const uid = result.uid;
+  let claims = {};
+  try {
+    const partesToken = (result.idToken || '').split('.');
+    if (partesToken.length === 3) {
+      const payloadB64 = partesToken[1].replace(/-/g, '+').replace(/_/g, '/');
+      const payloadJson = decodeURIComponent(atob(payloadB64).split('').map(function(c) {
+        return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
+      }).join(''));
+      claims = JSON.parse(payloadJson);
+    }
+  } catch(e) {
+    claims = {};
+  }
+
+  // A reivindicação vem no ID token emitido pelo Firebase.
+  // A leitura do payload aqui serve somente para direcionar a interface;
+  // a autorização real de operações privilegiadas deve continuar nas regras/backend.
+  if (claims.admin === true) {
+    try {
+      _adminEntrar();
+      if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+      if (typeof showToast === 'function') showToast('Acesso administrativo reconhecido');
+    } catch(e) {
+      if (msg) msg.textContent = 'Login administrativo reconhecido, mas não foi possível abrir o painel. Tente novamente.';
+      if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    }
+    return;
+  }
+
+  // Usuários comuns seguem para a leitura normal do próprio perfil.
   let perfil = null;
   try {
     perfil = await window._fb.carregarPerfilPorUid(uid, result.idToken);
