@@ -814,7 +814,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       if (!(await _sessionEhAdmin())) return { ok: false, code: 'ADMIN_REQUIRED' };
       let users;
       try {
-        users = await this.listarTodosUsuarios(limite || 200);
+        users = await this.listarTodosUsuarios(limite || 200, true);
       } catch(e) {
         return { ok: false, code: 'READ_FAILED' };
       }
@@ -1672,19 +1672,29 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return []; }
     },
 
-    async listarTodosUsuarios(limite) {
+    async listarTodosUsuarios(limite, propagarErro) {
       try {
         if (!(await _sessionEhAdmin())) return [];
         const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
           + '/databases/(default)/documents/usuarios?pageSize=' + (limite || 200)
           + '&key=' + _API_KEY;
         const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) return [];
+        if (!r.ok) {
+          if (propagarErro) {
+            const erro = new Error('USER_LIST_HTTP_' + r.status);
+            erro.status = r.status;
+            throw erro;
+          }
+          return [];
+        }
         const data = await r.json();
         return (data.documents || []).map(function(doc) {
           return Object.assign({ uid: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
         });
-      } catch(e) { return []; }
+      } catch(e) {
+        if (propagarErro) throw e;
+        return [];
+      }
     },
     async admSetStatus(uid, status) {
       try {
