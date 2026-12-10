@@ -974,12 +974,19 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           + '/databases/(default)/documents/usuarios?pageSize=' + (limite || 200)
           + '&key=' + _API_KEY;
         const r = await _ft(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) return [];
+        if (!r.ok) {
+          const err = new Error('Falha ao listar usuários no Firestore (HTTP ' + r.status + ').');
+          err.status = r.status;
+          throw err;
+        }
         const data = await r.json();
         return (data.documents || []).map(function(doc) {
           return Object.assign({ uid: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
         });
-      } catch(e) { return []; }
+      } catch(e) {
+        if (e && e.status) throw e;
+        throw new Error('Não foi possível consultar os usuários: ' + ((e && e.message) || 'erro de rede') + '.');
+      }
     },
     async admSetStatus(uid, status) {
       try {
