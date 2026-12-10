@@ -518,9 +518,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async carregarPerfilPorUid(uid) {
       if (uid === 'admin_local' || uid === 'admin') return null;
-      try {
-        return await _get('usuarios/' + uid);
-      } catch(e) { return null; }
+      // Distingue documento inexistente (404) de falha de autenticação, permissão ou rede.
+      var resultado = await _getComRetry('usuarios/' + uid, 2);
+      return resultado.encontrado ? resultado.data : null;
     },
 
 
@@ -1621,7 +1621,18 @@ async function obFazerLogin() {
   }
 
   let perfil = null;
-  try { perfil = await window._fb.carregarPerfilPorUid(uid); } catch(e) {}
+  try {
+    perfil = await window._fb.carregarPerfilPorUid(uid);
+  } catch(e) {
+    var detalhePerfil = e && e.status === 403
+      ? 'O Firestore negou a consulta do perfil (403). Verifique a autorização da conta.'
+      : e && e.status === 401
+      ? 'A sessão Firebase expirou. Entre novamente.'
+      : 'Não foi possível consultar seu perfil no Firestore. Verifique a conexão e tente novamente.';
+    if (msg) msg.textContent = detalhePerfil;
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    return;
+  }
 
   if (perfil && perfil.nome) {
     // ── BLOQUEIO: verificar status antes de dar acesso ──
@@ -18932,7 +18943,7 @@ async function admBuscarPorEmail() {
     var encontrado = _admCache.find(function(u){ return (u.email||'').toLowerCase() === email; });
     // Se não achou no cache, busca no Firestore
     if (!encontrado) {
-      var todos = await window._fb.admListarTodos ? await window._fb.admListarTodos() : [];
+      var todos = await window._fb.listarTodosUsuarios(500);
       encontrado = todos.find(function(u){ return (u.email||'').toLowerCase() === email; });
     }
     if (!encontrado) {
