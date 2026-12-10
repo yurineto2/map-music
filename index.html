@@ -866,27 +866,42 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       }
       if (conflitos.length) return { ok: false, code: 'CONFLICT', existentes: existentes, ignorados: ignorados, conflitos: conflitos };
 
-      let criados = 0;
-      for (const item of pendentes) {
-        const path = 'nomes_usuarios/' + encodeURIComponent(item.nome);
-        try {
-          const create = await _ftFirestore(_url(path, '&currentDocument.exists=false'), {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ fields: _toFirestore({ uid: item.uid, criadoEm: Date.now() }) })
-          });
-          if (create.ok) {
-            criados++;
-          } else if (create.status === 409 || create.status === 400) {
-            conflitos.push({ nome: item.nome, code: 'RESERVATION_RACE' });
-          } else {
-            return { ok: false, code: create.status === 403 ? 'PERMISSION' : 'WRITE_FAILED', criados: criados, existentes: existentes, ignorados: ignorados };
-          }
-        } catch(e) {
-          return { ok: false, code: 'NETWORK', criados: criados, existentes: existentes, ignorados: ignorados };
-        }
+      if (!pendentes.length) {
+        return { ok: true, code: 'OK', criados: 0, existentes: existentes, ignorados: ignorados, conflitos: [] };
       }
-      return { ok: conflitos.length === 0, code: conflitos.length ? 'CONFLICT' : 'OK', criados: criados, existentes: existentes, ignorados: ignorados, conflitos: conflitos };
+
+      // O endpoint commit aplica todas as reservas em uma única operação atômica.
+      // Se qualquer pré-condição falhar, nenhuma reserva deste lote é gravada.
+      const agora = Date.now();
+      const writes = pendentes.map(function(item) {
+        return {
+          update: {
+            name: 'projects/' + _PROJECT + '/databases/(default)/documents/nomes_usuarios/' + item.nome,
+            fields: _toFirestore({ uid: item.uid, criadoEm: agora })
+          },
+          currentDocument: { exists: false }
+        };
+      });
+
+      try {
+        const commit = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ writes: writes })
+        });
+        if (commit.ok) {
+          return { ok: true, code: 'OK', criados: pendentes.length, existentes: existentes, ignorados: ignorados, conflitos: [] };
+        }
+        if (commit.status === 403) {
+          return { ok: false, code: 'PERMISSION', criados: 0, existentes: existentes, ignorados: ignorados };
+        }
+        if (commit.status === 400 || commit.status === 409) {
+          return { ok: false, code: 'CONFLICT', criados: 0, existentes: existentes, ignorados: ignorados, conflitos: [{ code: 'ATOMIC_COMMIT_REJECTED' }] };
+        }
+        return { ok: false, code: 'WRITE_FAILED', criados: 0, existentes: existentes, ignorados: ignorados, conflitos: [] };
+      } catch(e) {
+        return { ok: false, code: 'NETWORK', criados: 0, existentes: existentes, ignorados: ignorados, conflitos: [] };
+      }
     },
 
     async excluirContaRecemCriada() {
