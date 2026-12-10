@@ -500,13 +500,17 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ fields })
         });
-        if (r.ok) return true;
+        if (r.ok) {
+          if (window._fbLastWriteError) window._fbLastWriteError = null;
+          return true;
+        }
         const err = await r.json().catch(() => ({}));
         const code = err.error && err.error.code;
-        // 403 = regras bloqueiam, não adianta tentar novamente
-        if (code === 403 || code === 401) {
-          if (window._DEBUG) console.error('Firebase 403: operação negada pelas regras atuais do Firestore. Revise a regra específica sem ampliar permissões globalmente.');
-          if (typeof showToast === 'function') showToast('Firestore bloqueado (403). Verifique as Regras no Firebase Console.');
+        window._fbLastWriteError = { status: r.status, code: code || r.status, message: err.error && err.error.message || 'Falha ao gravar no Firestore.', path: path };
+        // 401/403 são falhas de autenticação/autorização: não repetir.
+        if (r.status === 401 || r.status === 403 || code === 401 || code === 403) {
+          if (window._DEBUG) console.error('Firestore recusou a gravação:', window._fbLastWriteError);
+          if (typeof showToast === 'function') showToast(r.status === 403 ? 'Firestore bloqueou a operação (403).' : 'Sessão Firebase não autorizada (401).');
           return false;
         }
         if (attempt < retries) await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
@@ -914,10 +918,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async carregarPerfilPorUid(uid) {
       if (!uid || uid === 'admin_local' || uid === 'admin') return null;
-      try {
-        if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) return await _get('usuarios/' + uid);
-        return await _get('perfis_publicos/' + uid);
-      } catch(e) { return null; }
+      // 404 significa perfil inexistente; 401/403/rede devem continuar como erro.
+      // Nunca transformar falha de leitura em "conta sem perfil".
+      if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) return await _get('usuarios/' + uid);
+      return await _get('perfis_publicos/' + uid);
     },
 
     async carregarLinkPerfilAmigo(uid) {
@@ -2560,7 +2564,18 @@ async function obFazerLogin() {
   }
   const uid = result.uid;
   let perfil = null;
-  try { perfil = await window._fb.carregarPerfilPorUid(uid); } catch(e) {}
+  try {
+    perfil = await window._fb.carregarPerfilPorUid(uid);
+  } catch(e) {
+    const status = e && e.status;
+    if (msg) msg.textContent = status === 403
+      ? 'O Firebase recusou a leitura do perfil (403). Nenhuma conta nova foi criada. Verifique as regras do Firestore.'
+      : status === 401
+      ? 'A sessão expirou ou perdeu autorização. Entre novamente.'
+      : 'Não foi possível consultar o perfil no Firebase. Nenhuma conta nova foi criada; tente novamente.';
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    return;
+  }
 
   // Primeiro acesso administrativo: só cria o perfil se a Custom Claim
   // admin=true e o e-mail autorizado coincidirem. Perfil existente é preservado.
@@ -2697,10 +2712,11 @@ async function obFazerLogin() {
       if (typeof renderSetlist === 'function') renderSetlist();
     }, 600);
   } else {
-    // Conta Firebase existe mas sem perfil — vai pro cadastro
-    if (msg) msg.textContent = 'Conta encontrada mas sem perfil. Crie sua conta.';
-    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; }
-    setTimeout(function() { obMostrarAba('cadastro'); }, 600);
+    // A autenticação foi concluída, mas o perfil não existe ou está incompleto.
+    // Não encaminhar para cadastro: isso pode criar uma segunda identidade Auth
+    // e agravar divergências entre UID, perfil e dados já existentes.
+    if (msg) msg.textContent = 'Login autenticado, mas o perfil deste UID não foi encontrado no Firestore. Não crie outra conta. O perfil precisa ser recuperado/vinculado pelo administrador.';
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
   }
 }
 
@@ -21076,7 +21092,15 @@ function admAcao(tipo) {
       if (!ok) {
         btn.disabled = false;
         btn.textContent = 'Tentar novamente';
-        showToast('Não foi possível atualizar. Confira a sessão administrativa e as regras do Firestore.', 'error');
+        var detalhe = window._fbLastWriteError || null;
+        var mensagem = detalhe && (detalhe.status === 403 || detalhe.code === 403)
+          ? 'O Firebase recusou a liberação (403). As regras publicadas precisam permitir atualização de usuarios/{uid} para admin().'
+          : detalhe && (detalhe.status === 401 || detalhe.code === 401)
+          ? 'A sessão perdeu a autorização administrativa (401). Saia e entre novamente com a conta administradora.'
+          : detalhe && detalhe.status
+          ? 'Falha ao gravar no Firestore (HTTP ' + detalhe.status + '). Tente novamente após verificar a conexão.'
+          : 'Não foi possível gravar a liberação. Verifique a conexão e tente novamente.';
+        showToast(mensagem, 'error');
         return;
       }
       await admCarregar();
