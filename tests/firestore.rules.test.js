@@ -648,3 +648,74 @@ test('usuário não pode criar solicitação com campos administrativos extras',
     admin: true
   }));
 });
+
+
+function reservationWrite(nome, uid, criadoEm) {
+  return {
+    update: {
+      name: `projects/${PROJECT_ID}/databases/(default)/documents/nomes_usuarios/${nome}`,
+      fields: {
+        uid: { stringValue: uid },
+        criadoEm: { integerValue: String(criadoEm) }
+      }
+    },
+    currentDocument: { exists: false }
+  };
+}
+
+async function commitReservations(writes) {
+  return fetch(
+    `http://127.0.0.1:8080/v1/projects/${PROJECT_ID}/databases/(default)/documents:commit`,
+    {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer owner',
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ writes })
+    }
+  );
+}
+
+test('commit Firestore cria duas reservas de nome atomicamente no emulador', async () => {
+  const response = await commitReservations([
+    reservationWrite('alice', 'uid-alice', 1000),
+    reservationWrite('bob', 'uid-bob', 2000)
+  ]);
+
+  assert.equal(response.ok, true, `commit falhou: ${response.status} ${await response.text()}`);
+
+  const alice = await testEnv.withSecurityRulesDisabled(context =>
+    getDoc(doc(context.firestore(), 'nomes_usuarios/alice'))
+  );
+  const bob = await testEnv.withSecurityRulesDisabled(context =>
+    getDoc(doc(context.firestore(), 'nomes_usuarios/bob'))
+  );
+
+  assert.equal(alice.exists(), true);
+  assert.equal(alice.data().uid, 'uid-alice');
+  assert.equal(bob.exists(), true);
+  assert.equal(bob.data().uid, 'uid-bob');
+});
+
+test('commit Firestore rejeita conflito sem gravar parcialmente outra reserva', async () => {
+  await seed('nomes_usuarios/bob', { uid: 'uid-original', criadoEm: 500 });
+
+  const response = await commitReservations([
+    reservationWrite('alice', 'uid-alice', 1000),
+    reservationWrite('bob', 'uid-novo', 2000)
+  ]);
+
+  assert.equal(response.ok, false, 'commit deveria falhar porque bob já existe');
+
+  const alice = await testEnv.withSecurityRulesDisabled(context =>
+    getDoc(doc(context.firestore(), 'nomes_usuarios/alice'))
+  );
+  const bob = await testEnv.withSecurityRulesDisabled(context =>
+    getDoc(doc(context.firestore(), 'nomes_usuarios/bob'))
+  );
+
+  assert.equal(alice.exists(), false, 'alice não pode ser criada parcialmente');
+  assert.equal(bob.exists(), true);
+  assert.equal(bob.data().uid, 'uid-original', 'a reserva preexistente deve permanecer intacta');
+});
