@@ -18702,70 +18702,105 @@ function admAcao(tipo) {
   var nomeU = '@' + (u.nomeUsuario || u.nome || 'usuario');
 
   var cfg = {
+    liberar:     { titulo: 'Liberar acesso por 35 dias', msg: 'Liberar o acesso de ' + nomeU + ' por 35 dias?', cor: '#0A9E6E', processando: 'Liberando...' },
+    renovar:     { titulo: 'Renovar acesso por 35 dias', msg: 'Adicionar mais 35 dias de acesso para ' + nomeU + '?', cor: '#8a5cf6', processando: 'Renovando...' },
     bloquear:    { titulo: 'Bloquear usuario',    msg: 'Bloquear ' + nomeU + '? O acesso sera impedido ate restauracao.', cor: '#ffaa00' },
-    banir:       { titulo: 'Banir usuario',        msg: 'Banir ' + nomeU + ' permanentemente? Esta acao e grave e definitiva.', cor: '#ff4444' },
-    desbloquear: { titulo: 'Restaurar acesso',     msg: 'Restaurar o acesso de ' + nomeU + '?', cor: '#0A9E6E' },
-    remover:     { titulo: 'Remover conta',        msg: 'Remover a conta de ' + nomeU + '? Todos os dados serao apagados. Irreversivel!', cor: '#ff4444' }
+    banir:       { titulo: 'Banir usuario',       msg: 'Banir ' + nomeU + ' permanentemente? Esta acao e grave e definitiva.', cor: '#ff4444' },
+    desbloquear: { titulo: 'Restaurar acesso',    msg: 'Restaurar o acesso de ' + nomeU + '?', cor: '#0A9E6E' },
+    remover:     { titulo: 'Remover conta',       msg: 'Remover a conta de ' + nomeU + '? Todos os dados serao apagados. Irreversivel!', cor: '#ff4444' }
   };
   var c = cfg[tipo] || { titulo: 'Confirmar', msg: 'Confirmar acao?', cor: '#fff' };
 
-  // Modal de confirmacao proprio (confirm() nativo falha em iOS dentro de modais)
+  // A confirmação precisa ficar acima do painel individual (z-index 99999999).
   var overlay = document.createElement('div');
   overlay.style.cssText = _overlayBg();
+  overlay.style.position = 'fixed';
+  overlay.style.inset = '0';
+  overlay.style.zIndex = '100000001';
+  overlay.style.display = 'flex';
+  overlay.style.alignItems = 'center';
+  overlay.style.justifyContent = 'center';
+  overlay.style.pointerEvents = 'auto';
   overlay.innerHTML =
     '<div style="' + _boxBg('padding:24px 20px;width:100%;max-width:320px;display:flex;flex-direction:column;gap:14px;') + '">'
   + '<div style="font-size:15px;font-weight:900;color:#fff;">' + c.titulo + '</div>'
-  + '<div style="font-size:13px;color:rgba(255,255,255,0.5);line-height:1.5;">' + c.msg + '</div>'
+  + '<div style="font-size:13px;color:rgba(255,255,255,0.65);line-height:1.5;">' + c.msg + '</div>'
   + '<div style="display:flex;gap:10px;margin-top:4px;">'
-  + '<button id="_adm-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>'
-  + '<button id="_adm-confirm" style="flex:2;padding:12px;border-radius:12px;background:' + c.cor + ';border:none;color:' + (tipo==='desbloquear'?'#000':'#fff') + ';font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Confirmar</button>'
+  + '<button id="_adm-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.7);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>'
+  + '<button id="_adm-confirm" style="flex:2;padding:12px;border-radius:12px;background:' + c.cor + ';border:none;color:#fff;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Confirmar</button>'
   + '</div></div>';
   document.body.appendChild(overlay);
 
-  document.getElementById('_adm-cancel').onclick = function() { overlay.remove(); };
-  document.getElementById('_adm-confirm').onclick = async function() {
-    overlay.remove();
-    admFecharAcao();
-    if (!window._fb) { showToast('Firebase nao disponivel'); return; }
+  var cancelBtn = document.getElementById('_adm-cancel');
+  var confirmBtn = document.getElementById('_adm-confirm');
+  cancelBtn.onclick = function() { overlay.remove(); };
+  confirmBtn.onclick = async function() {
+    if (confirmBtn.disabled) return;
+    confirmBtn.disabled = true;
+    cancelBtn.disabled = true;
+    confirmBtn.textContent = c.processando || 'Processando...';
+    confirmBtn.style.opacity = '0.7';
 
-    if (tipo === 'remover') {
-      showToast('Removendo...');
-      var ok = await window._fb.admRemoverConta(u.uid);
-      if (ok) {
-        _admCache = _admCache.filter(function(x){ return x.uid !== u.uid; });
-        admAtualizarStats(); admBuscar();
-        showToast('Conta removida');
-      } else {
-        showToast('Erro ao remover — verifique as regras do Firestore');
+    try {
+      if (!window._fb) throw new Error('Firebase nao disponivel');
+
+      if (tipo === 'liberar' || tipo === 'renovar') {
+        var expiraEm = Date.now() + (35 * 24 * 3600 * 1000);
+        var okAcesso = await window._fb.admSetAcesso(u.uid, 'ativo', expiraEm);
+        if (!okAcesso) {
+          overlay.remove();
+          showToast('Não foi possível atualizar o acesso. Verifique a conexão e as permissões do Firestore.');
+          return;
+        }
+
+        var idxAcesso = _admCache.findIndex(function(x) { return x.uid === u.uid; });
+        if (idxAcesso >= 0) {
+          _admCache[idxAcesso].status = 'ativo';
+          _admCache[idxAcesso].acessoExpiraEm = expiraEm;
+        }
+        u.status = 'ativo';
+        u.acessoExpiraEm = expiraEm;
+        _admSelected = u;
+        overlay.remove();
+        admAtualizarStats();
+        admBuscar();
+        admAbrirAcao(u);
+        showToast((tipo === 'liberar' ? 'Acesso liberado até ' : 'Acesso renovado até ') + new Date(expiraEm).toLocaleDateString('pt-BR'), 'success');
+        return;
       }
-      return;
-    }
 
-    if (tipo === 'liberar' || tipo === 'renovar') {
-      var _35dias = Date.now() + (35 * 24 * 3600 * 1000);
-      var ok3 = await window._fb.admSetAcesso(u.uid, 'ativo', _35dias);
-      if (ok3) {
-        var idx3 = _admCache.findIndex(function(x){ return x.uid === u.uid; });
-        if (idx3 >= 0) { _admCache[idx3].status = 'ativo'; _admCache[idx3].acessoExpiraEm = _35dias; }
-        admAtualizarStats(); admBuscar();
-        var expData = new Date(_35dias).toLocaleDateString('pt-BR');
-        showToast(tipo === 'liberar' ? 'Acesso liberado até ' + expData : 'Renovado até ' + expData, 'success');
-      } else {
-        showToast('Erro ao atualizar acesso');
+      if (tipo === 'remover') {
+        var okRemover = await window._fb.admRemoverConta(u.uid);
+        overlay.remove();
+        if (okRemover) {
+          _admCache = _admCache.filter(function(x) { return x.uid !== u.uid; });
+          admFecharAcao();
+          admAtualizarStats();
+          admBuscar();
+          showToast('Conta removida');
+        } else {
+          showToast('Erro ao remover. Verifique as permissões do Firestore.');
+        }
+        return;
       }
-      return;
-    }
 
-    var novoStatus = tipo==='bloquear' ? 'bloqueado' : tipo==='banir' ? 'banido' : 'ativo';
-    var ok2 = await window._fb.admSetStatus(u.uid, novoStatus);
-    if (ok2) {
-      var idx = _admCache.findIndex(function(x){ return x.uid===u.uid; });
-      if (idx>=0) _admCache[idx].status = novoStatus;
-      admAtualizarStats(); admBuscar();
-      var msgs = { bloqueado:'Usuario bloqueado', banido:'Usuario banido', ativo:'Acesso restaurado' };
-      showToast(msgs[novoStatus] || 'Atualizado');
-    } else {
-      showToast('Erro ao atualizar status');
+      var novoStatus = tipo === 'bloquear' ? 'bloqueado' : tipo === 'banir' ? 'banido' : 'ativo';
+      var okStatus = await window._fb.admSetStatus(u.uid, novoStatus);
+      overlay.remove();
+      if (okStatus) {
+        var idxStatus = _admCache.findIndex(function(x) { return x.uid === u.uid; });
+        if (idxStatus >= 0) _admCache[idxStatus].status = novoStatus;
+        admFecharAcao();
+        admAtualizarStats();
+        admBuscar();
+        var msgs = { bloqueado: 'Usuario bloqueado', banido: 'Usuario banido', ativo: 'Acesso restaurado' };
+        showToast(msgs[novoStatus] || 'Atualizado', 'success');
+      } else {
+        showToast('Erro ao atualizar status. Verifique as permissões do Firestore.');
+      }
+    } catch (e) {
+      overlay.remove();
+      showToast('Falha ao processar ação: ' + (e && e.message ? e.message : 'erro desconhecido'));
     }
   };
 }
