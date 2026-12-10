@@ -462,11 +462,25 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       return baseUrl + '?lseg=' + token;
     },
 
-    async carregarPerfilPorUid(uid) {
+    async carregarPerfilPorUid(uid, idToken) {
       if (uid === 'admin_local' || uid === 'admin') return null;
-      try {
-        return await _get('usuarios/' + uid);
-      } catch(e) { return null; }
+      if (!idToken) {
+        var semToken = new Error('AUTH_TOKEN_MISSING');
+        semToken.code = 'AUTH_TOKEN_MISSING';
+        throw semToken;
+      }
+      const r = await _ft(_url('usuarios/' + uid), {
+        method: 'GET',
+        headers: { 'Authorization': 'Bearer ' + idToken }
+      });
+      if (r.status === 404) return null;
+      if (!r.ok) {
+        var erroPerfil = new Error('FIRESTORE_PROFILE_HTTP_' + r.status);
+        erroPerfil.status = r.status;
+        throw erroPerfil;
+      }
+      const d = await r.json();
+      return d.fields ? _fromFirestore(d.fields) : {};
     },
 
 
@@ -1507,7 +1521,18 @@ async function obFazerLogin() {
   // Login OK — carregar perfil do Firestore
   const uid = result.uid;
   let perfil = null;
-  try { perfil = await window._fb.carregarPerfilPorUid(uid); } catch(e) {}
+  try {
+    perfil = await window._fb.carregarPerfilPorUid(uid, result.idToken);
+  } catch(e) {
+    var perfilMsg = e && e.status === 403
+      ? 'Login realizado, mas o Firebase bloqueou a leitura do seu perfil (403). Nenhum cadastro foi alterado.'
+      : e && e.status === 401
+      ? 'Login realizado, mas a autorização para ler seu perfil expirou ou foi recusada. Tente entrar novamente.'
+      : 'Login realizado, mas não foi possível consultar seu perfil. Verifique a conexão e tente novamente.';
+    if (msg) msg.textContent = perfilMsg;
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    return;
+  }
 
   if (perfil && perfil.nome) {
     // ── BLOQUEIO: verificar status antes de dar acesso ──
