@@ -915,10 +915,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async carregarPerfilPorUid(uid) {
       if (!uid || uid === 'admin_local' || uid === 'admin') return null;
-      try {
-        if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) return await _get('usuarios/' + uid);
-        return await _get('perfis_publicos/' + uid);
-      } catch(e) { return null; }
+      if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) {
+        // Distingue perfil realmente inexistente (404) de falha de autorização/rede.
+        // Nunca transformar 401/403 ou falha de rede em "conta sem perfil".
+        const leitura = await _getComRetry('usuarios/' + uid, 2);
+        return leitura.encontrado ? leitura.data : null;
+      }
+      return await _get('perfis_publicos/' + uid);
     },
 
     async carregarLinkPerfilAmigo(uid) {
@@ -2526,7 +2529,20 @@ async function obFazerLogin() {
   }
   const uid = result.uid;
   let perfil = null;
-  try { perfil = await window._fb.carregarPerfilPorUid(uid); } catch(e) {}
+  try {
+    perfil = await window._fb.carregarPerfilPorUid(uid);
+  } catch(e) {
+    const status = e && typeof e.status === 'number' ? e.status : 0;
+    if (msg) {
+      msg.textContent = status === 403
+        ? 'Acesso autenticado, mas o Firebase negou a leitura do perfil (403). O cadastro não será iniciado.'
+        : status === 401
+          ? 'A sessão expirou durante a leitura do perfil. Entre novamente.'
+          : 'Não foi possível confirmar o perfil no Firebase. Verifique a conexão e tente novamente.';
+    }
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    return;
+  }
 
   // Primeiro acesso administrativo: só cria o perfil se a Custom Claim
   // admin=true e o e-mail autorizado coincidirem. Perfil existente é preservado.
