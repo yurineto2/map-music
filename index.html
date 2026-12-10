@@ -16845,7 +16845,52 @@ window.addEventListener('firebase-ready', function() {
     // Escuta solicitações recebidas em tempo real
     _iniciarListenerSolicitacoes();
   }
+  _iniciarListenerCadastrosPendentesAdmin();
 });
+
+let _admCadastrosWatchStarted = false;
+async function _iniciarListenerCadastrosPendentesAdmin() {
+  if (_admCadastrosWatchStarted || !window._fb ||
+      typeof window._fb.sessaoEhAdmin !== 'function' ||
+      typeof window._fb.listarTodosUsuarios !== 'function') return;
+  let autorizado = false;
+  try { autorizado = await window._fb.sessaoEhAdmin(); } catch(e) {}
+  if (!autorizado) return;
+  _admCadastrosWatchStarted = true;
+  const verificar = async function() {
+    try {
+      if (!window._fb || !(await window._fb.sessaoEhAdmin())) return;
+      const usuarios = await window._fb.listarTodosUsuarios(200);
+      if (!Array.isArray(usuarios)) return;
+      usuarios.forEach(function(u) {
+        if (!u || !u.uid || _statusAcessoEfetivo(u) !== 'pendente') return;
+        const nome = u.nome || u.nomeUsuario || u.email || 'Novo usuário';
+        adicionarNotif('alert', 'Nova conta aguardando liberação',
+          nome + ' criou uma conta e aguarda aprovação.',
+          'adm_cadastro_pendente_' + u.uid,
+          { label: 'Ver cadastros pendentes', fn: 'admAbrirCadastrosPendentes()' });
+      });
+    } catch(e) {
+      if (window._DEBUG) console.warn('Falha ao verificar cadastros pendentes:', e);
+    }
+  };
+  verificar();
+  window._admCadastrosWatchTimer = setInterval(verificar, 45000);
+}
+
+async function admAbrirCadastrosPendentes() {
+  if (!(await _adminAutorizado())) {
+    showToast('Acesso administrativo não autorizado.', 'error');
+    return;
+  }
+  const abriu = await adminMostrarAba('painel');
+  if (!abriu) return;
+  await admCarregar();
+  const filtro = document.getElementById('adm-filtro');
+  if (filtro) filtro.value = 'pendentes';
+  admNavSel('usuarios');
+  admBuscar();
+}
 
 function _iniciarListenerSolicitacoes() {
   if (_solicitacoesListener) return;
@@ -20739,6 +20784,7 @@ function admBuscar() {
       if (!haystack.includes(termo)) return false;
     }
     if (filtro === 'ativos')     return !u.status || u.status === 'ativo';
+    if (filtro === 'pendentes')  return _statusAcessoEfetivo(u) === 'pendente';
     if (filtro === 'bloqueados') return u.status === 'bloqueado';
     if (filtro === 'banidos')    return u.status === 'banido';
     return true;
@@ -20931,14 +20977,13 @@ function admAcao(tipo) {
     return;
   }
   var nomeU = '@' + (u.nomeUsuario || u.nome || 'usuario');
-
   var cfg = {
+    liberar:     { titulo: 'Liberar acesso', msg: 'Ativar ' + nomeU + ' por 35 dias?', cor: '#0A9E6E' },
+    renovar:     { titulo: 'Renovar acesso', msg: 'Renovar o acesso de ' + nomeU + ' por mais 35 dias?', cor: '#8b7cf6' },
     bloquear:    { titulo: 'Bloquear usuário', msg: 'Bloquear ' + nomeU + '? O acesso será impedido até a restauração.', cor: '#ffaa00' },
     desbloquear: { titulo: 'Restaurar acesso', msg: 'Restaurar o acesso de ' + nomeU + '? A validade será renovada por 35 dias.', cor: '#0A9E6E' }
   };
-  var c = cfg[tipo] || { titulo: 'Confirmar', msg: 'Confirmar acao?', cor: '#fff' };
-
-  // Modal de confirmacao proprio (confirm() nativo falha em iOS dentro de modais)
+  var c = cfg[tipo];
   var overlay = document.createElement('div');
   overlay.style.cssText = _overlayBg();
   overlay.innerHTML =
@@ -20947,57 +20992,52 @@ function admAcao(tipo) {
   + '<div style="font-size:13px;color:rgba(255,255,255,0.5);line-height:1.5;">' + c.msg + '</div>'
   + '<div style="display:flex;gap:10px;margin-top:4px;">'
   + '<button id="_adm-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>'
-  + '<button id="_adm-confirm" style="flex:2;padding:12px;border-radius:12px;background:' + c.cor + ';border:none;color:' + (tipo==='desbloquear'?'#000':'#fff') + ';font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Confirmar</button>'
+  + '<button id="_adm-confirm" style="flex:2;padding:12px;border-radius:12px;background:' + c.cor + ';border:none;color:#fff;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Confirmar</button>'
   + '</div></div>';
   document.body.appendChild(overlay);
-
   document.getElementById('_adm-cancel').onclick = function() { overlay.remove(); };
   document.getElementById('_adm-confirm').onclick = async function() {
-    overlay.remove();
-    admFecharAcao();
-    if (!window._fb) { showToast('Firebase nao disponivel'); return; }
-
-    if (tipo === 'remover') {
-      showToast('Removendo...');
-      var ok = await window._fb.admRemoverConta(u.uid);
-      if (ok) {
-        _admCache = _admCache.filter(function(x){ return x.uid !== u.uid; });
-        admAtualizarStats(); admBuscar();
-        showToast('Conta removida');
+    var btn = this;
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.textContent = 'Processando...';
+    try {
+      if (!window._fb) throw new Error('Firebase indisponível.');
+      var ok = false;
+      if (tipo === 'liberar' || tipo === 'renovar' || tipo === 'desbloquear') {
+        var expira = Date.now() + (35 * 24 * 3600 * 1000);
+        ok = await window._fb.admSetAcesso(u.uid, 'ativo', expira);
       } else {
-        showToast('Não foi possível concluir a exclusão no servidor');
+        ok = await window._fb.admSetStatus(u.uid, 'bloqueado');
       }
-      return;
-    }
-
-    if (tipo === 'liberar' || tipo === 'renovar' || tipo === 'desbloquear') {
-      var _35dias = Date.now() + (35 * 24 * 3600 * 1000);
-      var ok3 = await window._fb.admSetAcesso(u.uid, 'ativo', _35dias);
-      if (ok3) {
-        var idx3 = _admCache.findIndex(function(x){ return x.uid === u.uid; });
-        if (idx3 >= 0) { _admCache[idx3].status = 'ativo'; _admCache[idx3].acessoExpiraEm = _35dias; }
-        admAtualizarStats(); admBuscar();
-        var expData = new Date(_35dias).toLocaleDateString('pt-BR');
-        showToast(tipo === 'liberar' ? 'Acesso liberado até ' + expData : tipo === 'desbloquear' ? 'Acesso restaurado até ' + expData : 'Renovado até ' + expData, 'success');
-      } else {
-        showToast('Erro ao atualizar acesso');
+      if (!ok) {
+        btn.disabled = false;
+        btn.textContent = 'Tentar novamente';
+        showToast('Não foi possível atualizar. Confira a sessão administrativa e as regras do Firestore.', 'error');
+        return;
       }
-      return;
-    }
-
-    var novoStatus = 'bloqueado';
-    var ok2 = await window._fb.admSetStatus(u.uid, novoStatus);
-    if (ok2) {
-      var idx = _admCache.findIndex(function(x){ return x.uid===u.uid; });
-      if (idx>=0) _admCache[idx].status = novoStatus;
-      admAtualizarStats(); admBuscar();
-      var msgs = { bloqueado:'Usuário bloqueado' };
-      showToast(msgs[novoStatus] || 'Atualizado');
-    } else {
-      showToast('Erro ao atualizar status');
+      await admCarregar();
+      if (tipo === 'liberar' || tipo === 'renovar' || tipo === 'desbloquear') {
+        var notifId = 'adm_cadastro_pendente_' + u.uid;
+        if (typeof notificacoes !== 'undefined') {
+          notificacoes = notificacoes.filter(function(n){ return n.id !== notifId; });
+          salvarNotifs(); renderNotifPanel(); atualizarBadge();
+        }
+      }
+      overlay.remove();
+      admFecharAcao();
+      var expData = new Date(Date.now() + (35 * 24 * 3600 * 1000)).toLocaleDateString('pt-BR');
+      showToast(tipo === 'liberar' ? 'Acesso liberado até ' + expData :
+        tipo === 'desbloquear' ? 'Acesso restaurado até ' + expData :
+        tipo === 'renovar' ? 'Acesso renovado até ' + expData : 'Usuário bloqueado', 'success');
+    } catch(e) {
+      btn.disabled = false;
+      btn.textContent = 'Tentar novamente';
+      showToast('Falha na ação administrativa: ' + (e && e.message ? e.message : 'erro desconhecido'), 'error');
     }
   };
 }
+
 // ── Abrir modal liberar email ─────────────────────────────────────────────────
 function admAbrirLiberarEmail() {
   var overlay = document.createElement('div');
@@ -21565,6 +21605,7 @@ async function _fbFazerBackupAgora(btn) {
     <select id="adm-filtro" onchange="admBuscar()"
       style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;color:rgba(255,255,255,0.6);font-size:11px;font-weight:700;padding:9px 10px;font-family:inherit;cursor:pointer;outline:none;flex-shrink:0;">
       <option value="todos">Todos</option>
+      <option value="pendentes">Pendentes</option>
       <option value="ativos">Ativos</option>
       <option value="bloqueados">Bloqueados</option>
       <option value="banidos">Banidos</option>
