@@ -914,10 +914,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async carregarPerfilPorUid(uid) {
       if (!uid || uid === 'admin_local' || uid === 'admin') return null;
-      try {
-        if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) return await _get('usuarios/' + uid);
-        return await _get('perfis_publicos/' + uid);
-      } catch(e) { return null; }
+      // Para o próprio usuário e para o administrador, diferenciar documento ausente
+      // de falha de autenticação/permissão/rede. Erros não podem virar "conta não encontrada".
+      if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) {
+        var resultado = await _getComRetry('usuarios/' + uid, 2);
+        return resultado.encontrado ? resultado.data : null;
+      }
+      return await _get('perfis_publicos/' + uid);
     },
 
     async carregarLinkPerfilAmigo(uid) {
@@ -979,7 +982,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           }
           const d = await r.json();
           if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-          _sessionIniciar(d);
+          await _sessionIniciar(d);
           return { ok: true, uid: d.localId, idToken: d.idToken };
         } catch(e) {
           const isTimeout = e.message === 'timeout';
@@ -1622,18 +1625,31 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async listarTodosUsuarios(limite) {
-      try {
-        if (!(await _sessionEhAdmin())) return [];
-        const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-          + '/databases/(default)/documents/usuarios?pageSize=' + (limite || 200)
+      if (!(await _sessionEhAdmin())) throw new Error('Acesso administrativo não autorizado.');
+      // Firestore aceita até 1.000 documentos por página; percorre nextPageToken
+      // até o limite solicitado, sem ocultar erros de permissão ou conexão.
+      var maxDocs = Math.max(1, Math.min(5000, Number(limite) || 200));
+      var documentos = [];
+      var pageToken = '';
+      do {
+        var pageSize = Math.min(1000, maxDocs - documentos.length);
+        var url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
+          + '/databases/(default)/documents/usuarios?pageSize=' + pageSize
+          + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '')
           + '&key=' + _API_KEY;
-        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) return [];
-        const data = await r.json();
-        return (data.documents || []).map(function(doc) {
-          return Object.assign({ uid: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
-        });
-      } catch(e) { return []; }
+        var r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+        if (!r.ok) {
+          var err = new Error('Falha ao listar usuários no Firestore (HTTP ' + r.status + ').');
+          err.status = r.status;
+          throw err;
+        }
+        var data = await r.json();
+        documentos = documentos.concat(data.documents || []);
+        pageToken = data.nextPageToken || '';
+      } while (pageToken && documentos.length < maxDocs);
+      return documentos.map(function(doc) {
+        return Object.assign({ uid: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
+      });
     },
     async admSetStatus(uid, status) {
       try {
@@ -1687,7 +1703,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     async admBuscarPorEmail(email) {
       try {
-        var todos = await this.listarTodosUsuarios(500);
+        var todos = await this.listarTodosUsuarios(5000);
         if (!todos || !todos.length) return null;
         var emailLower = (email || '').toLowerCase().trim();
         return todos.find(function(u) {
@@ -16864,7 +16880,7 @@ async function _iniciarListenerCadastrosPendentesAdmin() {
   const verificar = async function() {
     try {
       if (!window._fb || !(await window._fb.sessaoEhAdmin())) return;
-      const usuarios = await window._fb.listarTodosUsuarios(200);
+      const usuarios = await window._fb.listarTodosUsuarios(5000);
       if (!Array.isArray(usuarios)) return;
       usuarios.forEach(function(u) {
         if (!u || !u.uid || _statusAcessoEfetivo(u) !== 'pendente') return;
@@ -20751,7 +20767,7 @@ async function admCarregar() {
   }
   var t0 = Date.now();
   try {
-    var users = await window._fb.listarTodosUsuarios(200);
+    var users = await window._fb.listarTodosUsuarios(5000);
     var elapsed = Date.now() - t0;
     _admCache = Array.isArray(users) ? users.map(function(u) {
       if (u && _statusAcessoEfetivo(u) === 'pendente' && (u.status || 'ativo') === 'ativo') {
@@ -20766,7 +20782,7 @@ async function admCarregar() {
       admBuscar(); // reaplica busca/filtro ativos, em vez de mostrar todos de novo
     }
     if (typeof showToast === 'function' && elapsed > 2000) showToast(_admCache.length + ' usuários em ' + (elapsed/1000).toFixed(1) + 's');
-    if (_admCache.length >= 200 && typeof showToast === 'function') showToast('Mostrando os 200 mais recentes — pode haver mais usuários. Use a busca para achar alguém específico.');
+    if (_admCache.length >= 5000 && typeof showToast === 'function') showToast('Limite de 5.000 usuários atingido. Use a busca para localizar alguém específico.');
   } catch(err) {
     var emsg = (err && err.message) || String(err);
     if (list) list.innerHTML = '<div style="text-align:center;padding:40px 20px;display:flex;flex-direction:column;gap:8px;">'
@@ -20802,7 +20818,7 @@ function admAtualizarStats() {
   var bloq    = _admCache.filter(function(u){ return u.status==='bloqueado'; }).length;
   var ativos  = total - banidos - bloq;
   var el = function(id){ return document.getElementById(id); };
-  if (el('adm-stat-total'))   el('adm-stat-total').textContent   = total >= 200 ? '200+' : total;
+  if (el('adm-stat-total'))   el('adm-stat-total').textContent   = total >= 5000 ? '5.000+' : total;
   if (el('adm-stat-ativos'))  el('adm-stat-ativos').textContent  = ativos;
   if (el('adm-stat-banidos')) el('adm-stat-banidos').textContent = banidos + bloq;
 }
