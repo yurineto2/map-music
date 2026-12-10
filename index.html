@@ -7269,7 +7269,8 @@ body.auth-pending #toast {
   }
   #adm-stat-total { color:#8ab4ff !important; }
   #adm-stat-ativos { color:#e8eefb !important; }
-  #adm-stat-banidos { color:#ff858d !important; }
+  #adm-stat-restritos { color:#ff858d !important; }
+  #adm-stat-pendentes { color:#fbbf24 !important; }
   #admin-painel > div:nth-child(2) {
     background:rgba(10,17,31,.94) !important;
     border-bottom:1px solid rgba(130,165,230,.12) !important;
@@ -20529,46 +20530,33 @@ async function admInicializar() {
   return true;
 }
 
-// Destaca aba ativa na tab bar inferior do admin
-// ── Tab/nav seleção unificada ─────────────────────────────────────────────────
-var _admNavVal2 = '1h'; // validade padrão do link inline
-
+// Navegação simplificada do painel administrativo.
 function admNavSel(id) {
-  var tabs  = ['usuarios','msg','link','email','voltar'];
-  var cores = { usuarios:'#0A9E6E', msg:'cornflowerblue', link:'#fbbf24', email:'#50c8ff', voltar:'rgba(255,255,255,0.4)' };
-  var subs  = ['msg','link','email'];
-
-  // Atualiza visual dos botões
+  var tabs = ['usuarios','msg','manutencao','voltar'];
+  var cores = { usuarios:'#0A9E6E', msg:'cornflowerblue', manutencao:'#fbbf24', voltar:'rgba(255,255,255,0.4)' };
+  var subs = ['msg','manutencao'];
   tabs.forEach(function(t) {
-    var btn  = document.getElementById('adm-tab-' + t);
+    var btn = document.getElementById('adm-tab-' + t);
     if (!btn) return;
-    var ativo = (t === id);
-    btn.style.borderTopColor = ativo ? (cores[t] || '#fff') : 'transparent';
-    var svg  = btn.querySelector('svg');
+    var ativo = t === id;
+    btn.style.borderTopColor = ativo ? cores[t] : 'transparent';
+    var svg = btn.querySelector('svg');
     var span = btn.querySelector('span');
-    if (svg)  svg.setAttribute('stroke',  ativo ? (cores[t] || '#fff') : 'rgba(255,255,255,0.5)');
-    if (span) span.style.color = ativo ? (cores[t] || '#fff') : 'rgba(255,255,255,0.5)';
+    if (svg) svg.setAttribute('stroke', ativo ? cores[t] : 'rgba(255,255,255,0.5)');
+    if (span) span.style.color = ativo ? cores[t] : 'rgba(255,255,255,0.5)';
   });
-
-  // Mostra/oculta sub-painéis
   subs.forEach(function(s) {
     var sub = document.getElementById('adm-sub-' + s);
-    if (sub) sub.style.display = (s === id) ? 'block' : 'none';
+    if (sub) sub.style.display = s === id ? 'block' : 'none';
   });
-
-  // Ajusta padding da lista para sub-painel aberto
   var lista = document.getElementById('adm-user-list');
-  if (lista) lista.style.paddingBottom = (subs.indexOf(id) >= 0) ? '220px' : '80px';
-
-  // Popula destino na mensagem
+  if (lista) lista.style.paddingBottom = subs.indexOf(id) >= 0 ? '250px' : '80px';
   if (id === 'msg') {
     var total = Array.isArray(_admCache) ? _admCache.filter(function(u){ return !u.status || u.status === 'ativo'; }).length : 0;
-    var dest  = document.getElementById('adm-msg-destino');
+    var dest = document.getElementById('adm-msg-destino');
     if (dest) dest.textContent = total ? total + ' usuários ativos' : 'Carregue os usuários primeiro';
   }
 }
-
-// mantido para compatibilidade com código existente
 function admTabSel(id) { admNavSel(id); }
 
 // ── Mensagem global inline ────────────────────────────────────────────────────
@@ -20581,6 +20569,7 @@ async function admEnviarMsgInline() {
   if (!window._fb) { showToast('Firebase indisponível.'); return; }
   var alvo = Array.isArray(_admCache) ? _admCache.filter(function(u){ return !u.status || u.status === 'ativo'; }) : [];
   if (!alvo.length) { showToast('Nenhum usuário ativo encontrado.'); return; }
+  if (!confirm('Enviar este comunicado para ' + alvo.length + ' usuários ativos? Esta ação não pode ser desfeita.')) return;
 
   var prog  = document.getElementById('adm-msg-prog');
   var doneEl= document.getElementById('adm-msg-done');
@@ -20854,14 +20843,15 @@ function admBuscar() {
 }
 
 function admAtualizarStats() {
-  var total   = _admCache.length;
-  var banidos = _admCache.filter(function(u){ return u.status==='banido'; }).length;
-  var bloq    = _admCache.filter(function(u){ return u.status==='bloqueado'; }).length;
-  var ativos  = total - banidos - bloq;
+  var total = _admCache.length;
+  var pendentes = _admCache.filter(function(u){ return u.status === 'pendente'; }).length;
+  var ativos = _admCache.filter(function(u){ return !u.status || u.status === 'ativo'; }).length;
+  var restritos = _admCache.filter(function(u){ return u.status === 'bloqueado' || u.status === 'banido'; }).length;
   var el = function(id){ return document.getElementById(id); };
-  if (el('adm-stat-total'))   el('adm-stat-total').textContent   = total >= 200 ? '200+' : total;
-  if (el('adm-stat-ativos'))  el('adm-stat-ativos').textContent  = ativos;
-  if (el('adm-stat-banidos')) el('adm-stat-banidos').textContent = banidos + bloq;
+  if (el('adm-stat-total')) el('adm-stat-total').textContent = total >= 200 ? '200+' : total;
+  if (el('adm-stat-ativos')) el('adm-stat-ativos').textContent = ativos;
+  if (el('adm-stat-pendentes')) el('adm-stat-pendentes').textContent = pendentes;
+  if (el('adm-stat-restritos')) el('adm-stat-restritos').textContent = restritos;
 }
 
 function admRenderizar(lista) {
@@ -20943,7 +20933,6 @@ function admAbrirAcao(u) {
   if (el('adm-btn-liberar'))    el('adm-btn-liberar').style.display    = isPendente           ? 'flex' : 'none';
   if (el('adm-btn-renovar'))    el('adm-btn-renovar').style.display    = isAtivo              ? 'flex' : 'none';
   if (el('adm-btn-bloquear'))   el('adm-btn-bloquear').style.display   = (status !== 'bloqueado') ? 'flex' : 'none';
-  if (el('adm-btn-banir'))      el('adm-btn-banir').style.display      = (status !== 'banido')    ? 'flex' : 'none';
   if (el('adm-btn-desbloquear'))el('adm-btn-desbloquear').style.display = isBanOuBloq          ? 'flex' : 'none';
   var m = el('modal-adm-acao');
   if (m) m.style.display = 'flex';
@@ -21641,18 +21630,22 @@ async function _fbFazerBackupAgora(btn) {
       <div style="font-size:16px;font-weight:900;color:#fff;letter-spacing:-0.3px;">Administração</div>
       <div style="font-size:10px;color:rgba(255,255,255,0.25);margin-top:2px;letter-spacing:0.5px;">MAP MUSIC PRO · CONTROLE DE USUÁRIOS</div>
     </div>
-    <div style="display:flex;gap:16px;flex-shrink:0;">
-      <div style="text-align:center;">
-        <div id="adm-stat-total" style="font-size:22px;font-weight:900;color:#0A9E6E;line-height:1;">—</div>
-        <div style="font-size:8px;color:rgba(255,255,255,0.25);letter-spacing:1px;margin-top:2px;">TOTAL</div>
+    <div style="display:flex;gap:10px;flex-shrink:0;align-items:center;">
+      <div style="text-align:center;min-width:34px;">
+        <div id="adm-stat-total" style="font-size:20px;font-weight:900;color:#8ab4ff;line-height:1;">—</div>
+        <div style="font-size:8px;color:rgba(255,255,255,0.35);letter-spacing:.6px;margin-top:2px;">TOTAL</div>
       </div>
-      <div style="text-align:center;">
-        <div id="adm-stat-ativos" style="font-size:22px;font-weight:900;color:#fff;line-height:1;">—</div>
-        <div style="font-size:8px;color:rgba(255,255,255,0.25);letter-spacing:1px;margin-top:2px;">ATIVOS</div>
+      <div style="text-align:center;min-width:34px;">
+        <div id="adm-stat-ativos" style="font-size:20px;font-weight:900;color:#0A9E6E;line-height:1;">—</div>
+        <div style="font-size:8px;color:rgba(255,255,255,0.35);letter-spacing:.6px;margin-top:2px;">ATIVOS</div>
       </div>
-      <div style="text-align:center;">
-        <div id="adm-stat-banidos" style="font-size:22px;font-weight:900;color:#ff4444;line-height:1;">—</div>
-        <div style="font-size:8px;color:rgba(255,255,255,0.25);letter-spacing:1px;margin-top:2px;">BANIDOS</div>
+      <div style="text-align:center;min-width:34px;">
+        <div id="adm-stat-pendentes" style="font-size:20px;font-weight:900;color:#fbbf24;line-height:1;">—</div>
+        <div style="font-size:8px;color:rgba(255,255,255,0.35);letter-spacing:.6px;margin-top:2px;">PEND.</div>
+      </div>
+      <div style="text-align:center;min-width:34px;">
+        <div id="adm-stat-restritos" style="font-size:20px;font-weight:900;color:#ff858d;line-height:1;">—</div>
+        <div style="font-size:8px;color:rgba(255,255,255,0.35);letter-spacing:.6px;margin-top:2px;">RESTR.</div>
       </div>
     </div>
    </div>
@@ -21676,7 +21669,6 @@ async function _fbFazerBackupAgora(btn) {
       <option value="bloqueados">Bloqueados</option>
       <option value="banidos">Banidos</option>
     </select>
-    <button id="adm-migrate-usernames-btn" onclick="admMigrarNomesLegados()" style="height:36px;padding:0 9px;border-radius:10px;background:rgba(10,158,110,0.08);border:1px solid rgba(10,158,110,0.2);color:#0A9E6E;cursor:pointer;font-size:10px;font-weight:800;white-space:nowrap;flex-shrink:0;touch-action:manipulation;" title="Proteger os nomes de usuário já cadastrados">Proteger nomes</button>
     <button id="adm-reload-btn" onclick="admCarregar()" style="width:36px;height:36px;border-radius:10px;background:rgba(10,158,110,0.08);border:1px solid rgba(10,158,110,0.2);color:#0A9E6E;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;touch-action:manipulation;" title="Recarregar">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
     </button>
@@ -21703,19 +21695,13 @@ async function _fbFazerBackupAgora(btn) {
       <button id="adm-tab-msg" onclick="admNavSel('msg')"
         style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 4px 9px;background:none;border:none;border-top:2px solid transparent;cursor:pointer;touch-action:manipulation;">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="9" y1="10" x2="15" y2="10"/><line x1="9" y1="14" x2="13" y2="14"/></svg>
-        <span style="font-size:10px;font-weight:800;color:rgba(255,255,255,0.5);letter-spacing:0.3px;">Mensagem</span>
+        <span style="font-size:10px;font-weight:800;color:rgba(255,255,255,0.5);letter-spacing:0.3px;">Comunicados</span>
       </button>
 
-      <button id="adm-tab-link" onclick="admNavSel('link')"
+      <button id="adm-tab-manutencao" onclick="admNavSel('manutencao')"
         style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 4px 9px;background:none;border:none;border-top:2px solid transparent;cursor:pointer;touch-action:manipulation;">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-        <span style="font-size:10px;font-weight:800;color:rgba(255,255,255,0.5);letter-spacing:0.3px;">Link</span>
-      </button>
-
-      <button id="adm-tab-email" onclick="admNavSel('email')"
-        style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:10px 4px 9px;background:none;border:none;border-top:2px solid transparent;cursor:pointer;touch-action:manipulation;">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>
-        <span style="font-size:10px;font-weight:800;color:rgba(255,255,255,0.5);letter-spacing:0.3px;">Liberar</span>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.5)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4L3 18l3 3 5.3-5.3a5 5 0 0 0 6.4-6.4l-3 3-3-3z"/></svg>
+        <span style="font-size:10px;font-weight:800;color:rgba(255,255,255,0.5);letter-spacing:0.3px;">Manutenção</span>
       </button>
 
       <button id="adm-tab-voltar" onclick="adminMostrarAba('app')"
@@ -21751,46 +21737,11 @@ async function _fbFazerBackupAgora(btn) {
       <button onclick="admEnviarMsgInline()" style="width:100%;padding:11px;border-radius:10px;background:rgba(100,149,237,0.15);border:1.5px solid rgba(100,149,237,0.35);color:cornflowerblue;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;margin-bottom:12px;touch-action:manipulation;">Enviar para todos</button>
     </div>
 
-    <!-- Link seguro inline -->
-    <div id="adm-sub-link" style="display:none;border-top:1px solid rgba(251,191,36,0.12);background:#0e0e1a;padding:16px max(16px, calc((100% - 640px) / 2)) 4px;animation:admSubIn 0.18s ease;">
-      <div style="font-size:9px;font-weight:900;letter-spacing:2px;color:rgba(251,191,36,0.6);text-transform:uppercase;margin-bottom:10px;">Link de Acesso Seguro</div>
-      <div style="display:flex;gap:8px;margin-bottom:8px;">
-        <input id="adm-link-codigo" type="text" maxlength="20" placeholder="Código de acesso (mín. 3 chars)"
-          style="flex:1;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:10px;color:#fff;font-size:12px;font-weight:700;padding:9px 12px;outline:none;font-family:monospace;letter-spacing:1px;"
-          onfocus="this.style.borderColor='rgba(251,191,36,0.4)'" onblur="this.style.borderColor='rgba(255,255,255,0.07)'">
-        <button onclick="admGerarCodigoAleatorio2()" title="Gerar aleatório"
-          style="width:36px;height:36px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);color:rgba(255,255,255,0.35);cursor:pointer;font-size:16px;flex-shrink:0;">↻</button>
-      </div>
-      <div style="display:flex;gap:6px;margin-bottom:10px;">
-        <button class="adm-val-btn2 ativo" id="adlv-1h" onclick="admSelVal2('1h')" style="flex:1;padding:7px 4px;border-radius:8px;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.3);color:#fbbf24;font-size:10px;font-weight:800;cursor:pointer;font-family:inherit;">1h</button>
-        <button class="adm-val-btn2"        id="adlv-6h" onclick="admSelVal2('6h')" style="flex:1;padding:7px 4px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);color:rgba(255,255,255,0.3);font-size:10px;font-weight:800;cursor:pointer;font-family:inherit;">6h</button>
-        <button class="adm-val-btn2"        id="adlv-24h" onclick="admSelVal2('24h')" style="flex:1;padding:7px 4px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);color:rgba(255,255,255,0.3);font-size:10px;font-weight:800;cursor:pointer;font-family:inherit;">24h</button>
-        <button class="adm-val-btn2"        id="adlv-7d" onclick="admSelVal2('7d')" style="flex:1;padding:7px 4px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);color:rgba(255,255,255,0.3);font-size:10px;font-weight:800;cursor:pointer;font-family:inherit;">7d</button>
-      </div>
-      <div id="adm-link-resultado" style="display:none;margin-bottom:8px;">
-        <div style="font-size:9px;font-weight:900;letter-spacing:1.5px;color:rgba(34,197,94,0.7);margin-bottom:6px;">Link gerado</div>
-        <div id="adm-link-box" style="background:#000;border:1px solid rgba(34,197,94,0.2);border-radius:8px;padding:10px 12px;font-family:monospace;font-size:10px;color:#22c55e;word-break:break-all;line-height:1.5;margin-bottom:8px;"></div>
-        <div style="display:flex;gap:8px;margin-bottom:8px;">
-          <button onclick="admCopiarLink2()" style="flex:1;padding:9px;border-radius:9px;background:#16a34a;border:none;color:#000;font-size:11px;font-weight:900;cursor:pointer;font-family:inherit;">Copiar</button>
-          <button onclick="admNovoLink2()" style="padding:9px 14px;border-radius:9px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;">Novo</button>
-        </div>
-      </div>
-      <button onclick="admGerarLinkInline()" id="adm-link-gerar-btn"
-        style="width:100%;padding:11px;border-radius:10px;background:rgba(251,191,36,0.12);border:1.5px solid rgba(251,191,36,0.3);color:#fbbf24;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;margin-bottom:12px;touch-action:manipulation;">Gerar Link</button>
-    </div>
-
-    <!-- Liberar email inline -->
-    <div id="adm-sub-email" style="display:none;border-top:1px solid rgba(80,200,255,0.12);background:#0e0e1a;padding:16px max(16px, calc((100% - 640px) / 2)) 4px;animation:admSubIn 0.18s ease;">
-      <div style="font-size:9px;font-weight:900;letter-spacing:2px;color:rgba(80,200,255,0.6);text-transform:uppercase;margin-bottom:10px;">Liberar Email para Novo Cadastro</div>
-      <div style="font-size:11px;color:rgba(255,255,255,0.3);line-height:1.5;margin-bottom:10px;">Busca e remove o registro do Firestore para liberar o e-mail.</div>
-      <input id="adm-lib-email" type="email" inputmode="email" placeholder="email@exemplo.com"
-        style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.04);border:1px solid rgba(80,200,255,0.2);border-radius:10px;color:#fff;font-size:12px;padding:9px 12px;outline:none;font-family:inherit;margin-bottom:8px;"
-        onfocus="this.style.borderColor='rgba(80,200,255,0.5)'" onblur="this.style.borderColor='rgba(80,200,255,0.2)'">
-      <div id="adm-lib-resultado" style="min-height:32px;font-size:11px;color:rgba(255,255,255,0.35);margin-bottom:8px;"></div>
-      <div style="display:flex;gap:8px;margin-bottom:12px;">
-        <button onclick="admLibBuscarInline()" style="flex:1;padding:10px;border-radius:10px;background:rgba(80,200,255,0.1);border:1.5px solid rgba(80,200,255,0.25);color:#50c8ff;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Buscar</button>
-        <button id="adm-lib-remover-btn" onclick="admLibRemoverInline()" style="display:none;flex:1;padding:10px;border-radius:10px;background:rgba(255,50,50,0.12);border:1.5px solid rgba(255,50,50,0.3);color:#ff6666;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Remover</button>
-      </div>
+    <!-- Manutenção administrativa: ações controladas e com confirmação. -->
+    <div id="adm-sub-manutencao" style="display:none;border-top:1px solid rgba(251,191,36,0.12);background:#0e0e1a;padding:16px max(16px, calc((100% - 640px) / 2)) 14px;animation:admSubIn 0.18s ease;">
+      <div style="font-size:9px;font-weight:900;letter-spacing:2px;color:rgba(251,191,36,0.7);text-transform:uppercase;margin-bottom:8px;">Manutenção de cadastros</div>
+      <div style="font-size:11px;color:rgba(255,255,255,0.48);line-height:1.55;margin-bottom:12px;">Protege nomes de usuário já existentes criando reservas permanentes. A rotina verifica conflitos e interrompe a operação quando encontra inconsistências.</div>
+      <button id="adm-migrate-usernames-btn" onclick="admMigrarNomesLegados()" style="width:100%;min-height:44px;padding:11px;border-radius:10px;background:rgba(10,158,110,0.10);border:1px solid rgba(10,158,110,0.25);color:#0A9E6E;cursor:pointer;font-size:12px;font-weight:900;touch-action:manipulation;">Proteger nomes cadastrados</button>
     </div>
 
   </div><!-- fim adm-bottom-nav -->
