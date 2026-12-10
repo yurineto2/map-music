@@ -2256,6 +2256,7 @@ async function terminarOnboarding() {
     nomeUsuario,
     email: _obEmail,
     instrumento: obInstrumentoSelecionado || null,
+    status: 'pendente',
     criadoEm: Date.now(),
     uid,
     profileId,
@@ -2902,12 +2903,53 @@ document.addEventListener('DOMContentLoaded', async function() {
   }
 
   // Após 1.8s: inicia saída do splash E entrada do próximo ecrã em simultâneo
-  setTimeout(function() {
+  setTimeout(async function() {
     document.body.classList.add('pronto');
     if (splash) splash.classList.add('exit');
 
     if (perfil.nome && perfil.nome.trim().length >= 2) {
-      // Utilizador registado — mostra app e aguarda splash terminar antes do PIN
+      // Usuário com conta Firebase: confirmar o status no servidor ANTES de renderizar o app.
+      // Em caso de falha de leitura, bloquear temporariamente em vez de conceder acesso por engano.
+      var uidValidacao = localStorage.getItem('map_uid_v1');
+      if (uidValidacao && window._fb) {
+        var perfilServidor = null;
+        var falhaValidacao = false;
+        try {
+          perfilServidor = await window._fb.carregarPerfilPorUid(uidValidacao);
+        } catch(e) {
+          falhaValidacao = true;
+        }
+        if (falhaValidacao || !perfilServidor) {
+          document.body.classList.add('pronto');
+          if (splash) splash.remove();
+          var avisoAcesso = document.createElement('div');
+          avisoAcesso.id = '_map-access-validation-error';
+          avisoAcesso.style.cssText = 'position:fixed;inset:0;z-index:2147483600;background:#06060c;display:flex;align-items:center;justify-content:center;padding:24px;font-family:inherit;';
+          avisoAcesso.innerHTML = '<div style="width:100%;max-width:340px;text-align:center;background:#111119;border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:26px 22px;"><div style="font-size:17px;font-weight:900;color:#fff;margin-bottom:10px;">Não foi possível confirmar o acesso</div><div style="font-size:13px;line-height:1.6;color:rgba(255,255,255,.58);margin-bottom:18px;">Conecte-se à internet e tente novamente. O aplicativo ficará bloqueado até o servidor confirmar a situação desta conta.</div><button onclick="location.reload()" style="width:100%;padding:12px;border:0;border-radius:10px;background:#0A9E6E;color:#fff;font-size:13px;font-weight:800;">Tentar novamente</button></div>';
+          document.body.appendChild(avisoAcesso);
+          return;
+        }
+        var statusServidor = _statusAcessoEfetivo(perfilServidor);
+        if (statusServidor === 'pendente') {
+          document.body.classList.add('pronto');
+          if (splash) splash.remove();
+          _mostrarTelaPendente(perfilServidor.nome || perfil.nome || '');
+          return;
+        }
+        if (statusServidor === 'banido' || statusServidor === 'bloqueado') {
+          localStorage.removeItem('map_perfil_v1');
+          localStorage.removeItem('map_uid_v1');
+          document.body.classList.add('pronto');
+          if (splash) splash.remove();
+          var avisoBloqueio = document.createElement('div');
+          avisoBloqueio.style.cssText = 'position:fixed;inset:0;z-index:2147483600;background:#06060c;display:flex;align-items:center;justify-content:center;padding:24px;font-family:inherit;';
+          avisoBloqueio.innerHTML = '<div style="width:100%;max-width:340px;text-align:center;background:#111119;border:1px solid rgba(255,80,80,.2);border-radius:18px;padding:26px 22px;"><div style="font-size:17px;font-weight:900;color:#ff6666;margin-bottom:10px;">Conta ' + (statusServidor === 'banido' ? 'banida' : 'bloqueada') + '</div><div style="font-size:13px;line-height:1.6;color:rgba(255,255,255,.58);margin-bottom:18px;">Esta conta não tem autorização para acessar o aplicativo.</div><button onclick="location.reload()" style="width:100%;padding:12px;border:0;border-radius:10px;background:#333;color:#fff;font-size:13px;font-weight:800;">Voltar</button></div>';
+          document.body.appendChild(avisoBloqueio);
+          return;
+        }
+        _lsSet('map_perfil_v1', Object.assign({}, perfil, perfilServidor, { uid: uidValidacao }));
+      }
+      // Somente contas confirmadas como ativas chegam a este ponto.
       _mostrarApp();
       const ov = document.getElementById('onboarding-overlay');
       if (ov) ov.remove();
@@ -2918,31 +2960,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         if (typeof renderNotifPanel === 'function') renderNotifPanel();
       }, 300);
       setTimeout(function() { _verificarPinNaEntrada(); }, 750);
-      // Verificar status em background (sem bloquear UI)
-      // Se bloqueado/banido, fecha o app e mostra mensagem
-      (async function() {
-        try {
-          var uid2 = localStorage.getItem('map_uid_v1');
-          if (!uid2 || !window._fb) return;
-          var pf2 = await window._fb.carregarPerfilPorUid(uid2);
-          if (!pf2) return;
-          var st2 = _statusAcessoEfetivo(pf2);
-          if (st2 === 'pendente') {
-            _mostrarTelaPendente(pf2.nome || '');
-            return;
-          }
-          if (st2 === 'banido' || st2 === 'bloqueado') {
-            localStorage.removeItem('map_perfil_v1');
-            localStorage.removeItem('map_uid_v1');
-            var m2 = st2 === 'banido'
-              ? 'Esta conta foi banida permanentemente.'
-              : 'Esta conta está temporariamente bloqueada.';
-            showToast(m2, 'error');
-            sessionStorage.setItem('map_skip_splash', '1');
-            location.reload();
-          }
-        } catch(e) {}
-      })();
+
     } else {
       // Novo utilizador ou perfil incompleto — onboarding entra junto com saída do splash
       if (perfil.uid && !perfil.nome) {
@@ -15591,6 +15609,8 @@ function _mapNovidadesCheck() {
 function _mapNovidadesMostrar() {
   var prev = document.getElementById('_novidades-splash');
   if (prev) prev.remove();
+  try { localStorage.setItem(_MAP_NOVIDADES_KEY + _MAP_NOVIDADES_VER, '1'); } catch(e) {}
+  return;
 
   var DURACAO = 15000;
   var novidades = [
@@ -20787,7 +20807,7 @@ function admBuscar() {
       var haystack = [(u.nome||''), (u.nomeUsuario||''), (u.email||''), (u.instrumento||'')].join(' ').toLowerCase();
       if (!haystack.includes(termo)) return false;
     }
-    if (filtro === 'ativos')     return !u.status || u.status === 'ativo';
+    if (filtro === 'ativos')     return _statusAcessoEfetivo(u) === 'ativo';
     if (filtro === 'pendentes')  return _statusAcessoEfetivo(u) === 'pendente';
     if (filtro === 'bloqueados') return u.status === 'bloqueado';
     if (filtro === 'banidos')    return u.status === 'banido';
@@ -20800,7 +20820,7 @@ function admAtualizarStats() {
   var total   = _admCache.length;
   var banidos = _admCache.filter(function(u){ return u.status==='banido'; }).length;
   var bloq    = _admCache.filter(function(u){ return u.status==='bloqueado'; }).length;
-  var ativos  = total - banidos - bloq;
+  var ativos  = _admCache.filter(function(u){ return _statusAcessoEfetivo(u) === 'ativo'; }).length;
   var el = function(id){ return document.getElementById(id); };
   if (el('adm-stat-total'))   el('adm-stat-total').textContent   = total >= 200 ? '200+' : total;
   if (el('adm-stat-ativos'))  el('adm-stat-ativos').textContent  = ativos;
