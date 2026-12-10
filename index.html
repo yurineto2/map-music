@@ -1660,18 +1660,32 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async listarTodosUsuarios(limite) {
-      try {
-        if (!(await _sessionEhAdmin())) return [];
-        const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-          + '/databases/(default)/documents/usuarios?pageSize=' + (limite || 200)
+      if (!(await _sessionEhAdmin())) throw new Error('Acesso administrativo não autorizado.');
+      // Paginação explícita: não transforma erro de permissão/rede em lista vazia.
+      var maxDocs = Math.max(1, Math.min(5000, Number(limite) || 200));
+      var documentos = [];
+      var pageToken = '';
+      do {
+        var pageSize = Math.min(1000, maxDocs - documentos.length);
+        var url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
+          + '/databases/(default)/documents/usuarios?pageSize=' + pageSize
+          + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '')
           + '&key=' + _API_KEY;
-        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) return [];
-        const data = await r.json();
-        return (data.documents || []).map(function(doc) {
-          return Object.assign({ uid: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
-        });
-      } catch(e) { return []; }
+        var r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+        if (!r.ok) {
+          var err = new Error('Falha ao listar usuários no Firestore (HTTP ' + r.status + ').');
+          err.status = r.status;
+          throw err;
+        }
+        var data = await r.json();
+        documentos = documentos.concat(data.documents || []);
+        pageToken = data.nextPageToken || '';
+      } while (pageToken && documentos.length < maxDocs);
+      return documentos.map(function(doc) {
+        return Object.assign({ uid: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
+      }).filter(function(user) {
+        return user.uid !== 'admin_local' && user.uid !== 'admin' && user.uid !== 'local';
+      });
     },
     async admSetStatus(uid, status) {
       try {
@@ -2560,7 +2574,26 @@ async function obFazerLogin() {
   }
   const uid = result.uid;
   let perfil = null;
-  try { perfil = await window._fb.carregarPerfilPorUid(uid); } catch(e) {}
+  let erroLeituraPerfil = null;
+  try {
+    perfil = await window._fb.carregarPerfilPorUid(uid);
+  } catch(e) {
+    erroLeituraPerfil = e || new Error('Falha ao consultar perfil.');
+  }
+
+  // Erro de leitura não significa perfil inexistente. Nunca encaminhar uma
+  // conta autenticada para novo cadastro quando o Firestore negar/falhar.
+  if (erroLeituraPerfil) {
+    const status = Number(erroLeituraPerfil.status || 0);
+    const mensagem = status === 403
+      ? 'Login realizado, mas o Firestore bloqueou a leitura do perfil (403). Nenhum cadastro foi criado ou alterado.'
+      : status === 401
+      ? 'Login realizado, mas a autorização para ler o perfil foi recusada (401). Entre novamente.'
+      : 'Login realizado, mas não foi possível consultar o perfil por falha de conexão. Tente novamente.';
+    if (msg) msg.textContent = mensagem;
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    return;
+  }
 
   // Primeiro acesso administrativo: só cria o perfil se a Custom Claim
   // admin=true e o e-mail autorizado coincidirem. Perfil existente é preservado.
@@ -2697,10 +2730,10 @@ async function obFazerLogin() {
       if (typeof renderSetlist === 'function') renderSetlist();
     }, 600);
   } else {
-    // Conta Firebase existe mas sem perfil — vai pro cadastro
-    if (msg) msg.textContent = 'Conta encontrada mas sem perfil. Crie sua conta.';
-    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; }
-    setTimeout(function() { obMostrarAba('cadastro'); }, 600);
+    // Auth confirmou a conta, mas não há perfil associado a este UID.
+    // Não abrir cadastro: isso poderia gerar conta duplicada e separar dados antigos.
+    if (msg) msg.textContent = 'Sua conta foi autenticada, mas o perfil não foi localizado no Firestore. Nenhuma nova conta foi criada. Solicite a recuperação do perfil ao administrador.';
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
   }
 }
 
