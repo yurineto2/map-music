@@ -970,6 +970,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async listarTodosUsuarios(limite) {
       try {
+        // A listagem administrativa exige token Firebase válido; não envia consulta anônima.
+        var tokenAdmin = await _tokenFirestore();
+        if (!tokenAdmin) throw new Error('Sessão Firebase ausente ou expirada. Entre novamente com a conta administrativa.');
         const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
           + '/databases/(default)/documents/usuarios?pageSize=' + (limite || 200)
           + '&key=' + _API_KEY;
@@ -1965,6 +1968,20 @@ document.addEventListener('DOMContentLoaded', function() {
       ov.classList.add('visible');
       _i18nIniciarOnboarding();
     });
+  }
+
+  // A conta administrativa Firebase precisa de uma sessão Auth válida.
+  // Se o refresh token não estiver disponível nesta aba, exige novo login em vez
+  // de abrir um painel administrativo que não conseguirá consultar o Firestore.
+  var _adminFirebaseTemSessao = false;
+  try { _adminFirebaseTemSessao = !!sessionStorage.getItem('map_fb_refresh_v1'); } catch(e) {}
+  if (perfil.isAdmin && perfil.uid === 'VeCm8njSjthdvGYelTcQDR8TyL02' && !_adminFirebaseTemSessao) {
+    if (splash) splash.remove();
+    document.body.classList.add('pronto');
+    _mostrarOnboarding();
+    var _adminLoginMsg = document.getElementById('login-msg');
+    if (_adminLoginMsg) _adminLoginMsg.textContent = 'Sessão administrativa encerrada. Entre novamente com sua conta Firebase.';
+    return;
   }
 
   if (skipSplash) {
