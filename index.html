@@ -974,17 +974,30 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         // A listagem administrativa exige token Firebase válido; não envia consulta anônima.
         var tokenAdmin = await _tokenFirestore();
         if (!tokenAdmin) throw new Error('Sessão Firebase ausente ou expirada. Entre novamente com a conta administrativa.');
-        const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-          + '/databases/(default)/documents/usuarios?pageSize=' + (limite || 200)
-          + '&key=' + _API_KEY;
-        const r = await _ft(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-        if (!r.ok) {
-          const err = new Error('Falha ao listar usuários no Firestore (HTTP ' + r.status + ').');
-          err.status = r.status;
-          throw err;
-        }
-        const data = await r.json();
-        return (data.documents || []).map(function(doc) {
+
+        // Firestore limita cada página a 1.000 documentos. Percorre os tokens seguintes
+        // até atingir o limite solicitado ou não haver mais páginas.
+        var maxDocs = Math.max(1, Math.min(5000, Number(limite) || 200));
+        var documentos = [];
+        var pageToken = '';
+        do {
+          var pageSize = Math.min(1000, maxDocs - documentos.length);
+          var url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
+            + '/databases/(default)/documents/usuarios?pageSize=' + pageSize
+            + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '')
+            + '&key=' + _API_KEY;
+          var r = await _ft(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+          if (!r.ok) {
+            var err = new Error('Falha ao listar usuários no Firestore (HTTP ' + r.status + ').');
+            err.status = r.status;
+            throw err;
+          }
+          var data = await r.json();
+          documentos = documentos.concat(data.documents || []);
+          pageToken = data.nextPageToken || '';
+        } while (pageToken && documentos.length < maxDocs);
+
+        return documentos.map(function(doc) {
           return Object.assign({ uid: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
         });
       } catch(e) {
@@ -18632,7 +18645,7 @@ async function admCarregar() {
   }
   var t0 = Date.now();
   try {
-    var users = await window._fb.listarTodosUsuarios(200);
+    var users = await window._fb.listarTodosUsuarios(5000);
     var elapsed = Date.now() - t0;
     _admCache = Array.isArray(users) ? users : [];
     admAtualizarStats();
@@ -18642,7 +18655,7 @@ async function admCarregar() {
       admBuscar(); // reaplica busca/filtro ativos, em vez de mostrar todos de novo
     }
     if (typeof showToast === 'function' && elapsed > 2000) showToast(_admCache.length + ' usuários em ' + (elapsed/1000).toFixed(1) + 's');
-    if (_admCache.length >= 200 && typeof showToast === 'function') showToast('Mostrando os 200 mais recentes — pode haver mais usuários. Use a busca para achar alguém específico.');
+    if (_admCache.length >= 5000 && typeof showToast === 'function') showToast('Limite de 5.000 usuários atingido. Refine a busca para localizar um cadastro específico.');
   } catch(err) {
     var emsg = (err && err.message) || String(err);
     if (list) list.innerHTML = '<div style="text-align:center;padding:40px 20px;display:flex;flex-direction:column;gap:8px;">'
@@ -18944,7 +18957,7 @@ async function admBuscarPorEmail() {
     var encontrado = _admCache.find(function(u){ return (u.email||'').toLowerCase() === email; });
     // Se não achou no cache, busca no Firestore
     if (!encontrado) {
-      var todos = await window._fb.listarTodosUsuarios(500);
+      var todos = await window._fb.listarTodosUsuarios(5000);
       encontrado = todos.find(function(u){ return (u.email||'').toLowerCase() === email; });
     }
     if (!encontrado) {
