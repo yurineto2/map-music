@@ -1504,8 +1504,54 @@ async function obFazerLogin() {
     return;
   }
 
-  // Login OK — carregar perfil do Firestore
+  // Login OK — reconhecer a conta administrativa real pelo UID e pela custom claim.
+  // A leitura do token abaixo serve apenas para direcionar a interface; a autorização
+  // efetiva das operações administrativas deve continuar protegida pelas regras do servidor.
   const uid = result.uid;
+  var claimsAdmin = null;
+  try {
+    var partesToken = String(result.idToken || '').split('.');
+    if (partesToken.length === 3) {
+      var payloadToken = partesToken[1].replace(/-/g, '+').replace(/_/g, '/');
+      while (payloadToken.length % 4) payloadToken += '=';
+      claimsAdmin = JSON.parse(atob(payloadToken));
+    }
+  } catch(e) { claimsAdmin = null; }
+
+  var ehContaAdministrativa =
+    uid === 'VeCm8njSjthdvGYelTcQDR8TyL02' &&
+    email.toLowerCase() === 'jurandir.cp2@gmail.com' &&
+    claimsAdmin &&
+    claimsAdmin.admin === true &&
+    claimsAdmin.sub === uid &&
+    claimsAdmin.aud === 'map-music-eb8aa' &&
+    claimsAdmin.iss === 'https://securetoken.google.com/map-music-eb8aa';
+
+  if (ehContaAdministrativa) {
+    // Não exige documento de perfil nem cria/edita dados no Firestore.
+    var perfilAdminFirebase = {
+      nome: 'Administrador',
+      nomeUsuario: 'admin',
+      email: email,
+      instrumento: null,
+      uid: uid,
+      profileId: '00000000',
+      isAdmin: true,
+      status: 'ativo'
+    };
+    _lsSet('map_perfil_v1', perfilAdminFirebase);
+    localStorage.setItem('map_uid_v1', uid);
+
+    var onboardingAdmin = document.getElementById('onboarding-overlay');
+    if (onboardingAdmin) onboardingAdmin.classList.add('done');
+    _mostrarApp();
+    if (typeof adminMostrarAba === 'function') adminMostrarAba('painel');
+    if (onboardingAdmin) setTimeout(function() { onboardingAdmin.remove(); }, 400);
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    if (typeof showToast === 'function') showToast('Acesso administrativo reconhecido.');
+    return;
+  }
+
   let perfil = null;
   try { perfil = await window._fb.carregarPerfilPorUid(uid); } catch(e) {}
 
