@@ -13460,76 +13460,104 @@ function iniciarPad(el) {
     });
 
   } else if (padTipoAtual === 'shimmer') {
-    // Shimmer Cloud: fundamentais macias com harmônicos superiores filtrados.
-    volScale = 0.27;
-    wet.gain.value = 0.78;
-    const shimmerLfo=ctx.createOscillator(); shimmerLfo.type='sine'; shimmerLfo.frequency.value=0.085;
-    const shimmerAmt=ctx.createGain(); shimmerAmt.gain.value=0.035;
-    shimmerLfo.connect(shimmerAmt); shimmerAmt.connect(master.gain); shimmerLfo.start(now); oscs.push(shimmerLfo);
-    const air=ctx.createBiquadFilter(); air.type='lowpass'; air.frequency.value=5200; air.Q.value=0.35; air.connect(master);
+    // Shimmer Cloud: cama fundamental, oitavas arejadas e brilho harmônico difuso.
+    volScale = 0.24;
+    wet.gain.value = 0.88;
+    const drift = ctx.createOscillator(); drift.type='sine'; drift.frequency.value=0.047;
+    const driftGain = ctx.createGain(); driftGain.gain.value=7;
+    drift.connect(driftGain); drift.start(now); oscs.push(drift);
+    const air = ctx.createBiquadFilter(); air.type='lowpass'; air.frequency.value=6800; air.Q.value=0.32;
+    const body = ctx.createBiquadFilter(); body.type='highpass'; body.frequency.value=135; body.Q.value=0.35;
+    body.connect(air); air.connect(master);
     [
-      {m:1,g:0.22,d:-2,p:-0.45},{m:2,g:0.09,d:3,p:0.45},
-      {m:3,g:0.035,d:-4,p:-0.2},{m:4,g:0.014,d:5,p:0.2}
+      {m:1,d:-3,g:0.115,p:-0.62,t:'sine'},{m:1,d:3,g:0.115,p:0.62,t:'sine'},
+      {m:2,d:-5,g:0.052,p:-0.38,t:'sine'},{m:2,d:5,g:0.052,p:0.38,t:'sine'},
+      {m:3,d:-7,g:0.018,p:0.72,t:'sine'},{m:4,d:6,g:0.009,p:-0.72,t:'sine'},
+      {m:0.5,d:0,g:0.075,p:0,t:'triangle'}
     ].forEach(v=>{
-      const o=ctx.createOscillator(); o.type='sine'; o.frequency.value=freq*v.m; o.detune.value=v.d;
+      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o.detune.value=v.d;
+      driftGain.connect(o.detune);
       const g=ctx.createGain(); g.gain.value=v.g;
       const pan=ctx.createStereoPanner(); pan.pan.value=v.p;
+      o.connect(g); g.connect(pan); pan.connect(body); o.start(now); oscs.push(o);
+    });
+    // Camada de ar com modulação lenta, sem ataque percussivo.
+    [5,7].forEach((m,i)=>{
+      const o=ctx.createOscillator(); o.type='sine'; o.frequency.value=freq*m; o.detune.value=i?4:-4;
+      const g=ctx.createGain(); g.gain.value=i?0.0035:0.005;
+      const pan=ctx.createStereoPanner(); pan.pan.value=i?0.55:-0.55;
       o.connect(g); g.connect(pan); pan.connect(air); o.start(now); oscs.push(o);
     });
 
   } else if (padTipoAtual === 'vocalair') {
-    // Vocal Air: formantes vocais sutis, sem amostra vocal ou frase reconhecível.
-    volScale = 0.30;
-    wet.gain.value = 0.70;
-    const drift=ctx.createOscillator(); drift.type='sine'; drift.frequency.value=0.16;
-    const driftGain=ctx.createGain(); driftGain.gain.value=2.1;
-    drift.connect(driftGain); drift.start(now); oscs.push(drift);
+    // Vocal Air: conjunto de vozes sintéticas com formantes em camadas e deriva orgânica.
+    volScale = 0.27;
+    wet.gain.value = 0.86;
+    const vibrato=ctx.createOscillator(); vibrato.type='sine'; vibrato.frequency.value=0.19;
+    const vibratoGain=ctx.createGain(); vibratoGain.gain.value=3.1;
+    vibrato.connect(vibratoGain); vibrato.start(now); oscs.push(vibrato);
+    const warmth=ctx.createBiquadFilter(); warmth.type='lowpass'; warmth.frequency.value=4300; warmth.Q.value=0.35; warmth.connect(master);
     [
-      {m:1,d:-6,f:480,q:1.0,g:0.12,p:-0.62,t:'triangle'},
-      {m:1,d:5,f:720,q:1.1,g:0.13,p:0.62,t:'sine'},
-      {m:2,d:-3,f:1120,q:0.9,g:0.045,p:-0.22,t:'sine'},
-      {m:2,d:4,f:1480,q:0.8,g:0.035,p:0.22,t:'triangle'}
+      {m:0.5,d:-4,f:310,q:0.7,g:0.075,p:-0.68,t:'sine'},
+      {m:1,d:-8,f:510,q:1.05,g:0.105,p:-0.62,t:'triangle'},
+      {m:1,d:0,f:650,q:0.9,g:0.12,p:0,t:'sine'},
+      {m:1,d:8,f:790,q:1.0,g:0.105,p:0.62,t:'triangle'},
+      {m:2,d:-5,f:1080,q:0.85,g:0.035,p:-0.34,t:'sine'},
+      {m:2,d:5,f:1320,q:0.9,g:0.035,p:0.34,t:'sine'},
+      {m:3,d:2,f:1850,q:0.7,g:0.012,p:0.5,t:'sine'}
     ].forEach(v=>{
       const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o.detune.value=v.d;
-      driftGain.connect(o.detune);
+      vibratoGain.connect(o.detune);
       const form=ctx.createBiquadFilter(); form.type='bandpass'; form.frequency.value=v.f; form.Q.value=v.q;
       const g=ctx.createGain(); g.gain.value=v.g;
       const pan=ctx.createStereoPanner(); pan.pan.value=v.p;
-      o.connect(form); form.connect(g); g.connect(pan); pan.connect(master); o.start(now); oscs.push(o);
+      o.connect(form); form.connect(g); g.connect(pan); pan.connect(warmth); o.start(now); oscs.push(o);
     });
 
   } else if (padTipoAtual === 'analogwarm') {
-    // Analog Warmth: saws muito filtradas, batimento lento e corpo quente.
-    volScale = 0.32;
-    wet.gain.value = 0.52;
-    const filter=ctx.createBiquadFilter(); filter.type='lowpass'; filter.frequency.value=680; filter.Q.value=0.55;
-    filter.frequency.linearRampToValueAtTime(1450,now+4.5); filter.connect(master);
-    const lfo=ctx.createOscillator(); lfo.type='sine'; lfo.frequency.value=0.09;
-    const lfoGain=ctx.createGain(); lfoGain.gain.value=260;
-    lfo.connect(lfoGain); lfoGain.connect(filter.frequency); lfo.start(now); oscs.push(lfo);
-    [-11,-5,0,5,11].forEach((d,i)=>{
-      const o=ctx.createOscillator(); o.type=i===2?'triangle':'sawtooth'; o.frequency.value=freq*(i===0||i===4?0.5:1); o.detune.value=d;
-      const lp=ctx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=1250; lp.Q.value=0.35;
-      const g=ctx.createGain(); g.gain.value=0.045;
-      const pan=ctx.createStereoPanner(); pan.pan.value=(i-2)*0.34;
+    // Analog Warmth: sub controlado, ensemble de cordas analógicas e filtro em movimento lento.
+    volScale = 0.29;
+    wet.gain.value = 0.66;
+    const filter=ctx.createBiquadFilter(); filter.type='lowpass'; filter.frequency.setValueAtTime(760,now);
+    filter.frequency.linearRampToValueAtTime(1550,now+8); filter.Q.value=0.42; filter.connect(master);
+    const motion=ctx.createOscillator(); motion.type='sine'; motion.frequency.value=0.065;
+    const motionGain=ctx.createGain(); motionGain.gain.value=190;
+    motion.connect(motionGain); motionGain.connect(filter.frequency); motion.start(now); oscs.push(motion);
+    const sub=ctx.createOscillator(); sub.type='sine'; sub.frequency.value=freq*0.5;
+    const subGain=ctx.createGain(); subGain.gain.value=0.075;
+    const subFilter=ctx.createBiquadFilter(); subFilter.type='lowpass'; subFilter.frequency.value=230;
+    sub.connect(subFilter); subFilter.connect(subGain); subGain.connect(master); sub.start(now); oscs.push(sub);
+    [-13,-8,-3,3,8,13].forEach((d,i)=>{
+      const o=ctx.createOscillator(); o.type=i===2||i===3?'triangle':'sawtooth';
+      o.frequency.value=freq; o.detune.value=d;
+      const lp=ctx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=1850; lp.Q.value=0.32;
+      const g=ctx.createGain(); g.gain.value=0.027;
+      const pan=ctx.createStereoPanner(); pan.pan.value=[-0.78,-0.48,-0.18,0.18,0.48,0.78][i];
       o.connect(lp); lp.connect(g); g.connect(pan); pan.connect(filter); o.start(now); oscs.push(o);
     });
 
   } else if (padTipoAtual === 'cinematic') {
-    // Cinematic Rise: cama de cordas/synth com abertura lenta e brilho controlado.
-    volScale = 0.25;
-    wet.gain.value = 0.74;
-    const sweep=ctx.createBiquadFilter(); sweep.type='lowpass'; sweep.frequency.setValueAtTime(520,now);
-    sweep.frequency.linearRampToValueAtTime(2500,now+7); sweep.Q.value=0.45; sweep.connect(master);
-    const motion=ctx.createOscillator(); motion.type='sine'; motion.frequency.value=0.055;
-    const motionGain=ctx.createGain(); motionGain.gain.value=380;
+    // Cinematic Rise: cordas largas, sub discreto e harmônicos que se abrem gradualmente.
+    volScale = 0.23;
+    wet.gain.value = 0.9;
+    const sweep=ctx.createBiquadFilter(); sweep.type='lowpass'; sweep.frequency.setValueAtTime(430,now);
+    sweep.frequency.linearRampToValueAtTime(3100,now+12); sweep.Q.value=0.38; sweep.connect(master);
+    const motion=ctx.createOscillator(); motion.type='sine'; motion.frequency.value=0.038;
+    const motionGain=ctx.createGain(); motionGain.gain.value=310;
     motion.connect(motionGain); motionGain.connect(sweep.frequency); motion.start(now); oscs.push(motion);
+    const shimmerMotion=ctx.createOscillator(); shimmerMotion.type='sine'; shimmerMotion.frequency.value=0.071;
+    const shimmerGain=ctx.createGain(); shimmerGain.gain.value=0.018;
+    shimmerMotion.connect(shimmerGain); shimmerGain.connect(master.gain); shimmerMotion.start(now); oscs.push(shimmerMotion);
     [
-      {m:0.5,d:-5,g:0.07,p:-0.65,t:'sine'},
-      {m:1,d:-7,g:0.12,p:-0.5,t:'sawtooth'},
-      {m:1,d:7,g:0.12,p:0.5,t:'sawtooth'},
-      {m:2,d:-3,g:0.05,p:0.25,t:'triangle'},
-      {m:3,d:4,g:0.018,p:-0.25,t:'sine'}
+      {m:0.5,d:-5,g:0.055,p:-0.72,t:'sine'},
+      {m:0.5,d:5,g:0.055,p:0.72,t:'sine'},
+      {m:1,d:-11,g:0.075,p:-0.62,t:'sawtooth'},
+      {m:1,d:-4,g:0.07,p:-0.28,t:'triangle'},
+      {m:1,d:4,g:0.07,p:0.28,t:'triangle'},
+      {m:1,d:11,g:0.075,p:0.62,t:'sawtooth'},
+      {m:2,d:-5,g:0.028,p:-0.48,t:'sine'},
+      {m:2,d:5,g:0.028,p:0.48,t:'sine'},
+      {m:3,d:2,g:0.009,p:0.68,t:'sine'}
     ].forEach(v=>{
       const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o.detune.value=v.d;
       const g=ctx.createGain(); g.gain.value=v.g;
