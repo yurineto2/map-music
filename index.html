@@ -16781,7 +16781,7 @@ function _cifraExtrairMetadados(texto) {
     }
     if (tomDetectado === null) {
       const t = linha.match(/^\s*(?:tom|tonalidade|key)\s*[:=]\s*([A-G][#b]?(?:m(?!aj))?)/i);
-      if (t) tomDetectado = t[1].toUpperCase().replace('M', 'm');
+      if (t) tomDetectado = t[1].charAt(0).toUpperCase() + t[1].slice(1).toLowerCase();
     }
   }
   return { bpm: bpmDetectado, tom: tomDetectado };
@@ -16926,6 +16926,24 @@ function parsearCifra(texto) {
     const t = linha.trim();
     if (!t) continue;
 
+    // Também aceita cabeçalho e acordes na mesma linha: [Intro] G Em7 D.
+    let linhaAcordes = t;
+    const cabecalhoComConteudo = t.match(/^\[([^\]]+)\]\s+(.+)$/);
+    if (cabecalhoComConteudo) {
+      const marcadorInline = _cifraIdentificarMarcador('[' + cabecalhoComConteudo[1] + ']');
+      if (marcadorInline && marcadorInline.tipo === 'tab') {
+        finalizarSecao();
+        ignorarTab = true;
+        continue;
+      }
+      if (marcadorInline && marcadorInline.tipo === 'secao') {
+        finalizarSecao();
+        ignorarTab = false;
+        tituloAtual = marcadorInline.titulo || 'PARTE';
+        linhaAcordes = cabecalhoComConteudo[2].trim();
+      }
+    }
+
     const marcador = _cifraIdentificarMarcador(t);
     if (marcador) {
       if (marcador.tipo === 'tab') {
@@ -16943,10 +16961,10 @@ function parsearCifra(texto) {
     }
 
     if (ignorarTab) continue;
-    if (/^[eEADGB]\s*\|/.test(t) || /(?:^|\s)[eEADGB]\s*\|[-\dXxohp/\\|]+/i.test(t)) continue;
+    if (/^[eEADGB]\s*\|/.test(linhaAcordes) || /(?:^|\s)[eEADGB]\s*\|[-\dXxohp/\\|]+/i.test(linhaAcordes)) continue;
 
-    const progressaoEntreParenteses = /^\(\s*[\s\S]+\s*\)$/.test(t);
-    const acordes = _cifraExtrairAcordesLinha(t);
+    const progressaoEntreParenteses = /^\(\s*[\s\S]+\s*\)$/.test(linhaAcordes);
+    const acordes = _cifraExtrairAcordesLinha(linhaAcordes);
     if (!acordes.length) continue;
 
     if (progressaoEntreParenteses) {
