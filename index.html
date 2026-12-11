@@ -16909,17 +16909,22 @@ function parsearCifra(texto) {
     const conteudo = acordesAtuais.join('  ');
     acordesAtuais = [];
 
-    const anteriores = resultado.filter(s => s._tituloBase === tituloAtual);
-    if (anteriores.some(s => s.conteudo === conteudo)) return;
-
-    const numero = anteriores.length + 1;
-    let titulo = tituloAtual;
-    if (numero > 1) {
-      titulo = /^(VERSO|REFRÃO|PARTE)\b/.test(tituloAtual)
-        ? tituloAtual + ' ' + numero
-        : tituloAtual + ' ' + numero;
+    // Cada título aparece uma única vez. Repetições da mesma seção são
+    // reunidas no conteúdo, preservando a ordem das progressões distintas.
+    let existente = resultado.find(s => s._tituloBase === tituloAtual);
+    if (existente) {
+      if (existente._blocos.indexOf(conteudo) !== -1) return;
+      existente._blocos.push(conteudo);
+      existente.conteudo += '\n' + conteudo;
+      return;
     }
-    resultado.push({ titulo: titulo, conteudo: conteudo, _tituloBase: tituloAtual });
+
+    resultado.push({
+      titulo: tituloAtual,
+      conteudo: conteudo,
+      _tituloBase: tituloAtual,
+      _blocos: [conteudo]
+    });
   }
 
   for (const linha of linhas) {
