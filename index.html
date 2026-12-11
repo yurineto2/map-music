@@ -16406,7 +16406,7 @@ function _mapNovidadesFechar() {
 // ─── IMPORTAR CIFRA ───────────────────────────────────────────────────────
 
 let cifraSecoes = [];
-let cifraMetadados = { bpm: null, tom: null };
+let cifraMetadados = { bpm: null, tom: null, capotraste: null };
 
 function abrirModalCifra() {
   _lockScroll();
@@ -16418,7 +16418,7 @@ function abrirModalCifra() {
   document.getElementById('cifra-file-name').innerText = 'Buscar arquivo .txt';
   document.getElementById('cifra-file-input').value = '';
   cifraSecoes = [];
-  cifraMetadados = { bpm: null, tom: null };
+  cifraMetadados = { bpm: null, tom: null, capotraste: null };
 }
 function fecharModalCifra() {
   _unlockScroll();
@@ -16649,6 +16649,7 @@ function analisarCifra() {
     var resumoImportacao = cifraSecoes.length + ' seção(ões) detectada(s)';
     if (cifraMetadados.tom) resumoImportacao += ' · Tom ' + cifraMetadados.tom;
     if (cifraMetadados.bpm) resumoImportacao += ' · ' + cifraMetadados.bpm + ' BPM';
+    if (cifraMetadados.capotraste !== null) resumoImportacao += ' · Capotraste ' + cifraMetadados.capotraste + 'ª casa';
     document.getElementById('cifra-preview-label').innerText = resumoImportacao;
     document.getElementById('cifra-preview').innerHTML = cifraSecoes.map(s => `
       <div class="preview-section">
@@ -16708,8 +16709,9 @@ function identificarSecao(linha) {
 function ehAcorde(tk) {
   const t = String(tk || '').trim().replace(/^\*\*|\*\*$/g, '');
   if (!t || t.length > 22) return false;
-  // Acordes com extensão entre parênteses e inversões: F#m7(11)/C#, D6(9).
-  return /^[A-G][#b]?(?:(?:m(?:aj)?|min|M(?:aj)?|dim|aug)?(?:7|9|11|13|6|5|4|2)?|°7?|\+|sus[24]?|add(?:2|4|6|9|11|13)?|(?:6|7|9|11|13)M)?(?:\((?:[#b]?(?:5|6|9|11|13))(?:\/[#b]?(?:5|6|9|11|13))?\))?(?:\/[A-G][#b]?)?$/.test(t);
+  // Aceita extensões, acordes maiores com sétima (7M), parênteses e inversões.
+  // Exemplos: F7M(2)/C, F#m7(11)/C#, D6(9), G7M, C/E.
+  return /^[A-G][#b]?(?:(?:(?:m(?:aj)?|min|M(?:aj)?|dim|aug)?(?:7|9|11|13|6|5|4|2)?M?|°7?|\+|sus[24]?|add(?:2|4|6|9|11|13)?))?(?:\((?:[#b]?(?:2|5|6|9|11|13))(?:\/[#b]?(?:5|6|9|11|13))?\))?(?:\/[A-G][#b]?)?$/.test(t);
 }
 
 const CORDAS_GUITARRA = new Set(['E','A','D','G','B']);
@@ -16770,6 +16772,7 @@ function _cifraExtrairMetadados(texto) {
   const linhas = String(texto || '').replace(/[\u200B-\u200D\uFEFF]/g, '').split(/\r?\n/);
   let bpmDetectado = null;
   let tomDetectado = null;
+  let capotrasteDetectado = null;
 
   for (const linha of linhas) {
     const linhaMeta = linha.trim().replace(/^\[/, '').replace(/\]$/, '');
@@ -16786,8 +16789,15 @@ function _cifraExtrairMetadados(texto) {
       const t = linhaMeta.match(/^\s*(?:tom|tonalidade|key)\s*[:=]\s*([A-G][#b]?(?:m(?!aj))?)/i);
       if (t) tomDetectado = t[1].charAt(0).toUpperCase() + t[1].slice(1).toLowerCase();
     }
+    if (capotrasteDetectado === null) {
+      const c = linhaMeta.match(/(?:capotraste|capo)\s*[:=]?\s*(\d{1,2})\s*(?:ª|a|º|o)?\s*(?:casa|traste)?/i);
+      if (c) {
+        const valor = parseInt(c[1], 10);
+        if (valor >= 0 && valor <= 24) capotrasteDetectado = valor;
+      }
+    }
   }
-  return { bpm: bpmDetectado, tom: tomDetectado };
+  return { bpm: bpmDetectado, tom: tomDetectado, capotraste: capotrasteDetectado };
 }
 
 function _cifraTituloNormalizado(nome) {
@@ -16879,7 +16889,8 @@ function _cifraExtrairAcordesLinha(linha) {
   if (dentroColchetes.length) return dentroColchetes;
 
   // Linhas de cifras convencionais e progressões entre parênteses.
-  const tokens = t
+  const textoProgressao = t.replace(/^\(\s*([\s\S]+?)\s*\)$/, '$1');
+  const tokens = textoProgressao
     .replace(/[\[\]{}]/g, ' ') // preserva parênteses das extensões dos acordes
     .replace(/[|,;·]/g, ' ')
     .replace(/[–—]/g, ' ')
