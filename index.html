@@ -23159,31 +23159,38 @@ function calDeletarEvento() {
 // ── Push notifications para o calendário ─────────────────────
 function _calAgendarPushEventos() {
   if (!_pushSW || !(_pushSW.active || navigator.serviceWorker.controller)) return;
-  var agora = new Date();
-  var hoje  = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
+  var agoraMs = Date.now();
 
   _calEventos.forEach(function(ev) {
-    if (!ev.data || !ev.nome || !ev.notifs) return;
-    var partes = ev.data.split('-');
-    var diaEv  = new Date(parseInt(partes[0]), parseInt(partes[1])-1, parseInt(partes[2]));
-    var diff   = Math.round((diaEv - hoje) / 86400000);
-
+    if (!ev || !ev.id) return;
     _pushCancelarNotificacoes(['cal-dia-' + ev.id, 'cal-ant1-' + ev.id, 'cal-ant7-' + ev.id]);
+    if (!ev.data || !ev.nome || !Array.isArray(ev.notifs)) return;
+
+    var partes = ev.data.split('-');
+    var diaEv = new Date(parseInt(partes[0], 10), parseInt(partes[1], 10)-1, parseInt(partes[2], 10));
+    if (isNaN(diaEv.getTime())) return;
+
     ev.notifs.forEach(function(notifId) {
-      var ts = null; var tag = null; var titulo = null; var body = null;
-      if (notifId === 'dia' && diff === 0) {
-        var h = ev.hora ? parseInt(ev.hora.split(':')[0]) : 8;
-        var m = ev.hora ? parseInt(ev.hora.split(':')[1]) : 0;
+      var ts = null, tag = null, titulo = null, body = null;
+      if (notifId === 'dia') {
         ts = new Date(diaEv.getFullYear(), diaEv.getMonth(), diaEv.getDate(), 8, 0, 0).getTime();
-        tag = 'cal-dia-' + ev.id; titulo = _i18n('calTodayPrefix') + ' ' + ev.nome; body = ev.hora ? _i18n('calStartsAt') + ' ' + ev.hora + (ev.local ? ' · ' + ev.local : '') : (ev.local || _i18n('calRememberEvent'));
-      } else if (notifId === 'antes1d' && diff === 1) {
-        ts = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate(), 20, 0, 0).getTime();
-        tag = 'cal-ant1-' + ev.id; titulo = _i18n('calTomorrowPrefix') + ' ' + ev.nome; body = ev.hora ? _i18n('calAt') + ' ' + ev.hora + (ev.local ? ' · ' + ev.local : '') : (ev.local || '');
-      } else if (notifId === 'antes7d' && diff === 7) {
-        ts = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate(), 9, 0, 0).getTime();
-        tag = 'cal-ant7-' + ev.id; titulo = _i18n('calInSevenDays') + ' ' + ev.nome; body = _calFormatarData(ev.data) + (ev.local ? ' · ' + ev.local : '');
+        tag = 'cal-dia-' + ev.id;
+        titulo = _i18n('calTodayPrefix') + ' ' + ev.nome;
+        body = ev.hora ? _i18n('calStartsAt') + ' ' + ev.hora + (ev.local ? ' · ' + ev.local : '') : (ev.local || _i18n('calRememberEvent'));
+      } else if (notifId === 'antes1d') {
+        var diaAntes = new Date(diaEv.getFullYear(), diaEv.getMonth(), diaEv.getDate()-1);
+        ts = new Date(diaAntes.getFullYear(), diaAntes.getMonth(), diaAntes.getDate(), 20, 0, 0).getTime();
+        tag = 'cal-ant1-' + ev.id;
+        titulo = _i18n('calTomorrowPrefix') + ' ' + ev.nome;
+        body = ev.hora ? _i18n('calAt') + ' ' + ev.hora + (ev.local ? ' · ' + ev.local : '') : (ev.local || '');
+      } else if (notifId === 'antes7d') {
+        var semanaAntes = new Date(diaEv.getFullYear(), diaEv.getMonth(), diaEv.getDate()-7);
+        ts = new Date(semanaAntes.getFullYear(), semanaAntes.getMonth(), semanaAntes.getDate(), 9, 0, 0).getTime();
+        tag = 'cal-ant7-' + ev.id;
+        titulo = _i18n('calInSevenDays') + ' ' + ev.nome;
+        body = _calFormatarData(ev.data) + (ev.local ? ' · ' + ev.local : '');
       }
-      if (ts && ts > Date.now()) _pushEnviarParaSW(titulo, body, ts, tag);
+      if (ts && ts > agoraMs) _pushEnviarParaSW(titulo, body, ts, tag);
     });
   });
 }
