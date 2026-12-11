@@ -16406,6 +16406,7 @@ function _mapNovidadesFechar() {
 // ─── IMPORTAR CIFRA ───────────────────────────────────────────────────────
 
 let cifraSecoes = [];
+let cifraMetadados = { bpm: null, tom: null };
 
 function abrirModalCifra() {
   _lockScroll();
@@ -16644,8 +16645,10 @@ function analisarCifra() {
       return;
     }
 
-    document.getElementById('cifra-preview-label').innerText =
-      cifraSecoes.length + ' seção(ões) detectada(s)';
+    var resumoImportacao = cifraSecoes.length + ' seção(ões) detectada(s)';
+    if (cifraMetadados.tom) resumoImportacao += ' · Tom ' + cifraMetadados.tom;
+    if (cifraMetadados.bpm) resumoImportacao += ' · ' + cifraMetadados.bpm + ' BPM';
+    document.getElementById('cifra-preview-label').innerText = resumoImportacao;
     document.getElementById('cifra-preview').innerHTML = cifraSecoes.map(s => `
       <div class="preview-section">
         <div class="preview-section-title">${escapeHtml(s.titulo)}</div>
@@ -16761,104 +16764,200 @@ function encontrarPadrao(acordes) {
   return ac.filter(a => { if (vistos.has(a)) return false; vistos.add(a); return true; });
 }
 
+function _cifraExtrairMetadados(texto) {
+  const linhas = String(texto || '').replace(/[\u200B-\u200D\uFEFF]/g, '').split(/\r?\n/);
+  let bpmDetectado = null;
+  let tomDetectado = null;
+
+  for (const linha of linhas) {
+    if (bpmDetectado === null) {
+      const m = linha.match(/(?:\bBPM\b|\bandamento\b|\btempo\b)\s*[:=–-]?\s*(\d{2,3})\b/i)
+        || linha.match(/\b(\d{2,3})\s*BPM\b/i)
+        || linha.match(/[♩♪]\s*=?\s*(\d{2,3})\b/);
+      if (m) {
+        const valor = parseInt(m[1], 10);
+        if (valor >= 40 && valor <= 300) bpmDetectado = valor;
+      }
+    }
+    if (tomDetectado === null) {
+      const t = linha.match(/^\s*(?:tom|tonalidade|key)\s*[:=]\s*([A-G][#b]?(?:m(?!aj))?)/i);
+      if (t) tomDetectado = t[1].toUpperCase().replace('M', 'm');
+    }
+  }
+  return { bpm: bpmDetectado, tom: tomDetectado };
+}
+
+function _cifraTituloNormalizado(nome) {
+  const chave = normStr(String(nome || '').replace(/\d+/g, ' ').replace(/\s+/g, ' ').trim());
+  const mapa = {
+    'intro':'INTRO','introduction':'INTRO','abertura':'INTRO',
+    'primeira parte':'VERSO','first part':'VERSO','primeiro verso':'VERSO',
+    'segunda parte':'VERSO 2','second part':'VERSO 2','segundo verso':'VERSO 2',
+    'terceira parte':'VERSO 3','third part':'VERSO 3','terceiro verso':'VERSO 3',
+    'quarta parte':'VERSO 4','fourth part':'VERSO 4',
+    'verse':'VERSO','verso':'VERSO','versa':'VERSO','estrofe':'VERSO',
+    'pre chorus':'PRÉ-REFRÃO','pre-chorus':'PRÉ-REFRÃO',
+    'pre refrao':'PRÉ-REFRÃO','pre-refrao':'PRÉ-REFRÃO','pré-refrão':'PRÉ-REFRÃO',
+    'chorus':'REFRÃO','refrain':'REFRÃO','refrao':'REFRÃO','refrão':'REFRÃO','coro':'REFRÃO',
+    'refrão final':'REFRÃO FINAL','refrao final':'REFRÃO FINAL','final chorus':'REFRÃO FINAL',
+    'bridge':'PONTE','ponte':'PONTE',
+    'solo':'SOLO','guitar solo':'SOLO',
+    'interlude':'INTERLÚDIO','interludio':'INTERLÚDIO',
+    'instrumental':'INSTRUMENTAL',
+    'outro':'FINAL','final':'FINAL','coda':'FINAL','ending':'FINAL','fim':'FINAL'
+  };
+  if (mapa[chave]) return mapa[chave];
+
+  const numeroParte = chave.match(/^(?:parte|part)\s*(\d+)$/);
+  if (numeroParte) return 'PARTE ' + numeroParte[1];
+  const versoNum = chave.match(/^(?:verso|verse)\s*(\d+)$/);
+  if (versoNum) return Number(versoNum[1]) === 1 ? 'VERSO' : 'VERSO ' + versoNum[1];
+  const refraoNum = chave.match(/^(?:refr[aã]o|chorus)\s*(\d+)$/);
+  if (refraoNum) return Number(refraoNum[1]) === 1 ? 'REFRÃO' : 'REFRÃO ' + refraoNum[1];
+
+  return String(nome || 'PARTE').replace(/\s+/g, ' ').trim().toLocaleUpperCase('pt-BR');
+}
+
+function _cifraIdentificarMarcador(linha) {
+  const t = String(linha || '').trim();
+  if (!t) return null;
+
+  const colchete = t.match(/^\[([^\]]+)\]$/);
+  if (colchete) {
+    const nome = colchete[1].trim();
+    if (/^(?:tab|tablatura)\b/i.test(nome)) return { tipo: 'tab' };
+    if (/^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|tempo)\b/i.test(nome)) return { tipo: 'ignorar' };
+    if (ehAcorde(nome)) return null;
+    if (/^parte\s+\d+\s+de\s+\d+$/i.test(nome)) return { tipo: 'ignorar' };
+    return { tipo: 'secao', titulo: _cifraTituloNormalizado(nome) };
+  }
+
+  if (/^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|tempo|afina[çc][ãa]o|tuning)\s*[:=]/i.test(t)) {
+    return { tipo: 'ignorar' };
+  }
+  if (/^(?:parte|part)\s+\d+\s+de\s+\d+$/i.test(t)) return { tipo: 'ignorar' };
+
+  const nomeLimpo = t.replace(/[:：]\s*$/, '').trim();
+  const chave = normStr(nomeLimpo);
+  const nomesConhecidos = new Set([
+    'intro','introduction','abertura','primeira parte','first part','primeiro verso',
+    'segunda parte','second part','segundo verso','terceira parte','third part',
+    'quarta parte','fourth part','verse','verso','versa','estrofe','pre chorus',
+    'pre-chorus','pre refrao','pre-refrao','pré-refrão','chorus','refrain','refrao',
+    'refrão','coro','refrão final','refrao final','final chorus','bridge','ponte',
+    'solo','guitar solo','interlude','interludio','instrumental','outro','final',
+    'coda','ending','fim'
+  ]);
+  if (nomesConhecidos.has(chave)) return { tipo: 'secao', titulo: _cifraTituloNormalizado(nomeLimpo) };
+  if (/^(?:verso|verse|refr[aã]o|chorus|parte|part)\s*\d+$/i.test(nomeLimpo)) {
+    return { tipo: 'secao', titulo: _cifraTituloNormalizado(nomeLimpo) };
+  }
+  if (t.endsWith(':') && nomeLimpo.length >= 2 && nomeLimpo.length <= 30 && !ehLinhaDeAcordes(t)) {
+    return { tipo: 'secao', titulo: _cifraTituloNormalizado(nomeLimpo) };
+  }
+  return null;
+}
+
+function _cifraExtrairAcordesLinha(linha) {
+  const t = String(linha || '').trim();
+  if (!t) return [];
+  if (/^[eEADGB]\s*\|/.test(t) || /(?:^|\s)[eEADGB]\s*\|[-\dXxohp/\\|]+/i.test(t)) return [];
+  if (/\b(?:bpm|andamento|capo|capotraste|afina[çc][ãa]o|tuning)\b/i.test(t)) return [];
+  if (/^(?:parte|part)\s+\d+\s+de\s+\d+$/i.test(t)) return [];
+
+  // Formato ChordPro: [G]texto da letra — extrai somente o acorde entre colchetes.
+  const dentroColchetes = [];
+  const reColchetes = /\[([^\]]+)\]/g;
+  let m;
+  while ((m = reColchetes.exec(t)) !== null) {
+    const candidato = m[1].trim();
+    if (ehAcorde(candidato)) dentroColchetes.push(candidato);
+  }
+  if (dentroColchetes.length) return dentroColchetes;
+
+  // Linhas de cifras convencionais e progressões entre parênteses.
+  const tokens = t
+    .replace(/[()[\]{}]/g, ' ')
+    .replace(/[|,;·]/g, ' ')
+    .replace(/[–—]/g, ' ')
+    .split(/\s+/)
+    .map(x => x.replace(/^[.,:]+|[.,:]+$/g, ''))
+    .filter(Boolean);
+  if (!tokens.length || !tokens.every(ehAcorde)) return [];
+
+  // Evita interpretar artigos isolados como acordes.
+  if (tokens.length === 1 && /^[AE]$/.test(tokens[0])) return [];
+  return tokens;
+}
+
 function parsearCifra(texto) {
-  const limpo = texto
-    .replace(/[-=*]{3,}\s*[Aa]cordes\s*[-=*]{3,}[\s\S]*/i, '')
-    .replace(/\r\n/g,'\n').replace(/\r/g,'\n').trim();
+  const limpo = String(texto || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\r\n?/g, '\n')
+    .trim();
+  cifraMetadados = _cifraExtrairMetadados(limpo);
 
   const linhas = limpo.split('\n');
-  const blocos = [];
+  const resultado = [];
+  let tituloAtual = 'PARTE 1';
+  let acordesAtuais = [];
+  let ignorarTab = false;
+  const titulosUsados = new Map();
 
-  // Passo 1 — flush só em linha vazia, marcador de seção, ou fim
-  let bSecao  = null;
-  let bAcordes = [];
+  function finalizarSecao() {
+    if (!acordesAtuais.length) return;
+    const conteudo = acordesAtuais.join('  ');
+    acordesAtuais = [];
 
-  for (let li = 0; li <= linhas.length; li++) {
-    const linha = li < linhas.length ? linhas[li] : '';
+    const anteriores = resultado.filter(s => s._tituloBase === tituloAtual);
+    if (anteriores.some(s => s.conteudo === conteudo)) return;
+
+    const numero = anteriores.length + 1;
+    let titulo = tituloAtual;
+    if (numero > 1) {
+      titulo = /^(VERSO|REFRÃO|PARTE)\b/.test(tituloAtual)
+        ? tituloAtual + ' ' + numero
+        : tituloAtual + ' ' + numero;
+    }
+    resultado.push({ titulo: titulo, conteudo: conteudo, _tituloBase: tituloAtual });
+  }
+
+  for (const linha of linhas) {
     const t = linha.trim();
-    const sec = identificarSecao(linha);
+    if (!t) continue;
 
-    if (!t || sec !== null || li === linhas.length) {
-      if (bAcordes.length > 0) {
-        blocos.push({ secao: bSecao, acordes: bAcordes.slice() });
+    const marcador = _cifraIdentificarMarcador(t);
+    if (marcador) {
+      if (marcador.tipo === 'tab') {
+        finalizarSecao();
+        ignorarTab = true;
+        continue;
       }
-      bAcordes = [];
-      bSecao = sec !== null ? sec : null;
-      continue;
+      if (marcador.tipo === 'ignorar') continue;
+      if (marcador.tipo === 'secao') {
+        finalizarSecao();
+        ignorarTab = false;
+        tituloAtual = marcador.titulo || 'PARTE';
+        continue;
+      }
     }
 
-    if (ehLinhaDeAcordes(linha)) {
-      const tokens = t.replace(/\t/g,' ').split(/\s+/).filter(Boolean).filter(ehAcorde);
-      for (const a of tokens) bAcordes.push(a);
+    if (ignorarTab) continue;
+    if (/^[eEADGB]\s*\|/.test(t) || /(?:^|\s)[eEADGB]\s*\|[-\dXxohp/\\|]+/i.test(t)) continue;
+
+    const progressaoEntreParenteses = /^\(\s*[\s\S]+\s*\)$/.test(t);
+    const acordes = _cifraExtrairAcordesLinha(t);
+    if (!acordes.length) continue;
+
+    if (progressaoEntreParenteses) {
+      finalizarSecao();
+      tituloAtual = 'INSTRUMENTAL';
     }
+    acordesAtuais.push(...acordes);
   }
 
-  // Passo 2 — extrai padrão de cada bloco
-  const blocsComPadrao = [];
-  for (const b of blocos) {
-    const padrao = encontrarPadrao(b.acordes);
-    if (padrao.length > 0) {
-      blocsComPadrao.push({ secao: b.secao, padrao, chave: padrao.join(',') });
-    }
-  }
-
-  // Passo 3 — nomeia por frequência
-  const contagem = new Map();
-  for (const b of blocsComPadrao) {
-    contagem.set(b.chave, (contagem.get(b.chave) || 0) + 1);
-  }
-
-  const primeiraAparicao = new Map();
-  for (let i = 0; i < blocsComPadrao.length; i++) {
-    if (!primeiraAparicao.has(blocsComPadrao[i].chave)) {
-      primeiraAparicao.set(blocsComPadrao[i].chave, i);
-    }
-  }
-
-  const porFreq = [...contagem.entries()]
-    .sort((a, b) => b[1] !== a[1]
-      ? b[1] - a[1]
-      : primeiraAparicao.get(a[0]) - primeiraAparicao.get(b[0]))
-    .map(([chave]) => chave);
-
-  const MAPA_N = {
-    1: ['VERSO'],
-    2: ['REFRÃO','VERSO'],
-    3: ['PONTE','REFRÃO','VERSO'],
-  };
-  const NOMES_RANK = ['PONTE','REFRÃO','PRÉ-REFRÃO','VERSO','VERSO 2','VERSO 3'];
-  const nomesBase = MAPA_N[porFreq.length] || NOMES_RANK;
-
-  const nomesPorChave = new Map();
-  for (let r = 0; r < porFreq.length; r++) {
-    let nome = nomesBase[r] || ('PARTE ' + (r + 1));
-    if (nome === 'VERSO 2' || nome === 'VERSO 3') nome = 'VERSO';
-    nomesPorChave.set(porFreq[r], nome);
-  }
-
-  // Passo 4 — monta resultado sem repetir nomes
-  const nomeVistos = new Set();
-  const resultado  = [];
-  for (const bloco of blocsComPadrao) {
-    const nome = bloco.secao || nomesPorChave.get(bloco.chave) || 'PARTE';
-    if (bloco.secao) nomesPorChave.set(bloco.chave, bloco.secao);
-    if (nomeVistos.has(nome)) continue;
-    nomeVistos.add(nome);
-    resultado.push({ titulo: nome, conteudo: bloco.padrao.join('  ') });
-  }
-
-  // Passo 5 — ordena pela estrutura musical
-  const ORDEM = ['INTRO','VERSO','VERSO 2','VERSO 3','PRÉ-REFRÃO','REFRÃO','INSTRUMENTAL','SOLO','PONTE','FINAL'];
-  resultado.sort((a, b) => {
-    const ia = ORDEM.indexOf(a.titulo);
-    const ib = ORDEM.indexOf(b.titulo);
-    if (ia === -1 && ib === -1) return 0;
-    if (ia === -1) return 1;
-    if (ib === -1) return -1;
-    return ia - ib;
-  });
-
-  return resultado;
+  finalizarSecao();
+  return resultado.map(({ titulo, conteudo }) => ({ titulo, conteudo }));
 }
 
 function aplicarCifra() {
@@ -16866,19 +16965,30 @@ function aplicarCifra() {
   document.getElementById('notes-grid').innerHTML = '';
   cifraSecoes.forEach(s => addPart(s.titulo, s.conteudo.trim()));
 
-  // Detecta tom original da cifra e exibe no badge
+  // Usa a tonalidade declarada no texto quando existir; caso contrário, detecta pelos acordes.
   const todosAcordes = cifraSecoes.flatMap(s =>
     s.conteudo.trim().split(/\s+/).filter(ehAcorde)
   );
   const tonalidade = detectarTonalidade(todosAcordes.map(normalizarAcorde));
   const badge = document.getElementById('tom-original-badge');
   const valEl = document.getElementById('tom-original-val');
-  if (tonalidade) {
-    const label = tonalidade.tonica + (tonalidade.menor ? 'm' : '');
-    valEl.innerText = label;
+  const tomOriginal = cifraMetadados.tom || (tonalidade ? tonalidade.tonica + (tonalidade.menor ? 'm' : '') : null);
+  if (tomOriginal) {
+    valEl.innerText = tomOriginal;
     badge.style.display = 'flex';
   } else {
     badge.style.display = 'none';
+  }
+
+  // Aplica no metrônomo somente quando a cifra informa um BPM válido.
+  if (cifraMetadados.bpm) {
+    bpm = cifraMetadados.bpm;
+    var bpmDisplay = document.getElementById('bpm-display');
+    if (bpmDisplay) bpmDisplay.innerText = bpm;
+    var dcBpm = document.getElementById('dc-bpm');
+    if (dcBpm) dcBpm.textContent = bpm;
+    var metroBadge = document.getElementById('metro-fab-bpm-badge');
+    if (metroBadge) metroBadge.innerText = bpm + ' BPM';
   }
 
   // Reset transposição ao carregar nova cifra
