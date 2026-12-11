@@ -3097,6 +3097,11 @@ body.theme-light .logo-shimmer {
   transform: translateZ(0);
   animation: shimmer 4s linear infinite !important;
 }
+/* O brilho da marca mantém um único ciclo em qualquer tema. */
+body.theme-light .app-header .logo-shimmer {
+  animation: logoBeam 8s linear infinite !important;
+  -webkit-animation: logoBeam 8s linear infinite !important;
+}
 body.theme-light .menu-btn { color: rgba(24,24,27,0.5) !important; }
 body.theme-light .menu-btn:hover { color: #1A1A1E !important; }
 body.theme-light #btn-theme { color: rgba(24,24,27,0.45) !important; }
@@ -7119,14 +7124,18 @@ body.auth-pending #toast {
   display: inline;
 }
 
-/* iOS: evita uma camada GPU independente sobre o cabeçalho sticky.
-   Mantém o feixe animado, mas deixa o Safari compor o texto com o header. */
-@media (max-width: 640px) {
-  .app-header .logo-shimmer {
-    will-change: auto !important;
-    -webkit-transform: none !important;
-    transform: none !important;
-  }
+/* O cabeçalho usa a mesma animação contínua em desktop, iOS e tema claro.
+   Não desativa a composição no mobile: isso podia deixar o Safari com o brilho congelado. */
+.app-header .logo-shimmer {
+  animation: logoBeam 8s linear infinite !important;
+  -webkit-animation: logoBeam 8s linear infinite !important;
+  will-change: background-position;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
+}
+body.theme-light .app-header .logo-shimmer {
+  animation: logoBeam 8s linear infinite !important;
+  -webkit-animation: logoBeam 8s linear infinite !important;
 }
 
 /* Garante que o PRO (sibling) não é afetado */
@@ -23471,6 +23480,72 @@ window.addEventListener('firebase-ready', function() {
   document.addEventListener('fullscreenchange', render);
   document.addEventListener('webkitfullscreenchange', render);
   render();
+})();
+</script>
+<script>
+/* Recuperação automática do feixe de luz da marca no cabeçalho.
+   Safari/iOS pode deixar de repintar background-clip:text após suspensão da página. */
+(function _logoBeamWatchdog() {
+  var lastTime = new WeakMap();
+  var stalled = new WeakMap();
+  var timer = null;
+
+  function restart(el) {
+    if (!el || !el.isConnected) return;
+    el.style.setProperty('animation', 'none', 'important');
+    el.style.setProperty('-webkit-animation', 'none', 'important');
+    void el.offsetWidth;
+    requestAnimationFrame(function() {
+      if (!el.isConnected) return;
+      el.style.removeProperty('animation');
+      el.style.removeProperty('-webkit-animation');
+      lastTime.delete(el);
+      stalled.delete(el);
+    });
+  }
+
+  function check() {
+    if (document.visibilityState !== 'visible') return;
+    document.querySelectorAll('.app-header .logo-shimmer').forEach(function(el) {
+      var animations = typeof el.getAnimations === 'function' ? el.getAnimations() : [];
+      var beam = animations.find(function(a) {
+        return a.animationName === 'logoBeam' || (a.effect && a.effect.getKeyframes);
+      });
+      if (!beam || beam.playState !== 'running') {
+        restart(el);
+        return;
+      }
+      var now = beam.currentTime;
+      if (typeof now !== 'number') return;
+      var previous = lastTime.get(el);
+      if (previous === now) {
+        var count = (stalled.get(el) || 0) + 1;
+        stalled.set(el, count);
+        if (count >= 2) restart(el);
+      } else {
+        stalled.set(el, 0);
+        lastTime.set(el, now);
+      }
+    });
+  }
+
+  function start() {
+    if (timer) clearInterval(timer);
+    document.querySelectorAll('.app-header .logo-shimmer').forEach(restart);
+    if (document.visibilityState === 'visible') timer = setInterval(check, 5000);
+  }
+
+  document.addEventListener('visibilitychange', function() {
+    if (document.visibilityState === 'visible') start();
+    else if (timer) { clearInterval(timer); timer = null; }
+  });
+  window.addEventListener('pageshow', start);
+  window.addEventListener('focus', check);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
 })();
 </script>
 </body>
