@@ -13179,11 +13179,14 @@ function padsOitavaChange(val) {
     // Porta suave de frequência em 80 ms
     node.oscs.forEach(o => {
       try {
+        // Nos timbres Worship, somente osciladores musicais acompanham a oitava.
+        // LFOs e moduladores mantêm sua frequência lenta original.
+        if (node.octaveAware && o._freqRatio === undefined) return;
         if (o.frequency) {
           o.frequency.cancelScheduledValues(_getAudioCtx().currentTime);
           o.frequency.setValueAtTime(o.frequency.value, _getAudioCtx().currentTime);
           o.frequency.linearRampToValueAtTime(
-            newFreq * (o._freqRatio || 1),
+            newFreq * (o._freqRatio !== undefined ? o._freqRatio : 1),
             _getAudioCtx().currentTime + 0.08
           );
         }
@@ -13432,7 +13435,7 @@ function iniciarPad(el) {
       {m:2,d:3,g:0.027,p:0.42,t:'triangle'}
     ];
     layers.forEach(v=>{
-      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o.detune.value=v.d;
+      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o._freqRatio=v.m; o.detune.value=v.d;
       driftDepth.connect(o.detune);
       const g=ctx.createGain(); g.gain.value=v.g;
       const pan=ctx.createStereoPanner(); pan.pan.value=v.p;
@@ -13445,7 +13448,7 @@ function iniciarPad(el) {
       {m:2,d:-4,f:1080,q:0.8,g:0.021,p:-0.24},
       {m:2,d:4,f:1420,q:0.8,g:0.021,p:0.24}
     ].forEach(v=>{
-      const o=ctx.createOscillator(); o.type='triangle'; o.frequency.value=freq*v.m; o.detune.value=v.d;
+      const o=ctx.createOscillator(); o.type='triangle'; o.frequency.value=freq*v.m; o._freqRatio=v.m; o.detune.value=v.d;
       const form=ctx.createBiquadFilter(); form.type='bandpass'; form.frequency.value=v.f; form.Q.value=v.q;
       const g=ctx.createGain(); g.gain.value=v.g;
       const pan=ctx.createStereoPanner(); pan.pan.value=v.p;
@@ -13453,7 +13456,7 @@ function iniciarPad(el) {
     });
     // Harmônicos superiores muito discretos para o ar e o brilho.
     [2,3,4].forEach((m,i)=>{
-      const o=ctx.createOscillator(); o.type='sine'; o.frequency.value=freq*m; o.detune.value=(i-1)*3;
+      const o=ctx.createOscillator(); o.type='sine'; o.frequency.value=freq*m; o._freqRatio=m; o.detune.value=(i-1)*3;
       const g=ctx.createGain(); g.gain.value=[0.018,0.009,0.004][i];
       const pan=ctx.createStereoPanner(); pan.pan.value=i%2?0.48:-0.48;
       o.connect(g); g.connect(pan); pan.connect(master); o.start(now); oscs.push(o);
@@ -13475,7 +13478,7 @@ function iniciarPad(el) {
       {m:3,d:-7,g:0.018,p:0.72,t:'sine'},{m:4,d:6,g:0.009,p:-0.72,t:'sine'},
       {m:0.5,d:0,g:0.075,p:0,t:'triangle'}
     ].forEach(v=>{
-      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o.detune.value=v.d;
+      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o._freqRatio=v.m; o.detune.value=v.d;
       driftGain.connect(o.detune);
       const g=ctx.createGain(); g.gain.value=v.g;
       const pan=ctx.createStereoPanner(); pan.pan.value=v.p;
@@ -13483,7 +13486,7 @@ function iniciarPad(el) {
     });
     // Camada de ar com modulação lenta, sem ataque percussivo.
     [5,7].forEach((m,i)=>{
-      const o=ctx.createOscillator(); o.type='sine'; o.frequency.value=freq*m; o.detune.value=i?4:-4;
+      const o=ctx.createOscillator(); o.type='sine'; o.frequency.value=freq*m; o._freqRatio=m; o.detune.value=i?4:-4;
       const g=ctx.createGain(); g.gain.value=i?0.0035:0.005;
       const pan=ctx.createStereoPanner(); pan.pan.value=i?0.55:-0.55;
       o.connect(g); g.connect(pan); pan.connect(air); o.start(now); oscs.push(o);
@@ -13506,7 +13509,7 @@ function iniciarPad(el) {
       {m:2,d:5,f:1320,q:0.9,g:0.035,p:0.34,t:'sine'},
       {m:3,d:2,f:1850,q:0.7,g:0.012,p:0.5,t:'sine'}
     ].forEach(v=>{
-      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o.detune.value=v.d;
+      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o._freqRatio=v.m; o.detune.value=v.d;
       vibratoGain.connect(o.detune);
       const form=ctx.createBiquadFilter(); form.type='bandpass'; form.frequency.value=v.f; form.Q.value=v.q;
       const g=ctx.createGain(); g.gain.value=v.g;
@@ -13523,7 +13526,7 @@ function iniciarPad(el) {
     const motion=ctx.createOscillator(); motion.type='sine'; motion.frequency.value=0.065;
     const motionGain=ctx.createGain(); motionGain.gain.value=190;
     motion.connect(motionGain); motionGain.connect(filter.frequency); motion.start(now); oscs.push(motion);
-    const sub=ctx.createOscillator(); sub.type='sine'; sub.frequency.value=freq*0.5;
+    const sub=ctx.createOscillator(); sub.type='sine'; sub.frequency.value=freq*0.5; sub._freqRatio=0.5;
     const subGain=ctx.createGain(); subGain.gain.value=0.075;
     const subFilter=ctx.createBiquadFilter(); subFilter.type='lowpass'; subFilter.frequency.value=230;
     sub.connect(subFilter); subFilter.connect(subGain); subGain.connect(master); sub.start(now); oscs.push(sub);
@@ -13559,7 +13562,7 @@ function iniciarPad(el) {
       {m:2,d:5,g:0.028,p:0.48,t:'sine'},
       {m:3,d:2,g:0.009,p:0.68,t:'sine'}
     ].forEach(v=>{
-      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o.detune.value=v.d;
+      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o._freqRatio=v.m; o.detune.value=v.d;
       const g=ctx.createGain(); g.gain.value=v.g;
       const pan=ctx.createStereoPanner(); pan.pan.value=v.p;
       o.connect(g); g.connect(pan); pan.connect(sweep); o.start(now); oscs.push(o);
@@ -13768,7 +13771,7 @@ function iniciarPad(el) {
   const _padAttack = 0.18; // resposta rápida com fade suave
   master.gain.linearRampToValueAtTime(vol * volScale, now + _padAttack);
 
-  padNodes[idx] = { oscs, masterGain: master, reverbSend: wet, el, volScale };
+  padNodes[idx] = { oscs, masterGain: master, reverbSend: wet, el, volScale, octaveAware: ['worship','shimmer','vocalair','analogwarm','cinematic'].includes(padTipoAtual) };
   atualizarBtnPad();
 }
 
