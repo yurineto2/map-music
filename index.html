@@ -11129,16 +11129,15 @@ function _desativarModoShow() {
     _showIniciadoEm = 0;
     _showReentryGuardMs = Date.now();
 
-    // Ao sair, retorna à Biblioteca > Eventos > mesmo evento que iniciou o show.
+    // Restaura a Biblioteca no mesmo ciclo de saída, antes de a tela principal
+    // chegar a ser exibida. Assim não há flash da aba inicial entre as telas.
     var _retornoEvento = window._showReturnToEventoLibrary;
     if (_retornoEvento && _retornoEvento.eventoId != null) {
       window._showReturnToEventoLibrary = null;
-      setTimeout(function() {
-        var _evRetorno = eventos.find(function(x) { return Number(x.id) === Number(_retornoEvento.eventoId); });
-        if (!_evRetorno) return;
+      var _evRetorno = eventos.find(function(x) { return Number(x.id) === Number(_retornoEvento.eventoId); });
+      var _bibRetorno = document.getElementById('biblioteca-overlay');
+      if (_evRetorno && _bibRetorno) {
         _lockScroll();
-        var _bibRetorno = document.getElementById('biblioteca-overlay');
-        if (!_bibRetorno) return;
         _bibRetorno.style.pointerEvents = '';
         _bibRetorno.classList.add('show');
         var _buscaRetorno = document.getElementById('biblioteca-search');
@@ -11150,12 +11149,8 @@ function _desativarModoShow() {
         mostrarBibMain();
         ativarTab('eventos');
         renderEventos('');
-        setTimeout(function() {
-          if (eventos.find(function(x) { return Number(x.id) === Number(_retornoEvento.eventoId); })) {
-            abrirEventoDetalhe(Number(_retornoEvento.eventoId));
-          }
-        }, 90);
-      }, 720);
+        abrirEventoDetalhe(Number(_retornoEvento.eventoId));
+      }
     }
 
     var bottomPanel = document.querySelector('.perf-bottom-panel');
@@ -11286,11 +11281,17 @@ function ativarShowEvento(eventoId, startSongId) {
   fecharBiblioteca();
   _antiGhostClick(); // evita ghost tap no botao SAIR DO SHOW nos primeiros 320ms
 
-  // Pequeno delay para garantir que as transições de saída da biblioteca terminem
+  // O comando SHOW do evento entra diretamente no modo de apresentação.
+  // Não passa por togglePerf(), que também controla a saída/confirmação do modo.
   setTimeout(function() {
-    var isPerf = document.getElementById('app-body').classList.contains('performance-mode');
-    if (!isPerf) togglePerf();
-    else { atualizarIndicador(); broadcastEstado(); _mostrarAlertaProxima(); }
+    var _appShowEvento = document.getElementById('app-body');
+    if (_appShowEvento && !_appShowEvento.classList.contains('performance-mode')) {
+      _ativarModoShow();
+    } else {
+      atualizarIndicador();
+      broadcastEstado();
+      _mostrarAlertaProxima();
+    }
   }, 80);
 
   showToast('Show: ' + (_ve(ev.nome) || 'Evento') + ' · ' + idsValidos.length + ' músicas');
