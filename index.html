@@ -13669,6 +13669,14 @@ async function padsLocaisRenderizar(){
   const noteLabel=note.name.replace(' sustenido','#');
   return '<div class="pads-local-card"><button type="button" class="pads-local-pad" data-idx="'+i+'" data-midi="'+((padsOitava+1)*12+i)+'" data-note-key="'+note.key+'" data-bank-id="'+padsLocalBancoAtual+'" title="'+safe+'" onclick="iniciarPad(this)"><span class="pads-local-pad-note">'+noteLabel+'</span><span class="pads-local-pad-status">'+(rec?safe:'Sem áudio associado')+'</span></button><div class="pads-local-card-actions"><button type="button" onclick="document.getElementById(\'pads-note-file-'+i+'\').click()">Trocar áudio</button>'+(rec?'<button type="button" class="remove" onclick="padsLocalRemover(\''+padsLocalBancoAtual+'\',\''+note.key+'\')">Remover</button>':'')+'</div><input id="pads-note-file-'+i+'" type="file" accept="audio/*" style="display:none" onchange="padsLocalSelecionarNota(\''+padsLocalBancoAtual+'\',\''+note.key+'\',this)"></div>';
  }).join('');
+ // Reassocia o estado visual aos pads que continuam tocando em segundo plano.
+ grid.querySelectorAll('.pads-local-pad').forEach(button=>{
+  const idx=parseInt(button.dataset.idx,10),node=padNodes[idx];
+  if(node&&node.isLocal&&node.bankId===button.dataset.bankId&&node.noteKey===button.dataset.noteKey){
+   button.classList.add('playing');
+   node.el=button;
+  }
+ });
  // Aquecimento gradual em segundo plano, com limite de memória.
  const preloadCtx=_getAudioCtx(),preloadBankId=padsLocalBancoAtual;
  if(preloadCtx&&preloadCtx.state!=='closed')setTimeout(()=>_padsLocalPreloadBank(preloadCtx,preloadBankId,records),350);
@@ -13703,7 +13711,11 @@ async function padsLocalTocar(el){
   padNodes[idx]={isLocal:true,source,oscs:[source],masterGain:master,el,volScale,bankId,noteKey};
   source.onended=()=>{
    // Mantém o buffer no cache limitado para acelerar os próximos acionamentos.
-   if(padNodes[idx]&&padNodes[idx].source===source){delete padNodes[idx];el.classList.remove('playing');atualizarBtnPad();}
+   const activeNode=padNodes[idx];
+   if(activeNode&&activeNode.source===source){
+    if(activeNode.el)activeNode.el.classList.remove('playing');
+    delete padNodes[idx];atualizarBtnPad();
+   }
   };
   atualizarBtnPad();
  }catch(e){
