@@ -663,13 +663,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       const data = await r.json();
       return (data.documents || []).map(function(doc) {
         return Object.assign({ id: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
-      }).filter(function(p) {
-        // "entrouEm" também funciona como último sinal de presença. Participantes
-        // sem heartbeat recente são ignorados para não deixar usuários fantasmas
-        // na contagem quando o PWA é encerrado pelo sistema operacional.
-        const ultimoSinal = Number(p.entrouEm) || 0;
-        return p.uid && p.uid === p.id && ultimoSinal > 0 && (Date.now() - ultimoSinal) <= 90000;
-      });
+      }).filter(function(p) { return p.uid && p.uid === p.id; });
     } catch(e) { return null; }
   }
 
@@ -1512,15 +1506,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return { erro: 'rede' };
       }
     },
-    async renovarPresencaSala(codigo, viewerUid, viewerNome) {
-      try {
-        const uid = _authSession && _authSession.uid;
-        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        return await _set('salas/' + codigo + '/participantes/' + uid, {
-          uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now()
-        }, true);
-      } catch(e) { return false; }
-    },
     async sairSalaFb(codigo, viewerUid) {
       try {
         const uid = _authSession && _authSession.uid;
@@ -1530,7 +1515,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     _set, _get, // expostos para setlist público e outras features internas
     ouvirMensagensSala(codigo, callback) {
-      let _lastViewers = '{}', _lastOnline = 1, _initialized = false, _stopped = false, _timer = null;
+      let _lastViewers = '{}', _lastOnline = 1, _stopped = false, _timer = null;
       async function _check() {
         if (_stopped) return;
         try {
@@ -1542,15 +1527,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           const onlineCount = participantes.length + 1;
           const data = { viewers, onlineCount };
           const viewersStr = JSON.stringify(viewers);
-          // A primeira leitura é apenas uma fotografia inicial. Não anunciar
-          // como "acabaram de entrar" pessoas que já estavam na sala antes
-          // da conexão/reconexão do anfitrião.
-          if (!_initialized) {
-            _initialized = true;
-            _lastViewers = viewersStr;
-            _lastOnline = onlineCount;
-            callback([], data);
-          } else if (viewersStr === _lastViewers) {
+          if (viewersStr === _lastViewers) {
             if (onlineCount !== _lastOnline) { _lastOnline = onlineCount; callback([], data); }
           } else {
             const oldV = JSON.parse(_lastViewers || '{}'), msgs = [];
@@ -10390,7 +10367,6 @@ let _fbReady = false;
 let _salaListener = null;
 let _mensagensListener = null;
 let _salaOnlineTimer = null;
-let _salaViewerHeartbeat = null;
 // Sincroniza _fbReady com window._fbReady (definido sincronamente pelo script Firebase)
 function _isFbReady() {
   if (!_fbReady && window._fbReady && window._fb) _fbReady = true;
@@ -10828,16 +10804,6 @@ async function entrarNaSala() {
 
   // Join registado pelo entrarSalaFb (campo viewers no doc da sala)
 
-  // Mantém a presença do viewer viva. Se o iOS encerrar o PWA sem
-  // disparar beforeunload, o registro expira da contagem após 90 segundos.
-  if (_salaViewerHeartbeat) clearInterval(_salaViewerHeartbeat);
-  const _renovarSinalSala = function() {
-    if (!isViewer || !window._fb) return;
-    window._fb.renovarPresencaSala(code, uid, nome).catch(function(){});
-  };
-  _renovarSinalSala();
-  _salaViewerHeartbeat = setInterval(_renovarSinalSala, 25000);
-
   // Escuta atualizações de estado em tempo real (polling autenticado do Firestore)
   _salaListener = window._fb.ouvirSala(code, function(data) {
     if (!isViewer) return;
@@ -10894,7 +10860,6 @@ async function _sairDaSala() {
   const uid  = _getUid();
 
   if (_salaListener) { _salaListener(); _salaListener = null; }
-  if (_salaViewerHeartbeat) { clearInterval(_salaViewerHeartbeat); _salaViewerHeartbeat = null; }
   try {
     if (code) {
       await window._fb.sairSalaFb(code, uid).catch(() => {});
@@ -10919,20 +10884,11 @@ async function _sairDaSala() {
 async function encerrarSala() {
   try {
   if (!isHost) return;
-  // Só desmonta o estado local depois que o Firestore confirmar o encerramento.
-  // Antes, um erro de rede deixava a interface dizer "encerrada" enquanto
-  // a sala continuava ativa para os participantes.
-  if (!myRoomCode || !_fbReady || !window._fb) {
-    showToast('Não foi possível encerrar: conexão com Firebase indisponível.');
-    return;
-  }
-  const encerrada = await window._fb.encerrarSala(myRoomCode);
-  if (encerrada !== true) {
-    showToast('Não foi possível encerrar a sala no Firebase. Verifique a conexão e tente novamente.');
-    return;
-  }
   if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
-  if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
+  clearInterval(_salaOnlineTimer);
+  if (myRoomCode && _fbReady && window._fb) {
+    await window._fb.encerrarSala(myRoomCode);
+  }
   isHost = false;
   window._emSala = false;
   _viewersOnline = {};
