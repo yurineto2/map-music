@@ -1515,7 +1515,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     _set, _get, // expostos para setlist público e outras features internas
     ouvirMensagensSala(codigo, callback) {
-      let _lastViewers = '{}', _lastOnline = 1, _stopped = false, _timer = null;
+      let _lastViewers = '{}', _lastOnline = 1, _initialized = false, _stopped = false, _timer = null;
       async function _check() {
         if (_stopped) return;
         try {
@@ -1527,7 +1527,15 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           const onlineCount = participantes.length + 1;
           const data = { viewers, onlineCount };
           const viewersStr = JSON.stringify(viewers);
-          if (viewersStr === _lastViewers) {
+          // A primeira leitura é apenas uma fotografia inicial. Não anunciar
+          // como "acabaram de entrar" pessoas que já estavam na sala antes
+          // da conexão/reconexão do anfitrião.
+          if (!_initialized) {
+            _initialized = true;
+            _lastViewers = viewersStr;
+            _lastOnline = onlineCount;
+            callback([], data);
+          } else if (viewersStr === _lastViewers) {
             if (onlineCount !== _lastOnline) { _lastOnline = onlineCount; callback([], data); }
           } else {
             const oldV = JSON.parse(_lastViewers || '{}'), msgs = [];
@@ -10883,13 +10891,21 @@ async function _sairDaSala() {
 // ── Encerrar sala (host) ─────────────────────────────────────────────────────
 async function encerrarSala() {
   try {
-
   if (!isHost) return;
-  if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
-  clearInterval(_salaOnlineTimer);
-  if (myRoomCode && _fbReady && window._fb) {
-    await window._fb.encerrarSala(myRoomCode);
+  // Só desmonta o estado local depois que o Firestore confirmar o encerramento.
+  // Antes, um erro de rede deixava a interface dizer "encerrada" enquanto
+  // a sala continuava ativa para os participantes.
+  if (!myRoomCode || !_fbReady || !window._fb) {
+    showToast('Não foi possível encerrar: conexão com Firebase indisponível.');
+    return;
   }
+  const encerrada = await window._fb.encerrarSala(myRoomCode);
+  if (encerrada !== true) {
+    showToast('Não foi possível encerrar a sala no Firebase. Verifique a conexão e tente novamente.');
+    return;
+  }
+  if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
+  if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
   isHost = false;
   window._emSala = false;
   _viewersOnline = {};
