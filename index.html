@@ -11128,6 +11128,36 @@ function _desativarModoShow() {
     });
     _showIniciadoEm = 0;
     _showReentryGuardMs = Date.now();
+
+    // Ao sair, retorna à Biblioteca > Eventos > mesmo evento que iniciou o show.
+    var _retornoEvento = window._showReturnToEventoLibrary;
+    if (_retornoEvento && _retornoEvento.eventoId != null) {
+      window._showReturnToEventoLibrary = null;
+      setTimeout(function() {
+        var _evRetorno = eventos.find(function(x) { return Number(x.id) === Number(_retornoEvento.eventoId); });
+        if (!_evRetorno) return;
+        _lockScroll();
+        var _bibRetorno = document.getElementById('biblioteca-overlay');
+        if (!_bibRetorno) return;
+        _bibRetorno.style.pointerEvents = '';
+        _bibRetorno.classList.add('show');
+        var _buscaRetorno = document.getElementById('biblioteca-search');
+        if (_buscaRetorno) _buscaRetorno.value = '';
+        bibTabAtiva = 'eventos';
+        _bibLastSig = null;
+        _evLastSig = null;
+        _tagAtiva = null;
+        mostrarBibMain();
+        ativarTab('eventos');
+        renderEventos('');
+        setTimeout(function() {
+          if (eventos.find(function(x) { return Number(x.id) === Number(_retornoEvento.eventoId); })) {
+            abrirEventoDetalhe(Number(_retornoEvento.eventoId));
+          }
+        }, 90);
+      }, 720);
+    }
+
     var bottomPanel = document.querySelector('.perf-bottom-panel');
     if (bottomPanel) {
       bottomPanel.style.pointerEvents = 'none';
@@ -11249,6 +11279,9 @@ function ativarShowEvento(eventoId, startSongId) {
     window.scrollTo(0, 0);
     atualizarBtnSalvar();
   }
+
+  // Memoriza o evento de origem para restaurar a pasta ao encerrar o show.
+  window._showReturnToEventoLibrary = { eventoId: ev.id };
 
   fecharBiblioteca();
   _antiGhostClick(); // evita ghost tap no botao SAIR DO SHOW nos primeiros 320ms
