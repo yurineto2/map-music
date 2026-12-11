@@ -13195,7 +13195,93 @@ function exportarSetlistPDF() {
     +   '<div class="footer-note">Gerado em ' + new Date().toLocaleDateString('pt-BR') + ' às ' + new Date().toLocaleTimeString('pt-BR', {hour:'2-digit',minute:'2-digit'}) + '</div>'
     +   '<div class="footer-brand">MAP MUSIC PRO</div>'
     + '</div>'
-    + '</body></html>';
+    + '
+<script id="map-native-ui-replacement">
+(function(){
+  function emitChange(el){el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}
+  function openDatePicker(input){
+    var kind=input.dataset.mapPickerType;
+    if(kind==='date'){
+      var initial=/^\d{4}-\d{2}-\d{2}$/.test(input.value)?input.value:'';
+      var parts=initial?initial.split('-').map(Number):[new Date().getFullYear(),new Date().getMonth()+1,new Date().getDate()];
+      var year=parts[0],month=parts[1]-1,selected=initial;
+      var ui=_mapDialogBase('Escolher data','Selecione o dia no calendário do MAP MUSIC PRO','▦');
+      var wrap=document.createElement('div');wrap.style.cssText='color:#f5f7fb;';
+      var nav=document.createElement('div');nav.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px;margin:2px 0 14px;';
+      var label=document.createElement('div');label.style.cssText='font-size:15px;font-weight:900;text-transform:capitalize;text-align:center;flex:1;';
+      function navBtn(txt){var b=document.createElement('button');b.type='button';b.textContent=txt;b.style.cssText='width:38px;height:38px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);color:#fff;font-size:20px;';return b;}
+      var prev=navBtn('‹'),next=navBtn('›');nav.append(prev,label,next);wrap.append(nav);
+      var grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;text-align:center;';
+      wrap.append(grid);ui.box.append(wrap);
+      var foot=document.createElement('div');foot.style.cssText='display:flex;gap:8px;margin-top:16px;';
+      var cancel=document.createElement('button');cancel.textContent='Cancelar';var today=document.createElement('button');today.textContent='Hoje';var save=document.createElement('button');save.textContent='Usar data';
+      [cancel,today,save].forEach(function(b){b.type='button';b.style.cssText='flex:1;min-height:42px;border-radius:12px;font:800 11px inherit;cursor:pointer;'});
+      cancel.style.background='rgba(255,255,255,.05)';cancel.style.color='#dce4ee';cancel.style.border='1px solid rgba(255,255,255,.1)';
+      today.style.background='rgba(10,158,110,.1)';today.style.color='#37d99b';today.style.border='1px solid rgba(10,158,110,.25)';
+      save.style.background='rgba(10,158,110,.22)';save.style.color='#43e0a3';save.style.border='1px solid rgba(10,158,110,.45)';
+      foot.append(cancel,today,save);ui.box.append(foot);
+      function close(val){ui.overlay.remove();if(val!==null){input.value=val;emitChange(input);}}
+      cancel.onclick=function(){close(null);};
+      today.onclick=function(){var d=new Date();year=d.getFullYear();month=d.getMonth();selected=year+'-'+String(month+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');render();};
+      save.onclick=function(){if(selected)close(selected);};
+      prev.onclick=function(){month--;if(month<0){month=11;year--;}render();};
+      next.onclick=function(){month++;if(month>11){month=0;year++;}render();};
+      function render(){
+        label.textContent=new Date(year,month,1).toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
+        grid.innerHTML='';
+        ['D','S','T','Q','Q','S','S'].forEach(function(d){var h=document.createElement('div');h.textContent=d;h.style.cssText='font-size:10px;color:rgba(220,230,242,.45);font-weight:900;padding:7px 0;';grid.append(h);});
+        var first=new Date(year,month,1).getDay(),days=new Date(year,month+1,0).getDate();
+        for(var i=0;i<42;i++){
+          var day=i-first+1,b=document.createElement('button');b.type='button';
+          if(day<1||day>days){b.disabled=true;b.style.visibility='hidden';}
+          else{
+            var val=year+'-'+String(month+1).padStart(2,'0')+'-'+String(day).padStart(2,'0');
+            b.textContent=String(day);b.style.cssText='height:38px;border-radius:11px;border:1px solid '+(selected===val?'rgba(10,158,110,.8)':'transparent')+';background:'+(selected===val?'rgba(10,158,110,.25)':'rgba(255,255,255,.035)')+';color:'+(selected===val?'#54e5ad':'#eaf0f7')+';font:700 12px inherit;cursor:pointer;';
+            b.onclick=function(v){return function(){selected=v;render();};}(val);
+          }
+          grid.append(b);
+        }
+      }
+      render();
+    }else{
+      var cur=/^\d{2}:\d{2}$/.test(input.value)?input.value.split(':'):['19','00'];
+      var ui=_mapDialogBase('Escolher horário','Defina a hora e os minutos','◷');
+      var row=document.createElement('div');row.style.cssText='display:flex;align-items:center;justify-content:center;gap:12px;margin:18px 0 6px;';
+      function numberBox(label,val,max){var box=document.createElement('div');box.style.cssText='display:flex;flex-direction:column;align-items:center;gap:8px;';var l=document.createElement('span');l.textContent=label;l.style.cssText='font-size:10px;color:rgba(220,230,242,.5);font-weight:900;letter-spacing:1px;';var n=document.createElement('input');n.type='number';n.min='0';n.max=String(max);n.value=val;n.inputMode='numeric';n.style.cssText='width:92px;height:64px;text-align:center;border-radius:15px;background:rgba(255,255,255,.06);border:1px solid rgba(10,158,110,.3);color:#fff;font:900 27px inherit;';box.append(l,n);return {box:box,input:n};}
+      var hh=numberBox('HORA',cur[0],23),mm=numberBox('MINUTO',cur[1],59),colon=document.createElement('b');colon.textContent=':';colon.style.cssText='font-size:28px;color:#39d69a;margin-top:20px;';row.append(hh.box,colon,mm.box);ui.box.append(row);
+      var btns=_mapDialogBotoes(ui.box,function(){ui.overlay.remove();},function(){var h=Number(hh.input.value),m=Number(mm.input.value);if(!Number.isInteger(h)||h<0||h>23||!Number.isInteger(m)||m<0||m>59){showToast('Informe uma hora válida.','error');return;}input.value=String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');emitChange(input);ui.overlay.remove();},'Usar horário',false);
+    }
+  }
+  function initPickers(){
+    document.querySelectorAll('input[type="date"],input[type="time"]').forEach(function(input){
+      if(input.dataset.mapPickerReady==='1')return;
+      input.dataset.mapPickerReady='1';input.dataset.mapPickerType=input.type;
+      input.type='text';input.readOnly=true;input.setAttribute('aria-haspopup','dialog');input.setAttribute('inputmode','none');
+      input.placeholder=input.dataset.mapPickerType==='date'?'Selecionar data':'Selecionar horário';
+      input.style.cursor='pointer';input.addEventListener('click',function(e){e.preventDefault();openDatePicker(input);});
+      input.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();openDatePicker(input);}});
+    });
+    document.querySelectorAll('select').forEach(function(sel){
+      if(sel.dataset.mapSelectReady==='1')return;
+      sel.dataset.mapSelectReady='1';
+      var btn=document.createElement('button');btn.type='button';btn.className='map-custom-select';btn.style.cssText='min-height:38px;padding:9px 30px 9px 11px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(10,158,110,.28);color:#dce6ef;font:700 11px inherit;cursor:pointer;position:relative;text-align:left;white-space:nowrap;';
+      function label(){var o=sel.options[sel.selectedIndex];btn.textContent=(o?o.textContent:'Selecionar')+'  ▾';}
+      label();sel.insertAdjacentElement('afterend',btn);sel.style.display='none';
+      btn.addEventListener('click',function(){
+        var ui=_mapDialogBase('Selecionar opção','Escolha uma opção da lista','☷');
+        var list=document.createElement('div');list.style.cssText='display:flex;flex-direction:column;gap:7px;max-height:55vh;overflow:auto;';
+        Array.from(sel.options).forEach(function(opt){
+          var b=document.createElement('button');b.type='button';b.textContent=opt.textContent;b.style.cssText='width:100%;min-height:44px;text-align:left;padding:10px 13px;border-radius:12px;background:'+(opt.value===sel.value?'rgba(10,158,110,.18)':'rgba(255,255,255,.045)')+';border:1px solid '+(opt.value===sel.value?'rgba(10,158,110,.45)':'rgba(255,255,255,.08)')+';color:#edf4fa;font:700 12px inherit;';
+          b.onclick=function(){sel.value=opt.value;emitChange(sel);label();ui.overlay.remove();};list.append(b);
+        });ui.box.append(list);
+      });
+    });
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',initPickers);else initPickers();
+})();
+</script>
+
+</body></html>';
 
   var janela = window.open('', '_blank', 'width=860,height=1020,noopener,noreferrer');
   if (!janela) { showToast('Permita popups para exportar o PDF.'); return; }
