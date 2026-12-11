@@ -8536,7 +8536,7 @@ body.auth-pending #toast {
       <p style="font-size:10px; color:var(--text-secondary); margin-bottom:20px;" id="criar-status">Criando sala...</p>
       <button class="modal-btn primary" id="btn-copiar-codigo" onclick="copiarCodigo()" disabled>Copiar Código</button>
       <button class="modal-btn secondary" style="margin-top:8px;" onclick="fecharModal()">Fechar</button>
-      <button class="modal-btn danger" style="margin-top:8px;background:rgba(255,60,60,0.12);border:1px solid rgba(255,60,60,0.3);color:rgba(255,100,100,0.95);font-weight:900;" onclick="if(confirm('Encerrar a sala?'))desconectar()">Encerrar Sala</button>
+      <button class="modal-btn danger" style="margin-top:8px;background:rgba(255,60,60,0.12);border:1px solid rgba(255,60,60,0.3);color:rgba(255,100,100,0.95);font-weight:900;" onclick="(async function(){if(await _modalConfirmar('Encerrar sala?','Os participantes perderão a conexão com esta sala.','Encerrar',true))desconectar();})()">Encerrar Sala</button>
 
       <!-- Chat de avisos do host -->
       <div class="sala-chat-wrap" id="sala-chat-host-wrap" style="display:none;">
@@ -11596,33 +11596,64 @@ window.addEventListener('touchend', function(e) {
   }
 }, { passive: true });
 
-// Confirmação compartilhada: restaura o fluxo de ações destrutivas usado em vários botões.
-function _confirmarAcao(titulo, mensagem, rotulo, cor, aoConfirmar) {
-  if (typeof aoConfirmar !== 'function') return false;
-  var texto = String(mensagem || '')
-    .replace(/<br\s*\/?\s*>/gi, '\n')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
-  var confirmou = window.confirm(String(titulo || 'Confirmar') + '\n\n' + texto);
-  if (!confirmou) return false;
-  try {
-    var resultado = aoConfirmar();
-    if (resultado && typeof resultado.catch === 'function') {
-      resultado.catch(function(erro) {
-        console.error('[MAP] Falha na ação confirmada:', erro);
-        if (typeof showToast === 'function') showToast('Não foi possível concluir a ação.', 'error');
-      });
-    }
-    return true;
-  } catch (erro) {
-    console.error('[MAP] Falha na ação confirmada:', erro);
-    if (typeof showToast === 'function') showToast('Não foi possível concluir a ação.', 'error');
-    return false;
-  }
+// Diálogos próprios do MAP MUSIC PRO: nunca dependem de alert/confirm/prompt do SO.
+function _mapDialogBase(titulo, subtitulo, icone) {
+  var old = document.getElementById('map-ui-dialog');
+  if (old) old.remove();
+  var overlay = document.createElement('div');
+  overlay.id = 'map-ui-dialog';
+  overlay.setAttribute('role', 'presentation');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(2,5,12,.78);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);opacity:0;transition:opacity .18s ease;';
+  var box = document.createElement('div');
+  box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true');
+  box.style.cssText = 'width:min(100%,390px);max-height:min(86vh,680px);overflow:auto;background:linear-gradient(155deg,#151c2b,#0b101b 72%);border:1px solid rgba(10,158,110,.32);border-radius:22px;padding:22px;box-shadow:0 24px 80px rgba(0,0,0,.65);color:#f4f7fb;font-family:inherit;transform:translateY(12px) scale(.98);transition:transform .18s ease;';
+  var head = document.createElement('div');
+  head.style.cssText='display:flex;align-items:center;gap:12px;margin-bottom:16px;';
+  var badge=document.createElement('div');badge.textContent=icone||'M';badge.style.cssText='width:42px;height:42px;flex:0 0 42px;border-radius:14px;display:flex;align-items:center;justify-content:center;background:rgba(10,158,110,.14);border:1px solid rgba(10,158,110,.3);color:#28c78b;font-size:18px;font-weight:900;';
+  var titles=document.createElement('div');titles.style.cssText='min-width:0;flex:1;';
+  var h=document.createElement('div');h.textContent=titulo||'MAP MUSIC PRO';h.style.cssText='font-size:16px;font-weight:900;letter-spacing:.1px;';
+  var sub=document.createElement('div');sub.textContent=subtitulo||'Confirme para continuar';sub.style.cssText='font-size:11px;color:rgba(220,230,242,.55);margin-top:4px;line-height:1.4;';
+  titles.append(h,sub);head.append(badge,titles);box.append(head);overlay.append(box);document.body.append(overlay);
+  requestAnimationFrame(function(){overlay.style.opacity='1';box.style.transform='translateY(0) scale(1)';});
+  return {overlay:overlay,box:box};
+}
+function _mapDialogBotoes(box, cancelar, confirmar, rotulo, perigo) {
+  var row=document.createElement('div');row.style.cssText='display:flex;gap:10px;margin-top:20px;';
+  function make(label,bg,border,color){var b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='flex:1;min-height:46px;border-radius:13px;background:'+bg+';border:1px solid '+border+';color:'+color+';font:800 12px inherit;cursor:pointer;touch-action:manipulation;';return b;}
+  var no=make('Cancelar','rgba(255,255,255,.045)','rgba(255,255,255,.1)','rgba(235,241,248,.72)');
+  var yes=make(rotulo||'Confirmar',perigo?'rgba(220,55,65,.18)':'rgba(10,158,110,.2)',perigo?'rgba(255,90,100,.4)':'rgba(10,158,110,.48)',perigo?'#ff7b83':'#39d69a');
+  no.addEventListener('click',cancelar);yes.addEventListener('click',confirmar);row.append(no,yes);box.append(row);return {no:no,yes:yes};
+}
+function _modalConfirmar(titulo,mensagem,rotulo,perigo) {
+  return new Promise(function(resolve){
+    var ui=_mapDialogBase(titulo||'Confirmar ação','Revise antes de continuar',perigo?'!':'✓');
+    var p=document.createElement('div');p.textContent=String(mensagem||'Deseja continuar?').replace(/<br\s*\/?\s*>/gi,'\n').replace(/<[^>]*>/g,'');
+    p.style.cssText='font-size:13px;line-height:1.65;color:rgba(235,241,248,.82);white-space:pre-line;';
+    ui.box.append(p);
+    var done=false;function finish(v){if(done)return;done=true;ui.overlay.remove();resolve(v);}
+    ui.overlay.addEventListener('click',function(e){if(e.target===ui.overlay)finish(false);});
+    var btns=_mapDialogBotoes(ui.box,function(){finish(false);},function(){finish(true);},rotulo||'Confirmar',!!perigo);
+    function key(e){if(e.key==='Escape'){finish(false);document.removeEventListener('keydown',key);}if(e.key==='Enter'){finish(true);document.removeEventListener('keydown',key);}}
+    document.addEventListener('keydown',key);btns.no.focus();
+  });
+}
+function _modalEntradaTexto(titulo,mensagem,valorInicial,placeholder,maxLength) {
+  return new Promise(function(resolve){
+    var ui=_mapDialogBase(titulo||'Digite um nome',mensagem||'Preencha o campo abaixo','✎');
+    var input=document.createElement('input');input.type='text';input.value=valorInicial||'';input.placeholder=placeholder||'Digite aqui';input.maxLength=maxLength||80;
+    input.style.cssText='width:100%;height:48px;box-sizing:border-box;padding:0 14px;border-radius:13px;background:rgba(255,255,255,.055);border:1px solid rgba(10,158,110,.32);color:#fff;font:600 14px inherit;outline:none;';
+    ui.box.append(input);var done=false;function finish(v){if(done)return;done=true;ui.overlay.remove();resolve(v);}
+    ui.overlay.addEventListener('click',function(e){if(e.target===ui.overlay)finish(null);});
+    var btns=_mapDialogBotoes(ui.box,function(){finish(null);},function(){finish(input.value);},'Continuar',false);
+    input.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();finish(input.value);}if(e.key==='Escape')finish(null);});
+    setTimeout(function(){input.focus();input.select();},40);btns.no.setAttribute('aria-label','Cancelar');
+  });
+}
+async function _confirmarAcao(titulo,mensagem,rotulo,cor,aoConfirmar) {
+  if(typeof aoConfirmar!=='function')return false;
+  var ok=await _modalConfirmar(titulo,mensagem,rotulo||'Confirmar',cor==='danger'||cor==='red');
+  if(!ok)return false;
+  try{await aoConfirmar();return true;}catch(erro){console.error('[MAP] Falha na ação confirmada:',erro);if(typeof showToast==='function')showToast('Não foi possível concluir a ação.','error');return false;}
 }
 
 function resetSection() {
@@ -14047,7 +14078,7 @@ async function padsLocalGarantirBancoLegado(){
  return banks;
 }
 async function padsLocalCriarBanco(){
- const raw=window.prompt('Nome do novo banco de pads:');const name=String(raw||'').trim();if(!name)return;
+ const raw=await _modalEntradaTexto('Novo banco de pads','Escolha um nome para organizar seus áudios.','','Ex.: Worship, Ambiente...',32);if(raw===null)return;const name=String(raw||'').trim();if(!name)return;
  if(name.length>32){showToast('Use um nome com até 32 caracteres.','error');return;}
  try{const bank={id:'bank_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8),name,createdAt:Date.now()};await _padsLocalPutBank(bank);padsLocalBancoAtual=bank.id;padsLocaisPararAtivos();await padsLocaisRenderizar();showToast('Banco "'+name+'" criado.');}
  catch(e){showToast('Não foi possível criar um banco neste dispositivo.','error');}
@@ -14055,7 +14086,7 @@ async function padsLocalCriarBanco(){
 async function padsLocalRenomearBanco(){
  const id=padsLocalBancoAtual;if(!id||id==='legacy'){showToast('A biblioteca anterior não pode ser renomeada.');return;}
  try{const banks=await _padsLocalGetBanks(),bank=banks.find(b=>b.id===id);if(!bank)return;
-  const raw=window.prompt('Novo nome para o banco:',bank.name);const name=String(raw||'').trim();if(!name)return;
+  const raw=await _modalEntradaTexto('Renomear banco','Digite o novo nome do banco.',bank.name,'Nome do banco',32);if(raw===null)return;const name=String(raw||'').trim();if(!name)return;
   if(name.length>32){showToast('Use um nome com até 32 caracteres.','error');return;}
   bank.name=name;await _padsLocalPutBank(bank);await padsLocaisRenderizar();showToast('Banco renomeado.');
  }catch(e){showToast('Não foi possível renomear o banco.','error');}
@@ -14064,7 +14095,7 @@ async function padsLocalExcluirBanco(){
  const id=padsLocalBancoAtual;if(!id||id==='legacy'){showToast('A biblioteca anterior está protegida para preservar seus áudios antigos.');return;}
  try{
   const banks=await _padsLocalGetBanks(),bank=banks.find(b=>b.id===id);if(!bank)return;
-  if(!window.confirm('Excluir o banco "'+bank.name+'" e todos os áudios dele? Esta ação não pode ser desfeita.'))return;
+  if(!(await _modalConfirmar('Excluir banco?','O banco "'+bank.name+'" e todos os áudios associados serão excluídos. Esta ação não pode ser desfeita.','Excluir',true)))return;
   padsLocaisPararAtivos();const db=await _padsLocalDb();
   await new Promise((resolve,reject)=>{
    const tx=db.transaction(['banks','samples'],'readwrite');tx.objectStore('banks').delete(id);
@@ -21103,7 +21134,7 @@ async function admEnviarMsgInline() {
   if (!window._fb) { showToast('Firebase indisponível.'); return; }
   var alvo = Array.isArray(_admCache) ? _admCache.filter(function(u){ return !u.status || u.status === 'ativo'; }) : [];
   if (!alvo.length) { showToast('Nenhum usuário ativo encontrado.'); return; }
-  if (!confirm('Enviar este comunicado para ' + alvo.length + ' usuários ativos? Esta ação não pode ser desfeita.')) return;
+  if (!(await _modalConfirmar('Enviar comunicado?','O comunicado será enviado para ' + alvo.length + ' usuários ativos. Esta ação não pode ser desfeita.','Enviar',true))) return;
 
   var prog  = document.getElementById('adm-msg-prog');
   var doneEl= document.getElementById('adm-msg-done');
@@ -21282,7 +21313,7 @@ async function admMigrarNomesLegados() {
     showToast('Rotina de proteção indisponível.', 'error');
     return;
   }
-  if (!confirm('Proteger os nomes de usuário de todas as contas cadastradas? Esta ação cria reservas permanentes e não altera os perfis.')) return;
+  if (!(await _modalConfirmar('Proteger nomes de usuário?','Esta ação cria reservas permanentes para todas as contas e não altera os perfis.','Proteger',true))) return;
   var btn = document.getElementById('adm-migrate-usernames-btn');
   if (btn) { btn.disabled = true; btn.textContent = 'Protegendo…'; }
   try {
