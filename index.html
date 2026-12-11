@@ -5174,9 +5174,22 @@ body { font-family: -apple-system, 'Inter', BlinkMacSystemFont, 'Segoe UI', sans
 /* Handle de drag das seções — removido, substituído por setas ▲▼ */
 .chord-area { font-family: 'Monaco', monospace; font-size: 19px; font-weight: 700; color: var(--note-color); background: none; border: none; width: 100%; resize: none; outline: none; margin-top: 10px; line-height: 1.4; }
 
-/* Layout das seções no modo show — cascata força 1 coluna (empilhado),
-   mesmo em telas largas (tablet/PC) onde a grade normal usa várias colunas */
-body.performance-mode.layout-secoes-cascata .section-grid { grid-template-columns: 1fr !important; }
+/* Layout das seções no Modo Show.
+   Cascata empilha; Lado a lado mantém duas colunas também em telas menores. */
+body.performance-mode.layout-secoes-cascata .section-grid {
+  grid-template-columns: 1fr !important;
+}
+body.performance-mode.layout-secoes-grade .section-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  align-items: start;
+}
+body.performance-mode.layout-secoes-grade .section-grid > .song-part {
+  min-width: 0;
+}
+body.performance-mode.layout-secoes-grade .section-grid .chord-area {
+  box-sizing: border-box;
+  min-width: 0;
+}
 
 /* METRÔNOMO */
 .metronome-card { background: var(--bg-secondary); border-radius: var(--radius-xl); border: 1px solid var(--border-color); padding: 20px; text-align: center; position: sticky; top: 100px; }
@@ -12287,20 +12300,22 @@ function transposeAll(dir) {
   broadcastEstado();
 }
 
-// ─── LAYOUT DAS SEÇÕES NO MODO SHOW: grade (padrão, lado a lado em telas
-// largas) ou cascata (força empilhado, uma seção embaixo da outra) ───────────
+// ─── LAYOUT DAS SEÇÕES NO MODO SHOW: preferência persistente por dispositivo ──
 var _LAYOUT_SECOES_KEY = 'map_layout_secoes_v1';
-var _layoutSecoes = localStorage.getItem(_LAYOUT_SECOES_KEY) || 'grade'; // 'grade' | 'cascata'
+// Cascata é o padrão inicial; a escolha do usuário é mantida entre os shows.
+var _layoutSecoes = localStorage.getItem(_LAYOUT_SECOES_KEY) || 'cascata';
 
 function _aplicarLayoutSecoes() {
-  document.body.classList.toggle('layout-secoes-cascata', _layoutSecoes === 'cascata');
+  var cascata = _layoutSecoes === 'cascata';
+  document.body.classList.toggle('layout-secoes-cascata', cascata);
+  document.body.classList.toggle('layout-secoes-grade', !cascata);
   var lbl = document.getElementById('layout-secoes-label');
-  if (lbl) lbl.textContent = (_layoutSecoes === 'cascata') ? 'Cascata' : 'Lado a lado';
+  if (lbl) lbl.textContent = cascata ? 'Cascata' : 'Lado a lado';
 }
 
 function alternarLayoutSecoes() {
   _layoutSecoes = (_layoutSecoes === 'cascata') ? 'grade' : 'cascata';
-  localStorage.setItem(_LAYOUT_SECOES_KEY, _layoutSecoes);
+  try { localStorage.setItem(_LAYOUT_SECOES_KEY, _layoutSecoes); } catch(e) {}
   _aplicarLayoutSecoes();
 }
 
