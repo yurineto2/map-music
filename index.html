@@ -8565,11 +8565,16 @@ body.auth-pending #toast {
   </div>
 
   <!-- Timbre tabs -->
-  <div class="pads-timbre-tabs" id="pads-timbre-tabs">
-    <button class="pads-timbre-tab active" onclick="setPadType('ambient',this)" data-type="ambient">Warm Atmosphere</button>
-    <button class="pads-timbre-tab" onclick="setPadType('choir',this)" data-type="choir">Heavenly Choir</button>
-    <button class="pads-timbre-tab" onclick="setPadType('drone',this)" data-type="drone">Deep Ambient</button>
-    <button class="pads-timbre-tab" onclick="setPadType('local',this)" data-type="local">Pads Locais</button>
+  <div class="pads-timbre-tabs" id="pads-timbre-tabs" style="overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin;">
+    <button class="pads-timbre-tab active" onclick="setPadType('ambient',this)" data-type="ambient" style="flex-shrink:0">Warm Atmosphere</button>
+    <button class="pads-timbre-tab" onclick="setPadType('choir',this)" data-type="choir" style="flex-shrink:0">Heavenly Choir</button>
+    <button class="pads-timbre-tab" onclick="setPadType('drone',this)" data-type="drone" style="flex-shrink:0">Deep Ambient</button>
+    <button class="pads-timbre-tab" onclick="setPadType('worship',this)" data-type="worship" style="flex-shrink:0">Worship Wide</button>
+    <button class="pads-timbre-tab" onclick="setPadType('shimmer',this)" data-type="shimmer" style="flex-shrink:0">Shimmer Cloud</button>
+    <button class="pads-timbre-tab" onclick="setPadType('vocalair',this)" data-type="vocalair" style="flex-shrink:0">Vocal Air</button>
+    <button class="pads-timbre-tab" onclick="setPadType('analogwarm',this)" data-type="analogwarm" style="flex-shrink:0">Analog Warmth</button>
+    <button class="pads-timbre-tab" onclick="setPadType('cinematic',this)" data-type="cinematic" style="flex-shrink:0">Cinematic Rise</button>
+    <button class="pads-timbre-tab" onclick="setPadType('local',this)" data-type="local" style="flex-shrink:0">Pads Locais</button>
   </div>
 
   <div class="pads-local-panel" id="pads-local-panel" style="display:none">
@@ -13361,6 +13366,110 @@ function iniciarPad(el) {
       pan.connect(synthFilter);
       osc.start(now);
       oscs.push(osc);
+    });
+
+  } else if (padTipoAtual === 'worship') {
+    // Worship Wide: ensemble analógico em camadas, estéreo amplo e movimento lento.
+    volScale = 0.34;
+    wet.gain.value = 0.58;
+    const slow = ctx.createOscillator(); slow.type='sine'; slow.frequency.value=0.075;
+    const slowDepth = ctx.createGain(); slowDepth.gain.value=170;
+    slow.connect(slowDepth); slow.start(now); oscs.push(slow);
+    const shimmer = ctx.createOscillator(); shimmer.type='sine'; shimmer.frequency.value=0.13;
+    const shimmerDepth = ctx.createGain(); shimmerDepth.gain.value=2.8;
+    shimmer.connect(shimmerDepth); shimmer.start(now); oscs.push(shimmer);
+    const filter = ctx.createBiquadFilter(); filter.type='lowpass'; filter.frequency.value=1850; filter.Q.value=0.45;
+    slowDepth.connect(filter.frequency); filter.connect(master);
+    [
+      {m:0.5,d:-7,g:0.10,p:-0.82,t:'sine'},
+      {m:1,d:-9,g:0.15,p:-0.58,t:'triangle'},
+      {m:1,d:8,g:0.15,p:0.58,t:'triangle'},
+      {m:1.5,d:-3,g:0.065,p:0.78,t:'sine'},
+      {m:2,d:4,g:0.045,p:-0.72,t:'sine'}
+    ].forEach(v=>{
+      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o.detune.value=v.d;
+      shimmerDepth.connect(o.detune);
+      const g=ctx.createGain(); g.gain.value=v.g;
+      const pan=ctx.createStereoPanner(); pan.pan.value=v.p;
+      o.connect(g); g.connect(pan); pan.connect(filter); o.start(now); oscs.push(o);
+    });
+
+  } else if (padTipoAtual === 'shimmer') {
+    // Shimmer Cloud: fundamentais macias com harmônicos superiores filtrados.
+    volScale = 0.27;
+    wet.gain.value = 0.78;
+    const shimmerLfo=ctx.createOscillator(); shimmerLfo.type='sine'; shimmerLfo.frequency.value=0.085;
+    const shimmerAmt=ctx.createGain(); shimmerAmt.gain.value=0.035;
+    shimmerLfo.connect(shimmerAmt); shimmerAmt.connect(master.gain); shimmerLfo.start(now); oscs.push(shimmerLfo);
+    const air=ctx.createBiquadFilter(); air.type='lowpass'; air.frequency.value=5200; air.Q.value=0.35; air.connect(master);
+    [
+      {m:1,g:0.22,d:-2,p:-0.45},{m:2,g:0.09,d:3,p:0.45},
+      {m:3,g:0.035,d:-4,p:-0.2},{m:4,g:0.014,d:5,p:0.2}
+    ].forEach(v=>{
+      const o=ctx.createOscillator(); o.type='sine'; o.frequency.value=freq*v.m; o.detune.value=v.d;
+      const g=ctx.createGain(); g.gain.value=v.g;
+      const pan=ctx.createStereoPanner(); pan.pan.value=v.p;
+      o.connect(g); g.connect(pan); pan.connect(air); o.start(now); oscs.push(o);
+    });
+
+  } else if (padTipoAtual === 'vocalair') {
+    // Vocal Air: formantes vocais sutis, sem amostra vocal ou frase reconhecível.
+    volScale = 0.30;
+    wet.gain.value = 0.70;
+    const drift=ctx.createOscillator(); drift.type='sine'; drift.frequency.value=0.16;
+    const driftGain=ctx.createGain(); driftGain.gain.value=2.1;
+    drift.connect(driftGain); drift.start(now); oscs.push(drift);
+    [
+      {m:1,d:-6,f:480,q:1.0,g:0.12,p:-0.62,t:'triangle'},
+      {m:1,d:5,f:720,q:1.1,g:0.13,p:0.62,t:'sine'},
+      {m:2,d:-3,f:1120,q:0.9,g:0.045,p:-0.22,t:'sine'},
+      {m:2,d:4,f:1480,q:0.8,g:0.035,p:0.22,t:'triangle'}
+    ].forEach(v=>{
+      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o.detune.value=v.d;
+      driftGain.connect(o.detune);
+      const form=ctx.createBiquadFilter(); form.type='bandpass'; form.frequency.value=v.f; form.Q.value=v.q;
+      const g=ctx.createGain(); g.gain.value=v.g;
+      const pan=ctx.createStereoPanner(); pan.pan.value=v.p;
+      o.connect(form); form.connect(g); g.connect(pan); pan.connect(master); o.start(now); oscs.push(o);
+    });
+
+  } else if (padTipoAtual === 'analogwarm') {
+    // Analog Warmth: saws muito filtradas, batimento lento e corpo quente.
+    volScale = 0.32;
+    wet.gain.value = 0.52;
+    const filter=ctx.createBiquadFilter(); filter.type='lowpass'; filter.frequency.value=680; filter.Q.value=0.55;
+    filter.frequency.linearRampToValueAtTime(1450,now+4.5); filter.connect(master);
+    const lfo=ctx.createOscillator(); lfo.type='sine'; lfo.frequency.value=0.09;
+    const lfoGain=ctx.createGain(); lfoGain.gain.value=260;
+    lfo.connect(lfoGain); lfoGain.connect(filter.frequency); lfo.start(now); oscs.push(lfo);
+    [-11,-5,0,5,11].forEach((d,i)=>{
+      const o=ctx.createOscillator(); o.type=i===2?'triangle':'sawtooth'; o.frequency.value=freq*(i===0||i===4?0.5:1); o.detune.value=d;
+      const lp=ctx.createBiquadFilter(); lp.type='lowpass'; lp.frequency.value=1250; lp.Q.value=0.35;
+      const g=ctx.createGain(); g.gain.value=0.045;
+      const pan=ctx.createStereoPanner(); pan.pan.value=(i-2)*0.34;
+      o.connect(lp); lp.connect(g); g.connect(pan); pan.connect(filter); o.start(now); oscs.push(o);
+    });
+
+  } else if (padTipoAtual === 'cinematic') {
+    // Cinematic Rise: cama de cordas/synth com abertura lenta e brilho controlado.
+    volScale = 0.25;
+    wet.gain.value = 0.74;
+    const sweep=ctx.createBiquadFilter(); sweep.type='lowpass'; sweep.frequency.setValueAtTime(520,now);
+    sweep.frequency.linearRampToValueAtTime(2500,now+7); sweep.Q.value=0.45; sweep.connect(master);
+    const motion=ctx.createOscillator(); motion.type='sine'; motion.frequency.value=0.055;
+    const motionGain=ctx.createGain(); motionGain.gain.value=380;
+    motion.connect(motionGain); motionGain.connect(sweep.frequency); motion.start(now); oscs.push(motion);
+    [
+      {m:0.5,d:-5,g:0.07,p:-0.65,t:'sine'},
+      {m:1,d:-7,g:0.12,p:-0.5,t:'sawtooth'},
+      {m:1,d:7,g:0.12,p:0.5,t:'sawtooth'},
+      {m:2,d:-3,g:0.05,p:0.25,t:'triangle'},
+      {m:3,d:4,g:0.018,p:-0.25,t:'sine'}
+    ].forEach(v=>{
+      const o=ctx.createOscillator(); o.type=v.t; o.frequency.value=freq*v.m; o.detune.value=v.d;
+      const g=ctx.createGain(); g.gain.value=v.g;
+      const pan=ctx.createStereoPanner(); pan.pan.value=v.p;
+      o.connect(g); g.connect(pan); pan.connect(sweep); o.start(now); oscs.push(o);
     });
 
   } else if (padTipoAtual === 'keys') {    volScale = 0.28;
