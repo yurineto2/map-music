@@ -10110,8 +10110,33 @@ function _setScroll(speed) {
 let tapTimes = [];
 let audioCtx = null;
 let _padsAudioBus = null;
+let _masterAudioBus = null;
 
-// Saída exclusiva dos pads: headroom + compressor/limitador para picos combinados.
+// Saída mestre compartilhada: reúne os módulos musicais antes da saída do dispositivo.
+// O compressor reduz picos combinados; a atenuação final mantém margem digital.
+// Não equivale a um medidor/limitador true-peak certificado.
+function _getMasterAudioBus(ctx) {
+  if (!ctx) return null;
+  if (!_masterAudioBus || _masterAudioBus.ctx !== ctx) {
+    const input = ctx.createGain();
+    const limiter = ctx.createDynamicsCompressor();
+    const output = ctx.createGain();
+    input.gain.value = 1;
+    limiter.threshold.value = -2.5;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.18;
+    output.gain.value = 0.89;
+    input.connect(limiter);
+    limiter.connect(output);
+    output.connect(ctx.destination);
+    _masterAudioBus = { ctx, input, limiter, output };
+  }
+  return _masterAudioBus.input;
+}
+
+// Sub-barramento dos pads: preserva headroom e controle de picos entre pads.
 function _getPadsAudioBus(ctx) {
   if (!ctx) return null;
   if (!_padsAudioBus || _padsAudioBus.ctx !== ctx) {
@@ -10127,7 +10152,7 @@ function _getPadsAudioBus(ctx) {
     output.gain.value = 0.88;
     input.connect(limiter);
     limiter.connect(output);
-    output.connect(ctx.destination);
+    output.connect(_getMasterAudioBus(ctx));
     _padsAudioBus = { ctx, input, limiter, output };
   }
   return _padsAudioBus.input;
@@ -20549,13 +20574,13 @@ function _getAudioChain(ctx) {
       return f;
     });
 
-    // Wire: master → panner → eq[0..4] → comp → analyser → destination
+    // Wire: master → panner → EQ → compressor opcional → analyser → barramento mestre
     master.connect(panner);
     panner.connect(eqNodes[0]);
     for (let i = 0; i < eqNodes.length - 1; i++) eqNodes[i].connect(eqNodes[i+1]);
     eqNodes[eqNodes.length-1].connect(comp);
     comp.connect(analyser);
-    analyser.connect(ctx.destination);
+    analyser.connect(_getMasterAudioBus(ctx));
 
     _audioChain = { ctx, master, panner, eqNodes, comp, compOn: false, analyser };
     _eqAnalyser = analyser;
