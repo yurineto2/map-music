@@ -13611,7 +13611,8 @@ async function padsLocaisRenderizar(){
   const noteLabel=note.name.replace(' sustenido','#');
   return '<div class="pads-local-card"><button type="button" class="pads-local-pad" data-idx="'+i+'" data-midi="'+((padsOitava+1)*12+i)+'" data-note-key="'+note.key+'" data-bank-id="'+padsLocalBancoAtual+'" title="'+safe+'" onclick="iniciarPad(this)"><span class="pads-local-pad-note">'+noteLabel+'</span><span class="pads-local-pad-status">'+(rec?safe:'Sem áudio associado')+'</span></button><div class="pads-local-card-actions"><button type="button" onclick="document.getElementById(\'pads-note-file-'+i+'\').click()">Trocar áudio</button>'+(rec?'<button type="button" class="remove" onclick="padsLocalRemover(\''+padsLocalBancoAtual+'\',\''+note.key+'\')">Remover</button>':'')+'</div><input id="pads-note-file-'+i+'" type="file" accept="audio/*" style="display:none" onchange="padsLocalSelecionarNota(\''+padsLocalBancoAtual+'\',\''+note.key+'\',this)"></div>';
  }).join('');
- const preloadCtx=_getAudioCtx();if(preloadCtx&&preloadCtx.state!=='closed')_padsLocalPreloadBank(preloadCtx,padsLocalBancoAtual,records);
+ // Não pré-decodificar o banco inteiro: isso pode consumir muita memória em celulares/tablets.
+ // Cada áudio será decodificado sob demanda, somente quando o pad for acionado.
 }
 const padsLocalPending=new Set();
 async function padsLocalTocar(el){
@@ -13652,7 +13653,11 @@ async function padsLocalTocar(el){
   source.start();
   el.classList.add('playing');
   padNodes[idx]={isLocal:true,source,oscs:[source],masterGain:master,el,volScale,bankId,noteKey};
-  source.onended=()=>{if(padNodes[idx]&&padNodes[idx].source===source){delete padNodes[idx];el.classList.remove('playing');atualizarBtnPad();}};
+  source.onended=()=>{
+   // Libera o AudioBuffer assim que o pad termina; o arquivo original permanece no IndexedDB.
+   _padsLocalBufferCache.delete(cacheKey);
+   if(padNodes[idx]&&padNodes[idx].source===source){delete padNodes[idx];el.classList.remove('playing');atualizarBtnPad();}
+  };
   atualizarBtnPad();
  }catch(e){
   el.classList.remove('playing');
