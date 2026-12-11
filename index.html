@@ -13492,15 +13492,47 @@ let _padsLocalDbPromise=null;
 const _padsLocalBufferCache=new Map();
 const _padsLocalDecodePromises=new Map();
 const _padsLocalNormalizationCache=new WeakMap();
+const _PADS_LOCAL_CACHE_MAX_BYTES=48*1024*1024;
+function _padsLocalBufferBytes(buffer){return buffer.length*buffer.numberOfChannels*4;}
+function _padsLocalCacheBuffer(cacheKey,buffer){
+ if(_padsLocalBufferCache.has(cacheKey))_padsLocalBufferCache.delete(cacheKey);
+ _padsLocalBufferCache.set(cacheKey,buffer);
+ let total=0;for(const item of _padsLocalBufferCache.values())total+=_padsLocalBufferBytes(item);
+ while(total>_PADS_LOCAL_CACHE_MAX_BYTES&&_padsLocalBufferCache.size>1){
+  const oldestKey=_padsLocalBufferCache.keys().next().value,oldest=_padsLocalBufferCache.get(oldestKey);
+  _padsLocalBufferCache.delete(oldestKey);total-=_padsLocalBufferBytes(oldest);
+ }
+}
+function _padsLocalGetNormalization(buffer){
+ let normalization=_padsLocalNormalizationCache.get(buffer);
+ if(normalization!=null)return normalization;
+ let sumSquares=0,sampleCount=0,samplePeak=0;
+ for(let ch=0;ch<buffer.numberOfChannels;ch++){
+  const data=buffer.getChannelData(ch);
+  for(let i=0;i<data.length;i++){const value=Math.abs(data[i]);if(value>samplePeak)samplePeak=value;sumSquares+=data[i]*data[i];sampleCount++;}
+ }
+ const sampleRms=Math.sqrt(sumSquares/Math.max(1,sampleCount));
+ const targetRms=Math.pow(10,-22/20),peakCeiling=Math.pow(10,-6/20);
+ normalization=Math.min(2.5,targetRms/Math.max(sampleRms,0.000001),peakCeiling/Math.max(samplePeak,0.000001));
+ _padsLocalNormalizationCache.set(buffer,normalization);
+ return normalization;
+}
 function _padsLocalGetDecodedBuffer(ctx,rec,cacheKey){
- if(_padsLocalBufferCache.has(cacheKey))return Promise.resolve(_padsLocalBufferCache.get(cacheKey));
+ if(_padsLocalBufferCache.has(cacheKey)){
+  const cached=_padsLocalBufferCache.get(cacheKey);_padsLocalBufferCache.delete(cacheKey);_padsLocalBufferCache.set(cacheKey,cached);
+  return Promise.resolve(cached);
+ }
  if(_padsLocalDecodePromises.has(cacheKey))return _padsLocalDecodePromises.get(cacheKey);
- const task=rec.blob.arrayBuffer().then(data=>ctx.decodeAudioData(data)).then(buffer=>{_padsLocalBufferCache.set(cacheKey,buffer);return buffer;}).finally(()=>_padsLocalDecodePromises.delete(cacheKey));
+ const task=rec.blob.arrayBuffer().then(data=>ctx.decodeAudioData(data)).then(buffer=>{_padsLocalCacheBuffer(cacheKey,buffer);return buffer;}).finally(()=>_padsLocalDecodePromises.delete(cacheKey));
  _padsLocalDecodePromises.set(cacheKey,task);return task;
 }
-function _padsLocalPreloadBank(ctx,bankId,records){
+async function _padsLocalPreloadBank(ctx,bankId,records){
  if(!ctx||!records)return;
- records.forEach((rec,i)=>{if(rec){const key=bankId+':'+PADS_LOCAL_NOTAS[i].key;_padsLocalGetDecodedBuffer(ctx,rec,key).catch(()=>{});}});
+ for(let i=0;i<records.length;i++){
+  const rec=records[i];if(!rec)continue;
+  const key=bankId+':'+PADS_LOCAL_NOTAS[i].key;
+  try{const buffer=await _padsLocalGetDecodedBuffer(ctx,rec,key);_padsLocalGetNormalization(buffer);}catch(e){}
+ }
 }
 function _padsLocalDb(){
  if(_padsLocalDbPromise)return _padsLocalDbPromise;
@@ -13611,8 +13643,9 @@ async function padsLocaisRenderizar(){
   const noteLabel=note.name.replace(' sustenido','#');
   return '<div class="pads-local-card"><button type="button" class="pads-local-pad" data-idx="'+i+'" data-midi="'+((padsOitava+1)*12+i)+'" data-note-key="'+note.key+'" data-bank-id="'+padsLocalBancoAtual+'" title="'+safe+'" onclick="iniciarPad(this)"><span class="pads-local-pad-note">'+noteLabel+'</span><span class="pads-local-pad-status">'+(rec?safe:'Sem áudio associado')+'</span></button><div class="pads-local-card-actions"><button type="button" onclick="document.getElementById(\'pads-note-file-'+i+'\').click()">Trocar áudio</button>'+(rec?'<button type="button" class="remove" onclick="padsLocalRemover(\''+padsLocalBancoAtual+'\',\''+note.key+'\')">Remover</button>':'')+'</div><input id="pads-note-file-'+i+'" type="file" accept="audio/*" style="display:none" onchange="padsLocalSelecionarNota(\''+padsLocalBancoAtual+'\',\''+note.key+'\',this)"></div>';
  }).join('');
- // Não pré-decodificar o banco inteiro: isso pode consumir muita memória em celulares/tablets.
- // Cada áudio será decodificado sob demanda, somente quando o pad for acionado.
+ // Aquecimento gradual em segundo plano, com limite de memória.
+ const preloadCtx=_getAudioCtx();
+ if(preloadCtx&&preloadCtx.state!=='closed')setTimeout(()=>_padsLocalPreloadBank(preloadCtx,padsLocalBancoAtual,records),350);
 }
 const padsLocalPending=new Set();
 async function padsLocalTocar(el){
@@ -13631,18 +13664,7 @@ async function padsLocalTocar(el){
   const buffer=await _padsLocalGetDecodedBuffer(ctx,rec,cacheKey);
   if(!el.isConnected||padTipoAtual!=='local'||el.dataset.bankId!==padsLocalBancoAtual)return;
 
-  let normalization=_padsLocalNormalizationCache.get(buffer);
-  if(normalization==null){
-   let sumSquares=0,sampleCount=0,samplePeak=0;
-   for(let ch=0;ch<buffer.numberOfChannels;ch++){
-    const data=buffer.getChannelData(ch);
-    for(let i=0;i<data.length;i++){const value=Math.abs(data[i]);if(value>samplePeak)samplePeak=value;sumSquares+=data[i]*data[i];sampleCount++;}
-   }
-   const sampleRms=Math.sqrt(sumSquares/Math.max(1,sampleCount));
-   const targetRms=Math.pow(10,-22/20),peakCeiling=Math.pow(10,-6/20);
-   normalization=Math.min(2.5,targetRms/Math.max(sampleRms,0.000001),peakCeiling/Math.max(samplePeak,0.000001));
-   _padsLocalNormalizationCache.set(buffer,normalization);
-  }
+  const normalization=_padsLocalGetNormalization(buffer);
 
   const source=ctx.createBufferSource();source.buffer=buffer;source.loop=true;source.playbackRate.value=Math.pow(2,padsOitava-3);
   const master=ctx.createGain(),volEl=document.getElementById('pads-vol'),vol=volEl?parseInt(volEl.value,10)/100:.7,volScale=.55;
@@ -13654,8 +13676,7 @@ async function padsLocalTocar(el){
   el.classList.add('playing');
   padNodes[idx]={isLocal:true,source,oscs:[source],masterGain:master,el,volScale,bankId,noteKey};
   source.onended=()=>{
-   // Libera o AudioBuffer assim que o pad termina; o arquivo original permanece no IndexedDB.
-   _padsLocalBufferCache.delete(cacheKey);
+   // Mantém o buffer no cache limitado para acelerar os próximos acionamentos.
    if(padNodes[idx]&&padNodes[idx].source===source){delete padNodes[idx];el.classList.remove('playing');atualizarBtnPad();}
   };
   atualizarBtnPad();
