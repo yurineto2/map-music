@@ -9,4 +9,35 @@ self.addEventListener("push",event=>{let d={};try{d=event.data?event.data.json()
 self.addEventListener("notificationclick",event=>{event.notification.close();const target=new URL((event.notification.data&&event.notification.data.url)||"/",self.location.origin).href;event.waitUntil((async()=>{const ws=await self.clients.matchAll({type:"window",includeUncontrolled:true});for(const c of ws){if(c.url.startsWith(self.location.origin)&&"focus"in c){await c.focus();if("navigate"in c)await c.navigate(target);return;}}if(self.clients.openWindow)await self.clients.openWindow(target);})());});
 // Timers locais são best-effort: o sistema pode suspender o worker antes do horário.
 // Para garantia de entrega em segundo plano é necessário push agendado por servidor.
-self.addEventListener("message",event=>{const m=event.data||{};if(m.type!=="AGENDAR_NOTIF")return;const delay=Number(m.timestamp)-Date.now();if(delay<=0){event.waitUntil(self.registration.showNotification(m.title||"Map Music Pro",{body:m.body||"",icon:"/icons/icon-192.png",badge:"/icons/icon-192.png",tag:m.tag||"map-music-local"}));return;}if(delay<2147480000){const title=m.title||"Map Music Pro",body=m.body||"",tag=m.tag||"map-music-local";setTimeout(()=>self.registration.showNotification(title,{body,icon:"/icons/icon-192.png",badge:"/icons/icon-192.png",tag}).catch(()=>{}),delay);}});
+// Temporizadores locais são best-effort: o sistema pode suspender o worker antes do horário.
+const scheduledNotifications = new Map();
+self.addEventListener("message",event=>{
+  const m=event.data||{};
+  if(m.type==="CANCELAR_NOTIFS" && Array.isArray(m.tags)){
+    m.tags.forEach(tag=>{
+      const timer=scheduledNotifications.get(tag);
+      if(timer) clearTimeout(timer);
+      scheduledNotifications.delete(tag);
+    });
+    return;
+  }
+  if(m.type!=="AGENDAR_NOTIF") return;
+  const tag=m.tag||"map-music-local";
+  const existing=scheduledNotifications.get(tag);
+  if(existing) clearTimeout(existing);
+  const options={body:m.body||"",icon:"/icons/icon-192.png",badge:"/icons/icon-192.png",tag};
+  const delay=Number(m.timestamp)-Date.now();
+  if(!Number.isFinite(delay)) return;
+  if(delay<=0){
+    event.waitUntil(self.registration.showNotification(m.title||"Map Music Pro",options));
+    scheduledNotifications.delete(tag);
+    return;
+  }
+  if(delay<2147480000){
+    const timer=setTimeout(()=>{
+      scheduledNotifications.delete(tag);
+      self.registration.showNotification(m.title||"Map Music Pro",options).catch(()=>{});
+    },delay);
+    scheduledNotifications.set(tag,timer);
+  }
+});
