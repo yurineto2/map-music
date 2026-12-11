@@ -17461,6 +17461,7 @@ function _registarConexaoGuest(conn) {
 
 let _amigoTab = 'amigos';
 let _solicitacoesListener = null;
+let _notificacoesListener = null;
 let _solicitacoesPendentes = []; // cache em tempo real
 let _amigosCache = [];
 
@@ -17564,37 +17565,44 @@ async function admAbrirCadastrosPendentes() {
 }
 
 function _iniciarListenerSolicitacoes() {
-  if (_solicitacoesListener) return;
   const uid = _getUid();
-  _solicitacoesListener = window._fb.ouvirSolicitacoes(uid, function(sols) {
-    _solicitacoesPendentes = sols;
-    _atualizarBadgesAmigos();
-    // Notificação para novas solicitações
-    sols.forEach(s => {
-      const notifId = 'sol_' + s.id;
-      const notifs = _lsGet('map_notifs_v1', []);
-      if (!notifs.some(n => n.id === notifId)) {
-        adicionarNotif('event',
-          s.deNome + ' quer ser seu amigo!',
-          'Instrumento: ' + (s.deInst || 'não informado'),
-          notifId
-        );
-      }
+  if (!_solicitacoesListener) {
+    _solicitacoesListener = window._fb.ouvirSolicitacoes(uid, function(sols) {
+      _solicitacoesPendentes = sols;
+      _atualizarBadgesAmigos();
+      // Notificação para novas solicitações
+      sols.forEach(s => {
+        const notifId = 'sol_' + s.id;
+        const notifs = _lsGet('map_notifs_v1', []);
+        if (!notifs.some(n => n.id === notifId)) {
+          adicionarNotif('event',
+            s.deNome + ' quer ser seu amigo!',
+            'Instrumento: ' + (s.deInst || 'não informado'),
+            notifId
+          );
+        }
+      });
     });
-  });
+  }
 
-  // Listener de notificações do ADM (a cada 2s)
-  window._fb.ouvirNotificacoes(uid, function(notifs) {
-    notifs.forEach(function(n) {
-      if (!n.id) return;
-      const jaExiste = notificacoes.some(x => x.id === n.id);
-      if (!jaExiste) {
-        adicionarNotif(n.tipo || 'event', n.titulo || 'Mensagem do Administrador', n.desc || '', n.id);
-        // Marca como lida no Firebase
-        try { _fb.marcarNotificacaoLida(uid, n.id).catch(function(){}); } catch(e) {}
-      }
+  // Listener independente: evita duplicação e não depende do listener de amigos.
+  if (!_notificacoesListener) {
+    _notificacoesListener = window._fb.ouvirNotificacoes(uid, function(notifs) {
+      notifs.forEach(function(n) {
+        if (!n.id) return;
+        let local = notificacoes.find(x => x.id === n.id);
+        if (!local) {
+          adicionarNotif(n.tipo || 'event', n.titulo || 'Mensagem do Administrador', n.desc || '', n.id);
+          local = notificacoes.find(x => x.id === n.id);
+        }
+        // Mantém referência para confirmar leitura somente quando o painel for aberto.
+        if (local && !local.lida) {
+          local._fbRemoteId = n.id;
+          salvarNotifs();
+        }
+      });
     });
-  });
+  }
 }
 
 function _atualizarBadgesAmigos() {
@@ -18109,11 +18117,23 @@ function toggleNotifPanel(e) {
   panel.classList.toggle('show', notifPanelOpen);
   if (button) button.setAttribute('aria-expanded', notifPanelOpen ? 'true' : 'false');
   if (notifPanelOpen) {
-    // Marca todas como lidas ao abrir
-    notificacoes.forEach(n => n.lida = true);
+    // A leitura local e a confirmação no Firebase acontecem ao abrir o painel.
+    notificacoes.forEach(function(n) { n.lida = true; });
     salvarNotifs();
     atualizarBadge();
     renderNotifPanel();
+    const remotas = notificacoes.filter(n => n._fbRemoteId);
+    remotas.forEach(function(n) {
+      const remoteId = n._fbRemoteId;
+      if (window._fb && typeof _fb.marcarNotificacaoLida === 'function') {
+        _fb.marcarNotificacaoLida(_getUid(), remoteId).then(function(ok) {
+          if (ok) {
+            delete n._fbRemoteId;
+            salvarNotifs();
+          }
+        }).catch(function(){});
+      }
+    });
   }
 }
 
@@ -18245,26 +18265,7 @@ function verificarAtualizacoes() {
   }
 }
 
-// ── Fechar painel ao clicar fora ──────────────────────────────────────────────
-document.addEventListener('click', function(e) {
-  if (!notifPanelOpen) return;
-  const panel = document.getElementById('notif-panel');
-  const btn   = document.getElementById('notif-btn');
-  // Ignora cliques no próprio botão (ele já tem onclick que faz o toggle)
-  // e cliques dentro do painel
-  if (panel && btn && !panel.contains(e.target) && !btn.contains(e.target)) {
-    // Pequeno delay para deixar o onclick do botão processar primeiro
-    setTimeout(fecharNotifPanel, 10);
-  }
-});
-document.addEventListener('touchend', function(e) {
-  if (!notifPanelOpen) return;
-  const panel = document.getElementById('notif-panel');
-  const btn   = document.getElementById('notif-btn');
-  if (panel && btn && !panel.contains(e.target) && !btn.contains(e.target)) {
-    setTimeout(fecharNotifPanel, 10);
-  }
-}, { passive: true });
+// O fechamento externo já é tratado pelo listener único acima (click + Escape).
 
 // ── Init ao carregar ───────────────────────────────────────────────────────────
 
@@ -23147,6 +23148,7 @@ function calSalvarEvento() {
 
 function calDeletarEvento() {
   if (!_calEditId) return;
+  _pushCancelarNotificacoes(['cal-dia-' + _calEditId, 'cal-ant1-' + _calEditId, 'cal-ant7-' + _calEditId]);
   _calEventos = _calEventos.filter(function(e){ return e.id !== _calEditId; });
   _calSalvarLS();
   fecharFormEvento();
@@ -23156,7 +23158,7 @@ function calDeletarEvento() {
 
 // ── Push notifications para o calendário ─────────────────────
 function _calAgendarPushEventos() {
-  if (!_pushSW || !navigator.serviceWorker.controller) return;
+  if (!_pushSW || !(_pushSW.active || navigator.serviceWorker.controller)) return;
   var agora = new Date();
   var hoje  = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
 
@@ -23166,12 +23168,13 @@ function _calAgendarPushEventos() {
     var diaEv  = new Date(parseInt(partes[0]), parseInt(partes[1])-1, parseInt(partes[2]));
     var diff   = Math.round((diaEv - hoje) / 86400000);
 
+    _pushCancelarNotificacoes(['cal-dia-' + ev.id, 'cal-ant1-' + ev.id, 'cal-ant7-' + ev.id]);
     ev.notifs.forEach(function(notifId) {
       var ts = null; var tag = null; var titulo = null; var body = null;
       if (notifId === 'dia' && diff === 0) {
         var h = ev.hora ? parseInt(ev.hora.split(':')[0]) : 8;
         var m = ev.hora ? parseInt(ev.hora.split(':')[1]) : 0;
-        ts = new Date(diaEv.getFullYear(), diaEv.getMonth(), diaEv.getDate(), h > 0 ? h - 1 : 8, m, 0).getTime();
+        ts = new Date(diaEv.getFullYear(), diaEv.getMonth(), diaEv.getDate(), 8, 0, 0).getTime();
         tag = 'cal-dia-' + ev.id; titulo = _i18n('calTodayPrefix') + ' ' + ev.nome; body = ev.hora ? _i18n('calStartsAt') + ' ' + ev.hora + (ev.local ? ' · ' + ev.local : '') : (ev.local || _i18n('calRememberEvent'));
       } else if (notifId === 'antes1d' && diff === 1) {
         ts = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate(), 20, 0, 0).getTime();
@@ -23242,12 +23245,18 @@ async function _pushInit() {
       // Aguarda interação do usuário para pedir permissão (melhor UX)
       window.addEventListener('click', function _pedirPermissao() {
         Notification.requestPermission().then(function(perm) {
-          if (perm === 'granted') _pushAgendarEventos();
+          if (perm === 'granted') {
+            _pushAgendarEventos();
+            _calCarregar();
+            _calAgendarPushEventos();
+          }
         });
         window.removeEventListener('click', _pedirPermissao);
       }, { once: true });
     } else if (Notification.permission === 'granted') {
       _pushAgendarEventos();
+      _calCarregar();
+      _calAgendarPushEventos();
     }
   } catch(e) {
     if (window._DEBUG) console.warn('Push SW error:', e);
@@ -23287,14 +23296,18 @@ function _pushAgendarEventos() {
 
 // Envia mensagem para o SW agendar a notificação
 function _pushEnviarParaSW(title, body, timestamp, tag) {
-  if (!navigator.serviceWorker.controller) return;
-  navigator.serviceWorker.controller.postMessage({
-    type:      'AGENDAR_NOTIF',
-    title:     title,
-    body:      body,
-    timestamp: timestamp,
-    tag:       tag
+  var worker = (_pushSW && _pushSW.active) || navigator.serviceWorker.controller;
+  if (!worker) return;
+  worker.postMessage({
+    type: 'AGENDAR_NOTIF', title: title, body: body,
+    timestamp: timestamp, tag: tag
   });
+}
+
+function _pushCancelarNotificacoes(tags) {
+  var worker = (_pushSW && _pushSW.active) || navigator.serviceWorker.controller;
+  if (!worker || !Array.isArray(tags) || !tags.length) return;
+  worker.postMessage({ type: 'CANCELAR_NOTIFS', tags: tags });
 }
 
 // Inicia quando o app estiver pronto
