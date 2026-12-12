@@ -2613,33 +2613,73 @@ async function obFazerLogin() {
     return;
   }
 
-  // Login OK — carregar perfil do Firestore
-  if (msg) msg.textContent = 'Autenticação confirmada. Consultando seu perfil...';
-  if (btn) btn.textContent = 'Verificando perfil...';
-  // Inicia o monitor de cadastros depois que a sessão administrativa existe.
-  if (typeof _iniciarListenerCadastrosPendentesAdmin === 'function') {
-    _iniciarListenerCadastrosPendentesAdmin();
-  }
+  // Login confirmado. Reconhecer a conta administrativa pela sessão autenticada
+  // antes de consultar qualquer documento de perfil no Firestore.
   const uid = result.uid;
   let perfil = null;
-  try {
-    perfil = await window._fb.carregarPerfilPorUid(uid);
-  } catch(e) {
-    // Não confundir indisponibilidade do Firestore com perfil inexistente.
-    if (msg) msg.textContent = 'Sua senha foi aceita, mas não foi possível consultar seu perfil agora. Verifique a conexão e tente entrar novamente.';
-    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
-    return;
+  let ehAdminAutenticado = false;
+  if (uid === 'VeCm8njSjthdvGYelTcQDR8TyL02' &&
+      String(email || '').trim().toLowerCase() === 'jurandir.cp2@gmail.com' &&
+      window._fb && typeof window._fb.sessaoEhAdmin === 'function' &&
+      typeof window._fb.sessaoUid === 'function') {
+    try {
+      ehAdminAutenticado =
+        window._fb.sessaoUid() === uid &&
+        await window._fb.sessaoEhAdmin();
+    } catch(e) { ehAdminAutenticado = false; }
   }
 
-  // Primeiro acesso administrativo: só cria o perfil se a Custom Claim
-  // admin=true e o e-mail autorizado coincidirem. Perfil existente é preservado.
-  if (!perfil) {
-    try { perfil = await window._fb.garantirPerfilAdmin(uid, email); } catch(e) {}
+  if (ehAdminAutenticado) {
+    if (msg) msg.textContent = 'Acesso administrativo confirmado. Preparando seu painel...';
+    if (btn) btn.textContent = 'Preparando painel...';
+    // Preserva os dados locais já existentes; não cria, lê ou altera perfil na nuvem.
+    const perfilLocal = _lsGet('map_perfil_v1', {});
+    perfil = Object.assign(
+      {},
+      perfilLocal && perfilLocal.uid === uid ? perfilLocal : {},
+      {
+        nome: perfilLocal && perfilLocal.uid === uid && perfilLocal.nome
+          ? perfilLocal.nome : 'Administrador',
+        nomeUsuario: perfilLocal && perfilLocal.uid === uid && perfilLocal.nomeUsuario
+          ? perfilLocal.nomeUsuario : 'admin',
+        email: email,
+        uid: uid,
+        profileId: perfilLocal && perfilLocal.uid === uid && perfilLocal.profileId
+          ? perfilLocal.profileId : '00000000',
+        isAdmin: true,
+        authAdmin: true,
+        status: 'ativo'
+      }
+    );
+    _lsSet('map_perfil_v1', perfil);
+    try { localStorage.setItem('map_uid_v1', uid); } catch(e) {}
+    window._perfilCache = perfil;
+    // O monitor é iniciado em segundo plano e não bloqueia a abertura do painel.
+    if (typeof _iniciarListenerCadastrosPendentesAdmin === 'function') {
+      _iniciarListenerCadastrosPendentesAdmin();
+    }
+  } else {
+    if (msg) msg.textContent = 'Autenticação confirmada. Consultando seu perfil...';
+    if (btn) btn.textContent = 'Verificando perfil...';
+    try {
+      perfil = await window._fb.carregarPerfilPorUid(uid);
+    } catch(e) {
+      // Não confundir indisponibilidade do Firestore com perfil inexistente.
+      if (msg) msg.textContent = 'Sua senha foi aceita, mas não foi possível consultar seu perfil agora. Verifique a conexão e tente entrar novamente.';
+      if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+      return;
+    }
+
+    // Primeiro acesso administrativo: só cria o perfil se a Custom Claim
+    // admin=true e o e-mail autorizado coincidirem. Perfil existente é preservado.
+    if (!perfil) {
+      try { perfil = await window._fb.garantirPerfilAdmin(uid, email); } catch(e) {}
+    }
   }
 
   if (perfil && perfil.nome) {
-    // ── BLOQUEIO: verificar status antes de dar acesso ──
-    const statusConta = _statusAcessoEfetivo(perfil);
+    // Uma Custom Claim administrativa válida prevalece sobre status local antigo.
+    const statusConta = ehAdminAutenticado ? 'ativo' : _statusAcessoEfetivo(perfil);
     if (statusConta === 'pendente') {
       if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; }
       _mostrarTelaPendente(perfil.nome);
@@ -2746,6 +2786,15 @@ async function obFazerLogin() {
     }
 
     _mostrarApp();
+    if (ehAdminAutenticado) {
+      let painelAberto = false;
+      try { painelAberto = await adminMostrarAba('painel'); } catch(e) {}
+      if (!painelAberto) {
+        if (msg) msg.textContent = 'A sessão administrativa foi reconhecida, mas o painel não pôde ser aberto. Tente novamente.';
+        if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+        return;
+      }
+    }
     const ov = document.getElementById('onboarding-overlay');
     if (ov) ov.classList.add('done');
     setTimeout(function() {
