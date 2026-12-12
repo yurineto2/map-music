@@ -23546,6 +23546,34 @@ function getOpenShapes(){
  }).filter(Boolean);
 }
 
+function getMovableReferenceShapes(){
+ if(mode!=='acordes'||(quality!=='major'&&quality!=='minor'&&quality!=='seven')||bassRoot!==null)return [];
+ var forms=[
+  {baseRoot:4,q:'major',kind:'E',name:'maior · forma móvel tipo E',f:[0,2,2,1,0,0],d:[1,3,4,2,1,1]},
+  {baseRoot:9,q:'major',kind:'A',name:'maior · forma móvel tipo A',f:[null,0,2,2,2,0],d:[0,1,3,3,3,1]},
+  {baseRoot:4,q:'minor',kind:'E',name:'menor · forma móvel tipo E',f:[0,2,2,0,0,0],d:[1,3,4,1,1,1]},
+  {baseRoot:9,q:'minor',kind:'A',name:'menor · forma móvel tipo A',f:[null,0,2,2,1,0],d:[0,1,3,4,2,1]},
+  {baseRoot:4,q:'seven',kind:'E',name:'com sétima · forma móvel tipo E',f:[0,2,0,1,0,0],d:[1,3,1,2,1,1]},
+  {baseRoot:9,q:'seven',kind:'A',name:'com sétima · forma móvel tipo A',f:[null,0,2,0,2,0],d:[0,1,3,1,2,1]}
+ ];
+ return forms.filter(function(s){return s.q===quality;}).map(function(s){
+  var shift=(root-s.baseRoot+12)%12;
+  if(shift===0)shift=12;
+  var notes=[],lowest=null;
+  s.f.forEach(function(fr,k){
+   if(fr===null)return;
+   var fret=fr+shift,midi=T[k]+fret,pc=midi%12;
+   var item={string:k,fret:fret,midi:midi,pc:pc,finger:s.d[k]||0};
+   notes.push(item);
+   if(!lowest||midi<lowest.midi)lowest=item;
+  });
+  var chordNs=noteData(),inv=chordNs.findIndex(function(x){return x.pc===lowest.pc;});
+  if(inv!==0||notes.some(function(x){return x.fret>24;}))return null;
+  if(chordNs.some(function(x){return !notes.some(function(n){return n.pc===x.pc;});}))return null;
+  return {notes:notes,inv:inv,base:shift,score:-95,strings:notes.length,curated:true,shapeName:pcName(root)+' '+s.name+' · '+shift+'ª casa'};
+ }).filter(Boolean);
+}
+
 function pcName(n){return N[(n%12+12)%12];}
 function list(){return Object.keys(Q).filter(function(k){return Q[k].m===mode||Q[k].m==='both';});}
 function renderRoots(){var e=document.getElementById('chdict-roots');if(e)e.innerHTML=LABELS.map(function(n,i){return '<button type="button" class="chdict-pill chdict-root'+(i===root?' active':'')+'" onclick="mapSetChordRoot('+i+')">'+n+'</button>';}).join('');}
@@ -23591,7 +23619,7 @@ function findVoicings(){
  }
  var grouped={};unique.forEach(function(v){var bucket=Math.floor((v.base-1)/4);(grouped[bucket]||(grouped[bucket]=[])).push(v);});
  var balanced=[];for(var g=0;g<6;g++){var group=grouped[g]||[];group.sort(function(x,y){return x.score-y.score;});balanced=balanced.concat(group.slice(0,7));}
- return getOpenShapes().concat(getTriadShapes()).concat(balanced).slice(0,40);
+ return getOpenShapes().concat(getMovableReferenceShapes()).concat(getTriadShapes()).concat(balanced).slice(0,40);
 }
 function svg(v){
  var w=300,left=34,right=266,top=30,bottom=170,dx=(right-left)/5,dy=(bottom-top)/4,base=v.base,p=[];
