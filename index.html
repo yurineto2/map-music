@@ -1383,21 +1383,60 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return false; }
     },
 
-    async criarSalaFb(codigo, hostUid, hostNome, estado) {
+    async criarSalaFb(codigo, hostUid, hostNome, estado, atualizarExistente) {
       try {
         const uid = _authSession && _authSession.uid;
-        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        const existente = await _getComRetry('salas/' + codigo, 2);
-        if (existente.encontrado && (!existente.data || existente.data.hostUid !== uid)) return false;
-        const dados = { codigo, hostUid: uid, hostNome: String(hostNome || 'Host').slice(0, 80), estado: JSON.stringify(estado || {}), ativa: true };
-        if (!existente.encontrado) {
-          dados.onlineCount = 1;
-          // Precondição atômica: impede sobrescrever sala criada por outro host
-          // entre a leitura acima e esta gravação.
-          return await _set('salas/' + codigo, dados, true, 0, true);
+        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) {
+          return { ok: false, erro: 'permissao' };
         }
-        return await _set('salas/' + codigo, dados, true);
-      } catch(e) { if (window._DEBUG) console.error('criarSalaFb erro:', e.message, e); return false; }
+        const dados = {
+          codigo, hostUid: uid,
+          hostNome: String(hostNome || 'Host').slice(0, 80),
+          estado: JSON.stringify(estado || {}), ativa: true
+        };
+
+        // Na reconexão, o chamador já confirmou que a sala pertence a este host.
+        // As regras também exigem hostUid imutável, portanto outro usuário não
+        // consegue assumir ou sobrescrever a sala.
+        if (atualizarExistente === true) {
+          const atualizada = await _set('salas/' + codigo, dados, true);
+          return atualizada
+            ? { ok: true }
+            : { ok: false, erro: 'permissao' };
+        }
+
+        // Criação atômica: não faz GET antes do create. O GET de um documento
+        // inexistente pode ser negado pelas regras de sala (resource.data nulo).
+        // O commit com exists:false cria somente se o código ainda estiver livre.
+        dados.onlineCount = 1;
+        const nome = 'projects/' + _PROJECT + '/databases/(default)/documents/salas/' + codigo;
+        const resposta = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            writes: [{
+              update: { name: nome, fields: _toFirestore(dados) },
+              currentDocument: { exists: false }
+            }]
+          })
+        });
+        if (resposta.ok) return { ok: true };
+
+        const detalhe = await resposta.json().catch(function() { return {}; });
+        const erro = detalhe && detalhe.error || {};
+        const status = String(erro.status || '').toUpperCase();
+        if (resposta.status === 409 || status === 'ALREADY_EXISTS' || status === 'FAILED_PRECONDITION') {
+          return { ok: false, erro: 'colisao' };
+        }
+        if (resposta.status === 401 || resposta.status === 403 || status === 'PERMISSION_DENIED' || status === 'UNAUTHENTICATED') {
+          return { ok: false, erro: 'permissao' };
+        }
+        if (window._DEBUG) console.error('criarSalaFb falhou:', resposta.status, erro);
+        return { ok: false, erro: 'rede' };
+      } catch(e) {
+        if (window._DEBUG) console.error('criarSalaFb erro:', e && e.message, e);
+        return { ok: false, erro: 'rede' };
+      }
     },
     async atualizarEstadoSala(codigo, estado, online, ultimoAviso) {
       try {
@@ -10510,35 +10549,37 @@ async function criarSala() {
   const estado = capturarEstado();
 
   let ok = false;
+  let erroCriacao = 'rede';
   let colisao = false;
   try {
-    // Tenta novos códigos apenas quando confirma que outro anfitrião
-    // ocupou o código. Falha de rede/permissão não vira falso retry.
+    // A própria gravação atômica informa colisão sem consultar salas alheias.
     for (let tentativa = 0; tentativa < 5; tentativa++) {
       code = gerarCodigo4();
       document.getElementById('criar-status').innerText =
         tentativa ? 'Código ocupado. Tentando outro (' + (tentativa + 1) + '/5)...' : 'Criando sala...';
 
-      ok = await window._fb.criarSalaFb(code, uid, perfil.nome || 'Host', estado);
+      const resultado = await window._fb.criarSalaFb(code, uid, perfil.nome || 'Host', estado);
+      ok = !!(resultado && resultado.ok);
       if (ok) break;
-
-      const verificacao = await window._fb.verificarSalaReconexao(code, uid);
-      if (verificacao && verificacao.status === 'outro_host') {
+      erroCriacao = resultado && resultado.erro || 'rede';
+      if (erroCriacao === 'colisao') {
         colisao = true;
         continue;
       }
-      // Ausente, erro de rede ou permissão: não assumir que foi colisão.
       break;
     }
   } catch(e) {
+    erroCriacao = 'rede';
     if (window._DEBUG) console.error('criarSala exception:', e);
   }
   if (!ok) {
     const msg = !navigator.onLine
       ? 'Sem internet. Liga a rede e tenta novamente.'
-      : colisao
-        ? 'Não foi possível encontrar um código livre agora. Tente novamente.'
-        : 'Não foi possível criar a sala. Verifique a conexão e sua conta.';
+      : erroCriacao === 'permissao'
+        ? 'O Firebase recusou a criação da sala. Verifique a permissão da coleção salas nas regras do Firestore.'
+        : colisao
+          ? 'Não foi possível encontrar um código livre agora. Tente novamente.'
+          : 'Falha de comunicação com o Firebase ao criar a sala. Tente novamente.';
     document.getElementById('criar-status').innerText = msg;
     showToast(msg);
     el.classList.remove('loading');
@@ -17596,11 +17637,14 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
       throw new Error('Estado de sala não reconhecido.');
     }
 
-    // criarSalaFb faz nova leitura protegida antes de gravar: se outro host
-    // ocupar o código entre a verificação e a gravação, a operação é recusada.
-    const ok = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
+    // A verificação anterior já confirmou se a sala é própria ou inexistente.
+    // Salas próprias são atualizadas; salas ausentes são criadas com exists:false.
+    const resultadoCriacao = await window._fb.criarSalaFb(
+      savedCode, uid, perfil.nome || 'Host', estado,
+      verificacao.status === 'propria'
+    );
 
-    if (ok) {
+    if (resultadoCriacao && resultadoCriacao.ok) {
       isHost = true;
       myRoomCode = savedCode;
       if (el) { el.classList.remove('loading'); el.innerText = savedCode; }
