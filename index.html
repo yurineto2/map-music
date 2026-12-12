@@ -661,9 +661,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
       if (!r.ok) return null;
       const data = await r.json();
+      const agora = Date.now();
       return (data.documents || []).map(function(doc) {
         return Object.assign({ id: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
-      }).filter(function(p) { return p.uid && p.uid === p.id; });
+      }).filter(function(p) {
+        if (!p.uid || p.uid !== p.id) return false;
+        const sinal = Number(p.ultimoSinal || p.atualizadoEm || p.entrouEm || 0);
+        return !sinal || agora - sinal <= 60000;
+      });
     } catch(e) { return null; }
   }
 
@@ -1476,6 +1481,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       doCheck();
       return function() { stopped = true; if (_nextTimer) { clearTimeout(_nextTimer); _nextTimer = null; } };
     },
+    async renovarPresencaSala(codigo, viewerUid) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\\d{4}$/.test(codigo)) return false;
+        return await _set('salas/' + codigo + '/participantes/' + uid, { uid, ultimoSinal: Date.now() }, true, 0);
+      } catch(e) { return false; }
+    },
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
       try {
         const uid = _authSession && _authSession.uid;
@@ -1485,7 +1497,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const data = res.data;
         if (data.ativa === false) return { erro: 'encerrada' };
         if (data.hostUid === uid) return { erro: 'host' };
-        const ok = await _set('salas/' + codigo + '/participantes/' + uid, { uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now() }, true);
+        const ok = await _set('salas/' + codigo + '/participantes/' + uid, { uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now(), ultimoSinal: Date.now() }, true);
         if (!ok) return { erro: 'permissao' };
         const participantes = await _listarParticipantesSala(codigo);
         data.viewers = {};
@@ -10417,6 +10429,7 @@ let _fbReady = false;
 let _salaListener = null;
 let _mensagensListener = null;
 let _salaOnlineTimer = null;
+let _salaViewerTimer = null;
 // Sincroniza _fbReady com window._fbReady (definido sincronamente pelo script Firebase)
 function _isFbReady() {
   if (!_fbReady && window._fbReady && window._fb) _fbReady = true;
@@ -10852,7 +10865,14 @@ async function entrarNaSala() {
   atualizarSyncBar(code);
   showToast(resultado.sincronizando ? 'Sala ' + code + ' — sincronizando participantes' : 'Sala ' + code + ' — modo visualização');
 
-  // Join registado pelo entrarSalaFb (campo viewers no doc da sala)
+  // Heartbeat específico do participante enquanto permanece na sala.
+  if (_salaViewerTimer) clearInterval(_salaViewerTimer);
+  _salaViewerTimer = setInterval(function() {
+    if (!isViewer || !myRoomCode) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; return; }
+    if (document.visibilityState === 'visible' && navigator.onLine && window._fb) {
+      window._fb.renovarPresencaSala(myRoomCode, _getUid()).catch(function(){});
+    }
+  }, 15000);
 
   // Escuta atualizações de estado em tempo real (polling autenticado do Firestore)
   _salaListener = window._fb.ouvirSala(code, function(data) {
@@ -10910,6 +10930,7 @@ async function _sairDaSala() {
   const uid  = _getUid();
 
   if (_salaListener) { _salaListener(); _salaListener = null; }
+  if (_salaViewerTimer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; }
   try {
     if (code) {
       await window._fb.sairSalaFb(code, uid).catch(() => {});
@@ -10936,6 +10957,7 @@ async function encerrarSala() {
   if (!isHost) return;
   if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
   clearInterval(_salaOnlineTimer);
+  if (_salaViewerTimer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; }
   if (myRoomCode && _fbReady && window._fb) {
     await window._fb.encerrarSala(myRoomCode);
   }
@@ -16622,6 +16644,19 @@ async function lerArquivoCifra(input) {
   }
 }
 
+let cifraMetadados = { bpm: null, capotraste: null };
+function extrairMetadadosCifra(texto) {
+  const linhas = String(texto || '').replace(/\r\n/g,'\n').replace(/\r/g,'\n').split('\n');
+  let bpm = null, capotraste = null;
+  linhas.forEach(function(linha) {
+    let m = linha.match(/^\\s*(?:BPM|Andamento)\\s*[:= -]\\s*(\\d{2,3})\\s*$/i);
+    if (m && Number(m[1]) >= 40 && Number(m[1]) <= 300) bpm = Number(m[1]);
+    m = linha.match(/^\\s*(?:Capotraste|Capo)\\s*[:= -]\\s*(\\d{1,2})\\s*$/i);
+    if (m && Number(m[1]) >= 0 && Number(m[1]) <= 12) capotraste = Number(m[1]);
+  });
+  return { bpm, capotraste };
+}
+
 function analisarCifra() {
   const texto = document.getElementById('cifra-input').value.replace(/\r\n/g,'\n').replace(/\r/g,'\n').trim();
   if (!texto) { showToast('Cola uma cifra ou abra um arquivo.'); return; }
@@ -16631,6 +16666,7 @@ function analisarCifra() {
 
   setTimeout(() => {
     cifraSecoes = parsearCifra(texto);
+    cifraMetadados = extrairMetadadosCifra(texto);
     document.getElementById('cifra-loading').style.display = 'none';
 
     if (!cifraSecoes.length) {
@@ -16641,7 +16677,10 @@ function analisarCifra() {
 
     document.getElementById('cifra-preview-label').innerText =
       cifraSecoes.length + ' seção(ões) detectada(s)';
-    document.getElementById('cifra-preview').innerHTML = cifraSecoes.map(s => `
+    const metaCifra = [];
+    if (cifraMetadados.bpm) metaCifra.push('BPM: ' + cifraMetadados.bpm);
+    if (cifraMetadados.capotraste !== null) metaCifra.push('Capotraste: ' + cifraMetadados.capotraste);
+    document.getElementById('cifra-preview').innerHTML = (metaCifra.length ? `<div class="preview-section"><div class="preview-section-title">DADOS DA CIFRA</div><div class="preview-section-content">${escapeHtml(metaCifra.join(' · '))}</div></div>` : '') + cifraSecoes.map(s => `
       <div class="preview-section">
         <div class="preview-section-title">${escapeHtml(s.titulo)}</div>
         <div class="preview-section-content">${escapeHtml(s.conteudo)}</div>
@@ -16869,6 +16908,12 @@ function aplicarCifra() {
   document.getElementById('notes-grid').innerHTML = '';
   cifraSecoes.forEach(s => addPart(s.titulo, s.conteudo.trim()));
 
+  if (cifraMetadados && cifraMetadados.bpm) {
+    bpm = cifraMetadados.bpm;
+    const bpmEl = document.getElementById('bpm-display'); if (bpmEl) bpmEl.innerText = bpm;
+    const dcBpm = document.getElementById('dc-bpm'); if (dcBpm) dcBpm.textContent = bpm;
+  }
+  window._cifraImportadaMetadados = Object.assign({}, cifraMetadados);
   // Detecta tom original da cifra e exibe no badge
   const todosAcordes = cifraSecoes.flatMap(s =>
     s.conteudo.trim().split(/\s+/).filter(ehAcorde)
