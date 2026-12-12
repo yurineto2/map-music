@@ -216,9 +216,7 @@ test('anfitrião cria sala sem leitura prévia e não pode sobrescrever sala alh
     ativa: true,
     hostUltimoSinal: Date.now(),
     expiraEm: new Date(Date.now() + 300000),
-    onlineCount: 1,
-    hostUltimoSinal: Date.now(),
-    expiraEm: new Date(Date.now() + 300000)
+    onlineCount: 1
   };
 
   // O host não precisa conseguir ler um documento inexistente para criá-lo.
