@@ -315,10 +315,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         await _sessionRenovar();
       } catch(e) {
-        // Falha de rede não encerra a conta: mantém refresh token para nova tentativa.
-        if (!_authSession) return false;
+        // Mantém o refresh token para nova tentativa, mas não declara sessão autenticada
+        // enquanto não houver ID token válido.
+        return false;
       }
-      return !!_authSession;
+      return !!(_authSession && _authSession.idToken && _authSession.expiresAt > Date.now());
     } catch(e) {
       // Compatibilidade temporária: tenta recuperar uma sessão antiga desta aba.
       try {
@@ -329,7 +330,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           try { await _sessionRenovar(); } catch(err) {}
         }
       } catch(err) {}
-      return !!_authSession;
+      return !!(_authSession && _authSession.idToken && _authSession.expiresAt > Date.now());
     }
   }
 
@@ -1020,7 +1021,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         });
         const d = await r.json();
         if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-        _sessionIniciar(d);
+        await _sessionIniciar(d);
         return { ok: true, idToken: d.idToken };
       } catch(e) { return { ok: false, msg: 'Erro de rede' }; }
     },
