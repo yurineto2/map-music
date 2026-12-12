@@ -17603,47 +17603,56 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
     if (!uid) throw new Error('Sessão Firebase não autenticada');
     const estado = capturarEstado();
 
-    // Verifica a propriedade sem depender da consulta de participantes.
-    // Erro de rede/permissão NUNCA é tratado como sala inexistente.
-    const verificacao = await window._fb.verificarSalaReconexao(savedCode, uid);
-    if (!verificacao || verificacao.status === 'erro_rede') {
-      throw new Error('Não foi possível verificar a sala por falha de comunicação.');
-    }
-    if (verificacao.status === 'permissao') {
-      isHost = false;
-      myRoomCode = null;
-      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
-      if (st) st.innerText = 'Acesso negado ao verificar a sala. Entre novamente na sua conta.';
-      showToast('Não foi possível confirmar a propriedade da sala.');
-      return;
-    }
-    if (verificacao.status === 'outro_host') {
-      isHost = false;
-      myRoomCode = null;
-      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
-      if (st) st.innerText = 'Este código agora pertence a outro anfitrião. Crie uma nova sala.';
-      showToast('Código de sala pertence a outro anfitrião.');
-      return;
-    }
-    if (verificacao.status === 'encerrada') {
-      isHost = false;
-      myRoomCode = null;
-      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
-      if (st) st.innerText = 'A sala já foi encerrada. Crie uma nova sala.';
-      showToast('A sala já foi encerrada.');
-      return;
-    }
-    if (verificacao.status !== 'propria' && verificacao.status !== 'ausente') {
-      throw new Error('Estado de sala não reconhecido.');
-    }
-
-    // A verificação anterior já confirmou se a sala é própria ou inexistente.
-    // Salas próprias são atualizadas; salas ausentes são criadas com exists:false.
-    const resultadoCriacao = await window._fb.criarSalaFb(
-      savedCode, uid, perfil.nome || 'Host', estado,
-      verificacao.status === 'propria'
+    // Tenta primeiro criar com precondição exists:false. Assim, uma sala
+    // inexistente não exige GET, que pode ser negado pelas regras de acesso.
+    let resultadoCriacao = await window._fb.criarSalaFb(
+      savedCode, uid, perfil.nome || 'Host', estado
     );
 
+    if (!resultadoCriacao || !resultadoCriacao.ok) {
+      if (resultadoCriacao && resultadoCriacao.erro === 'colisao') {
+        // O código já existe. Só então consulta: se for nossa sala, atualiza;
+        // se for de terceiro, as regras podem ocultá-la e a atualização é negada.
+        const verificacao = await window._fb.verificarSalaReconexao(savedCode, uid);
+        if (!verificacao || verificacao.status === 'erro_rede') {
+          throw new Error('Não foi possível verificar a sala por falha de comunicação.');
+        }
+        if (verificacao.status === 'encerrada') {
+          isHost = false;
+          myRoomCode = null;
+          if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+          if (st) st.innerText = 'A sala já foi encerrada. Crie uma nova sala.';
+          showToast('A sala já foi encerrada.');
+          return;
+        }
+        if (verificacao.status === 'propria') {
+          resultadoCriacao = await window._fb.criarSalaFb(
+            savedCode, uid, perfil.nome || 'Host', estado, true
+          );
+        } else if (verificacao.status === 'outro_host') {
+          isHost = false;
+          myRoomCode = null;
+          if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+          if (st) st.innerText = 'Este código agora pertence a outro anfitrião. Crie uma nova sala.';
+          showToast('Código de sala pertence a outro anfitrião.');
+          return;
+        } else {
+          isHost = false;
+          myRoomCode = null;
+          if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+          if (st) st.innerText = 'Não foi possível confirmar a propriedade deste código.';
+          showToast('Não foi possível confirmar a propriedade da sala.');
+          return;
+        }
+      } else if (resultadoCriacao && resultadoCriacao.erro === 'permissao') {
+        isHost = false;
+        myRoomCode = null;
+        if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+        if (st) st.innerText = 'O Firebase recusou a operação de reconexão. Verifique a permissão da coleção salas.';
+        showToast('Acesso negado ao reconectar a sala.');
+        return;
+      }
+    }
     if (resultadoCriacao && resultadoCriacao.ok) {
       isHost = true;
       myRoomCode = savedCode;
