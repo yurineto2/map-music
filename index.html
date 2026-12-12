@@ -16761,9 +16761,11 @@ function identificarSecao(linha) {
 }
 
 function ehAcorde(tk) {
-  const t = tk.trim();
-  if (!t || t.length > 14) return false;
-  return /^[A-G][#b]?(?:m(?:aj)?(?:7|9|11|13)?|min(?:7|9|11|13)?|M(?:aj)?(?:7|9|11|13)?|(?:6|7|9|11|13)M|dim7?|°7?|aug|\+|sus[24]?|add(?:2|4|6|9|11|13)?|6(?:\/9)?|2|4|5|6|7|9|11|13)?(?:[#b](?:5|6|9|11|13))*(?:\((?:[#b]?(?:2|4|5|6|9|11|13))(?:,[#b]?(?:2|4|5|6|9|11|13))*\))?(\/[A-G][#b]?)?$/.test(t);
+  const t = String(tk || '').trim().replace(/^\\*\\*|\\*\\*$/g, '');
+  if (!t || t.length > 22) return false;
+  // Extensões, alterações, acordes suspensos e inversões.
+  // Exemplos: F7M(2)/C, F#m7(11)/C#, D6(9), G7M, C/E.
+  return /^[A-G][#b]?(?:(?:m(?:aj)?|min|M(?:aj)?|dim|aug)?(?:7|9|11|13|6|5|4|2)M?|7sus[24]?|m7b5|sus[24]?|dim7?|°7?|\\+|add(?:2|4|6|9|11|13)?|6(?:\\/9)?|[2-7]|(?:maj|min)?(?:7|9|11|13))?(?:[#b](?:5|6|9|11|13))*(?:\\((?:5-|[#b]?(?:2|4|5|6|9|11|13))(?:\\/[#b]?(?:5|6|9|11|13))?\\))?(?:\\/[A-G][#b]?)?$/.test(t);
 }
 
 const CORDAS_GUITARRA = new Set(['E','A','D','G','B']);
@@ -17009,6 +17011,8 @@ function aplicarCifra() {
   document.getElementById('notes-grid').innerHTML = '';
   cifraSecoes.forEach(s => addPart(s.titulo, s.conteudo.trim()));
 
+  window._cifraImportadaMetadados = Object.assign({}, cifraMetadados);
+
   // Usa a tonalidade declarada no texto quando existir; caso contrário, detecta pelos acordes.
   const todosAcordes = cifraSecoes.flatMap(s =>
     s.conteudo.trim().split(/\s+/).filter(ehAcorde)
@@ -17041,7 +17045,10 @@ function aplicarCifra() {
 
   fecharModalCifra();
   broadcastEstado();
-  showToast(cifraSecoes.length + ' seções carregadas!');
+  const detalhes = [];
+  if (cifraMetadados.bpm) detalhes.push(cifraMetadados.bpm + ' BPM aplicado');
+  if (cifraMetadados.capotraste !== null) detalhes.push('capotraste ' + cifraMetadados.capotraste + ' identificado');
+  showToast(cifraSecoes.length + ' seções carregadas!' + (detalhes.length ? ' · ' + detalhes.join(' · ') : ''));
 }
 
 function escapeHtml(str) {
