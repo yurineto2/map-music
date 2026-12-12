@@ -373,6 +373,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   function _toFirestore(obj) {
     function _val(v) {
       if (v === null || v === undefined) return { nullValue: null };
+      if (v instanceof Date) return { timestampValue: v.toISOString() };
       if (typeof v === 'boolean') return { booleanValue: v };
       if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
       if (typeof v === 'string') return { stringValue: v };
@@ -393,6 +394,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     for (const k in fields) {
       const v = fields[k];
       if ('stringValue' in v) obj[k] = v.stringValue;
+      else if ('timestampValue' in v) obj[k] = Date.parse(v.timestampValue);
       else if ('integerValue' in v) obj[k] = parseInt(v.integerValue);
       else if ('doubleValue' in v) obj[k] = v.doubleValue;
       else if ('booleanValue' in v) obj[k] = v.booleanValue;
@@ -653,7 +655,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return 'Erro: ' + code;
   }
 
-  async function _listarParticipantesSala(codigo) {
+  async function _listarParticipantesSala(codigo, incluirInativos) {
     if (typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return [];
     try {
       const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
@@ -666,6 +668,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return Object.assign({ id: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
       }).filter(function(p) {
         if (!p.uid || p.uid !== p.id) return false;
+        if (incluirInativos) return true;
         const sinal = Number(p.ultimoSinal || p.atualizadoEm || p.entrouEm || 0);
         return !sinal || agora - sinal <= 60000;
       });
@@ -1392,7 +1395,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const dados = {
           codigo, hostUid: uid,
           hostNome: String(hostNome || 'Host').slice(0, 80),
-          estado: JSON.stringify(estado || {}), ativa: true
+          estado: JSON.stringify(estado || {}), ativa: true,
+          hostUltimoSinal: Date.now(),
+          expiraEm: new Date(Date.now() + 5 * 60 * 1000)
         };
 
         // Na reconexão, o chamador já confirmou que a sala pertence a este host.
@@ -1488,9 +1493,16 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         async encerrarSala(codigo) {
       try {
         const uid = _authSession && _authSession.uid;
+        if (!uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
         const sala = await _get('salas/' + codigo);
-        if (!uid || !sala || sala.hostUid !== uid) return false;
-        return await _set('salas/' + codigo, { ativa: false }, true);
+        if (!sala) return true;
+        if (sala.hostUid !== uid) return false;
+        const participantes = await _listarParticipantesSala(codigo, true);
+        if (!participantes) return false;
+        for (const p of participantes) {
+          if (!await _delete('salas/' + codigo + '/participantes/' + p.uid)) return false;
+        }
+        return await _delete('salas/' + codigo);
       } catch(e) { return false; }
     },
     ouvirSala(codigo, callback) {
@@ -1520,11 +1532,24 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       doCheck();
       return function() { stopped = true; if (_nextTimer) { clearTimeout(_nextTimer); _nextTimer = null; } };
     },
+    async renovarHostSala(codigo, hostUid) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
+        return await _set('salas/' + codigo, {
+          hostUltimoSinal: Date.now(),
+          expiraEm: new Date(Date.now() + 5 * 60 * 1000)
+        }, true, 0);
+      } catch(e) { return false; }
+    },
     async renovarPresencaSala(codigo, viewerUid) {
       try {
         const uid = _authSession && _authSession.uid;
         if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        return await _set('salas/' + codigo + '/participantes/' + uid, { uid, ultimoSinal: Date.now() }, true, 0);
+        return await _set('salas/' + codigo + '/participantes/' + uid, {
+          uid, ultimoSinal: Date.now(),
+          expiraEm: new Date(Date.now() + 5 * 60 * 1000)
+        }, true, 0);
       } catch(e) { return false; }
     },
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
@@ -1536,7 +1561,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const data = res.data;
         if (data.ativa === false) return { erro: 'encerrada' };
         if (data.hostUid === uid) return { erro: 'host' };
-        const ok = await _set('salas/' + codigo + '/participantes/' + uid, { uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now(), ultimoSinal: Date.now() }, true);
+        const ok = await _set('salas/' + codigo + '/participantes/' + uid, {
+          uid, nome: String(viewerNome || 'Músico').slice(0, 80),
+          entrouEm: Date.now(), ultimoSinal: Date.now(),
+          expiraEm: new Date(Date.now() + 5 * 60 * 1000)
+        }, true);
         if (!ok) return { erro: 'permissao' };
         const participantes = await _listarParticipantesSala(codigo);
         data.viewers = {};
