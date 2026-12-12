@@ -10442,6 +10442,12 @@ let syncPaused = false;    // evita loop ao aplicar estado recebido
 // Gera ID PeerJS a partir do código de 4 dígitos
 function codeToId(code) { return 'mapmusic-room-' + code; }
 
+function _getSalaUid() {
+  return window._fb && typeof window._fb.sessaoUid === 'function'
+    ? window._fb.sessaoUid()
+    : null;
+}
+
 function gerarCodigo4() {
   return String(Math.floor(1000 + Math.random() * 9000));
 }
@@ -10486,7 +10492,15 @@ async function criarSala() {
   document.getElementById('criar-status').innerText = 'Criando sala...';
 
   const perfil = _getPerfilLocal();
-  const uid    = _getUid();
+  const uid    = _getSalaUid();
+  if (!uid) {
+    const msg = 'Sua sessão não está autenticada. Entre novamente na sua conta e tente criar a sala.';
+    document.getElementById('criar-status').innerText = msg;
+    showToast(msg);
+    el.classList.remove('loading');
+    el.innerText = '—';
+    return;
+  }
   const estado = capturarEstado();
 
   let ok = false;
@@ -10608,7 +10622,8 @@ function enviarAvisoSala() {
   var texto = (input ? input.value || '' : '').trim();
   if (!texto || !isHost || !myRoomCode) return;
   var perfil = _getPerfilLocal();
-  var uid    = _getUid();
+  var uid    = _getSalaUid();
+  if (!uid) { showToast('Entre novamente na sua conta para enviar avisos.'); return; }
   var hora   = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   var avisoObj = { tipo: 'aviso', uid, nome: perfil.nome || 'Host', texto, _t: String(Date.now()) };
   // Guarda globalmente para que capturarEstado() o inclua no próximo broadcast
@@ -10772,7 +10787,12 @@ async function entrarNaSala() {
   setConnStatus('Conectando...', 'loading');
 
   const perfil = _getPerfilLocal();
-  const uid    = _getUid();
+  const uid    = _getSalaUid();
+  if (!uid) {
+    setConnStatus('Entre novamente na sua conta para participar da sala.', 'error');
+    if (btn) btn.disabled = false;
+    return;
+  }
   const nome   = perfil.nome || 'Músico';
 
   let resultado;
@@ -10870,7 +10890,7 @@ async function entrarNaSala() {
   _salaViewerTimer = setInterval(function() {
     if (!isViewer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; return; }
     if (document.visibilityState === 'visible' && navigator.onLine && window._fb) {
-      window._fb.renovarPresencaSala(code, _getUid()).catch(function(){});
+      window._fb.renovarPresencaSala(code, _getSalaUid()).catch(function(){});
     }
   }, 15000);
 
@@ -10927,7 +10947,7 @@ async function entrarNaSala() {
 async function _sairDaSala() {
   if (!isViewer) return;
   const code = (document.getElementById('sync-code-display')?.innerText || '').trim() || myRoomCode;
-  const uid  = _getUid();
+  const uid  = _getSalaUid();
 
   if (_salaListener) { _salaListener(); _salaListener = null; }
   if (_salaViewerTimer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; }
@@ -17439,7 +17459,8 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
   try {
     if (!window._fb) throw new Error('Firebase indisponível');
     const perfil = _getPerfilLocal();
-    const uid = _getUid();
+    const uid = _getSalaUid();
+    if (!uid) throw new Error('Sessão Firebase não autenticada');
     const estado = capturarEstado();
 
     // Verifica a propriedade sem depender da consulta de participantes.
