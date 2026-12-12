@@ -10564,6 +10564,88 @@ function _iniciarHostKeepalive(uid) {
   }, 15000);
 }
 
+async function _verificarSalaPendenteReconexao() {
+  const pendente = _lerSalaPendente();
+  const uid = _getSalaUid();
+  if (!pendente || !uid || pendente.uid !== uid || !window._fb) return;
+  const resultado = await window._fb.verificarPendenteSala(pendente.codigo, pendente.papel, uid);
+  if (resultado.status === 'erro_rede') return; // não apaga referência por falha temporária
+  if (resultado.status !== 'reconectar') {
+    if (resultado.status === 'expirada' || resultado.status === 'encerrada' || resultado.status === 'ausente') {
+      if (pendente.papel === 'host') await window._fb.encerrarSala(pendente.codigo).catch(function(){});
+      else await window._fb.sairSalaFb(pendente.codigo, uid).catch(function(){});
+      _limparSalaPendente();
+    }
+    return;
+  }
+  _mostrarConfirmacaoReconexaoSala(pendente, resultado.data);
+}
+
+function _mostrarConfirmacaoReconexaoSala(pendente, dadosSala) {
+  if (document.getElementById('sala-reconexao-pendente')) return;
+  const overlay = document.createElement('div');
+  overlay.id = 'sala-reconexao-pendente';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483001;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.78);box-sizing:border-box;';
+  const card = document.createElement('div');
+  card.style.cssText = 'width:100%;max-width:360px;padding:24px;border-radius:18px;background:#171923;border:1px solid rgba(255,255,255,.14);box-shadow:0 18px 60px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:12px;color:#fff;font-family:inherit;';
+  const title = document.createElement('div');
+  title.textContent = 'Você ainda estava em uma sala';
+  title.style.cssText = 'font-size:17px;font-weight:900;';
+  const desc = document.createElement('div');
+  desc.textContent = 'A conexão foi interrompida. Ainda está dentro do prazo de 5 minutos. Deseja retornar à sala ' + pendente.codigo + '?';
+  desc.style.cssText = 'font-size:13px;line-height:1.5;color:rgba(255,255,255,.68);';
+  const actions = document.createElement('div');
+  actions.style.cssText = 'display:flex;gap:10px;margin-top:6px;';
+  const later = document.createElement('button');
+  later.textContent = 'Não reconectar';
+  later.style.cssText = 'flex:1;padding:12px 8px;border-radius:11px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);color:rgba(255,255,255,.75);font-weight:800;';
+  const back = document.createElement('button');
+  back.textContent = 'Reconectar';
+  back.style.cssText = 'flex:1;padding:12px 8px;border-radius:11px;background:#0a9e6e;border:0;color:#fff;font-weight:900;';
+  later.onclick = async function() {
+    later.disabled = true; back.disabled = true;
+    if (pendente.papel === 'host') await window._fb.encerrarSala(pendente.codigo);
+    else await window._fb.sairSalaFb(pendente.codigo, pendente.uid);
+    _limparSalaPendente(); overlay.remove();
+    showToast('Sessão da sala encerrada.');
+  };
+  back.onclick = async function() {
+    later.disabled = true; back.disabled = true; back.textContent = 'Reconectando…';
+    const check = await window._fb.verificarPendenteSala(pendente.codigo, pendente.papel, pendente.uid);
+    if (check.status !== 'reconectar') {
+      overlay.remove(); _limparSalaPendente();
+      showToast('O prazo de reconexão terminou. A sala não está mais disponível.');
+      return;
+    }
+    if (pendente.papel === 'host') {
+      isHost = true; myRoomCode = pendente.codigo; window._emSala = true;
+      try {
+        const estadoRemoto = JSON.parse((check.data && check.data.estado) || '{}');
+        if (estadoRemoto && Object.keys(estadoRemoto).length) aplicarEstado(estadoRemoto);
+      } catch(e) {}
+      const codeEl = document.getElementById('my-room-code');
+      const statusEl = document.getElementById('criar-status');
+      if (codeEl) { codeEl.classList.remove('loading'); codeEl.innerText = pendente.codigo; }
+      if (statusEl) statusEl.innerText = 'Sala reconectada.';
+      atualizarSyncBar(pendente.codigo);
+      abrirModalSala(); mostrarTabsSala('criar');
+      _iniciarListenerMensagens(pendente.codigo, pendente.uid);
+      _iniciarHostKeepalive(pendente.uid);
+      _salvarSalaPendente(pendente.codigo, 'host', pendente.uid);
+    } else {
+      const digits = pendente.codigo.split('');
+      ['d0','d1','d2','d3'].forEach((id,i) => { const el=document.getElementById(id); if(el) el.value=digits[i]; });
+      abrirModalSala(); mostrarTabsSala('entrar');
+      setTimeout(function(){ entrarNaSala(); }, 180);
+    }
+    overlay.remove();
+    showToast('Reconectado à sala ' + pendente.codigo + '.');
+  };
+  actions.appendChild(later); actions.appendChild(back);
+  card.appendChild(title); card.appendChild(desc); card.appendChild(actions);
+  overlay.appendChild(card); document.body.appendChild(overlay);
+}
+
 function _getSalaUid() {
   return window._fb && typeof window._fb.sessaoUid === 'function'
     ? window._fb.sessaoUid()
@@ -17783,6 +17865,7 @@ function _getPerfilLocal() {
 // Inicializa Firebase quando estiver pronto
 window.addEventListener('firebase-ready', function() {
   _fbReady = true;
+  setTimeout(function() { _verificarSalaPendenteReconexao().catch(function(){}); }, 900);
   const perfil = _getPerfilLocal();
   if (perfil.nome) {
     // Publica perfil no Firestore ao carregar
