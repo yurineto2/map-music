@@ -1453,6 +1453,30 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return await _set('salas/' + codigo, dados, true);
       } catch(e) { return false; }
     },
+    async verificarPendenteSala(codigo, papel, userUid) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || userUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return { status: 'permissao', data: null };
+        const res = await _getComRetry('salas/' + codigo, 2);
+        if (!res.encontrado || !res.data) return { status: 'ausente', data: null };
+        const sala = res.data;
+        if (sala.ativa === false) return { status: 'encerrada', data: sala };
+        if (papel === 'host') {
+          if (sala.hostUid !== uid) return { status: 'outro_usuario', data: null };
+          const sinal = Number(sala.hostUltimoSinal || 0);
+          return sinal && Date.now() - sinal <= 5 * 60 * 1000 ? { status: 'reconectar', data: sala } : { status: 'expirada', data: sala };
+        }
+        if (papel === 'participante') {
+          const p = await _getComRetry('salas/' + codigo + '/participantes/' + uid, 2);
+          if (!p.encontrado || !p.data) return { status: 'ausente', data: null };
+          const sinal = Number(p.data.ultimoSinal || p.data.entrouEm || 0);
+          return sinal && Date.now() - sinal <= 5 * 60 * 1000 ? { status: 'reconectar', data: sala } : { status: 'expirada', data: sala };
+        }
+        return { status: 'permissao', data: null };
+      } catch(e) {
+        return { status: e && (e.status === 401 || e.status === 403) ? 'permissao' : 'erro_rede', data: null };
+      }
+    },
     async verificarSalaReconexao(codigo, hostUid) {
       // Resultado tipado: nunca confunde sala ausente com falha de leitura.
       try {
