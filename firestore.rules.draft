@@ -343,15 +343,23 @@ service cloud.firestore {
         && request.resource.data.estado.size() <= 250000
         && codigo.matches('^[0-9]{4}$')
         && request.resource.data.keys().hasOnly([
-          'codigo','hostUid','hostNome','estado','ativa','onlineCount'
-        ]);
+          'codigo','hostUid','hostNome','estado','ativa','onlineCount',
+          'hostUltimoSinal','expiraEm'
+        ])
+        && request.resource.data.hostUltimoSinal is number
+        && request.resource.data.expiraEm is timestamp;
       allow update: if signedIn()
         && resource.data.hostUid == request.auth.uid
         && request.resource.data.hostUid == resource.data.hostUid
         && request.resource.data.codigo == resource.data.codigo
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'hostNome','estado','ativa','onlineCount','ultimoAviso'
-        ]);
+          'hostNome','estado','ativa','onlineCount','ultimoAviso',
+          'hostUltimoSinal','expiraEm'
+        ])
+        && (!('hostUltimoSinal' in request.resource.data)
+          || request.resource.data.hostUltimoSinal is number)
+        && (!('expiraEm' in request.resource.data)
+          || request.resource.data.expiraEm is timestamp);
       allow delete: if admin() || (signedIn() && resource.data.hostUid == request.auth.uid);
 
       match /participantes/{uid} {
@@ -361,12 +369,13 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true
           && acceptedFriend(get(/databases/$(database)/documents/salas/$(codigo)).data.hostUid)
           && request.resource.data.uid == uid
-          && request.resource.data.keys().hasOnly(['uid','nome','entrouEm','ultimoSinal'])
+          && request.resource.data.keys().hasOnly(['uid','nome','entrouEm','ultimoSinal','expiraEm'])
           && request.resource.data.nome is string
           && request.resource.data.nome.size() <= 80
           && request.resource.data.entrouEm is number
-          && (!('ultimoSinal' in request.resource.data) || request.resource.data.ultimoSinal is number);
-        allow delete: if owner(uid) || admin();
+          && (!('ultimoSinal' in request.resource.data) || request.resource.data.ultimoSinal is number)
+          && request.resource.data.expiraEm is timestamp;
+        allow delete: if owner(uid) || admin() || roomHost(codigo);
       }
 
       // The client no longer writes room presence events to this legacy path.
