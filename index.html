@@ -152,24 +152,41 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   }
 
   async function _authDbGet() {
-    const db = await _authDb();
-    return await new Promise(function(resolve, reject) {
-      const tx = db.transaction(_AUTH_STORE, 'readonly');
-      const req = tx.objectStore(_AUTH_STORE).get('current');
-      req.onsuccess = function() { resolve(req.result || null); };
-      req.onerror = function() { reject(req.error || new Error('Falha ao ler sessão')); };
-    });
+    // IndexedDB pode ficar pendente no Safari/iOS; nunca deixe a inicialização travada.
+    return await Promise.race([
+      (async function() {
+        const db = await _authDb();
+        return await new Promise(function(resolve, reject) {
+          const tx = db.transaction(_AUTH_STORE, 'readonly');
+          const req = tx.objectStore(_AUTH_STORE).get('current');
+          req.onsuccess = function() { resolve(req.result || null); };
+          req.onerror = function() { reject(req.error || new Error('Falha ao ler sessão')); };
+          tx.onabort = function() { reject(tx.error || new Error('Leitura de sessão cancelada')); };
+        });
+      })(),
+      new Promise(function(_, reject) {
+        setTimeout(function() { reject(new Error('Tempo esgotado ao restaurar sessão local')); }, 5000);
+      })
+    ]);
   }
 
   async function _authDbSet(value) {
-    const db = await _authDb();
-    return await new Promise(function(resolve, reject) {
-      const tx = db.transaction(_AUTH_STORE, 'readwrite');
-      tx.objectStore(_AUTH_STORE).put(value, 'current');
-      tx.oncomplete = function() { resolve(true); };
-      tx.onerror = function() { reject(tx.error || new Error('Falha ao salvar sessão')); };
-      tx.onabort = function() { reject(tx.error || new Error('Gravação de sessão cancelada')); };
-    });
+    // Persistência é auxiliar: se o navegador bloquear IndexedDB, não congela o app.
+    return await Promise.race([
+      (async function() {
+        const db = await _authDb();
+        return await new Promise(function(resolve, reject) {
+          const tx = db.transaction(_AUTH_STORE, 'readwrite');
+          tx.objectStore(_AUTH_STORE).put(value, 'current');
+          tx.oncomplete = function() { resolve(true); };
+          tx.onerror = function() { reject(tx.error || new Error('Falha ao salvar sessão')); };
+          tx.onabort = function() { reject(tx.error || new Error('Gravação de sessão cancelada')); };
+        });
+      })(),
+      new Promise(function(_, reject) {
+        setTimeout(function() { reject(new Error('Tempo esgotado ao salvar sessão local')); }, 5000);
+      })
+    ]);
   }
 
   function _authDbDelete() {
@@ -2783,20 +2800,21 @@ document.addEventListener('DOMContentLoaded', async function() {
     return;
   }
 
-  // ── Failsafe Safari iOS: se auth-pending não for removido em 6s, força remoção ──
-  // Previne tela preta caso qualquer erro silencioso interrompa o fluxo de inicialização
+  // ── Failsafe de inicialização: nunca manter o body invisível indefinidamente ──
+  // Libera somente a tela de entrada/login; não autentica nem libera conteúdo protegido.
   setTimeout(function() {
-    if (document.body.classList.contains('auth-pending')) {
-      document.body.classList.remove('auth-pending');
-      var splash = document.getElementById('ob-splash');
-      if (splash) splash.remove();
-      // Se onboarding não foi mostrado, mostra agora
-      var ov = document.getElementById('onboarding-overlay');
-      if (ov && ov.style.opacity === '0') {
-        ov.style.opacity = '1';
-        ov.style.transform = 'translateY(0)';
-        ov.style.pointerEvents = 'auto';
-      }
+    document.body.classList.remove('auth-pending');
+    document.body.classList.add('pronto');
+    var splash = document.getElementById('ob-splash');
+    if (splash) splash.remove();
+    var ov = document.getElementById('onboarding-overlay');
+    if (ov && !ov.classList.contains('visible')) {
+      ov.style.opacity = '1';
+      ov.style.transform = 'translateY(0)';
+      ov.style.pointerEvents = 'auto';
+      ov.querySelectorAll('button, input, select').forEach(function(el) {
+        el.style.pointerEvents = 'auto';
+      });
     }
   }, 6000);
 
