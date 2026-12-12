@@ -23493,22 +23493,46 @@ function renderRoots(){var e=document.getElementById('chdict-roots');if(e)e.inne
 function renderQualities(){var e=document.getElementById('chdict-qualities');if(e)e.innerHTML=list().map(function(k){return '<button type="button" class="chdict-pill chdict-quality'+(k===quality?' active':'')+'" onclick="mapSetChordQuality(\''+k+'\')">'+Q[k].label+'</button>';}).join('');}
 function noteData(){return Q[quality].v.map(function(x){return {pc:(root+x)%12,interval:x};});}
 function findVoicings(){
- var chordNs=noteData(),ns=chordNs.slice(),n,all=[],minStrings;if(bassRoot!==null&&!ns.some(function(x){return x.pc===bassRoot;}))ns.push({pc:bassRoot,interval:null,bass:true});n=ns.length;minStrings=Math.max(2,Math.min(4,n));
- for(var count=minStrings;count<=Math.min(6,n+2);count++){
-  for(var st=0;st<=6-count;st++){
-   var candidates=[];
-   for(var j=0;j<count;j++){var a=[];for(var fr=0;fr<=24;fr++){var midi=T[st+j]+fr,pc=midi%12;if(ns.some(function(x){return x.pc===pc;}))a.push({string:st+j,fret:fr,midi:midi,pc:pc});}candidates.push(a);}
-   function walk(i,chosen){if(all.length>=2500)return;var present=chosen.map(function(x){return x.pc;}),missing=ns.filter(function(x){return present.indexOf(x.pc)<0;});if(missing.length>count-i)return;for(var mi=0;mi<missing.length;mi++){var possible=false;for(var cj=i;cj<count&&!possible;cj++)possible=candidates[cj].some(function(x){return x.pc===missing[mi].pc;});if(!possible)return;}if(i===count){var lowest=chosen.reduce(function(a,b){return !a||b.midi<a.midi?b:a;},null);if(bassRoot!==null&&(!lowest||lowest.pc!==bassRoot))return;var classes=new Set(chosen.map(function(x){return x.pc;}));if(ns.some(function(x){return !classes.has(x.pc);}))return;var fs=chosen.filter(function(x){return x.fret>0;}).map(function(x){return x.fret;}),lo=fs.length?Math.min.apply(null,fs):0,hi=fs.length?Math.max.apply(null,fs):0;if(hi-lo>3)return;if(lo===0&&hi>4)return;
-    var sorted=chosen.slice().sort(function(a,b){return a.midi-b.midi;}),bass=sorted[0],inv=chordNs.findIndex(function(x){return x.pc===bass.pc;});if(inv<0)inv=-1;
-    var copy=chosen.map(function(x){return {string:x.string,fret:x.fret,midi:x.midi,pc:x.pc};});
-    var score=(hi-lo)*18+hi+lo*.2+Math.abs((sorted[sorted.length-1].midi-sorted[0].midi)-12)*.18+(count-n)*2;
-    all.push({notes:copy,inv:inv,base:lo<=1?1:lo,score:score,strings:count});return;}
-    candidates[i].forEach(function(x){walk(i+1,chosen.concat([{string:x.string,fret:x.fret,midi:x.midi,pc:x.pc}]));});}
-   walk(0,[]);
+ var chordNs=noteData(),ns=chordNs.slice(),bassExtra=bassRoot!==null&&!ns.some(function(x){return x.pc===bassRoot;});
+ if(bassExtra)ns.push({pc:bassRoot,interval:null,bass:true});
+ var required=ns.slice(),optional=[7,17,14];
+ while(required.length>6){var removed=false;for(var oi=0;oi<optional.length&&!removed;oi++){var idx=required.findIndex(function(x){return x.interval===optional[oi];});if(idx>=0){required.splice(idx,1);removed=true;}}if(!removed)break;}
+ if(required.length>6)return [];
+ var minStrings=Math.max(2,Math.min(4,required.length)),unique=[];
+ for(var region=0;region<6;region++){
+  var regionStart=region===0?0:region*4+1,regionEnd=region===0?4:Math.min(24,regionStart+3),found=[];
+  for(var count=minStrings;count<=Math.min(6,required.length+2);count++){
+   for(var st=0;st<=6-count;st++){
+    var candidates=[];
+    for(var j=0;j<count;j++){var arr=[];for(var fr=regionStart;fr<=regionEnd;fr++){var midi=T[st+j]+fr,pc=midi%12;if(required.some(function(x){return x.pc===pc;}))arr.push({string:st+j,fret:fr,midi:midi,pc:pc});}candidates.push(arr);}
+    function walk(i,chosen){
+     if(found.length>=500)return;
+     var present=chosen.map(function(x){return x.pc;}),missing=required.filter(function(x){return present.indexOf(x.pc)<0;});
+     if(missing.length>count-i)return;
+     for(var mi=0;mi<missing.length;mi++){var possible=false;for(var cj=i;cj<count&&!possible;cj++)possible=candidates[cj].some(function(x){return x.pc===missing[mi].pc;});if(!possible)return;}
+     if(i===count){
+      var lowest=chosen.reduce(function(a,b){return !a||b.midi<a.midi?b:a;},null);
+      if(bassRoot!==null&&(!lowest||lowest.pc!==bassRoot))return;
+      var classes=new Set(chosen.map(function(x){return x.pc;}));if(required.some(function(x){return !classes.has(x.pc);}))return;
+      var fs=chosen.filter(function(x){return x.fret>0;}).map(function(x){return x.fret;}),lo=fs.length?Math.min.apply(null,fs):0,hi=fs.length?Math.max.apply(null,fs):0;
+      if(hi-lo>3||(lo===0&&hi>4))return;
+      var sorted=chosen.slice().sort(function(x,y){return x.midi-y.midi;}),inv=chordNs.findIndex(function(x){return x.pc===sorted[0].pc;});
+      if(inv<0)inv=-1;
+      var copy=chosen.map(function(x){return {string:x.string,fret:x.fret,midi:x.midi,pc:x.pc};});
+      var score=(hi-lo)*18+(hi-regionStart)+Math.abs((sorted[sorted.length-1].midi-sorted[0].midi)-12)*.18+(count-required.length)*2;
+      found.push({notes:copy,inv:inv,base:lo<=1?1:lo,score:score,strings:count});return;
+     }
+     candidates[i].forEach(function(x){walk(i+1,chosen.concat([{string:x.string,fret:x.fret,midi:x.midi,pc:x.pc} ]));});
+    }
+    walk(0,[]);
+   }
   }
+  var seen={};found.sort(function(x,y){return x.score-y.score;});
+  found.forEach(function(v){var key=v.notes.map(function(x){return x.string+':'+x.fret;}).join('|');if(!seen[key]){seen[key]=1;unique.push(v);}});
  }
- var seen={},unique=[];all.sort(function(a,b){return a.score-b.score;});all.forEach(function(v){var k=v.notes.map(function(x){return x.string+':'+x.fret;}).join('|');if(!seen[k]){seen[k]=1;unique.push(v);}});
- return unique.slice(0,40);
+ var grouped={};unique.forEach(function(v){var bucket=Math.floor((v.base-1)/4);(grouped[bucket]||(grouped[bucket]=[])).push(v);});
+ var balanced=[];for(var g=0;g<6;g++){var group=grouped[g]||[];group.sort(function(x,y){return x.score-y.score;});balanced=balanced.concat(group.slice(0,7));}
+ return balanced.slice(0,40);
 }
 function svg(v){
  var w=300,left=34,right=266,top=30,bottom=170,dx=(right-left)/5,dy=(bottom-top)/4,base=v.base,p=[];
@@ -23516,15 +23540,15 @@ function svg(v){
  for(var j=0;j<5;j++){var y=top+j*dy;p.push('<line x1="'+left+'" y1="'+y+'" x2="'+right+'" y2="'+y+'" stroke="rgba(170,190,210,.55)" stroke-width="'+(j===0&&base===1?3:1.2)+'"/>');}
  for(var k=0;k<6;k++){var xx=left+k*dx,h=v.notes.find(function(x){return x.string===k;});if(!h){p.push('<text x="'+xx+'" y="19" text-anchor="middle" fill="#e77" font-size="13" font-weight="800">×</text>');continue;}if(h.fret===0){p.push('<circle cx="'+xx+'" cy="19" r="6" fill="none" stroke="#35d49a" stroke-width="2"/>');}else{var yy=top+(h.fret-base+.5)*dy;if(yy<top||yy>bottom)continue;var tone=noteData().find(function(x){return x.pc===h.pc;}),role=tone?Q[quality].v.indexOf(tone.interval):-1,intervalLabels={0:'R',2:'9',3:'♭3',4:'3',5:'11',6:'♭5',7:'5',8:'♯5',9:'13',10:'♭7',11:'7',13:'♭9',14:'9',15:'♯9',17:'11',18:'♯11',21:'13'},tag=(!tone&&bassRoot===h.pc)?'B':(tone?(intervalLabels[tone.interval]||'nota'):'?');p.push('<circle cx="'+xx+'" cy="'+yy+'" r="12" fill="#0a9e6e" stroke="#7af0c2" stroke-width="1.4"/>');p.push('<text x="'+xx+'" y="'+(yy+3.5)+'" text-anchor="middle" fill="#04130d" font-size="9" font-weight="900">'+tag+'</text>');}}
  var labels=base>1?'<text x="7" y="39" fill="currentColor" font-size="11" font-weight="800">'+base+'ª casa</text>':'<text x="7" y="39" fill="currentColor" font-size="10">1ª</text>';
- return '<svg class="chdict-fretboard" viewBox="0 0 300 205" role="img" aria-label="Diagrama de acorde, números indicam dedos">'+labels+p.join('')+'<text x="'+left+'" y="190" text-anchor="middle" fill="currentColor" opacity=".55" font-size="10">6ª corda</text><text x="'+right+'" y="190" text-anchor="middle" fill="currentColor" opacity=".55" font-size="10">1ª corda</text></svg>';
+ return '<svg class="chdict-fretboard" viewBox="0 0 300 205" role="img" aria-label="Diagrama de acorde com intervalos e cordas abafadas">'+labels+p.join('')+'<text x="'+left+'" y="190" text-anchor="middle" fill="currentColor" opacity=".55" font-size="10">6ª corda</text><text x="'+right+'" y="190" text-anchor="middle" fill="currentColor" opacity=".55" font-size="10">1ª corda</text></svg>';
 }
 function renderGallery(){
- var e=document.getElementById('chdict-result');if(!e)return;var q=Q[quality],name=pcName(root)+q.suffix+(bassRoot!==null?'/'+pcName(bassRoot):''),ns=noteData(),v=gallery[galleryIndex],head='<div class="chdict-result-head"><div><div class="chdict-section-label" style="margin:0 0 5px">ACORDE · '+(instrument==='guitarra'?'GUITARRA':'VIOLÃO')+'</div><div class="chdict-chord-name">'+name+'</div></div><div class="chdict-formula">Fórmula: '+q.f+'<br>Notas: '+ns.map(function(x){return pcName(x.pc);}).join(' · ')+(bassRoot!==null?'<br>Baixo: '+pcName(bassRoot):'')+'</div></div><div class="chdict-notes">'+ns.map(function(x){return '<span class="chdict-note">'+pcName(x.pc)+'</span>';}).join('')+'</div>';
+ var e=document.getElementById('chdict-result');if(!e)return;var q=Q[quality],name=pcName(root)+q.suffix+(bassRoot!==null?'/'+pcName(bassRoot):''),ns=noteData(),v=gallery[galleryIndex],head='<div class="chdict-result-head"><div><div class="chdict-section-label" style="margin:0 0 5px">ACORDE · '+(instrument==='guitarra'?'GUITARRA':'VIOLÃO')+'</div><div class="chdict-chord-name">'+name+'</div></div><div class="chdict-formula">Fórmula: '+q.f+'<br>Notas: '+ns.map(function(x){return pcName(x.pc);}).join(' · ')+(bassRoot!==null?'<br>Baixo: '+pcName(bassRoot):'')+(ns.length>6?'<br>Voicing simplificado: quinta ou extensões opcionais podem ser omitidas':'')+'</div></div><div class="chdict-notes">'+ns.map(function(x){return '<span class="chdict-note">'+pcName(x.pc)+'</span>';}).join('')+'</div>';
  if(!v){e.innerHTML=head+'<div class="chdict-empty">Não foi encontrada uma posição completa e compacta para este acorde nesta afinação.</div>';return;}
  var invNames=['Estado fundamental','1ª inversão','2ª inversão','3ª inversão'];
  var title=(bassRoot!==null&&v.inv<0?'Baixo diferente da tríade · '+pcName(bassRoot):(invNames[v.inv]||'Baixo específico')),sub='Casa inicial: '+v.base+' · '+v.strings+' cordas em sequência';if(bassRoot!==null)sub+=' · baixo exigido no grave';
- var legend='<div class="chdict-finger-legend"><span>1 · Indicador</span><span>2 · Médio</span><span>3 · Anelar</span><span>4 · Mínimo</span></div><div class="chdict-explain">R = fundamental; 3 = terça; 5 = quinta; ♭7/7 = sétima; 9/11/13 = extensões. × = não tocar; círculo aberto = corda solta. A digitação 1–4 só será exibida quando a posição estiver validada; não mostramos números estimados.</div>';
- e.innerHTML=head+'<div class="chdict-section-label">CATÁLOGO DE POSIÇÕES</div><div class="chdict-voicings"><article class="chdict-voicing"><div class="chdict-voicing-title">'+title+'</div><div class="chdict-voicing-sub">'+sub+' · Posição '+(galleryIndex+1)+' de '+gallery.length+'</div>'+svg(v)+legend+'<div class="chdict-gallery-controls"><button type="button" class="chdict-gallery-btn" onclick="mapChordGalleryMove(-1)" '+(galleryIndex===0?'disabled':'')+'>‹ Anterior</button><span class="chdict-gallery-count">'+(galleryIndex+1)+' / '+gallery.length+'</span><button type="button" class="chdict-gallery-btn" onclick="mapChordGalleryMove(1)" '+(galleryIndex===gallery.length-1?'disabled':'')+'>Próxima ›</button></div></article></div>';
+ var legend='<div class="chdict-explain">R = fundamental; 3 = terça; 5 = quinta; ♭7/7 = sétima; 9/11/13 = extensões. × = não tocar; círculo aberto = corda solta. Estas são posições calculadas, ainda sem digitação manual validada; não mostramos números de dedos estimados.</div>';
+ e.innerHTML=head+'<div class="chdict-section-label">POSIÇÕES CALCULADAS · ATÉ A 24ª CASA</div><div class="chdict-voicings"><article class="chdict-voicing"><div class="chdict-voicing-title">'+title+'</div><div class="chdict-voicing-sub">'+sub+' · Posição '+(galleryIndex+1)+' de '+gallery.length+'</div>'+svg(v)+legend+'<div class="chdict-gallery-controls"><button type="button" class="chdict-gallery-btn" onclick="mapChordGalleryMove(-1)" '+(galleryIndex===0?'disabled':'')+'>‹ Anterior</button><span class="chdict-gallery-count">'+(galleryIndex+1)+' / '+gallery.length+'</span><button type="button" class="chdict-gallery-btn" onclick="mapChordGalleryMove(1)" '+(galleryIndex===gallery.length-1?'disabled':'')+'>Próxima ›</button></div></article></div>';
 }
 function renderResult(){gallery=findVoicings();galleryIndex=0;renderGallery();}
 window.mapChordGalleryMove=function(delta){galleryIndex=Math.max(0,Math.min(gallery.length-1,galleryIndex+delta));renderGallery();};
