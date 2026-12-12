@@ -16500,7 +16500,7 @@ async function lerArquivoCifra(input) {
         function ehLinhaDeAcordesPDF(str) {
           const tokens = str.trim().split(/\s+/).filter(Boolean);
           if (!tokens.length) return false;
-          const ehAcTk = tk => /^[A-G][#b]?(m(?:aj)?7?|min7?|sus[24]?|dim7?|aug|add\d{1,2}|M7?|\d+)?(\/[A-G][#b]?)?$/.test(tk) && tk.length <= 6;
+          const ehAcTk = tk => typeof ehAcorde === 'function' ? ehAcorde(tk) : /^[A-G][#b]?(m(?:aj)?7?|min7?|sus[24]?|dim7?|aug|add\d{1,2}|M7?|\d+)?(\/[A-G][#b]?)?$/.test(tk);
           const nAcorde = tokens.filter(ehAcTk).length;
           return nAcorde >= 1 && (nAcorde / tokens.length) >= 0.45;
         }
@@ -16539,7 +16539,7 @@ async function lerArquivoCifra(input) {
               const textoLinha = linha.tokens.map(s => s.str).join(' ').trim();
 
               // Filtra metadados e afinação
-              if (/^(Afina[\u00E7c]|Tunin|Capot|Capo|Tom[: ]|Compos)/i.test(textoLinha)) { prevY = linha.y; continue; }
+              if (/^(Afina[\u00E7c]|Tunin|Tom[: ]|Compos)/i.test(textoLinha)) { prevY = linha.y; continue; }
               if (/^[EADGB]( [EADGB]){4,}$/.test(textoLinha)) { prevY = linha.y; continue; }
 
               // Gap Y > 25px = parágrafo novo → linha vazia
@@ -16589,14 +16589,14 @@ async function lerArquivoCifra(input) {
             const linhasFinal = [];
             for (const linha of linhasOrdenadas) {
               const tokens = linha.split(/\s+/).filter(Boolean);
-              const ehAcordeTk = tk => /^[A-G][#b]?(m(?:aj)?7?|min7?|sus[24]?|dim7?|aug|add\d{1,2}|M7?|\d+)?(\/[A-G][#b]?)?$/.test(tk) && tk.length <= 6;
+              const ehAcordeTk = tk => typeof ehAcorde === 'function' ? ehAcorde(tk) : /^[A-G][#b]?(m(?:aj)?7?|min7?|sus[24]?|dim7?|aug|add\d{1,2}|M7?|\d+)?(\/[A-G][#b]?)?$/.test(tk);
 
               // Filtra linha de afinação: só letras EADGB e símbolos de tablatura
               const soAfinacao = tokens.every(tk => NOTAS_AFINACAO.has(tk) || /^[x\u00D7\u25CF\u25CB\u2022\dXo\u00AA\-]+$/.test(tk));
               if (soAfinacao && tokens.length <= 8) continue;
 
               // Filtra metadados do PDF
-              if (/^(Afina[\u00E7c]|Tunin|Capot|Capo|Tom:|Compos)/i.test(linha)) continue;
+              if (/^(Afina[\u00E7c]|Tunin|Tom:|Compos)/i.test(linha)) continue;
 
               const acordes = tokens.filter(ehAcordeTk);
               const naoAcordes = tokens.filter(t => !ehAcordeTk(t) && t.length > 2 && /[aeiou\u00E1\u00E9\u00ED\u00F3\u00FA]/i.test(t));
