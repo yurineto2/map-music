@@ -23688,9 +23688,31 @@ function findVoicings(){
   var seen={};found.sort(function(x,y){return x.score-y.score;});
   found.forEach(function(v){var key=v.notes.map(function(x){return x.string+':'+x.fret;}).join('|');if(!seen[key]){seen[key]=1;unique.push(v);}});
  }
- var grouped={};unique.forEach(function(v){var bucket=Math.floor((v.base-1)/4);(grouped[bucket]||(grouped[bucket]=[])).push(v);});
- var balanced=[];for(var g=0;g<6;g++){var group=grouped[g]||[];group.sort(function(x,y){return x.score-y.score;});balanced=balanced.concat(group.slice(0,7));}
- return getOpenShapes().concat(getMovableReferenceShapes()).concat(getTriadShapes()).concat(balanced).slice(0,40);
+ var candidates=getOpenShapes().concat(getMovableReferenceShapes()).concat(getTriadShapes()).concat(unique);
+ var deduped=[],seenAll={};
+ candidates.forEach(function(v){
+  var key=v.notes.map(function(x){return x.string+':'+x.fret;}).sort().join('|');
+  if(!seenAll[key]){seenAll[key]=1;deduped.push(v);}
+ });
+ function firstString(v){return v.notes.reduce(function(min,n){return Math.min(min,n.string);},6);}
+ var grouped={};
+ deduped.forEach(function(v){var bucket=Math.max(0,Math.min(5,Math.floor((Math.max(1,v.base)-1)/4)));(grouped[bucket]||(grouped[bucket]=[])).push(v);});
+ var ordered=[];
+ for(var g=0;g<6;g++){
+  var group=grouped[g]||[];
+  group.sort(function(a,b){
+   var stringDiff=firstString(a)-firstString(b);
+   return stringDiff||a.score-b.score||a.base-b.base;
+  });
+  ordered=ordered.concat(group.slice(0,7));
+ }
+ ordered.sort(function(a,b){
+  var fretDiff=Math.max(1,a.base)-Math.max(1,b.base);
+  if(fretDiff)return fretDiff;
+  var stringDiff=firstString(a)-firstString(b);
+  return stringDiff||a.score-b.score;
+ });
+ return ordered.slice(0,40);
 }
 function svg(v){
  var left=28,right=232,top=30,bottom=190,dx=(right-left)/5,dy=(bottom-top)/4,base=v.base,p=[];
