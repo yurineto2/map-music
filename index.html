@@ -463,7 +463,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           if (t < maxT - 1) { await new Promise(function(res){ setTimeout(res, 1200*(t+1)); }); continue; }
           var eHttp = new Error('HTTP ' + r.status); eHttp.status = r.status; throw eHttp;
         }
-        var d = await r.json();
+        // O timeout de _ft cobre a chegada dos headers, mas não necessariamente
+        // a leitura do corpo. Limita também o JSON para nunca deixar o login preso.
+        var d = await Promise.race([
+          r.json(),
+          new Promise(function(_, reject) {
+            setTimeout(function() { reject(new Error('timeout')); }, 12000);
+          })
+        ]);
         var data = d.fields ? _fromFirestore(d.fields) : {};
         return { encontrado: true, data: data };
       } catch(e) {
