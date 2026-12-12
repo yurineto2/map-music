@@ -655,24 +655,37 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return 'Erro: ' + code;
   }
 
-  async function _listarParticipantesSala(codigo, incluirInativos) {
-    if (typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return [];
+  async function _listarDocsSubcolecaoSala(codigo, subcolecao) {
+    if (typeof codigo !== 'string' || !/^\d{4}$/.test(codigo) || !['participantes','mensagens'].includes(subcolecao)) return [];
     try {
-      const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-        + '/databases/(default)/documents/salas/' + codigo + '/participantes?pageSize=100&key=' + _API_KEY;
-      const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-      if (!r.ok) return null;
-      const data = await r.json();
-      const agora = Date.now();
-      return (data.documents || []).map(function(doc) {
-        return Object.assign({ id: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
-      }).filter(function(p) {
-        if (!p.uid || p.uid !== p.id) return false;
-        if (incluirInativos) return true;
-        const sinal = Number(p.ultimoSinal || p.atualizadoEm || p.entrouEm || 0);
-        return !sinal || agora - sinal <= 60000;
-      });
+      const docs = [];
+      let pageToken = null;
+      do {
+        const params = '?pageSize=100' + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '') + '&key=' + _API_KEY;
+        const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
+          + '/databases/(default)/documents/salas/' + codigo + '/' + subcolecao + params;
+        const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+        if (!r.ok) return null;
+        const data = await r.json();
+        (data.documents || []).forEach(function(doc) {
+          docs.push(Object.assign({ id: doc.name.split('/').pop() }, _fromFirestore(doc.fields)));
+        });
+        pageToken = data.nextPageToken || null;
+      } while (pageToken);
+      return docs;
     } catch(e) { return null; }
+  }
+
+  async function _listarParticipantesSala(codigo, incluirInativos) {
+    const docs = await _listarDocsSubcolecaoSala(codigo, 'participantes');
+    if (!docs) return null;
+    const agora = Date.now();
+    return docs.filter(function(p) {
+      if (!p.uid || p.uid !== p.id) return false;
+      if (incluirInativos) return true;
+      const sinal = Number(p.ultimoSinal || p.atualizadoEm || p.entrouEm || 0);
+      return !sinal || agora - sinal <= 60000;
+    });
   }
 
   window._fb = {
@@ -1521,6 +1534,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const sala = await _get('salas/' + codigo);
         if (!sala) return true;
         if (sala.hostUid !== uid) return false;
+        const mensagens = await _listarDocsSubcolecaoSala(codigo, 'mensagens');
+        if (!mensagens) return false;
+        for (const msg of mensagens) {
+          if (!await _delete('salas/' + codigo + '/mensagens/' + msg.id)) return false;
+        }
         const participantes = await _listarParticipantesSala(codigo, true);
         if (!participantes) return false;
         for (const p of participantes) {
