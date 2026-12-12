@@ -904,10 +904,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async carregarPerfilPorUid(uid) {
       if (!uid || uid === 'admin_local' || uid === 'admin') return null;
-      try {
-        if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) return await _get('usuarios/' + uid);
-        return await _get('perfis_publicos/' + uid);
-      } catch(e) { return null; }
+      const caminho = _authSession && (_authSession.uid === uid || await _sessionEhAdmin())
+        ? 'usuarios/' + uid
+        : 'perfis_publicos/' + uid;
+      // Diferencia documento inexistente (404) de falha de rede/permissão.
+      // Uma falha de comunicação nunca deve ser interpretada como conta sem cadastro.
+      const resultado = await _getComRetry(caminho, 2);
+      return resultado.encontrado ? resultado.data : null;
     },
 
     async carregarLinkPerfilAmigo(uid) {
@@ -969,7 +972,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           }
           const d = await r.json();
           if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-          _sessionIniciar(d);
+          await _sessionIniciar(d);
           return { ok: true, uid: d.localId, idToken: d.idToken };
         } catch(e) {
           const isTimeout = e.message === 'timeout';
@@ -2558,7 +2561,14 @@ async function obFazerLogin() {
   }
   const uid = result.uid;
   let perfil = null;
-  try { perfil = await window._fb.carregarPerfilPorUid(uid); } catch(e) {}
+  try {
+    perfil = await window._fb.carregarPerfilPorUid(uid);
+  } catch(e) {
+    // Não confundir indisponibilidade do Firestore com perfil inexistente.
+    if (msg) msg.textContent = 'Sua senha foi aceita, mas não foi possível consultar seu perfil agora. Verifique a conexão e tente entrar novamente.';
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    return;
+  }
 
   // Primeiro acesso administrativo: só cria o perfil se a Custom Claim
   // admin=true e o e-mail autorizado coincidirem. Perfil existente é preservado.
@@ -2858,14 +2868,12 @@ document.addEventListener('DOMContentLoaded', async function() {
     ? window._fb.sessaoUid()
     : null;
 
-  // Se não houver sessão ou ela pertencer a outra conta, exigir novo login.
-  if (!_sessaoValida || !_uidAutenticado || (_uidLocalSessao && _uidLocalSessao !== _uidAutenticado)) {
-    if (_uidLocalSessao || _lsGet('map_perfil_v1', {}).uid) {
-      localStorage.removeItem('map_perfil_v1');
-      localStorage.removeItem('map_uid_v1');
-      window._perfilCache = null;
-    }
-    if (window._fb && window._fb.sessaoEncerrar) window._fb.sessaoEncerrar();
+  // Só descartar o perfil local quando uma OUTRA conta foi autenticada.
+  // Falha/ausência temporária de restauração não autoriza apagar os dados do usuário.
+  if (_sessaoValida && _uidAutenticado && _uidLocalSessao && _uidLocalSessao !== _uidAutenticado) {
+    localStorage.removeItem('map_perfil_v1');
+    localStorage.removeItem('map_uid_v1');
+    window._perfilCache = null;
   }
 
   // Libera os listeners Firebase somente após decidir a sessão deste boot.
@@ -2929,6 +2937,16 @@ document.addEventListener('DOMContentLoaded', async function() {
     if (splash) splash.remove();
     document.body.classList.add('pronto');
     _mostrarOnboarding();
+    return;
+  }
+
+  // Perfil existente sem sessão restaurada: preservar dados e abrir LOGIN,
+  // nunca iniciar novo cadastro nem liberar o conteúdo protegido.
+  if (!_sessaoValida && perfil.uid && perfil.email) {
+    if (splash) splash.remove();
+    document.body.classList.add('pronto');
+    _mostrarOnboarding();
+    obMostrarAba('login');
     return;
   }
 
