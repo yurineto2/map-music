@@ -214,7 +214,11 @@ test('anfitrião cria sala sem leitura prévia e não pode sobrescrever sala alh
     hostNome: 'Host',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    hostUltimoSinal: Date.now(),
+    expiraEm: new Date(Date.now() + 300000),
+    onlineCount: 1,
+    hostUltimoSinal: Date.now(),
+    expiraEm: new Date(Date.now() + 300000)
   };
 
   // O host não precisa conseguir ler um documento inexistente para criá-lo.
@@ -243,6 +247,8 @@ test('participante só cria sua própria presença em sala ativa', async () => {
     hostNome: 'Host',
     estado: '{}',
     ativa: true,
+    hostUltimoSinal: Date.now(),
+    expiraEm: new Date(Date.now() + 300000),
     onlineCount: 1
   });
   await seed('solicitacoes/host_alice', {
@@ -256,7 +262,8 @@ test('participante só cria sua própria presença em sala ativa', async () => {
     uid: 'alice',
     nome: 'Alice',
     entrouEm: Date.now(),
-    ultimoSinal: Date.now()
+    ultimoSinal: Date.now(),
+    expiraEm: new Date(Date.now() + 300000)
   }));
   // O heartbeat atualiza somente o sinal, mantendo a presença autorizada.
   await assertSucceeds(updateDoc(doc(alice, 'salas/1234/participantes/alice'), {
@@ -285,6 +292,8 @@ test('somente anfitrião ou participante registrado pode listar participantes da
     hostNome: 'Host',
     estado: '{}',
     ativa: true,
+    hostUltimoSinal: Date.now(),
+    expiraEm: new Date(Date.now() + 300000),
     onlineCount: 2
   });
   await seed('salas/1234/participantes/alice', {
@@ -419,6 +428,8 @@ test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente
     hostNome: 'Alice',
     estado: '{}',
     ativa: true,
+    hostUltimoSinal: Date.now(),
+    expiraEm: new Date(Date.now() + 300000),
     onlineCount: 1
   });
   await seed('solicitacoes/alice_bob', { de: 'alice', para: 'bob', status: 'aceito' });
@@ -447,6 +458,8 @@ test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente
     hostNome: 'Bob',
     estado: '{}',
     ativa: true,
+    hostUltimoSinal: Date.now(),
+    expiraEm: new Date(Date.now() + 300000),
     onlineCount: 1
   });
   const wrongRoom = { ...payload, id: 'invite3', codigo: '5678' };
@@ -557,6 +570,8 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
     hostNome: 'Anfitrião A',
     estado: '{}',
     ativa: true,
+    hostUltimoSinal: Date.now(),
+    expiraEm: new Date(Date.now() + 300000),
     onlineCount: 1
   });
   await seed('salas/2468', {
@@ -565,6 +580,8 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
     hostNome: 'Anfitrião B',
     estado: '{}',
     ativa: true,
+    hostUltimoSinal: Date.now(),
+    expiraEm: new Date(Date.now() + 300000),
     onlineCount: 1
   });
   await seed('solicitacoes/hostA_alice', { de: 'hostA', para: 'alice', status: 'aceito' });
@@ -617,6 +634,8 @@ test('somente anfitrião pode alterar estado ou encerrar sala', async () => {
     hostNome: 'Alice',
     estado: '{}',
     ativa: true,
+    hostUltimoSinal: Date.now(),
+    expiraEm: new Date(Date.now() + 300000),
     onlineCount: 1
   });
   const alice = dbFor('alice');
