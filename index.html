@@ -10561,6 +10561,17 @@ function _iniciarHostKeepalive(uid) {
     }
     await window._fb.renovarHostSala(myRoomCode, uid || _getSalaUid());
     if (!window._appPaused) broadcastEstado();
+    try {
+      const salaAtual = await window._fb.getSala(myRoomCode);
+      if (salaAtual) {
+        window._onlineCountCache = salaAtual.onlineCount || 1;
+        const contador = document.querySelector('#sync-guests-count');
+        if (contador) contador.innerText = window._onlineCountCache + ' online';
+        if (salaAtual.viewers) Object.keys(salaAtual.viewers).forEach(function(id) {
+          if (!_viewersOnline[id]) _viewersOnline[id] = salaAtual.viewers[id];
+        });
+      }
+    } catch(e) {}
   }, 15000);
 }
 
@@ -17795,13 +17806,9 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
       if (st) st.innerText = 'Sala reativada! Código mantido.';
       atualizarSyncBar(savedCode);
       showToast('Sala reativada — código ' + savedCode);
+      _salvarSalaPendente(savedCode, 'host', uid);
       _iniciarListenerMensagens(savedCode, uid);
-      // Reinicia keepalive timer (Bug 3 fix: limpa anterior antes de criar novo)
-      if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
-      _salaOnlineTimer = setInterval(async () => {
-        if (!isHost || !myRoomCode) { clearInterval(_salaOnlineTimer); return; }
-        if (!window._appPaused) broadcastEstado();
-      }, 15000);
+      _iniciarHostKeepalive(uid);
     } else {
       await _reconectarHostFirebase(savedCode, el, st, tentativa + 1);
     }
