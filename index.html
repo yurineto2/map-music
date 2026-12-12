@@ -16831,16 +16831,24 @@ function parsearCifra(texto) {
     nomesPorChave.set(porFreq[r], nome);
   }
 
-  // Passo 4 — monta resultado sem repetir nomes
-  const nomeVistos = new Set();
-  const resultado  = [];
+  // Passo 4 — reúne blocos com o mesmo título sem duplicar progressões idênticas
+  const resultado = [];
+  const resultadoPorNome = new Map();
   for (const bloco of blocsComPadrao) {
     const nome = bloco.secao || nomesPorChave.get(bloco.chave) || 'PARTE';
     if (bloco.secao) nomesPorChave.set(bloco.chave, bloco.secao);
-    if (nomeVistos.has(nome)) continue;
-    nomeVistos.add(nome);
-    resultado.push({ titulo: nome, conteudo: bloco.padrao.join('  ') });
+    const sequencia = bloco.padrao.join('  ');
+    let existente = resultadoPorNome.get(nome);
+    if (!existente) {
+      existente = { titulo: nome, conteudo: sequencia, _padroes: new Set([sequencia]) };
+      resultadoPorNome.set(nome, existente);
+      resultado.push(existente);
+    } else if (!existente._padroes.has(sequencia)) {
+      existente._padroes.add(sequencia);
+      existente.conteudo += '  ' + sequencia;
+    }
   }
+  resultado.forEach(secao => { delete secao._padroes; });
 
   // Passo 5 — ordena pela estrutura musical
   const ORDEM = ['INTRO','VERSO','VERSO 2','VERSO 3','PRÉ-REFRÃO','REFRÃO','INSTRUMENTAL','SOLO','PONTE','FINAL'];
