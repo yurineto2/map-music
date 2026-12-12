@@ -283,6 +283,29 @@ test('participante só cria sua própria presença em sala ativa', async () => {
   }));
 });
 
+test('anfitrião pode apagar presenças temporárias e a sala sem apagar dados pessoais', async () => {
+  await seed('salas/8642', {
+    codigo: '8642', hostUid: 'host', hostNome: 'Host', estado: '{}',
+    ativa: true, onlineCount: 2,
+    hostUltimoSinal: Date.now(),
+    expiraEm: new Date(Date.now() + 300000)
+  });
+  await seed('salas/8642/participantes/alice', {
+    uid: 'alice', nome: 'Alice', entrouEm: Date.now(),
+    ultimoSinal: Date.now(), expiraEm: new Date(Date.now() + 300000)
+  });
+  await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'ativo' });
+  const host = dbFor('host');
+  await assertSucceeds(deleteDoc(doc(host, 'salas/8642/participantes/alice')));
+  await assertSucceeds(deleteDoc(doc(host, 'salas/8642')));
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    assert.equal((await getDoc(doc(db, 'usuarios/alice'))).exists(), true);
+    assert.equal((await getDoc(doc(db, 'salas/8642'))).exists(), false);
+    assert.equal((await getDoc(doc(db, 'salas/8642/participantes/alice'))).exists(), false);
+  });
+});
+
 test('somente anfitrião ou participante registrado pode listar participantes da sala', async () => {
   await seed('salas/1234', {
     codigo: '1234',
