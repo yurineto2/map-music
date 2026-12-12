@@ -292,7 +292,17 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   }
 
   async function _sessionRestaurar() {
-    if (_authSession) return true;
+    // Uma sessão em memória só é válida com ID token presente e ainda utilizável.
+    // Se o token estiver ausente ou próximo do vencimento, renovar pelo refresh token.
+    if (_authSession && _authSession.idToken && _authSession.expiresAt > Date.now() + 60 * 1000) return true;
+    if (_authSession && _authSession.refreshToken) {
+      try {
+        await _sessionRenovar();
+      } catch(e) {
+        return false;
+      }
+      return !!(_authSession && _authSession.idToken && _authSession.expiresAt > Date.now());
+    }
     try {
       let dados = await _authDbGet();
       // Migra sessão da versão anterior, que só sobrevivia enquanto a aba existia.
@@ -2332,6 +2342,40 @@ async function terminarOnboarding() {
   return;
 }
 
+function _mostrarTelaPendente(nome) {
+  var nomeSeguro = String(nome || 'músico').replace(/[&<>"']/g, function(ch) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];
+  });
+  var ov = document.getElementById('onboarding-overlay');
+  if (ov) { ov.classList.add('done'); setTimeout(function(){ if(ov.parentNode) ov.remove(); }, 400); }
+  var existing = document.getElementById('_tela-pendente-overlay');
+  if (existing) existing.remove();
+  var overlay = document.createElement('div');
+  overlay.id = '_tela-pendente-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:9999999;background:#06060c;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;';
+  overlay.innerHTML = ''
+    + '<div style="background:rgba(13,13,26,0.95);border:1px solid rgba(251,191,36,0.25);border-radius:24px;padding:36px 28px;width:100%;max-width:360px;display:flex;flex-direction:column;align-items:center;gap:20px;text-align:center;">'
+    +   '<div style="width:72px;height:72px;border-radius:50%;background:rgba(251,191,36,0.12);border:2px solid rgba(251,191,36,0.35);display:flex;align-items:center;justify-content:center;">'
+    +     '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>'
+    +   '</div>'
+    +   '<div style="font-size:20px;font-weight:900;color:#fff;">Conta em análise</div>'
+    +   '<div style="font-size:14px;color:rgba(255,255,255,0.55);line-height:1.7;">'
+    +     'Olá, <b style="color:#fff;">' + nomeSeguro + '</b>!<br>'
+    +     'Sua conta foi criada e está aguardando <b style="color:#fbbf24;">aprovação do administrador</b>.<br>'
+    +     'Você receberá acesso em breve.'
+    +   '</div>'
+    +   '<div style="background:rgba(251,191,36,0.08);border:1px solid rgba(251,191,36,0.18);border-radius:14px;padding:14px 18px;width:100%;font-size:12px;color:rgba(255,255,255,0.45);line-height:1.8;">'
+    +     '⏳ <b style="color:rgba(251,191,36,0.8);">Enquanto aguarda:</b><br>'
+    +     'O administrador irá aprovar seu acesso. Depois, entre com seu email e senha normalmente.'
+    +   '</div>'
+    +   '<button onclick="(function(){var el=document.getElementById(\\'_tela-pendente-overlay\\');if(el)el.remove();location.reload();})()" '
+    +     'style="width:100%;padding:14px;border-radius:14px;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.3);color:#fbbf24;font-size:14px;font-weight:800;cursor:pointer;font-family:inherit;letter-spacing:0.5px;">'
+    +     'Tentar novamente'
+    +   '</button>'
+    + '</div>';
+  document.body.appendChild(overlay);
+}
+
 // ── PIN lock screen ───────────────────────────────────────────────────────────
 let _pinBuffer = '';
 let _pinTentativas = 0;
@@ -2556,6 +2600,8 @@ async function obFazerLogin() {
   }
 
   // Login OK — carregar perfil do Firestore
+  if (msg) msg.textContent = 'Autenticação confirmada. Consultando seu perfil...';
+  if (btn) btn.textContent = 'Verificando perfil...';
   // Inicia o monitor de cadastros depois que a sessão administrativa existe.
   if (typeof _iniciarListenerCadastrosPendentesAdmin === 'function') {
     _iniciarListenerCadastrosPendentesAdmin();
@@ -2629,6 +2675,8 @@ async function obFazerLogin() {
       // Só vai à nuvem se: não há dados locais, OU não há timestamp (primeira vez)
       // Caso contrário, confia no localStorage e sincroniza em background silenciosamente
       if (semDadosLocais || localTs === 0) {
+        if (msg) msg.textContent = 'Perfil confirmado. Restaurando músicas e eventos...';
+        if (btn) btn.textContent = 'Restaurando dados...';
         const backup = await window._fb.restaurarMusicas(uid);
         if (backup) {
           const backupTs = backup.updatedAt || 0;
@@ -2679,7 +2727,9 @@ async function obFazerLogin() {
           } catch(e) {}
         }, 4000);
       }
-    } catch(e) {}
+    } catch(e) {
+      if (msg) msg.textContent = 'Não foi possível restaurar os dados da nuvem agora. Abrindo com os dados disponíveis neste aparelho.';
+    }
 
     _mostrarApp();
     const ov = document.getElementById('onboarding-overlay');
