@@ -11988,19 +11988,18 @@ function normalizarAcorde(acorde) {
 }
 
 function extrairAcordes(text) {
-  const regex = /(?<![A-Za-z])([A-G][#b]?(?:m(?:aj)?(?:7|9|11|13)?|min(?:7|9|11|13)?|M(?:aj)?(?:7|9|11|13)?|(?:6|7|9|11|13)M|dim7?|°7?|aug|\+|sus[24]?|add(?:2|4|6|9|11|13)?|6(?:\/9)?|2|4|5|6|7|9|11|13)?)(?![a-z])/g;
   const matches = [];
-  let m;
-  while ((m = regex.exec(text)) !== null) {
-    // Normaliza para comparação interna (usa sustenidos)
-    // Mas guarda só a raiz+qualidade básica (m ou nada) para o campo harmônico
-    const raw = m[1];
-    const qual = raw.replace(/^[A-G][#b]?/,'');
-    const raiz = normalizarAcorde(raw.match(/^[A-G][#b]?/)[0]);
-    // Menor só quando começa com "m"/"min" e NÃO é maj/M (major escrito com m minúsculo é armadilha comum)
-    const ehMenor = /^m(?!aj)/.test(qual) || /^min/.test(qual);
-    matches.push(raiz + (ehMenor ? 'm' : ''));
-  }
+  String(text || '').split(/\s+/).forEach(function(token) {
+    // Considera o acorde inteiro antes de extrair a fundamental; isso impede
+    // que a nota do baixo em C/E ou F#m7(11)/C# conte como outro acorde.
+    const limpo = token.replace(/^[([{]+|[)\]},;]+$/g, '');
+    if (!ehAcorde(limpo)) return;
+    const acordeBase = limpo.split('/')[0];
+    const raiz = acordeBase.match(/^[A-G][#b]?/)[0];
+    const qualidade = acordeBase.slice(raiz.length);
+    const ehMenor = /^m(?!aj)/.test(qualidade) || /^min/.test(qualidade);
+    matches.push(normalizarAcorde(raiz) + (ehMenor ? 'm' : ''));
+  });
   return matches;
 }
 
@@ -16934,7 +16933,10 @@ function aplicarCifra() {
 
   fecharModalCifra();
   broadcastEstado();
-  showToast(cifraSecoes.length + ' seções carregadas!');
+  const detalheMeta = [];
+  if (cifraMetadados && cifraMetadados.bpm) detalheMeta.push(cifraMetadados.bpm + ' BPM aplicado');
+  if (cifraMetadados && cifraMetadados.capotraste !== null) detalheMeta.push('capotraste ' + cifraMetadados.capotraste + ' identificado');
+  showToast(cifraSecoes.length + ' seções carregadas!' + (detalheMeta.length ? ' · ' + detalheMeta.join(' · ') : ''));
 }
 
 function escapeHtml(str) {
