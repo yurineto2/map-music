@@ -23515,25 +23515,40 @@ var TRIAD_SHAPES=[
  {name:'Tríade · 2ª inversão · cordas 5–3',s:[2,3,4],f:[5,5,5],d:[1,1,1],inv:2},
  {name:'Tríade · posição fundamental · cordas 6–4',s:[1,2,3],f:[3,2,0],d:[3,2,0],inv:0},
  {name:'Tríade · 1ª inversão · cordas 6–4',s:[1,2,3],f:[7,5,5],d:[3,1,2],inv:1},
- {name:'Tríade · 2ª inversão · cordas 6–4',s:[1,2,3],f:[10,10,9],d:[2,3,1],inv:2}
+ {name:'Tríade · 2ª inversão · cordas 6–4',s:[1,2,3],f:[10,10,9],d:[2,3,1],inv:2},
+
+ {name:'Tríade diminuta · fundamental · cordas 4–2',q:'diminished',s:[3,4,5],f:[5,4,2],d:[3,2,1],inv:0},
+ {name:'Tríade diminuta · 1ª inversão · cordas 4–2',q:'diminished',s:[3,4,5],f:[8,7,8],d:[2,1,3],inv:1},
+ {name:'Tríade diminuta · 2ª inversão · cordas 5–3',q:'diminished',s:[2,3,4],f:[4,5,4],d:[1,3,2],inv:2},
+ {name:'Tríade aumentada · fundamental · cordas 4–2',q:'augmented',s:[3,4,5],f:[5,5,4],d:[2,3,1],inv:0},
+ {name:'Tríade aumentada · 1ª inversão · cordas 5–3',q:'augmented',s:[2,3,4],f:[2,1,1],d:[2,1,1],inv:1},
+ {name:'Tríade aumentada · 2ª inversão · cordas 5–3',q:'augmented',s:[2,3,4],f:[6,5,5],d:[2,1,1],inv:2},
+ {name:'Tríade suspensa 2 · fundamental · cordas 4–2',q:'sus2',s:[3,4,5],f:[5,3,3],d:[3,1,1],inv:0},
+ {name:'Tríade suspensa 2 · 1ª inversão · cordas 4–2',q:'sus2',s:[3,4,5],f:[7,8,8],d:[1,2,3],inv:1},
+ {name:'Tríade suspensa 2 · 2ª inversão · cordas 5–3',q:'sus2',s:[2,3,4],f:[5,5,3],d:[2,3,1],inv:2},
+ {name:'Tríade suspensa 4 · fundamental · cordas 4–2',q:'sus4',s:[3,4,5],f:[5,6,3],d:[2,3,1],inv:0},
+ {name:'Tríade suspensa 4 · 1ª inversão · cordas 5–3',q:'sus4',s:[2,3,4],f:[3,0,1],d:[3,0,1],inv:1},
+ {name:'Tríade suspensa 4 · 2ª inversão · cordas 5–3',q:'sus4',s:[2,3,4],f:[5,5,6],d:[1,1,2],inv:2},
+
 ];
 function getTriadShapes(){
- if(mode!=='triades'||(quality!=='major'&&quality!=='minor')||bassRoot!==null)return [];
- var shift=root,minor=quality==='minor';
- return TRIAD_SHAPES.map(function(shape){
+ if(mode!=='triades'||!['major','minor','diminished','augmented','sus2','sus4'].includes(quality)||bassRoot!==null)return [];
+ var minor=quality==='minor';
+ return TRIAD_SHAPES.filter(function(shape){return shape.q?shape.q===quality:quality==='major'||quality==='minor';}).map(function(shape){
   var notes=[];
   shape.s.forEach(function(stringIndex,i){
-   var fret=shape.f[i]+shift;
-   if(minor&&(((T[stringIndex]+fret)%12-root+12)%12===4))fret--;
-   if(fret<1||fret>24)return;
+   var fret=shape.f[i]+root;
+   if(!shape.q&&minor&&(((T[stringIndex]+fret)%12-root+12)%12===4))fret--;
+   if(fret<0||fret>24)return;
    var midi=T[stringIndex]+fret;
    notes.push({string:stringIndex,fret:fret,midi:midi,pc:midi%12,finger:shape.d[i]});
   });
   if(notes.length!==3)return null;
   var lowest=notes.slice().sort(function(a,b){return a.midi-b.midi;})[0],inv=noteData().findIndex(function(n){return n.pc===lowest.pc;});
-  if(inv!==shape.inv)return null;
+  if(inv!==shape.inv||noteData().some(function(n){return !notes.some(function(x){return x.pc===n.pc;});}))return null;
   var min=Math.min.apply(null,notes.map(function(n){return n.fret;}));
-  return {notes:notes,inv:inv,base:min,score:-90,strings:3,curated:true,shapeName:shape.name.replace('Tríade',minor?'Tríade menor':'Tríade maior')};
+  var label=shape.name.replace('Tríade',quality==='major'?'Tríade maior':quality==='minor'?'Tríade menor':quality==='diminished'?'Tríade diminuta':quality==='augmented'?'Tríade aumentada':quality==='sus2'?'Tríade suspensa 2':'Tríade suspensa 4');
+  return {notes:notes,inv:inv,base:min,score:-90,strings:3,curated:true,shapeName:label};
  }).filter(Boolean);
 }
 function getOpenShapes(){
