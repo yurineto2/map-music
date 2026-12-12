@@ -255,7 +255,15 @@ test('participante só cria sua própria presença em sala ativa', async () => {
   await assertSucceeds(setDoc(doc(alice, 'salas/1234/participantes/alice'), {
     uid: 'alice',
     nome: 'Alice',
-    entrouEm: Date.now()
+    entrouEm: Date.now(),
+    ultimoSinal: Date.now()
+  }));
+  // O heartbeat atualiza somente o sinal, mantendo a presença autorizada.
+  await assertSucceeds(updateDoc(doc(alice, 'salas/1234/participantes/alice'), {
+    ultimoSinal: Date.now()
+  }));
+  await assertFails(updateDoc(doc(alice, 'salas/1234/participantes/alice'), {
+    ultimoSinal: 'invalido'
   }));
   await assertFails(setDoc(doc(alice, 'salas/1234/participantes/bob'), {
     uid: 'bob',
