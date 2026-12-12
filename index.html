@@ -10668,6 +10668,7 @@ async function criarSala() {
   myRoomCode = code;
 
   isHost = true;
+  _salvarSalaPendente(code, 'host', uid);
   atualizarLetreiroDrumCam();
   el.classList.remove('loading');
   el.innerText = code;
@@ -10683,35 +10684,7 @@ async function criarSala() {
   // Escuta mensagens dos viewers (join/leave/ping)
   _iniciarListenerMensagens(code, uid);
 
-  // Keepalive — sincroniza estado e contador a cada 15s para reduzir leituras.
-  // Bug fix: limpa timer anterior para evitar múltiplos intervals sobrepostos
-  if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
-  _salaOnlineTimer = setInterval(async () => {
-    if (!isHost || !myRoomCode) { clearInterval(_salaOnlineTimer); return; }
-    // Broadcast de estado: só em foreground (economiza dados)
-    if (!window._appPaused) {
-      broadcastEstado();
-    }
-    // Leitura do onlineCount: SEMPRE (garante contador correto mesmo em background)
-    try {
-      const salaData = await window._fb.getSala(myRoomCode);
-      if (salaData) {
-        const total = salaData.onlineCount || 1;
-        window._onlineCountCache = total;
-        // Atualiza UI diretamente
-        const sc = document.querySelector('#sync-guests-count');
-        if (sc) sc.innerText = total + ' online';
-        // Atualiza viewers local com dados do Firestore
-        if (salaData.viewers) {
-          Object.keys(salaData.viewers).forEach(uid => {
-            if (!_viewersOnline[uid]) {
-              _viewersOnline[uid] = salaData.viewers[uid];
-            }
-          });
-        }
-      }
-    } catch(e) {}
-  }, 15000);
+  _iniciarHostKeepalive(uid);
 }
 
 function copiarCodigo() {
@@ -10947,6 +10920,7 @@ async function entrarNaSala() {
   // FIX: isViewer deve ser true ANTES de aplicarEstado para que toda lógica
   // condicional if(isViewer) dentro da função seja executada corretamente.
   isViewer = true;
+  _salvarSalaPendente(code, 'participante', uid);
   window._emSala = true;
 
   // FIX Bug aviso: inicializa lastT com o _t do aviso já existente na sala,
@@ -11082,6 +11056,7 @@ async function _sairDaSala() {
   } catch(e) {}
 
   isViewer = false;
+  _limparSalaPendente();
   window._emSala = false;
   document.getElementById('app-body').classList.remove('viewer-mode');
   atualizarSyncBar();
@@ -11105,6 +11080,7 @@ async function encerrarSala() {
   if (myRoomCode && _fbReady && window._fb) {
     await window._fb.encerrarSala(myRoomCode);
   }
+  _limparSalaPendente();
   isHost = false;
   window._emSala = false;
   _viewersOnline = {};
