@@ -205,6 +205,37 @@ test('proprietário não pode transferir shows_voc para outro UID', async () => 
   await assertFails(getDoc(doc(bob, 'shows_voc/alice_show1')));
 });
 
+test('anfitrião cria sala sem leitura prévia e não pode sobrescrever sala alheia', async () => {
+  const host = dbFor('host');
+  const outsider = dbFor('outsider');
+  const sala = {
+    codigo: '4321',
+    hostUid: 'host',
+    hostNome: 'Host',
+    estado: '{}',
+    ativa: true,
+    onlineCount: 1
+  };
+
+  // O host não precisa conseguir ler um documento inexistente para criá-lo.
+  await assertFails(getDoc(doc(host, 'salas/4321')));
+  await assertSucceeds(setDoc(doc(host, 'salas/4321'), sala));
+
+  // Um usuário não pode reivindicar a sala nem alterar a propriedade do host.
+  await assertFails(setDoc(doc(outsider, 'salas/4321'), {
+    ...sala,
+    hostUid: 'outsider'
+  }));
+  await assertFails(setDoc(doc(outsider, 'salas/9876'), {
+    ...sala,
+    codigo: '9876'
+  }));
+
+  const confirmacao = await getDoc(doc(host, 'salas/4321'));
+  assert.equal(confirmacao.data().hostUid, 'host');
+  assert.equal(confirmacao.data().ativa, true);
+});
+
 test('participante só cria sua própria presença em sala ativa', async () => {
   await seed('salas/1234', {
     codigo: '1234',
