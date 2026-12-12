@@ -10516,6 +10516,30 @@ let syncPaused = false;    // evita loop ao aplicar estado recebido
 // Gera ID PeerJS a partir do código de 4 dígitos
 function codeToId(code) { return 'mapmusic-room-' + code; }
 
+const _SALA_PENDENTE_KEY = 'map_sala_pendente_v1';
+function _salvarSalaPendente(codigo, papel, uid) {
+  try { localStorage.setItem(_SALA_PENDENTE_KEY, JSON.stringify({ codigo, papel, uid, salvoEm: Date.now() })); } catch(e) {}
+}
+function _lerSalaPendente() {
+  try {
+    const v = JSON.parse(localStorage.getItem(_SALA_PENDENTE_KEY) || 'null');
+    return v && /^\d{4}$/.test(v.codigo) && ['host','participante'].includes(v.papel) ? v : null;
+  } catch(e) { return null; }
+}
+function _limparSalaPendente() {
+  try { localStorage.removeItem(_SALA_PENDENTE_KEY); } catch(e) {}
+}
+function _iniciarHostKeepalive(uid) {
+  if (_salaOnlineTimer) clearInterval(_salaOnlineTimer);
+  _salaOnlineTimer = setInterval(async function() {
+    if (!isHost || !myRoomCode || !window._fb) {
+      clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; return;
+    }
+    await window._fb.renovarHostSala(myRoomCode, uid || _getSalaUid());
+    if (!window._appPaused) broadcastEstado();
+  }, 15000);
+}
+
 function _getSalaUid() {
   return window._fb && typeof window._fb.sessaoUid === 'function'
     ? window._fb.sessaoUid()
