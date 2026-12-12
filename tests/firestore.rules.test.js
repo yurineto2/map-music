@@ -294,8 +294,11 @@ test('anfitrião pode apagar presenças temporárias e a sala sem apagar dados p
     uid: 'alice', nome: 'Alice', entrouEm: Date.now(),
     ultimoSinal: Date.now(), expiraEm: new Date(Date.now() + 300000)
   });
+  await seed('salas/8642/mensagens/evento1', { texto: 'registro temporário' });
   await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'ativo' });
   const host = dbFor('host');
+  await assertSucceeds(getDocs(collection(host, 'salas/8642/mensagens')));
+  await assertSucceeds(deleteDoc(doc(host, 'salas/8642/mensagens/evento1')));
   await assertSucceeds(deleteDoc(doc(host, 'salas/8642/participantes/alice')));
   await assertSucceeds(deleteDoc(doc(host, 'salas/8642')));
   await testEnv.withSecurityRulesDisabled(async context => {
