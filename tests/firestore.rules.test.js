@@ -30,7 +30,8 @@ const {
   getDoc,
   getDocs,
   setDoc,
-  updateDoc
+  updateDoc,
+  writeBatch
 } = require('firebase/firestore');
 
 const PROJECT_ID = 'demo-map-music-rules';
@@ -292,8 +293,12 @@ test('Custom Claim admin permite listar usuários; usuário comum não', async (
 
   await assertFails(getDocs(collection(alice, 'usuarios')));
   await assertSucceeds(getDocs(collection(admin, 'usuarios')));
-  await assertSucceeds(updateDoc(doc(admin, 'usuarios/alice'), {
+  await assertFails(updateDoc(doc(admin, 'usuarios/alice'), {
     status: 'ativo',
+    statusEm: Date.now()
+  }));
+  await assertSucceeds(updateDoc(doc(admin, 'usuarios/alice'), {
+    status: 'bloqueado',
     statusEm: Date.now()
   }));
 });
@@ -718,4 +723,98 @@ test('commit Firestore rejeita conflito sem gravar parcialmente outra reserva', 
   assert.equal(alice.exists(), false, 'alice não pode ser criada parcialmente');
   assert.equal(bob.exists(), true);
   assert.equal(bob.data().uid, 'uid-original', 'a reserva preexistente deve permanecer intacta');
+});
+
+
+test('chave de ativação é criada pelo ADM vinculada ao UID e só pode ser lida pelo titular', async () => {
+  await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'pendente' });
+  const admin = dbFor('root-admin', { admin: true });
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+  const keyId = 'a'.repeat(64);
+
+  const batch = writeBatch(admin);
+  batch.set(doc(admin, 'chaves_ativacao/' + keyId), {
+    uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
+  });
+  batch.update(doc(admin, 'usuarios/alice'), { chaveAtivacaoId: keyId });
+  await assertSucceeds(batch.commit());
+
+  await assertSucceeds(getDoc(doc(alice, 'chaves_ativacao/' + keyId)));
+  await assertFails(getDoc(doc(bob, 'chaves_ativacao/' + keyId)));
+  await assertFails(getDocs(collection(alice, 'chaves_ativacao')));
+});
+
+test('ativação exige consumo da chave e atualização da conta no mesmo commit', async () => {
+  await seed('usuarios/alice', {
+    uid: 'alice', nome: 'Alice', status: 'pendente', chaveAtivacaoId: 'b'.repeat(64)
+  });
+  await seed('chaves_ativacao/' + 'b'.repeat(64), {
+    uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
+  });
+  const alice = dbFor('alice');
+
+  // Alterar somente o status não concede acesso.
+  await assertFails(updateDoc(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(), chaveResgatadaId: 'b'.repeat(64)
+  }));
+
+  // A chave e o perfil mudam atomicamente: os dois documentos validam getAfter().
+  const batch = writeBatch(alice);
+  batch.update(doc(alice, 'chaves_ativacao/' + 'b'.repeat(64),), {
+    usada: true, usadaEm: Date.now()
+  });
+  batch.update(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(),
+    chaveResgatadaId: 'b'.repeat(64), atualizadoEm: Date.now()
+  });
+  await assertSucceeds(batch.commit());
+
+  const profile = await getDoc(doc(alice, 'usuarios/alice'));
+  const key = await getDoc(doc(alice, 'chaves_ativacao/' + 'b'.repeat(64)));
+  assert.equal(profile.data().status, 'ativo');
+  assert.equal(key.data().usada, true);
+
+  // A mesma chave não pode ser consumida novamente.
+  const replay = writeBatch(alice);
+  replay.update(doc(alice, 'chaves_ativacao/' + 'b'.repeat(64)), {
+    usada: true, usadaEm: Date.now()
+  });
+  replay.update(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(),
+    chaveResgatadaId: 'b'.repeat(64), atualizadoEm: Date.now()
+  });
+  await assertFails(replay.commit());
+});
+
+test('chave regenerada invalida a anterior e desbloqueio não ativa conta pendente', async () => {
+  await seed('usuarios/alice', {
+    uid: 'alice', nome: 'Alice', status: 'pendente', chaveAtivacaoId: 'c'.repeat(64)
+  });
+  await seed('chaves_ativacao/' + 'c'.repeat(64), {
+    uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
+  });
+  const admin = dbFor('root-admin', { admin: true });
+  const alice = dbFor('alice');
+
+  const regen = writeBatch(admin);
+  regen.set(doc(admin, 'chaves_ativacao/' + 'd'.repeat(64)), {
+    uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
+  });
+  regen.update(doc(admin, 'usuarios/alice'), { chaveAtivacaoId: 'd'.repeat(64) });
+  await assertSucceeds(regen.commit());
+
+  const stale = writeBatch(alice);
+  stale.update(doc(alice, 'chaves_ativacao/' + 'c'.repeat(64)), {
+    usada: true, usadaEm: Date.now()
+  });
+  stale.update(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(),
+    chaveResgatadaId: 'c'.repeat(64), atualizadoEm: Date.now()
+  });
+  await assertFails(stale.commit());
+
+  await assertFails(updateDoc(doc(admin, 'usuarios/alice'), {
+    status: 'ativo', statusEm: Date.now()
+  }));
 });
