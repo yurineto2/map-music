@@ -97,6 +97,18 @@ test('painel administrativo gera chave individual e restaura acesso permanente s
   assert.doesNotMatch(source, /admSetAcesso\(u\.uid, 'ativo', _35dias\)/);
 });
 
+test('método administrativo não ativa pendentes e só restaura contas bloqueadas que já resgataram chave', () => {
+  const start = source.indexOf('async admSetStatus(uid, status)');
+  const end = source.indexOf('async admRemoverConta(uid)', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const method = source.slice(start, end);
+  assert.match(method, /\['ativo', 'bloqueado', 'banido'\]/);
+  assert.match(method, /perfil\.status !== 'bloqueado'/);
+  assert.match(method, /perfil\.chaveResgatadaId/);
+  assert.doesNotMatch(method, /'pendente'/);
+});
+
 
 test('logout preserves local data when cloud backup cannot be confirmed', () => {
   const start = source.indexOf('async function _executarSaida()');
