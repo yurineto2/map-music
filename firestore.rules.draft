@@ -328,12 +328,14 @@ service cloud.firestore {
     match /salas/{codigo} {
       // Código curto não é autorização: sala só pode ser lida pelo host,
       // por amigo aceito do host ou por participante já registrado.
-      allow get: if signedIn()
-        && resource.data.hostUltimoSinal is timestamp
-        && resource.data.hostUltimoSinal + duration.value(5, 'm') > request.time
-        && (resource.data.hostUid == request.auth.uid
-          || acceptedFriend(resource.data.hostUid)
-          || exists(/databases/$(database)/documents/salas/$(codigo)/participantes/$(request.auth.uid)));
+      allow get: if signedIn() && (
+        // O anfitrião precisa conseguir ler a própria sala expirada para limpá-la.
+        resource.data.hostUid == request.auth.uid
+        || (resource.data.hostUltimoSinal is timestamp
+          && resource.data.hostUltimoSinal + duration.value(5, 'm') > request.time
+          && (acceptedFriend(resource.data.hostUid)
+            || exists(/databases/$(database)/documents/salas/$(codigo)/participantes/$(request.auth.uid))))
+      );
       allow list: if false;
       allow create: if signedIn()
         && request.resource.data.hostUid == request.auth.uid
