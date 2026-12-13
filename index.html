@@ -939,10 +939,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async carregarPerfilPorUid(uid) {
       if (!uid || uid === 'admin_local' || uid === 'admin') return null;
-      try {
-        if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) return await _get('usuarios/' + uid);
-        return await _get('perfis_publicos/' + uid);
-      } catch(e) { return null; }
+      // Diferencia documento ausente de erro 401/403 ou falha de rede.
+      if (_authSession && (_authSession.uid === uid || await _sessionEhAdmin())) {
+        const resultado = await _getComRetry('usuarios/' + uid);
+        return resultado.encontrado ? resultado.data : null;
+      }
+      const publico = await _getComRetry('perfis_publicos/' + uid);
+      return publico.encontrado ? publico.data : null;
     },
 
     async carregarLinkPerfilAmigo(uid) {
@@ -2617,7 +2620,8 @@ function _pinVerificar() {
         if (!uid || !window._fb) throw new Error('Sessão não disponível.');
         var perfilAtual = await window._fb.carregarPerfilPorUid(uid);
         if (!perfilAtual) throw new Error('Não foi possível confirmar o perfil no Firestore.');
-        var st = _statusAcessoEfetivo(perfilAtual);
+        var adminPin = await window._fb.sessaoEhAdmin();
+        var st = adminPin ? 'ativo' : _statusAcessoEfetivo(perfilAtual);
           if (st === 'pendente') {
             if (screen) screen.style.display = 'none';
             _mostrarTelaPendente(perfilAtual.nome || '');
@@ -2729,16 +2733,20 @@ function _pinVerificar() {
     document.body.classList.add('auth-pending');
     var overlay = document.createElement('div');
     overlay.id = 'mm-ativacao-overlay';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:100000002;background:#080d1a;display:flex;align-items:center;justify-content:center;padding:22px;box-sizing:border-box;color:#fff;font-family:inherit;';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100000002;background:radial-gradient(ellipse at 50% 0%,rgba(10,158,110,.10),transparent 48%),#080d1a;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;color:#f4f7f6;font-family:inherit;';
     overlay.innerHTML =
-      '<div style="width:100%;max-width:390px;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center;">'
-      + '<div style="width:62px;height:62px;border-radius:20px;background:rgba(99,102,241,.15);display:flex;align-items:center;justify-content:center;font-size:28px;">🔐</div>'
-      + '<div style="font-size:22px;font-weight:900;">Ativação da conta</div>'
-      + '<div style="font-size:13px;line-height:1.6;color:rgba(255,255,255,.62);">Olá, ' + String(nomeUsuario || 'músico').replace(/[&<>"']/g, '') + '. Insira a chave de acesso enviada pelo administrador para liberar sua conta.</div>'
-      + '<input id="mm-ativacao-chave" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="48" placeholder="Cole sua chave de acesso" style="width:100%;box-sizing:border-box;padding:15px;border-radius:13px;border:1px solid rgba(148,163,184,.28);background:#111827;color:#fff;font:600 14px monospace;letter-spacing:1px;text-align:center;outline:none;">'
-      + '<div id="mm-ativacao-erro" role="status" style="min-height:18px;font-size:12px;color:#f87171;"></div>'
-      + '<button id="mm-ativacao-validar" type="button" style="width:100%;padding:15px;border:0;border-radius:13px;background:#6366f1;color:#fff;font-size:14px;font-weight:900;">Validar chave e entrar</button>'
-      + '<button id="mm-ativacao-sair" type="button" style="padding:8px 12px;border:0;background:transparent;color:rgba(255,255,255,.48);font-size:12px;">Sair da conta</button>'
+      '<div style="width:100%;max-width:370px;display:flex;flex-direction:column;align-items:stretch;gap:18px;text-align:left;">'
+      + '<div style="width:46px;height:46px;border:1px solid rgba(53,212,154,.28);border-radius:13px;background:rgba(10,158,110,.10);display:flex;align-items:center;justify-content:center;color:#35d49a;">'
+      + '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>'
+      + '</div>'
+      + '<div><div style="font-size:10px;font-weight:800;letter-spacing:.19em;text-transform:uppercase;color:#35d49a;margin-bottom:9px;">MAP MUSIC PRO · ACESSO</div>'
+      + '<div style="font-size:25px;line-height:1.15;font-weight:800;letter-spacing:-.035em;color:#fff;">Ativação da conta</div></div>'
+      + '<div style="font-size:13px;line-height:1.75;color:rgba(232,240,237,.62);">Olá, ' + String(nomeUsuario || 'músico').replace(/[&<>"']/g, '') + '. Insira a chave de acesso enviada pelo administrador para liberar sua conta.</div>'
+      + '<div style="display:flex;flex-direction:column;gap:8px;"><label for="mm-ativacao-chave" style="font-size:10px;font-weight:800;letter-spacing:.13em;text-transform:uppercase;color:rgba(232,240,237,.55);">Chave de acesso</label>'
+      + '<input id="mm-ativacao-chave" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="48" placeholder="Digite ou cole sua chave" style="width:100%;box-sizing:border-box;padding:16px 15px;border-radius:10px;border:1px solid rgba(170,190,182,.19);background:#0d1620;color:#fff;font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.08em;text-align:left;outline:none;">'
+      + '</div><div id="mm-ativacao-erro" role="status" style="min-height:16px;font-size:12px;color:#ff7777;"></div>'
+      + '<button id="mm-ativacao-validar" type="button" style="width:100%;padding:15px;border:1px solid #15966b;border-radius:10px;background:#0a9e6e;color:#06150f;font-size:13px;font-weight:850;letter-spacing:.01em;">Validar chave e continuar</button>'
+      + '<button id="mm-ativacao-sair" type="button" style="align-self:center;padding:7px 12px;border:0;background:transparent;color:rgba(232,240,237,.42);font-size:12px;letter-spacing:.02em;">Sair da conta</button>'
       + '</div>';
     document.body.appendChild(overlay);
     var input = document.getElementById('mm-ativacao-chave');
@@ -2879,17 +2887,28 @@ async function obFazerLogin() {
   }
   const uid = result.uid;
   let perfil = null;
-  try { perfil = await window._fb.carregarPerfilPorUid(uid); } catch(e) {}
+  let erroConsultaPerfil = null;
+  let ehAdminSessao = false;
+  try { ehAdminSessao = await window._fb.sessaoEhAdmin(); } catch(e) {}
+  try { perfil = await window._fb.carregarPerfilPorUid(uid); }
+  catch(e) { erroConsultaPerfil = e; console.error('Falha ao consultar perfil após login:', e); }
 
-  // Primeiro acesso administrativo: só cria o perfil se a Custom Claim
-  // admin=true e o e-mail autorizado coincidirem. Perfil existente é preservado.
-  if (!perfil) {
-    try { perfil = await window._fb.garantirPerfilAdmin(uid, email); } catch(e) {}
+  if (erroConsultaPerfil) {
+    if (msg) msg.textContent = 'Autenticado, mas não foi possível consultar seu perfil (' + (erroConsultaPerfil.message || 'erro de conexão') + '). Tente novamente.';
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    return;
+  }
+
+  // A Custom Claim assinada identifica o administrador; o e-mail apenas confirma
+  // a criação inicial do perfil administrativo.
+  if (!perfil && ehAdminSessao) {
+    try { perfil = await window._fb.garantirPerfilAdmin(uid, email); }
+    catch(e) { console.error('Falha ao inicializar perfil administrativo:', e); }
   }
 
   if (perfil && perfil.nome) {
-    // ── BLOQUEIO: verificar status antes de dar acesso ──
-    const statusConta = _statusAcessoEfetivo(perfil);
+    // Administrador autenticado não passa pelo fluxo de chave de ativação.
+    const statusConta = ehAdminSessao ? 'ativo' : _statusAcessoEfetivo(perfil);
     if (statusConta === 'pendente') {
       // Preserva o perfil e o UID localmente, sem abrir o aplicativo.
       const pinPendente = _lsGet('map_perfil_v1', {}).pin || '';
@@ -2932,6 +2951,7 @@ async function obFazerLogin() {
     const perfilCompleto = {
       ...perfil,
       uid,
+      status: ehAdminSessao ? 'ativo' : perfil.status,
       pin: perfil.pin || pinAnterior
     };
     _lsSet('map_perfil_v1', perfilCompleto);
@@ -3282,7 +3302,8 @@ document.addEventListener('DOMContentLoaded', async function() {
           if (window._fb.sessaoUid() !== uid2) throw new Error('Não foi possível confirmar a sessão.');
           var pf2 = await window._fb.carregarPerfilPorUid(uid2);
           if (!pf2) throw new Error('Não foi possível carregar o perfil da conta.');
-          var st2 = _statusAcessoEfetivo(pf2);
+          var adminBoot = await window._fb.sessaoEhAdmin();
+          var st2 = adminBoot ? 'ativo' : _statusAcessoEfetivo(pf2);
           if (st2 === 'pendente') {
             _mostrarTelaPendente(pf2.nome || perfil.nome || '');
             return;
@@ -9583,7 +9604,8 @@ let perfilFotoBase64 = null; // foto atual em edição
       if (!window._fb) throw new Error('Serviço de autenticação indisponível.');
       var pf = await window._fb.carregarPerfilPorUid(uid);
       if (!pf) throw new Error('Não foi possível confirmar o perfil no Firestore.');
-      var st = _statusAcessoEfetivo(pf);
+      var adminWatch = await window._fb.sessaoEhAdmin();
+      var st = adminWatch ? 'ativo' : _statusAcessoEfetivo(pf);
       if (st === 'pendente') {
         _mostrarTelaPendente(pf.nome || '');
         return;
