@@ -104,7 +104,88 @@ service cloud.firestore {
     function validActivationRedemption(uid) {
       let keyId = resource.data.chaveAtivacaoId;
       return keyId is string
-        && keyId.matches('^[a-f0-9]{64}
+        && keyId.matches('^[a-f0-9]{64}$')
+        && request.resource.data.chaveResgatadaId == keyId
+        && existsAfter(activationKeyPath(keyId))
+        && getAfter(activationKeyPath(keyId)).data.uid == uid
+        && getAfter(activationKeyPath(keyId)).data.usada == true;
+    }
+
+    function adminMayChangeAccountStatus() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status'])
+        || request.resource.data.status in ['bloqueado','banido']
+        || (resource.data.status == 'bloqueado'
+          && request.resource.data.status == 'ativo'
+          && resource.data.chaveResgatadaId is string);
+    }
+
+    // Contas privadas. O usuário só muda de pendente para ativo ao consumir
+    // uma chave individual no mesmo commit atômico do Firestore.
+    match /usuarios/{uid} {
+      allow get: if owner(uid) || admin();
+      allow list: if admin();
+
+      allow create: if admin() ||
+        (owner(uid)
+          && request.resource.data.uid == uid
+          && request.resource.data.status == 'pendente'
+          && request.resource.data.keys().hasOnly([
+            'uid','nome','nomeUsuario','email','instrumento','profileId',
+            'criadoEm','atualizadoEm','nomeLower','status','foto',
+            'fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom',
+            'bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY',
+            'bannerPosX','bannerPosY','bannerZoom'
+          ]));
+
+      allow update: if
+        (admin() && adminMayChangeAccountStatus()) ||
+        (owner(uid)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'nome','nomeUsuario','instrumento','profileId','foto',
+            'fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom',
+            'bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY',
+            'bannerPosX','bannerPosY','bannerZoom','nomeLower','atualizadoEm'
+          ])) ||
+        (owner(uid)
+          && resource.data.status == 'pendente'
+          && request.resource.data.status == 'ativo'
+          && request.resource.data.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status','ativadoEm','chaveResgatadaId','atualizadoEm'
+          ])
+          && validActivationRedemption(uid));
+      allow delete: if false;
+    }
+
+    // O identificador do documento é o SHA-256 da chave. A chave original
+    // nunca é armazenada. Só o titular pode consultar seu documento.
+    match /chaves_ativacao/{keyId} {
+      allow get: if admin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow list: if admin();
+      allow create: if admin()
+        && keyId.matches('^[a-f0-9]{64}$')
+        && request.resource.data.keys().hasOnly(['uid','usada','criadaEm','criadaPor'])
+        && request.resource.data.uid is string
+        && request.resource.data.usada == false
+        && request.resource.data.criadaEm is number
+        && request.resource.data.criadaPor == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/usuarios/$(request.resource.data.uid))
+        && getAfter(/databases/$(database)/documents/usuarios/$(request.resource.data.uid)).data.status == 'pendente'
+        && getAfter(/databases/$(database)/documents/usuarios/$(request.resource.data.uid)).data.chaveAtivacaoId == keyId;
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && resource.data.usada == false
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.usada == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usada','usadaEm'])
+        && request.resource.data.usadaEm is number
+        && existsAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.status == 'ativo'
+        && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.chaveResgatadaId == keyId;
+      allow delete: if admin();
+    }
 
     // Searchable display-only profile. Never store email, status, PIN, or links here.
     match /perfis_publicos/{uid} {
