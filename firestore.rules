@@ -92,9 +92,15 @@ service cloud.firestore {
       return /databases/$(database)/documents/chaves_ativacao/$(keyId);
     }
 
+    // O resgate exige e-mail confirmado no token assinado pelo Firebase Auth.
+    function emailConfirmed() {
+      return signedIn() && request.auth.token.get('email_verified', false) == true;
+    }
+
     function validActivationRedemption(uid) {
       let keyId = resource.data.chaveAtivacaoId;
-      return keyId is string
+      return emailConfirmed()
+        && keyId is string
         && keyId.matches('^[a-f0-9]{64}$')
         && request.resource.data.chaveResgatadaId == keyId
         && request.resource.data.ativadoEm is number
@@ -180,6 +186,7 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/usuarios/$(request.resource.data.uid)).data.status == 'pendente'
         && getAfter(/databases/$(database)/documents/usuarios/$(request.resource.data.uid)).data.chaveAtivacaoId == keyId;
       allow update: if admin() || (signedIn()
+        && emailConfirmed()
         && resource.data.uid == request.auth.uid
         && resource.data.usada == false
         && request.resource.data.uid == resource.data.uid

@@ -91,7 +91,7 @@ test('produção: resgate válido consome a chave e ativa no mesmo commit', asyn
   await seed('chaves_ativacao/' + keyId, {
     uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
   });
-  const alice = dbFor('alice');
+  const alice = dbFor('alice', { email_verified: true });
 
   const batch = writeBatch(alice);
   batch.update(doc(alice, 'chaves_ativacao/' + keyId), {
@@ -197,6 +197,27 @@ test('produção: chave substituída não resgata mais', async () => {
   batch.update(doc(alice, 'usuarios/alice'), {
     status: 'ativo', ativadoEm: Date.now(),
     chaveResgatadaId: oldKey, atualizadoEm: Date.now()
+  });
+  await assertFails(batch.commit());
+});
+
+test('produção: resgate sem e-mail confirmado é negado', async () => {
+  const keyId = 'f'.repeat(64);
+  await seed('usuarios/alice', {
+    uid: 'alice', nome: 'Alice', status: 'pendente', chaveAtivacaoId: keyId
+  });
+  await seed('chaves_ativacao/' + keyId, {
+    uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
+  });
+  const alice = dbFor('alice'); // sem email_verified no token
+
+  const batch = writeBatch(alice);
+  batch.update(doc(alice, 'chaves_ativacao/' + keyId), {
+    usada: true, usadaEm: Date.now()
+  });
+  batch.update(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(),
+    chaveResgatadaId: keyId, atualizadoEm: Date.now()
   });
   await assertFails(batch.commit());
 });
