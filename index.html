@@ -1880,20 +1880,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return await _set('usuarios/' + uid, { status: status, statusEm: Date.now() }, true);
       } catch(e) { return false; }
     },
-    async admSetAcesso(uid, status, expiraEm) {
-      try {
-        if (!(await _sessionEhAdmin())) return false;
-        if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
-            uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
-        if (['ativo', 'pendente', 'bloqueado', 'banido'].indexOf(status) === -1) return false;
-        var dados = { status: status, statusEm: Date.now() };
-        if (expiraEm !== undefined && expiraEm !== null) {
-          if (typeof expiraEm !== 'number' || !Number.isFinite(expiraEm) || expiraEm <= 0) return false;
-          dados.acessoExpiraEm = expiraEm;
-        }
-        return await _set('usuarios/' + uid, dados, true);
-      } catch(e) { return false; }
-    },
     // No plano Spark não existe backend confiável para excluir a conta Auth de terceiros.
     // A exclusão administrativa deve ser processada pelo CLI local documentado no repositório.
     async admRemoverConta(uid) {
@@ -2537,16 +2523,10 @@ function _pinGetSaved() {
   try { return _lsGet('map_perfil_v1', {}).pin || ''; } catch(e) { return ''; }
 }
 
-// A validade é calculada localmente a partir do perfil lido do Firestore.
-// O usuário não precisa (e não pode) alterar o próprio status administrativo.
-function _acessoExpirado(perfil) {
-  const expiraEm = Number(perfil && perfil.acessoExpiraEm);
-  return Number.isFinite(expiraEm) && expiraEm > 0 && expiraEm <= Date.now();
-}
-
+// Acesso permanente: campos de expiração legados não limitam contas ativadas.
+// Perfil sem status explícito nunca recebe acesso por padrão.
 function _statusAcessoEfetivo(perfil) {
-  const status = perfil && perfil.status ? perfil.status : 'ativo';
-  return status === 'ativo' && _acessoExpirado(perfil) ? 'pendente' : status;
+  return perfil && typeof perfil.status === 'string' ? perfil.status : 'pendente';
 }
 
 function _verificarPinNaEntrada() {
@@ -22039,13 +22019,6 @@ function admAbrirAcao(u) {
   var sc = scfg[status] || scfg.ativo;
   var badge = el('adm-acao-badge');
   if (badge) { badge.textContent = sc.label; badge.style.cssText = 'font-size:9px;font-weight:900;padding:4px 10px;border-radius:12px;letter-spacing:0.5px;flex-shrink:0;background:'+sc.bg+';color:'+sc.color+';'; }
-
-  // Expiração
-  var expEl = el('adm-btn-renovar-sub');
-  if (expEl && u.acessoExpiraEm) {
-    var dias = Math.ceil((u.acessoExpiraEm - Date.now()) / 86400000);
-    expEl.textContent = dias > 0 ? 'Expira em ' + dias + ' dia' + (dias !== 1 ? 's' : '') : 'Expirado!';
-  }
 
   var isPendente = status === 'pendente';
   var isBloqueado = status === 'bloqueado';
