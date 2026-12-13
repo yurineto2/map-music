@@ -722,8 +722,50 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     } catch(e) { return null; }
   }
 
+  // ── Confirmação de e-mail ────────────────────────────────────────────────
+  async function _enviarVerificacaoEmail() {
+    try {
+      const token = await _sessionObterToken();
+      const r = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=' + _API_KEY, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestType: 'VERIFY_EMAIL', idToken: token })
+      });
+      const d = await r.json().catch(function() { return {}; });
+      if (!r.ok || d.error) {
+        const code = (d.error && d.error.message) || '';
+        const msg = /TOO_MANY_ATTEMPTS/.test(code)
+          ? 'Muitos envios seguidos. Aguarde alguns minutos e tente reenviar.'
+          : 'Não foi possível enviar o e-mail de confirmação. Tente reenviar.';
+        return { ok: false, msg: msg };
+      }
+      return { ok: true };
+    } catch(e) {
+      return { ok: false, msg: 'Sem conexão para enviar o e-mail de confirmação. Tente reenviar.' };
+    }
+  }
+
+  // Consulta o Firebase (accounts:lookup) — o token em memória pode estar
+  // desatualizado logo após o clique no link. Confirmado, renova a sessão
+  // para o novo token trazer email_verified=true (exigido nas regras).
+  async function _emailConfirmado() {
+    const token = await _sessionObterToken();
+    const r = await _ft('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + _API_KEY, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: token })
+    });
+    const d = await r.json().catch(function() { return {}; });
+    if (!r.ok || d.error || !d.users || !d.users[0]) {
+      throw new Error('Não foi possível confirmar o estado do e-mail.');
+    }
+    const confirmado = d.users[0].emailVerified === true;
+    if (confirmado) { try { await _sessionRenovar(); } catch(e) {} }
+    return { confirmado: confirmado, email: d.users[0].email || '' };
+  }
+
   window._fb = {
     sessaoIniciar: _sessionIniciar,
+    enviarVerificacaoEmail: _enviarVerificacaoEmail,
+    emailConfirmado: _emailConfirmado,
     sessaoRestaurar: _sessionRestaurar,
     sessaoUid: function() { return _authSession ? _authSession.uid : null; },
     sessaoObterToken: _sessionObterToken,
@@ -982,7 +1024,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const d = await r.json();
         if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
         await _sessionIniciar(d);
-        return { ok: true, uid: d.localId, idToken: d.idToken };
+        // Toda conta nova recebe o e-mail de confirmação na hora; a conta
+        // pendente só avança para o painel da chave depois de confirmar.
+        const verificacao = await _enviarVerificacaoEmail();
+        return { ok: true, uid: d.localId, idToken: d.idToken,
+                 verificacaoEnviada: verificacao.ok, verificacaoMsg: verificacao.msg || '' };
       } catch(e) {
         const isTimeout = e.message === 'timeout';
         const isLoadFailed = /load failed|failed to fetch|networkerror|network request failed/i.test(e.message || '');
@@ -2049,7 +2095,7 @@ var _i18nTextos = {
     instrument:'O que você vai usar (opcional)', guitar:'Guitarra', bass:'Baixo',
     keyboard:'Teclado', drums:'Bateria', voice:'Voz', acoustic:'Violão',
     producer:'Produtor', other:'Outro', back:'← Voltar', creating:'Criando conta...',
-    terms:'Os seus dados ficam seguros. A senha é gerida pelo Firebase.',
+    terms:'Você receberá um e-mail de confirmação para concluir o cadastro. A senha é gerida pelo Firebase.',
     nameCheckHint:'Clique em verificar disponibilidade', nameMin:'Digite pelo menos 2 caracteres',
     nameAvailable:'Nome disponível!', nameTaken:'Nome já em uso. Escolha outro.',
     nameCheckFirst:'Verifique primeiro o nome', invalidEmail:'Email inválido — preencha o email antes de continuar',
@@ -2082,7 +2128,7 @@ var _i18nTextos = {
     instrument:'What will you use? (optional)', guitar:'Guitar', bass:'Bass',
     keyboard:'Keyboard', drums:'Drums', voice:'Voice', acoustic:'Acoustic guitar',
     producer:'Producer', other:'Other', back:'← Back', creating:'Creating account...',
-    terms:'Your data is secure. Your password is managed by Firebase.',
+    terms:'You will receive a confirmation email to finish signing up. Your password is managed by Firebase.',
     nameCheckHint:'Click to check availability', nameMin:'Enter at least 2 characters',
     nameAvailable:'Username available!', nameTaken:'Username already in use. Choose another.',
     nameCheckFirst:'Check username availability first', invalidEmail:'Invalid email — enter your email to continue',
@@ -2115,7 +2161,7 @@ var _i18nTextos = {
     instrument:'¿Qué vas a utilizar? (opcional)', guitar:'Guitarra', bass:'Bajo',
     keyboard:'Teclado', drums:'Batería', voice:'Voz', acoustic:'Guitarra acústica',
     producer:'Productor', other:'Otro', back:'← Volver', creating:'Creando cuenta...',
-    terms:'Tus datos están seguros. Firebase administra tu contraseña.',
+    terms:'Recibirás un correo de confirmación para completar el registro. Firebase administra tu contraseña.',
     nameCheckHint:'Haz clic para verificar la disponibilidad', nameMin:'Escribe al menos 2 caracteres',
     nameAvailable:'¡Nombre disponible!', nameTaken:'El nombre ya está en uso. Elige otro.',
     nameCheckFirst:'Verifica primero el nombre', invalidEmail:'Correo no válido — complétalo para continuar',
@@ -2548,7 +2594,10 @@ async function terminarOnboarding() {
   const ov = document.getElementById('onboarding-overlay');
   if (ov) ov.classList.add('done');
   setTimeout(function() { if (ov) ov.remove(); }, 500);
-  _mostrarTelaPendente(nomeUsuario);
+  if (authResult.verificacaoEnviada === false && typeof showToast === 'function') {
+    showToast(authResult.verificacaoMsg || 'Não foi possível enviar o e-mail de confirmação. Use o botão de reenviar.');
+  }
+  _mostrarPendenteComConfirmacao(nomeUsuario, _obEmail);
   return;
 }
 
@@ -2624,7 +2673,7 @@ function _pinVerificar() {
         var st = adminPin ? 'ativo' : _statusAcessoEfetivo(perfilAtual);
           if (st === 'pendente') {
             if (screen) screen.style.display = 'none';
-            _mostrarTelaPendente(perfilAtual.nome || '');
+            _mostrarPendenteComConfirmacao(perfilAtual.nome || '', perfilAtual.email || '');
             return;
           }
           if (st === 'banido' || st === 'bloqueado') {
@@ -2719,6 +2768,106 @@ function _pinVerificar() {
       + '</div>';
     document.body.appendChild(overlay);
     document.getElementById('mm-conta-bloqueada-sair').addEventListener('click', function() {
+      try { window._fb.sessaoEncerrar(); } catch(e) {}
+      localStorage.removeItem('map_perfil_v1');
+      localStorage.removeItem('map_uid_v1');
+      sessionStorage.setItem('map_skip_splash', '1');
+      location.reload();
+    });
+  }
+
+
+  function _escaparHtmlMm(txt) {
+    return String(txt || '').replace(/[&<>"']/g, function(c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  // Conta pendente: primeiro confirma o e-mail, só depois vê o painel da chave.
+  async function _mostrarPendenteComConfirmacao(nomeUsuario, email) {
+    if (document.getElementById('mm-ativacao-overlay') ||
+        document.getElementById('mm-confirmacao-email-overlay')) return;
+    document.body.classList.add('auth-pending');
+    try {
+      const estado = await window._fb.emailConfirmado();
+      if (estado.confirmado) { _mostrarTelaPendente(nomeUsuario); return; }
+      _mostrarTelaConfirmarEmail(nomeUsuario, email || estado.email || '');
+    } catch(e) {
+      _mostrarTelaFalhaAcesso(e && e.message ? e.message : 'Não foi possível confirmar o estado do e-mail.');
+    }
+  }
+
+  function _mostrarTelaConfirmarEmail(nomeUsuario, email) {
+    var existente = document.getElementById('mm-confirmacao-email-overlay');
+    if (existente) existente.remove();
+    document.body.classList.add('auth-pending');
+    var overlay = document.createElement('div');
+    overlay.id = 'mm-confirmacao-email-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100000002;overflow-y:auto;background:radial-gradient(ellipse at 50% 44%,rgba(20,42,39,.38) 0%,rgba(4,7,11,.18) 42%,#030508 100%);display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;color:#e8eeeb;font-family:inherit;';
+    overlay.innerHTML =
+      '<div style="width:100%;max-width:390px;box-sizing:border-box;display:flex;flex-direction:column;align-items:stretch;gap:16px;padding:30px 25px 23px;border:1px solid rgba(142,170,157,.16);border-radius:5px;background:linear-gradient(145deg,rgba(12,18,20,.91),rgba(5,9,12,.94));box-shadow:0 28px 90px rgba(0,0,0,.62);">'
+      + '<div style="font:800 9px/1.4 Arial,sans-serif;letter-spacing:.34em;text-transform:uppercase;color:#779b8c;text-align:center;">MAP MUSIC PRO // ACCESS CONTROL</div>'
+      + '<div style="height:1px;background:linear-gradient(90deg,transparent,rgba(134,166,150,.48),transparent);"></div>'
+      + '<div><h1 style="margin:0;text-align:center;font-size:26px;line-height:1.15;font-weight:900;color:#e7f0eb;">Confirme seu e-mail</h1>'
+      + '<div style="margin-top:7px;text-align:center;font:700 10px Arial,sans-serif;letter-spacing:.36em;color:#91a79b;">VERIFICAÇÃO DE CONTA</div></div>'
+      + '<div style="font:400 13px/1.75 Arial,sans-serif;color:rgba(222,232,226,.63);text-align:center;">Olá, ' + _escaparHtmlMm(nomeUsuario || 'músico') + '.<br>Enviamos um link de confirmação para<br><b style="color:#e7f0eb;word-break:break-all;">' + _escaparHtmlMm(email) + '</b>.<br>Clique no link do e-mail e depois toque em “Já confirmei” para continuar.</div>'
+      + '<div style="height:1px;background:linear-gradient(90deg,transparent,rgba(134,166,150,.48),transparent);"></div>'
+      + '<div id="mm-confirmacao-msg" role="status" style="min-height:16px;font:12px/1.5 Arial,sans-serif;color:#e58b82;text-align:center;"></div>'
+      + '<button id="mm-confirmacao-ja" type="button" style="width:100%;padding:15px 12px;border:1px solid rgba(143,190,164,.48);border-radius:3px;background:linear-gradient(180deg,#a9c4b3,#668c76);color:#07110c;font:900 11px Arial,sans-serif;letter-spacing:.18em;text-transform:uppercase;cursor:pointer;">Já confirmei</button>'
+      + '<button id="mm-confirmacao-reenviar" type="button" style="width:100%;padding:13px 12px;border:1px solid rgba(142,170,157,.28);border-radius:3px;background:transparent;color:#b9cdc2;font:800 11px Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;cursor:pointer;">Reenviar e-mail</button>'
+      + '<button id="mm-confirmacao-sair" type="button" style="align-self:center;padding:8px 12px;border:0;background:transparent;color:rgba(203,216,208,.42);font:700 9px Arial,sans-serif;letter-spacing:.2em;text-transform:uppercase;cursor:pointer;">Encerrar sessão</button>'
+      + '</div>';
+    document.body.appendChild(overlay);
+    var msg = document.getElementById('mm-confirmacao-msg');
+    var btnJa = document.getElementById('mm-confirmacao-ja');
+    var btnReenviar = document.getElementById('mm-confirmacao-reenviar');
+    btnJa.addEventListener('click', async function() {
+      if (btnJa.disabled) return;
+      btnJa.disabled = true;
+      btnJa.textContent = 'VERIFICANDO...';
+      msg.style.color = '#e58b82';
+      msg.textContent = '';
+      try {
+        const estado = await window._fb.emailConfirmado();
+        if (estado.confirmado) {
+          overlay.remove();
+          _mostrarTelaPendente(nomeUsuario);
+          return;
+        }
+        msg.textContent = 'Ainda não detectamos a confirmação. Clique no link enviado para o seu e-mail e tente de novo.';
+      } catch(e) {
+        msg.textContent = 'Não foi possível verificar agora. Confira sua conexão e tente de novo.';
+      }
+      btnJa.disabled = false;
+      btnJa.textContent = 'JÁ CONFIRMEI';
+    });
+    btnReenviar.addEventListener('click', async function() {
+      if (btnReenviar.disabled) return;
+      btnReenviar.disabled = true;
+      msg.textContent = '';
+      const r = await window._fb.enviarVerificacaoEmail();
+      if (r.ok) {
+        msg.style.color = '#8fc7a8';
+        msg.textContent = 'E-mail de confirmação reenviado. Confira a caixa de entrada e o spam.';
+      } else {
+        msg.style.color = '#e58b82';
+        msg.textContent = r.msg || 'Não foi possível reenviar agora.';
+      }
+      // Pausa entre reenvios para não bater no limite do Firebase.
+      var restante = 60;
+      btnReenviar.textContent = 'REENVIAR EM ' + restante + 'S';
+      var timer = setInterval(function() {
+        restante--;
+        if (restante <= 0 || !document.body.contains(btnReenviar)) {
+          clearInterval(timer);
+          btnReenviar.disabled = false;
+          btnReenviar.textContent = 'REENVIAR E-MAIL';
+        } else {
+          btnReenviar.textContent = 'REENVIAR EM ' + restante + 'S';
+        }
+      }, 1000);
+    });
+    document.getElementById('mm-confirmacao-sair').addEventListener('click', function() {
       try { window._fb.sessaoEncerrar(); } catch(e) {}
       localStorage.removeItem('map_perfil_v1');
       localStorage.removeItem('map_uid_v1');
@@ -2958,7 +3107,7 @@ async function obFazerLogin() {
       }));
       localStorage.setItem('map_uid_v1', uid);
       if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; }
-      _mostrarTelaPendente(perfil.nome);
+      _mostrarPendenteComConfirmacao(perfil.nome, perfil.email || email);
       return;
     }
     if (statusConta === 'banido' || statusConta === 'bloqueado') {
@@ -3352,7 +3501,7 @@ document.addEventListener('DOMContentLoaded', async function() {
           var adminBoot = await window._fb.sessaoEhAdmin();
           var st2 = adminBoot ? 'ativo' : _statusAcessoEfetivo(pf2);
           if (st2 === 'pendente') {
-            _mostrarTelaPendente(pf2.nome || perfil.nome || '');
+            _mostrarPendenteComConfirmacao(pf2.nome || perfil.nome || '', pf2.email || perfil.email || '');
             return;
           }
           if (st2 === 'banido' || st2 === 'bloqueado') {
@@ -7417,7 +7566,7 @@ body.viewer-mode input[type="text"] { pointer-events: none; }
 .ob-pin-input:focus { border-color: rgba(10,158,110,0.5); }
 
 /* ── Auth pending: esconde app até login confirmado ── */
-body.auth-pending > *:not(#ob-splash):not(#onboarding-overlay):not(#toast):not(#modal-esqueci-senha):not(#modal-formalizar-conta):not(#modal-alterar-senha):not(#pin-lock-screen):not(#proto-warn-overlay):not(#mm-ativacao-overlay):not(#mm-acesso-falha-overlay):not(#mm-conta-bloqueada-overlay):not(script):not(style) {
+body.auth-pending > *:not(#ob-splash):not(#onboarding-overlay):not(#toast):not(#modal-esqueci-senha):not(#modal-formalizar-conta):not(#modal-alterar-senha):not(#pin-lock-screen):not(#proto-warn-overlay):not(#mm-ativacao-overlay):not(#mm-confirmacao-email-overlay):not(#mm-acesso-falha-overlay):not(#mm-conta-bloqueada-overlay):not(script):not(style) {
   visibility: hidden !important;
   pointer-events: none !important;
 }
@@ -7425,6 +7574,7 @@ body.auth-pending #ob-splash,
 body.auth-pending #onboarding-overlay,
 body.auth-pending #toast,
 body.auth-pending #mm-ativacao-overlay,
+body.auth-pending #mm-confirmacao-email-overlay,
 body.auth-pending #mm-acesso-falha-overlay,
 body.auth-pending #mm-conta-bloqueada-overlay {
   visibility: visible !important;
@@ -7551,6 +7701,52 @@ body.auth-pending #mm-conta-bloqueada-overlay {
   background: rgba(10,158,110,0.15);
   color: #0A9E6E;
   border: 1px solid rgba(10,158,110,0.25);
+}
+
+/* ── Painel Entrar/Cadastro organizado ─────────────────────────────────────
+   Uma coluna só, largura e espaçamentos consistentes em celular e tablet. */
+#onboarding-overlay .ob-form {
+  width: 100%; max-width: 520px; margin: 0 auto;
+  box-sizing: border-box; gap: 18px; padding: 28px 24px 44px;
+}
+#onboarding-overlay .ob-tabs { margin-bottom: 0; }
+#onboarding-overlay .ob-tab { min-height: 44px; box-sizing: border-box; }
+#onboarding-overlay .ob-lang-bar {
+  display: flex; justify-content: center; gap: 8px; margin: 0;
+}
+#onboarding-overlay .ob-lang-bar button {
+  min-width: 44px; min-height: 36px; box-sizing: border-box;
+}
+#ob-painel-login .ob-field,
+#ob-step-1 .ob-field { margin-bottom: 16px; }
+#ob-painel-login .ob-field:last-of-type,
+#ob-step-1 .ob-field:last-of-type { margin-bottom: 0; }
+#onboarding-overlay .ob-input {
+  width: 100%; min-height: 54px; box-sizing: border-box;
+}
+#onboarding-overlay .ob-cta {
+  width: 100%; min-height: 56px; box-sizing: border-box; margin: 0;
+}
+#onboarding-overlay .ob-msg {
+  font-size: 12px; color: #ff5555; min-height: 18px;
+  margin: 0 0 12px; text-align: center; line-height: 1.5;
+}
+#onboarding-overlay .ob-field-msg {
+  font-size: 11px; color: rgba(255,255,255,0.3);
+  margin-top: 2px; min-height: 16px; line-height: 1.5;
+}
+#ob-link-criar, #ob-link-esqueci {
+  display: block; width: 100%; box-sizing: border-box;
+  margin: 0 !important; padding: 12px !important; text-align: center;
+}
+#ob-btn-verificar { min-height: 48px; box-sizing: border-box; }
+#onboarding-overlay .ob-chips { justify-content: flex-start; }
+#onboarding-overlay .ob-chip { min-height: 40px; box-sizing: border-box; }
+#onboarding-overlay .ob-terms { margin: 0; }
+@media (max-width: 640px) {
+  #onboarding-overlay .ob-hero { min-height: 34vh; padding: 44px 24px 24px; }
+  #onboarding-overlay .ob-hero h1 { font-size: 38px; }
+  #onboarding-overlay .ob-form { padding: 24px 20px 40px; gap: 16px; }
 }
 
 .amigo-btn-remover {
@@ -8264,7 +8460,7 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
     </div>
 
     <!-- ── SELETOR DE IDIOMA PERMANENTE ──────────────────── -->
-    <div style="display:flex;justify-content:center;gap:8px;margin-top:-12px;margin-bottom:20px;" id="ob-lang-bar">
+    <div class="ob-lang-bar" id="ob-lang-bar">
       <button onclick="obSelecionarIdioma('pt')" id="ob-lang-pt"
         style="background:none;border:none;cursor:pointer;opacity:0.4;font-size:18px;padding:2px 4px;transition:opacity 0.2s,transform 0.15s;touch-action:manipulation;"
         onmouseenter="this.style.opacity='1'" onmouseleave="this.style.opacity=_i18nLang==='pt'?'1':'0.4'"
@@ -8295,8 +8491,8 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
           </button>
         </div>
       </div>
-      <div id="login-msg" style="font-size:12px;color:#ff5555;min-height:18px;margin-top:-8px;text-align:center;"></div>
-      <button class="ob-cta" id="btn-login" onclick="obFazerLogin()" disabled style="margin-top:8px;">Entrar</button>
+      <div id="login-msg" class="ob-msg"></div>
+      <button class="ob-cta" id="btn-login" onclick="obFazerLogin()" disabled>Entrar</button>
       <button id="ob-link-criar" onclick="obMostrarAba('cadastro')"
         style="width:100%;background:none;border:none;color:rgba(255,255,255,0.35);font-size:12px;font-family:inherit;cursor:pointer;padding:12px;margin-top:4px;">
         Não tem conta? <span style="color:#0A9E6E;font-weight:700;">Criar conta</span>
@@ -8323,21 +8519,21 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
               oninput="obNomeInput()" style="padding-right:44px;">
             <div id="ob-nome-status" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:14px;"></div>
           </div>
-          <div id="ob-nome-msg" style="font-size:11px;color:rgba(255,255,255,0.3);margin-top:6px;min-height:16px;"></div>
+          <div id="ob-nome-msg" class="ob-field-msg"></div>
           <button id="ob-btn-verificar" onclick="obVerificarNomeEAvancar()" disabled
             style="width:100%;margin-top:8px;padding:12px;border-radius:10px;background:rgba(10,158,110,0.12);border:1px solid rgba(10,158,110,0.25);color:rgba(10,158,110,0.8);font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;letter-spacing:1px;transition:0.2s;opacity:0.4;touch-action:manipulation;">
             Verificar disponibilidade
           </button>
         </div>
-        <div class="ob-field" style="margin-top:4px;">
+        <div class="ob-field">
           <label class="ob-label">Email</label>
           <input id="ob-email" type="email" inputmode="email" class="ob-input" placeholder="seu@email.com" autocomplete="email" oninput="_obValidarCta()">
-          <div id="ob-email-msg" style="font-size:11px;color:rgba(255,255,255,0.3);margin-top:6px;min-height:16px;"></div>
+          <div id="ob-email-msg" class="ob-field-msg"></div>
         </div>
       </div><!-- /ob-step-1 -->
 
       <!-- ETAPA 2: Senha + PIN + Instrumento -->
-      <div id="ob-step-2" style="display:none;flex-direction:column;gap:24px;">
+      <div id="ob-step-2" style="display:none;flex-direction:column;gap:16px;">
         <div id="ob-nome-confirmado" style="display:flex;align-items:center;gap:8px;background:rgba(10,158,110,0.08);border:1px solid rgba(10,158,110,0.2);border-radius:10px;padding:10px 14px;">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#0A9E6E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
           <span style="font-size:13px;font-weight:700;color:#fff;" id="ob-nome-tag"></span>
@@ -8353,7 +8549,7 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
               <svg id="ob-olho-1" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
             </button>
           </div>
-          <div id="ob-senha-msg" style="font-size:11px;color:rgba(255,255,255,0.3);margin-top:6px;min-height:16px;"></div>
+          <div id="ob-senha-msg" class="ob-field-msg"></div>
         </div>
         <div class="ob-field">
           <label class="ob-label">Confirmar senha</label>
@@ -8393,7 +8589,7 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
           <button onclick="document.getElementById('ob-step-1').style.display='block';document.getElementById('ob-step-2').style.display='none';" style="flex:0 0 auto;padding:14px 20px;border-radius:12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.6);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">← Voltar</button>
           <button class="ob-cta" id="ob-cta" style="flex:1;opacity:0.5;transition:opacity 0.2s;margin-top:0;" onclick="terminarOnboarding()">Criar conta</button>
         </div>
-        <p class="ob-terms" id="ob-terms-text">Os seus dados ficam seguros. A senha é gerida pelo Firebase.</p>
+        <p class="ob-terms" id="ob-terms-text">Você receberá um e-mail de confirmação para concluir o cadastro. A senha é gerida pelo Firebase.</p>
       </div><!-- /ob-step-2 -->
 
     </div><!-- /ob-painel-cadastro -->
@@ -9657,7 +9853,7 @@ let perfilFotoBase64 = null; // foto atual em edição
       var adminWatch = await window._fb.sessaoEhAdmin();
       var st = adminWatch ? 'ativo' : _statusAcessoEfetivo(pf);
       if (st === 'pendente') {
-        _mostrarTelaPendente(pf.nome || '');
+        _mostrarPendenteComConfirmacao(pf.nome || '', pf.email || '');
         return;
       }
       if (st === 'banido' || st === 'bloqueado') {
