@@ -2599,9 +2599,10 @@ function _pinVerificar() {
     (async function() {
       try {
         var uid = localStorage.getItem('map_uid_v1');
-        if (uid && window._fb) {
-          var perfilAtual = await window._fb.carregarPerfilPorUid(uid);
-          var st = _statusAcessoEfetivo(perfilAtual);
+        if (!uid || !window._fb) throw new Error('Sessão não disponível.');
+        var perfilAtual = await window._fb.carregarPerfilPorUid(uid);
+        if (!perfilAtual) throw new Error('Não foi possível confirmar o perfil no Firestore.');
+        var st = _statusAcessoEfetivo(perfilAtual);
           if (st === 'pendente') {
             if (screen) screen.style.display = 'none';
             _mostrarTelaPendente(perfilAtual.nome || '');
@@ -2621,14 +2622,15 @@ function _pinVerificar() {
             setTimeout(function() { location.reload(); }, 2500);
             return;
           }
-          // Atualizar status local com o do servidor
-          if (perfilAtual) {
-            var pLocal = _lsGet('map_perfil_v1', {});
-            pLocal.status = st;
-            _lsSet('map_perfil_v1', pLocal);
-          }
-        }
-      } catch(e) { /* sem rede — deixa entrar offline, será verificado online depois */ }
+        // Atualizar status local somente após confirmação do servidor.
+        var pLocal = _lsGet('map_perfil_v1', {});
+        pLocal.status = st;
+        _lsSet('map_perfil_v1', pLocal);
+      } catch(e) {
+        if (screen) screen.style.display = 'none';
+        _mostrarTelaFalhaAcesso(e && e.message ? e.message : '');
+        return;
+      }
       _mostrarApp();
       if (screen) { screen.style.animation = 'pinShake 0s'; screen.style.opacity = '0'; screen.style.transition = 'opacity 0.3s'; setTimeout(() => { screen.style.display = 'none'; screen.style.opacity = ''; screen.style.transition = ''; }, 300); }
     })();
