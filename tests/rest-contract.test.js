@@ -59,7 +59,9 @@ test('restauração da sessão renova o token antes de liberar o aplicativo', ()
 });
 
 test('login e cadastro aguardam a gravação da sessão persistente', () => {
-  assert.match(source, /await _sessionIniciar\(d\)/);\n  assert.match(source, /async registarComEmail\(email, senha\)/);\n  assert.match(source, /async loginComEmail\(email, senha\)/);
+  assert.match(source, /await _sessionIniciar\(d\)/);
+  assert.match(source, /async registarComEmail\(email, senha\)/);
+  assert.match(source, /async loginComEmail\(email, senha\)/);
 });
 
 test('validade expirada bloqueia acesso sem tentar alterar status com permissão administrativa', () => {
@@ -81,14 +83,16 @@ test('painel administrativo não oferece banimento ou remoção sem fluxo seguro
   assert.doesNotMatch(source, /id="adm-btn-banir"/);
   assert.doesNotMatch(source, /id="adm-btn-remover"/);
   assert.doesNotMatch(source, /id="adm-btn-reativar-email"/);
-  assert.match(source, /admGerarChave\(u\.uid\)/);\n  assert.match(source, /alternar-bloqueio/);\n  assert.match(source, /Enviar mensagem individualmente|adm-btn-mensagem/);
+  assert.match(source, /admGerarChave\(u\.uid\)/);
+  assert.match(source, /alternar-bloqueio/);
+  assert.match(source, /Enviar mensagem individualmente|adm-btn-mensagem/);
 });
 
 test('painel administrativo gera chave individual e restaura acesso permanente sem emitir outra chave', () => {
-  assert.match(source, /admGerarChave\\(u\\.uid\\)/);
+  assert.match(source, /admGerarChave\(u\.uid\)/);
   assert.match(source, /tipo === 'desbloquear'/);
   assert.match(source, /Nenhuma nova chave será criada/);
-  assert.doesNotMatch(source, /admSetAcesso\\(u\\.uid, 'ativo', _35dias\\)/);
+  assert.doesNotMatch(source, /admSetAcesso\(u\.uid, 'ativo', _35dias\)/);
 });
 
 
