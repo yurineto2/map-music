@@ -215,7 +215,6 @@ test('anfitrião cria sala sem leitura prévia e não pode sobrescrever sala alh
     estado: '{}',
     ativa: true,
     hostUltimoSinal: new Date(),
-    expiraEm: new Date(),
     onlineCount: 1
   };
 
@@ -246,7 +245,6 @@ test('participante só cria sua própria presença em sala ativa', async () => {
     estado: '{}',
     ativa: true,
     hostUltimoSinal: new Date(),
-    expiraEm: new Date(),
     onlineCount: 1
   });
   await seed('solicitacoes/host_alice', {
@@ -261,11 +259,10 @@ test('participante só cria sua própria presença em sala ativa', async () => {
     nome: 'Alice',
     entrouEm: Date.now(),
     ultimoSinal: new Date(),
-    expiraEm: new Date()
   }));
   // O heartbeat atualiza somente o sinal, mantendo a presença autorizada.
   await assertSucceeds(updateDoc(doc(alice, 'salas/1234/participantes/alice'), {
-    ultimoSinal: new Date(), expiraEm: new Date()
+    ultimoSinal: new Date()
   }));
   await assertFails(updateDoc(doc(alice, 'salas/1234/participantes/alice'), {
     ultimoSinal: 'invalido'
@@ -288,7 +285,6 @@ test('anfitrião não consegue reativar uma sala após cinco minutos sem heartbe
     codigo: '9753', hostUid: 'host', hostNome: 'Host', estado: '{}',
     ativa: true, onlineCount: 1,
     hostUltimoSinal: new Date(Date.now() - 6 * 60 * 1000),
-    expiraEm: new Date(Date.now() - 6 * 60 * 1000)
   });
   const host = dbFor('host');
   await assertFails(updateDoc(doc(host, 'salas/9753'), {
@@ -311,7 +307,6 @@ test('participante não consegue renovar presença após cinco minutos sem heart
   const alice = dbFor('alice');
   await assertFails(updateDoc(doc(alice, 'salas/9754/participantes/alice'), {
     ultimoSinal: new Date(),
-    expiraEm: new Date()
   }));
 });
 
@@ -365,7 +360,6 @@ test('somente anfitrião ou participante registrado pode listar participantes da
     estado: '{}',
     ativa: true,
     hostUltimoSinal: new Date(),
-    expiraEm: new Date(),
     onlineCount: 2
   });
   await seed('salas/1234/participantes/alice', {
@@ -501,7 +495,6 @@ test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente
     estado: '{}',
     ativa: true,
     hostUltimoSinal: new Date(),
-    expiraEm: new Date(),
     onlineCount: 1
   });
   await seed('solicitacoes/alice_bob', { de: 'alice', para: 'bob', status: 'aceito' });
@@ -531,7 +524,6 @@ test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente
     estado: '{}',
     ativa: true,
     hostUltimoSinal: new Date(),
-    expiraEm: new Date(),
     onlineCount: 1
   });
   const wrongRoom = { ...payload, id: 'invite3', codigo: '5678' };
@@ -643,7 +635,6 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
     estado: '{}',
     ativa: true,
     hostUltimoSinal: new Date(),
-    expiraEm: new Date(),
     onlineCount: 1
   });
   await seed('salas/2468', {
@@ -653,7 +644,6 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
     estado: '{}',
     ativa: true,
     hostUltimoSinal: new Date(),
-    expiraEm: new Date(),
     onlineCount: 1
   });
   await seed('solicitacoes/hostA_alice', { de: 'hostA', para: 'alice', status: 'aceito' });
@@ -707,7 +697,6 @@ test('somente anfitrião pode alterar estado ou encerrar sala', async () => {
     estado: '{}',
     ativa: true,
     hostUltimoSinal: new Date(),
-    expiraEm: new Date(),
     onlineCount: 1
   });
   const alice = dbFor('alice');
@@ -720,7 +709,7 @@ test('somente anfitrião pode alterar estado ou encerrar sala', async () => {
   await assertSucceeds(getDoc(doc(bob, 'salas/2468')));
   await assertFails(getDoc(doc(carol, 'salas/2468')));
   await assertSucceeds(updateDoc(doc(alice, 'salas/2468'), {
-    estado: '{"song":"x"}', hostUltimoSinal: new Date(), expiraEm: new Date()
+    estado: '{"song":"x"}', hostUltimoSinal: new Date()
   }));
   await assertFails(updateDoc(doc(bob, 'salas/2468'), { ativa: false }));
   await assertFails(updateDoc(doc(alice, 'salas/2468'), { hostUid: 'bob' }));
