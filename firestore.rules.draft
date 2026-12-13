@@ -116,6 +116,7 @@ service cloud.firestore {
       return keyId is string
         && keyId.matches('^[a-f0-9]{64}$')
         && request.resource.data.chaveResgatadaId == keyId
+        && request.resource.data.ativadoEm is number
         && existsAfter(activationKeyPath(keyId))
         && getAfter(activationKeyPath(keyId)).data.uid == uid
         && getAfter(activationKeyPath(keyId)).data.usada == true;
@@ -126,6 +127,8 @@ service cloud.firestore {
       return changed.hasOnly(['status','statusEm','chaveAtivacaoId','atualizadoEm'])
         && (!('statusEm' in request.resource.data)
           || request.resource.data.statusEm is number)
+        && (!('atualizadoEm' in request.resource.data)
+          || request.resource.data.atualizadoEm is number)
         && (!changed.hasAny(['chaveAtivacaoId'])
           || (resource.data.status == 'pendente'
             && request.resource.data.chaveAtivacaoId is string
@@ -144,8 +147,7 @@ service cloud.firestore {
       allow get: if owner(uid) || admin();
       allow list: if admin();
 
-      allow create: if admin() ||
-        (owner(uid)
+      allow create: if owner(uid)
           && request.resource.data.uid == uid
           && request.resource.data.status == 'pendente'
           && request.resource.data.keys().hasOnly([
@@ -209,11 +211,13 @@ service cloud.firestore {
     // Searchable display-only profile. Never store email, status, PIN, or links here.
     match /perfis_publicos/{uid} {
       allow get, list: if activeAccount();
-      allow create: if (owner(uid) && activeAccount()) && validPublicProfile(uid);
-      allow update: if (owner(uid) && activeAccount())
+      // Pending users may publish only their own display profile during onboarding.
+      // They still cannot read/browse social data or use protected features until active.
+      allow create: if owner(uid) && validPublicProfile(uid);
+      allow update: if owner(uid)
         && request.resource.data.uid == resource.data.uid
         && validPublicProfile(uid);
-      allow delete: if admin() || (owner(uid) && activeAccount());
+      allow delete: if admin() || owner(uid);
     }
 
     // Social link is visible only to the owner, an admin, or an accepted friend.
