@@ -80,6 +80,19 @@ test('painel administrativo classifica perfil sem status explícito como pendent
   assert.match(source, /Object\.assign\(\{\}, u, \{ status: 'pendente' \}\)/);
 });
 
+test('monitor de status bloqueia a interface se não consegue confirmar o perfil ou status', () => {
+  const start = source.indexOf('_initStatusWatch() {');
+  const end = source.indexOf('function abrirModalPerfil()', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const monitor = source.slice(start, end);
+  assert.match(monitor, /if \(!pf\) throw new Error/);
+  assert.match(monitor, /if \(!window\._fb\) throw new Error/);
+  assert.match(monitor, /if \(st !== 'ativo'\) throw new Error/);
+  assert.match(monitor, /catch\(e\) \{[\s\S]*?_mostrarTelaFalhaAcesso/);
+  assert.doesNotMatch(monitor, /if \(!pf\) return/);
+});
+
 
 test('painel administrativo não oferece banimento ou remoção sem fluxo seguro', () => {
   assert.doesNotMatch(source, /id="adm-btn-banir"/);
