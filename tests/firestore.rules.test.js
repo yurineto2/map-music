@@ -323,7 +323,8 @@ test('anfitrião pode limpar sala expirada sem conseguir reabri-la', async () =>
     ultimoSinal: new Date(Date.now() - 6 * 60 * 1000)
   });
   const host = dbFor('host');
-  await assertFails(getDoc(doc(host, 'salas/8641')));
+  // O anfitrião conserva leitura da própria sala expirada para conseguir limpá-la.
+  await assertSucceeds(getDoc(doc(host, 'salas/8641')));
   await assertSucceeds(getDocs(collection(host, 'salas/8641/participantes')));
   await assertSucceeds(deleteDoc(doc(host, 'salas/8641/participantes/alice')));
   await assertSucceeds(deleteDoc(doc(host, 'salas/8641')));
@@ -367,7 +368,8 @@ test('somente anfitrião ou participante registrado pode listar participantes da
   await seed('salas/1234/participantes/alice', {
     uid: 'alice',
     nome: 'Alice',
-    entrouEm: Date.now()
+    entrouEm: Date.now(),
+    ultimoSinal: new Date()
   });
 
   const host = dbFor('host');
@@ -657,10 +659,10 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
   const bob = dbFor('bob');
 
   await assertSucceeds(setDoc(doc(alice, 'salas/1357/participantes/alice'), {
-    uid: 'alice', nome: 'Alice', entrouEm: Date.now()
+    uid: 'alice', nome: 'Alice', entrouEm: Date.now(), ultimoSinal: new Date()
   }));
   await assertSucceeds(setDoc(doc(bob, 'salas/2468/participantes/bob'), {
-    uid: 'bob', nome: 'Bob', entrouEm: Date.now()
+    uid: 'bob', nome: 'Bob', entrouEm: Date.now(), ultimoSinal: new Date()
   }));
 
   // Cada anfitrião e participante consulta somente sua própria sala.
