@@ -476,6 +476,25 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return false;
   }
 
+  // Grava o sinal com horário do servidor, evitando depender do relógio do celular.
+  async function _setServerTimestamp(path, data, fieldPath, createOnly) {
+    try {
+      const fields = _toFirestore(data || {});
+      const write = {
+        update: { name: _BASE + '/' + path, fields },
+        updateTransforms: [{ fieldPath: fieldPath, setToServerValue: 'REQUEST_TIME' }]
+      };
+      if (Object.keys(fields).length) write.updateMask = { fieldPaths: Object.keys(fields) };
+      if (createOnly) write.currentDocument = { exists: false };
+      const r = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writes: [write] })
+      });
+      return r.ok;
+    } catch(e) { return false; }
+  }
+
   async function _add(path, data) {
     try {
       const r = await _ftFirestore(_url(path), {
@@ -1485,7 +1504,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         const uid = _authSession && _authSession.uid;
         if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        return await _set('salas/' + codigo + '/participantes/' + uid, { uid, ultimoSinal: Date.now() }, true, 0);
+        return await _setServerTimestamp('salas/' + codigo + '/participantes/' + uid, {}, 'ultimoSinal');
       } catch(e) { return false; }
     },
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
@@ -1497,14 +1516,23 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const data = res.data;
         if (data.ativa === false) return { erro: 'encerrada' };
         if (data.hostUid === uid) return { erro: 'host' };
-        const ok = await _set('salas/' + codigo + '/participantes/' + uid, { uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now(), ultimoSinal: Date.now() }, true);
+
+        const participantePath = 'salas/' + codigo + '/participantes/' + uid;
+        const presenca = await _getComRetry(participantePath, 2);
+        // Presença existente: renova somente o campo permitido pelas regras.
+        // Presença ausente: cria com precondição para não sobrescrever corrida.
+        const ok = presenca.encontrado
+          ? await _setServerTimestamp(participantePath, {}, 'ultimoSinal')
+          : await _setServerTimestamp(participantePath, {
+              uid,
+              nome: String(viewerNome || 'Músico').slice(0, 80),
+              entrouEm: Date.now()
+            }, 'ultimoSinal', true);
         if (!ok) return { erro: 'permissao' };
+
         const participantes = await _listarParticipantesSala(codigo);
         data.viewers = {};
         if (!participantes) {
-          // A presença já foi gravada e a sala foi validada. Não transformar
-          // falha transitória da lista em falha de entrada: o listener seguirá
-          // tentando sincronizar os participantes sem apagar a presença.
           data.onlineCount = Number(data.onlineCount) || 1;
           return { ok: true, data, sincronizando: true };
         }
@@ -10980,24 +11008,31 @@ async function _sairDaSala() {
 // ── Encerrar sala (host) ─────────────────────────────────────────────────────
 async function encerrarSala() {
   try {
-  if (!isHost) return;
-  if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
-  clearInterval(_salaOnlineTimer);
-  if (_salaViewerTimer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; }
-  if (myRoomCode && _fbReady && window._fb) {
-    await window._fb.encerrarSala(myRoomCode);
-  }
-  isHost = false;
-  window._emSala = false;
-  _viewersOnline = {};
-  myRoomCode = null;
-  _salaAvisos = [];
-  var chatWrap = document.getElementById('sala-chat-host-wrap');
-  if (chatWrap) chatWrap.style.display = 'none';
-  atualizarSyncBar();
-  atualizarLetreiroDrumCam();
-  showToast('Sala encerrada');
-
+    if (!isHost) return;
+    const codigo = myRoomCode;
+    if (!codigo || !_fbReady || !window._fb) {
+      showToast('Não foi possível confirmar o encerramento da sala.');
+      return;
+    }
+    // A interface só muda depois da confirmação do Firestore.
+    const encerrada = await window._fb.encerrarSala(codigo);
+    if (!encerrada) {
+      showToast('Não foi possível encerrar a sala. Verifique a conexão e tente novamente.');
+      return;
+    }
+    if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
+    if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
+    if (_salaViewerTimer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; }
+    isHost = false;
+    window._emSala = false;
+    _viewersOnline = {};
+    myRoomCode = null;
+    _salaAvisos = [];
+    var chatWrap = document.getElementById('sala-chat-host-wrap');
+    if (chatWrap) chatWrap.style.display = 'none';
+    atualizarSyncBar();
+    atualizarLetreiroDrumCam();
+    showToast('Sala encerrada');
   } catch(e) {
     showToast('Erro ao encerrar sala.');
   }
