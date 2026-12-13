@@ -396,6 +396,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       else if ('integerValue' in v) obj[k] = parseInt(v.integerValue);
       else if ('doubleValue' in v) obj[k] = v.doubleValue;
       else if ('booleanValue' in v) obj[k] = v.booleanValue;
+      else if ('timestampValue' in v) obj[k] = Date.parse(v.timestampValue);
       else if ('nullValue' in v) obj[k] = null;
       else if ('arrayValue' in v) obj[k] = (v.arrayValue.values || []).map(x => _fromFirestore({_: x})._);
       else if ('mapValue' in v) obj[k] = _fromFirestore(v.mapValue.fields);
@@ -686,7 +687,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       }).filter(function(p) {
         if (!p.uid || p.uid !== p.id) return false;
         const sinal = Number(p.ultimoSinal || p.atualizadoEm || p.entrouEm || 0);
-        return !sinal || agora - sinal <= 60000;
+        return !sinal || agora - sinal <= 300000;
       });
     } catch(e) { return null; }
   }
@@ -1540,7 +1541,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         const uid = _authSession && _authSession.uid;
         if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        return await _setServerTimestamp('salas/' + codigo + '/participantes/' + uid, {}, 'ultimoSinal');
+        const path = 'salas/' + codigo + '/participantes/' + uid;
+        const atual = await _getComRetry(path, 2);
+        if (!atual.encontrado || !atual.data || atual.data.uid !== uid) return false;
+        return await _setServerTimestamp(path, {
+          uid: atual.data.uid,
+          nome: String(atual.data.nome || 'Músico').slice(0, 80),
+          entrouEm: Number(atual.data.entrouEm) || Date.now()
+        }, 'ultimoSinal');
       } catch(e) { return false; }
     },
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
@@ -1554,16 +1562,27 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (data.hostUid === uid) return { erro: 'host' };
 
         const participantePath = 'salas/' + codigo + '/participantes/' + uid;
-        // Primeiro tenta renovar uma presença ainda válida. Se o documento
-        // não existir ou já tiver expirado, remove somente a própria presença
-        // e tenta recriá-la; as regras continuam validando amizade e sala ativa.
-        let ok = await _setServerTimestamp(participantePath, {}, 'ultimoSinal');
-        if (!ok) {
-          const removido = await _delete(participantePath);
-          if (!removido) return { erro: 'permissao' };
+        const nomeParticipante = String(viewerNome || 'Músico').slice(0, 80);
+        const atual = await _getComRetry(participantePath, 2);
+        let ok = false;
+        if (atual.encontrado && atual.data && atual.data.uid === uid) {
+          // Mantém os campos obrigatórios e altera somente o timestamp do sinal.
           ok = await _setServerTimestamp(participantePath, {
             uid,
-            nome: String(viewerNome || 'Músico').slice(0, 80),
+            nome: String(atual.data.nome || nomeParticipante).slice(0, 80),
+            entrouEm: Number(atual.data.entrouEm) || Date.now()
+          }, 'ultimoSinal');
+          if (!ok) {
+            // Presença expirada: o dono pode remover apenas o próprio registro.
+            const removido = await _delete(participantePath);
+            if (!removido) return { erro: 'permissao' };
+          }
+        }
+        if (!ok) {
+          // Documento ausente ou presença expirada: cria sem sobrescrever registro alheio.
+          ok = await _setServerTimestamp(participantePath, {
+            uid,
+            nome: nomeParticipante,
             entrouEm: Date.now()
           }, 'ultimoSinal', true);
         }
