@@ -30,6 +30,7 @@ const {
   getDoc,
   getDocs,
   setDoc,
+  serverTimestamp,
   updateDoc
 } = require('firebase/firestore');
 
@@ -214,7 +215,7 @@ test('anfitrião cria sala sem leitura prévia e não pode sobrescrever sala alh
     hostNome: 'Host',
     estado: '{}',
     ativa: true,
-    hostUltimoSinal: new Date(),
+    hostUltimoSinal: serverTimestamp(),
     onlineCount: 1
   };
 
