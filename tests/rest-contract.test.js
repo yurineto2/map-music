@@ -84,9 +84,11 @@ test('painel administrativo não oferece banimento ou remoção sem fluxo seguro
   assert.match(source, /admGerarChave\(u\.uid\)/);\n  assert.match(source, /alternar-bloqueio/);\n  assert.match(source, /Enviar mensagem individualmente|adm-btn-mensagem/);
 });
 
-test('restauração administrativa renova a validade por 35 dias', () => {
-  assert.match(source, /tipo === 'liberar' \|\| tipo === 'renovar' \|\| tipo === 'desbloquear'/);
-  assert.match(source, /admSetAcesso\(u\.uid, 'ativo', _35dias\)/);
+test('painel administrativo gera chave individual e restaura acesso permanente sem emitir outra chave', () => {
+  assert.match(source, /admGerarChave\\(u\\.uid\\)/);
+  assert.match(source, /tipo === 'desbloquear'/);
+  assert.match(source, /Nenhuma nova chave será criada/);
+  assert.doesNotMatch(source, /admSetAcesso\\(u\\.uid, 'ativo', _35dias\\)/);
 });
 
 
