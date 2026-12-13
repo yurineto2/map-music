@@ -64,16 +64,18 @@ test('login e cadastro aguardam a gravação da sessão persistente', () => {
   assert.match(source, /async loginComEmail\(email, senha\)/);
 });
 
-test('validade expirada bloqueia acesso sem tentar alterar status com permissão administrativa', () => {
-  assert.match(source, /function _acessoExpirado\(perfil\)/);
+test('acesso permanente ignora campos legados de expiração e exige status explícito', () => {
   assert.match(source, /function _statusAcessoEfetivo\(perfil\)/);
+  assert.match(source, /return perfil && typeof perfil\.status === 'string' \? perfil\.status : 'pendente'/);
+  assert.doesNotMatch(source, /function _acessoExpirado\(perfil\)/);
+  assert.doesNotMatch(source, /acessoExpiraEm/);
   assert.match(source, /const statusConta = _statusAcessoEfetivo\(perfil\)/);
   assert.match(source, /var st = _statusAcessoEfetivo\(perfilAtual\)/);
   assert.match(source, /var st2 = _statusAcessoEfetivo\(pf2\)/);
   assert.doesNotMatch(source, /admSetStatus\((?:uid|uid2),\s*'pendente'\)/);
 });
 
-test('painel administrativo apresenta contas ativas expiradas como pendentes para renovação', () => {
+test('painel administrativo classifica perfil sem status explícito como pendente', () => {
   assert.match(source, /_admCache = Array\.isArray\(users\) \? users\.map/);
   assert.match(source, /Object\.assign\(\{\}, u, \{ status: 'pendente' \}\)/);
 });
