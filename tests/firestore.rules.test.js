@@ -123,6 +123,25 @@ test('contas pendentes, bloqueadas ou sem perfil não acessam recursos protegido
   await assertFails(getDoc(doc(noProfile, 'salas/1234')));
 });
 
+test('conta ativa permanece ativa mesmo com campo legado de expiração vencido', async () => {
+  await seed('usuarios/permanent-user', {
+    uid: 'permanent-user',
+    nome: 'Conta permanente',
+    status: 'ativo',
+    chaveResgatadaId: 'f'.repeat(64),
+    acessoExpiraEm: 1
+  });
+  const user = dbFor('permanent-user');
+  await assertSucceeds(setDoc(doc(user, 'chat_global/permanent-message'), {
+    uid: 'permanent-user',
+    nome: 'Conta permanente',
+    instrumento: 'Guitarra',
+    foto: '',
+    texto: 'Acesso permanente',
+    hora: '12:00'
+  }));
+});
+
 test('administrador só altera campos administrativos permitidos e não ativa pendente manualmente', async () => {
   await seed('usuarios/pending-admin-test', {
     uid: 'pending-admin-test', nome: 'Pendente', status: 'pendente'
