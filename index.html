@@ -2876,6 +2876,45 @@ function _pinVerificar() {
     });
   }
 
+
+  // Boas-vindas profissional pós-ativação: painel no padrão dos painéis de
+  // acesso, fecha no botão, tocando fora ou sozinho após 8 segundos.
+  // O app já está aberto atrás; nada fica travado esperando o painel.
+  function _mostrarBoasVindas(nomeUsuario) {
+    var existente = document.getElementById('mm-boas-vindas-overlay');
+    if (existente) existente.remove();
+    var overlay = document.createElement('div');
+    overlay.id = 'mm-boas-vindas-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-label', 'Boas-vindas');
+    var nome = _escaparHtmlMm(String(nomeUsuario || '').trim());
+    overlay.innerHTML =
+      '<div class="mm-bv-card">'
+      + '<div class="mm-bv-kicker">MAP MUSIC PRO // ACESSO LIBERADO</div>'
+      + '<div class="mm-bv-rule"></div>'
+      + '<div><h1 class="mm-bv-title">Bem-vindo</h1>'
+      + '<div class="mm-bv-sub">SUA CONTA ESTÁ ATIVA</div></div>'
+      + (nome ? '<div class="mm-bv-nome">' + nome + '</div>' : '')
+      + '<div class="mm-bv-copy">Sua chave foi validada e o acesso está liberado. '
+      + 'Monte suas músicas, organize o repertório e toque ao vivo com tudo na mão.</div>'
+      + '<div class="mm-bv-rule"></div>'
+      + '<button id="mm-boas-vindas-entrar" class="mm-bv-btn" type="button">Entrar no app</button>'
+      + '<div class="mm-bv-progresso" aria-hidden="true"><div></div></div>'
+      + '</div>';
+    document.body.appendChild(overlay);
+    var fechado = false;
+    function fechar() {
+      if (fechado) return;
+      fechado = true;
+      clearTimeout(timer);
+      overlay.classList.add('saindo');
+      setTimeout(function() { overlay.remove(); }, 420);
+    }
+    var timer = setTimeout(fechar, 8000);
+    document.getElementById('mm-boas-vindas-entrar').addEventListener('click', fechar);
+    overlay.addEventListener('click', function(e) { if (e.target === overlay) fechar(); });
+  }
+
   function _mostrarTelaPendente(nomeUsuario) {
     var existente = document.getElementById('mm-ativacao-overlay');
     if (existente) existente.remove();
@@ -2952,10 +2991,8 @@ function _pinVerificar() {
         _mostrarApp();
         _verificarPinNaEntrada();
         if (typeof atualizarPreviewPerfil === 'function') atualizarPreviewPerfil();
-        var nomeBoasVindas = String(perfilLocal.nome || nomeUsuario || '').replace(/[&<>"']/g, '').trim();
-        if (typeof showToast === 'function') {
-          showToast(nomeBoasVindas ? 'Bem-vindo, ' + nomeBoasVindas + '!' : 'Bem-vindo!', 'success');
-        }
+        var nomeBoasVindas = String(perfilLocal.nome || nomeUsuario || '').trim();
+        _mostrarBoasVindas(nomeBoasVindas);
       } catch(e) {
         erro.textContent = e && e.message ? e.message : 'Não foi possível validar a chave.';
         btn.disabled = false;
@@ -7566,7 +7603,7 @@ body.viewer-mode input[type="text"] { pointer-events: none; }
 .ob-pin-input:focus { border-color: rgba(10,158,110,0.5); }
 
 /* ── Auth pending: esconde app até login confirmado ── */
-body.auth-pending > *:not(#ob-splash):not(#onboarding-overlay):not(#toast):not(#modal-esqueci-senha):not(#modal-formalizar-conta):not(#modal-alterar-senha):not(#pin-lock-screen):not(#proto-warn-overlay):not(#mm-ativacao-overlay):not(#mm-confirmacao-email-overlay):not(#mm-acesso-falha-overlay):not(#mm-conta-bloqueada-overlay):not(script):not(style) {
+body.auth-pending > *:not(#ob-splash):not(#onboarding-overlay):not(#toast):not(#modal-esqueci-senha):not(#modal-formalizar-conta):not(#modal-alterar-senha):not(#pin-lock-screen):not(#proto-warn-overlay):not(#mm-ativacao-overlay):not(#mm-confirmacao-email-overlay):not(#mm-acesso-falha-overlay):not(#mm-conta-bloqueada-overlay):not(#mm-boas-vindas-overlay):not(script):not(style) {
   visibility: hidden !important;
   pointer-events: none !important;
 }
@@ -7576,11 +7613,100 @@ body.auth-pending #toast,
 body.auth-pending #mm-ativacao-overlay,
 body.auth-pending #mm-confirmacao-email-overlay,
 body.auth-pending #mm-acesso-falha-overlay,
-body.auth-pending #mm-conta-bloqueada-overlay {
+body.auth-pending #mm-conta-bloqueada-overlay,
+body.auth-pending #mm-boas-vindas-overlay {
   visibility: visible !important;
   pointer-events: auto !important;
 }
 
+
+
+/* ── Zoom automático no iOS ──────────────────────────────────────────────
+   O Safari amplia a tela sozinho ao focar campo com fonte menor que 16px
+   e não volta ao tamanho normal depois. Em telas móveis, todo campo de
+   escrita fica com no mínimo 16px; o zoom manual (pinça) continua livre. */
+@media (max-width: 820px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+html, body { max-width: 100%; overflow-x: hidden; }
+
+/* ── Painel de boas-vindas (pós-ativação) ─────────────────────────────── */
+#mm-boas-vindas-overlay {
+  position: fixed; inset: 0; z-index: 100000004;
+  overflow-y: auto;
+  background: radial-gradient(ellipse at 50% 44%, rgba(20,42,39,.38) 0%, rgba(4,7,11,.18) 42%, #030508 100%);
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px; box-sizing: border-box;
+  color: #e8eeeb; font-family: inherit;
+  animation: mmBvFade .45s ease both;
+}
+#mm-boas-vindas-overlay.saindo { opacity: 0; transition: opacity .4s ease; pointer-events: none; }
+#mm-boas-vindas-overlay .mm-bv-card {
+  width: 100%; max-width: 390px; box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: stretch; gap: 17px;
+  padding: 32px 25px 23px;
+  border: 1px solid rgba(142,170,157,.16); border-radius: 5px;
+  background: linear-gradient(145deg, rgba(12,18,20,.94), rgba(5,9,12,.96));
+  box-shadow: 0 28px 90px rgba(0,0,0,.62), inset 0 1px rgba(255,255,255,.035);
+  backdrop-filter: blur(13px);
+  animation: mmBvCard .8s cubic-bezier(.16,.84,.24,1) both;
+}
+#mm-boas-vindas-overlay .mm-bv-kicker {
+  font: 800 9px/1.4 Arial,sans-serif; letter-spacing: .34em;
+  text-transform: uppercase; color: #779b8c; text-align: center;
+}
+#mm-boas-vindas-overlay .mm-bv-rule {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(134,166,150,.48), transparent);
+}
+#mm-boas-vindas-overlay .mm-bv-title {
+  margin: 0; text-align: center;
+  font-family: Impact, "Arial Black", sans-serif;
+  font-size: clamp(30px, 8vw, 40px); line-height: 1.05;
+  letter-spacing: .05em; text-transform: uppercase;
+  background: linear-gradient(180deg,#fff 0%,#aebdb6 38%,#56665f 54%,#e0e8e3 72%,#75847d 100%);
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: transparent;
+}
+#mm-boas-vindas-overlay .mm-bv-sub {
+  margin-top: 7px; text-align: center;
+  font: 700 10px Arial,sans-serif; letter-spacing: .36em; color: #91a79b;
+  text-transform: uppercase;
+}
+#mm-boas-vindas-overlay .mm-bv-nome {
+  text-align: center; font-size: 22px; font-weight: 900; color: #e7f0eb;
+  word-break: break-word;
+}
+#mm-boas-vindas-overlay .mm-bv-copy {
+  font: 400 13px/1.75 Arial,sans-serif;
+  color: rgba(222,232,226,.63); text-align: center;
+}
+#mm-boas-vindas-overlay .mm-bv-btn {
+  width: 100%; padding: 15px 12px;
+  border: 1px solid rgba(143,190,164,.48); border-radius: 3px;
+  background: linear-gradient(180deg,#a9c4b3,#668c76);
+  color: #07110c; font: 900 11px Arial,sans-serif;
+  letter-spacing: .18em; text-transform: uppercase; cursor: pointer;
+  box-shadow: 0 7px 24px rgba(45,95,69,.16);
+}
+#mm-boas-vindas-overlay .mm-bv-btn:active { transform: translateY(1px); filter: brightness(.92); }
+#mm-boas-vindas-overlay .mm-bv-progresso {
+  height: 2px; background: rgba(134,166,150,.18); overflow: hidden;
+}
+#mm-boas-vindas-overlay .mm-bv-progresso > div {
+  height: 100%; width: 100%; background: #7fae95; transform-origin: left;
+  animation: mmBvTempo 8s linear forwards;
+}
+@keyframes mmBvCard { from { opacity:0; transform: translateY(24px) scale(.975); } to { opacity:1; transform: translateY(0) scale(1); } }
+@keyframes mmBvFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes mmBvTempo { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) {
+  #mm-boas-vindas-overlay, #mm-boas-vindas-overlay .mm-bv-card { animation: none !important; }
+}
 
 /* ── Logo Shimmer ──────────────────────────────────────────────────────────── */
 @keyframes logoBeam {
