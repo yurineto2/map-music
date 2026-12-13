@@ -200,7 +200,7 @@ test('migração de usernames antigos exige admin, valida duplicidades e cria re
   assert.match(fn, /user\.nomeUsuario/);
   assert.match(fn, /DUPLICATE_LEGACY/);
   assert.match(fn, /RESERVATION_OWNER_MISMATCH/);
-  assert.match(fn, /currentDocument\.exists=false/);
+  assert.match(fn, /currentDocument\s*:\s*\{\s*exists\s*:\s*false\s*\}/);
   assert.match(fn, /LIMIT_REACHED/);
   assert.doesNotMatch(fn, /method: 'DELETE'/);
 });
