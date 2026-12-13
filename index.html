@@ -2616,6 +2616,123 @@ function _statusAcessoEfetivo(perfil) {
   return perfil && typeof perfil.status === 'string' ? perfil.status : 'pendente';
 }
 
+// ── Resiliência offline de acesso ────────────────────────────────────────────
+// Músico ao vivo não pode ficar travado fora do app porque a rede do local
+// falhou na verificação. A cada confirmação ONLINE de conta ativa (ou admin),
+// registramos neste aparelho {uid, status, admin, confirmadoEm}. Se uma
+// verificação posterior falhar por REDE (sem resposta definitiva do servidor)
+// e esse registro tiver até 14 dias, o app entra com os dados salvos e tenta
+// reconfirmar em segundo plano. Resposta definitiva do servidor (pendente,
+// bloqueado, banido, perfil excluído, sessão inválida) nunca usa a graça:
+// bloqueia/encerra como antes. Conta nunca confirmada neste aparelho continua
+// exigindo verificação online — a chave e a confirmação de e-mail não mudam.
+var _ACESSO_CACHE_KEY = 'map_acesso_confirmado_v1';
+var _ACESSO_GRACA_MS = 14 * 24 * 60 * 60 * 1000; // 14 dias
+
+function _registrarAcessoConfirmado(uid, status, admin) {
+  if (!uid) return;
+  try {
+    if (status === 'ativo') {
+      _lsSet(_ACESSO_CACHE_KEY, { uid: uid, status: 'ativo', admin: !!admin, confirmadoEm: Date.now() });
+    } else {
+      // Servidor disse outra coisa (pendente/bloqueado/banido): a graça cai.
+      var atual = _lsGet(_ACESSO_CACHE_KEY, null);
+      if (atual && atual.uid === uid) localStorage.removeItem(_ACESSO_CACHE_KEY);
+    }
+  } catch(e) {}
+}
+
+function _acessoOfflineValido(uid) {
+  if (!uid) return false;
+  try {
+    var cache = _lsGet(_ACESSO_CACHE_KEY, null);
+    if (cache && cache.uid === uid && cache.status === 'ativo' &&
+        typeof cache.confirmadoEm === 'number' &&
+        Date.now() - cache.confirmadoEm <= _ACESSO_GRACA_MS) return true;
+    // Migração: aparelhos que já entraram antes desta versão têm o perfil
+    // local com status 'ativo' gravado só após confirmação do servidor.
+    // Aceita uma vez e carimba o registro, valendo a janela de 14 dias.
+    var perfil = _lsGet('map_perfil_v1', {});
+    if (perfil && perfil.uid === uid && perfil.status === 'ativo' && !cache) {
+      _registrarAcessoConfirmado(uid, 'ativo', false);
+      return true;
+    }
+  } catch(e) {}
+  return false;
+}
+
+// Falha transitória (rede/timeout/servidor indisponível): sem resposta
+// definitiva sobre a conta. HTTP 403 aqui é tratado como transitório porque
+// conta bloqueada/pendente é lida do perfil (o dono pode ler o próprio
+// documento); 403 indica token/regras, não uma decisão sobre a conta — e os
+// dados do servidor continuam protegidos pelas regras de qualquer forma.
+function _erroAcessoTransitorio(e) {
+  if (!e) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  var status = e.status;
+  if (status === 0 || status === 403 || (typeof status === 'number' && status >= 500)) return true;
+  var msg = String(e.message || e);
+  return /network|timeout|failed to fetch|load failed|networkerror|network request failed|sem conexão|erro de rede/i.test(msg);
+}
+
+// Sessão definitivamente inválida: conta excluída/desativada ou refresh
+// token revogado. Não adianta "tentar novamente" — encerra e volta ao Entrar.
+function _erroSessaoDefinitivo(e) {
+  var msg = String((e && e.message) || e || '');
+  return /INVALID_REFRESH_TOKEN|TOKEN_EXPIRED|USER_NOT_FOUND|USER_DISABLED/i.test(msg);
+}
+
+function _encerrarSessaoDefinitiva(mensagem) {
+  try { if (window._fb) window._fb.sessaoEncerrar(); } catch(e) {}
+  try {
+    localStorage.removeItem('map_perfil_v1');
+    localStorage.removeItem('map_uid_v1');
+    localStorage.removeItem(_ACESSO_CACHE_KEY);
+    sessionStorage.setItem('map_skip_splash', '1');
+    if (mensagem) sessionStorage.setItem('map_msg_login', mensagem);
+  } catch(e) {}
+  location.reload();
+}
+
+// Aviso discreto de modo offline + reconfirmação automática em segundo plano.
+var _offlineRetryTimer = null;
+function _mostrarAvisoOffline() {
+  if (document.getElementById('mm-offline-aviso')) return;
+  var aviso = document.createElement('div');
+  aviso.id = 'mm-offline-aviso';
+  aviso.setAttribute('role', 'status');
+  aviso.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom, 0px));z-index:99999990;max-width:calc(100vw - 32px);padding:9px 16px;border-radius:999px;border:1px solid rgba(142,170,157,.35);background:rgba(8,13,18,.92);color:#b9cdc2;font:700 11px Arial,sans-serif;letter-spacing:.04em;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.45);pointer-events:none;';
+  aviso.textContent = 'Sem conexão — usando dados salvos neste aparelho';
+  document.body.appendChild(aviso);
+}
+function _ocultarAvisoOffline() {
+  var aviso = document.getElementById('mm-offline-aviso');
+  if (aviso) aviso.remove();
+  if (_offlineRetryTimer) { clearTimeout(_offlineRetryTimer); _offlineRetryTimer = null; }
+}
+function _agendarReconfirmacaoAcesso() {
+  if (_offlineRetryTimer) return;
+  _offlineRetryTimer = setTimeout(function() {
+    _offlineRetryTimer = null;
+    if (typeof window._reconfirmarAcesso === 'function') window._reconfirmarAcesso();
+  }, 60000);
+}
+window.addEventListener('online', function() {
+  if (document.getElementById('mm-offline-aviso') &&
+      typeof window._reconfirmarAcesso === 'function') window._reconfirmarAcesso();
+});
+
+// Entrada com graça offline: abre o app com dados locais e agenda a
+// reconfirmação. Retorna false se não houver graça válida para este uid.
+function _entrarOfflineSePermitido(uid) {
+  if (!_acessoOfflineValido(uid)) return false;
+  document.body.classList.remove('auth-pending');
+  _mostrarApp();
+  _mostrarAvisoOffline();
+  _agendarReconfirmacaoAcesso();
+  return true;
+}
+
 function _verificarPinNaEntrada() {
   const perfil = _lsGet('map_perfil_v1', {});
   const temPin   = !!(perfil.pin && perfil.pin.length === 4);
@@ -2671,6 +2788,7 @@ function _pinVerificar() {
         if (!perfilAtual) throw new Error('Não foi possível confirmar o perfil no Firestore.');
         var adminPin = await window._fb.sessaoEhAdmin();
         var st = adminPin ? 'ativo' : _statusAcessoEfetivo(perfilAtual);
+        _registrarAcessoConfirmado(uid, st, adminPin);
           if (st === 'pendente') {
             if (screen) screen.style.display = 'none';
             _mostrarPendenteComConfirmacao(perfilAtual.nome || '', perfilAtual.email || '');
@@ -2696,6 +2814,13 @@ function _pinVerificar() {
         _lsSet('map_perfil_v1', pLocal);
       } catch(e) {
         if (screen) screen.style.display = 'none';
+        if (_erroSessaoDefinitivo(e)) {
+          _encerrarSessaoDefinitiva('Sua sessão não é mais válida. Entre novamente.');
+          return;
+        }
+        // Falha de rede com conta já confirmada neste aparelho: entra offline.
+        if (_erroAcessoTransitorio(e) &&
+            _entrarOfflineSePermitido(localStorage.getItem('map_uid_v1'))) return;
         _mostrarTelaFalhaAcesso(e && e.message ? e.message : '');
         return;
       }
@@ -2979,6 +3104,7 @@ function _pinVerificar() {
         var perfilLocal = _lsGet('map_perfil_v1', {});
         perfilLocal.status = 'ativo';
         _lsSet('map_perfil_v1', perfilLocal);
+        _registrarAcessoConfirmado(perfilLocal.uid || localStorage.getItem('map_uid_v1'), 'ativo', false);
         if (typeof window._invalidarCachePerfil === 'function') window._invalidarCachePerfil();
         overlay.remove();
         // Fecha também o onboarding (aba Entrar) que ficou atrás do painel,
@@ -3119,6 +3245,20 @@ async function obFazerLogin() {
   try { perfil = await window._fb.carregarPerfilPorUid(uid); }
   catch(e) { erroConsultaPerfil = e; console.error('Falha ao consultar perfil após login:', e); }
 
+  if (erroConsultaPerfil && _erroSessaoDefinitivo(erroConsultaPerfil)) {
+    _encerrarSessaoDefinitiva('Esta conta não está mais disponível. Entre com outra conta.');
+    return;
+  }
+  if (erroConsultaPerfil && _erroAcessoTransitorio(erroConsultaPerfil) &&
+      _lsGet('map_perfil_v1', {}).uid === uid && _acessoOfflineValido(uid)) {
+    // Autenticado, mas o Firestore não respondeu: entra com dados salvos.
+    localStorage.setItem('map_uid_v1', uid);
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    var ovOffline = document.getElementById('onboarding-overlay');
+    if (ovOffline) { ovOffline.classList.add('done'); setTimeout(function() { ovOffline.remove(); }, 650); }
+    _entrarOfflineSePermitido(uid);
+    return;
+  }
   if (erroConsultaPerfil) {
     if (msg) msg.textContent = 'Autenticado, mas não foi possível consultar seu perfil (' + (erroConsultaPerfil.message || 'erro de conexão') + '). Tente novamente.';
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
@@ -3135,6 +3275,7 @@ async function obFazerLogin() {
   if (perfil && perfil.nome) {
     // Administrador autenticado não passa pelo fluxo de chave de ativação.
     const statusConta = ehAdminSessao ? 'ativo' : _statusAcessoEfetivo(perfil);
+    _registrarAcessoConfirmado(uid, statusConta, ehAdminSessao);
     if (statusConta === 'pendente') {
       // Preserva o perfil e o UID localmente, sem abrir o aplicativo.
       const pinPendente = _lsGet('map_perfil_v1', {}).pin || '';
@@ -3509,6 +3650,14 @@ document.addEventListener('DOMContentLoaded', async function() {
     if (splash) splash.remove();
     document.body.classList.add('pronto');
     _mostrarOnboarding();
+    var msgLogin = sessionStorage.getItem('map_msg_login');
+    if (msgLogin) {
+      sessionStorage.removeItem('map_msg_login');
+      setTimeout(function() {
+        var lm = document.getElementById('login-msg');
+        if (lm) lm.textContent = msgLogin;
+      }, 350);
+    }
     return;
   }
 
@@ -3532,11 +3681,21 @@ document.addEventListener('DOMContentLoaded', async function() {
           var uid2 = localStorage.getItem('map_uid_v1');
           if (!uid2 || !window._fb) throw new Error('Sessão não disponível.');
           await window._fb.sessaoRestaurar();
-          if (window._fb.sessaoUid() !== uid2) throw new Error('Não foi possível confirmar a sessão.');
+          if (window._fb.sessaoUid() !== uid2) {
+            // Sessão local existia mas o servidor a invalidou de forma
+            // definitiva (conta excluída/desativada/token revogado).
+            _encerrarSessaoDefinitiva('Sua sessão não é mais válida. Entre novamente.');
+            return;
+          }
           var pf2 = await window._fb.carregarPerfilPorUid(uid2);
-          if (!pf2) throw new Error('Não foi possível carregar o perfil da conta.');
           var adminBoot = await window._fb.sessaoEhAdmin();
+          if (!pf2 && !adminBoot) {
+            // Servidor respondeu: o perfil não existe mais (conta excluída).
+            _encerrarSessaoDefinitiva('Esta conta não está mais disponível. Entre com outra conta.');
+            return;
+          }
           var st2 = adminBoot ? 'ativo' : _statusAcessoEfetivo(pf2);
+          _registrarAcessoConfirmado(uid2, st2, adminBoot);
           if (st2 === 'pendente') {
             _mostrarPendenteComConfirmacao(pf2.nome || perfil.nome || '', pf2.email || perfil.email || '');
             return;
@@ -3556,6 +3715,17 @@ document.addEventListener('DOMContentLoaded', async function() {
             _verificarPinNaEntrada();
           }, 300);
         } catch(e) {
+          if (_erroSessaoDefinitivo(e)) {
+            _encerrarSessaoDefinitiva('Sua sessão não é mais válida. Entre novamente.');
+            return;
+          }
+          // Falha de rede com conta já confirmada neste aparelho: entra
+          // offline com os dados salvos em vez de travar na tela de falha.
+          if (_erroAcessoTransitorio(e) &&
+              _entrarOfflineSePermitido(localStorage.getItem('map_uid_v1'))) {
+            setTimeout(function() { _verificarPinNaEntrada(); }, 300);
+            return;
+          }
           _mostrarTelaFalhaAcesso(e && e.message ? e.message : '');
         }
       })();
@@ -9975,9 +10145,19 @@ let perfilFotoBase64 = null; // foto atual em edição
       if (!uid) return;
       if (!window._fb) throw new Error('Serviço de autenticação indisponível.');
       var pf = await window._fb.carregarPerfilPorUid(uid);
-      if (!pf) throw new Error('Não foi possível confirmar o perfil no Firestore.');
       var adminWatch = await window._fb.sessaoEhAdmin();
+      if (!pf && !adminWatch) {
+        // Servidor respondeu: perfil excluído. Encerra sem loop de retry.
+        _encerrarSessaoDefinitiva('Esta conta não está mais disponível. Entre com outra conta.');
+        return;
+      }
       var st = adminWatch ? 'ativo' : _statusAcessoEfetivo(pf);
+      _registrarAcessoConfirmado(uid, st, adminWatch);
+      if (st === 'ativo') {
+        _ocultarAvisoOffline();
+        var falhaAberta = document.getElementById('mm-acesso-falha-overlay');
+        if (falhaAberta) { falhaAberta.remove(); _mostrarApp(); }
+      }
       if (st === 'pendente') {
         _mostrarPendenteComConfirmacao(pf.nome || '', pf.email || '');
         return;
@@ -9997,6 +10177,21 @@ let perfilFotoBase64 = null; // foto atual em edição
       }
       if (st !== 'ativo') throw new Error('O status da conta não permite acesso.');
     } catch(e) {
+      if (_erroSessaoDefinitivo(e)) {
+        _encerrarSessaoDefinitiva('Sua sessão não é mais válida. Entre novamente.');
+        return;
+      }
+      if (_erroAcessoTransitorio(e) &&
+          _acessoOfflineValido(localStorage.getItem('map_uid_v1'))) {
+        // Sem rede, mas conta já confirmada neste aparelho: segue no app
+        // com aviso discreto e reconfirma em segundo plano. Nunca trava
+        // quem já está tocando por causa de uma falha de rede.
+        if (!document.body.classList.contains('auth-pending')) {
+          _mostrarAvisoOffline();
+          _agendarReconfirmacaoAcesso();
+        }
+        return;
+      }
       _mostrarTelaFalhaAcesso(e && e.message ? e.message : '');
     } finally {
       _checarStatusEmAndamento = false; // libera guard em qualquer caso
@@ -10006,6 +10201,7 @@ let perfilFotoBase64 = null; // foto atual em edição
   if (sessionStorage.getItem('_lseg_token')) {
     _verificarLinkSeguro().catch(function(){});
   }
+  window._reconfirmarAcesso = _checarStatus;
   // Primeira verificação após 3s (app já carregado)
   setTimeout(_checarStatus, 3000);
   // Verificações periódicas
