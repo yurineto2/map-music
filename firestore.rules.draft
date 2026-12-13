@@ -16,23 +16,33 @@ service cloud.firestore {
       return signedIn() && request.auth.token.get('admin', false) == true;
     }
 
+    // Only activated accounts may use protected application features.
+    // Admins with a verified custom claim retain administrative access.
+    function activeAccount() {
+      return admin() || (
+        signedIn()
+        && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+        && get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.status == 'ativo'
+      );
+    }
+
     function acceptedFriend(uid) {
       let me = request.auth.uid;
       let outgoingPath = /databases/$(database)/documents/solicitacoes/$(me + '_' + uid);
       let incomingPath = /databases/$(database)/documents/solicitacoes/$(uid + '_' + me);
-      return signedIn() && (
+      return activeAccount() && (
         (exists(outgoingPath) && get(outgoingPath).data.status == 'aceito') ||
         (exists(incomingPath) && get(incomingPath).data.status == 'aceito')
       );
     }
 
     function roomHost(codigo) {
-      return signedIn()
+      return activeAccount()
         && get(/databases/$(database)/documents/salas/$(codigo)).data.hostUid == request.auth.uid;
     }
 
     function roomMember(codigo) {
-      return signedIn() && (
+      return activeAccount() && (
         roomHost(codigo) ||
         exists(/databases/$(database)/documents/salas/$(codigo)/participantes/$(request.auth.uid))
       );
@@ -97,14 +107,47 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Private user records. A user may create a pending account, but cannot
-    // promote themselves, change account status, or list other private users.
+    function activationKeyPath(keyId) {
+      return /databases/$(database)/documents/chaves_ativacao/$(keyId);
+    }
+
+    function validActivationRedemption(uid) {
+      let keyId = resource.data.chaveAtivacaoId;
+      return keyId is string
+        && keyId.matches('^[a-f0-9]{64}$')
+        && request.resource.data.chaveResgatadaId == keyId
+        && request.resource.data.ativadoEm is number
+        && existsAfter(activationKeyPath(keyId))
+        && getAfter(activationKeyPath(keyId)).data.uid == uid
+        && getAfter(activationKeyPath(keyId)).data.usada == true;
+    }
+
+    function adminMayChangeAccountStatus() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['status','statusEm','chaveAtivacaoId','atualizadoEm'])
+        && (!('statusEm' in request.resource.data)
+          || request.resource.data.statusEm is number)
+        && (!('atualizadoEm' in request.resource.data)
+          || request.resource.data.atualizadoEm is number)
+        && (!changed.hasAny(['chaveAtivacaoId'])
+          || (resource.data.status == 'pendente'
+            && request.resource.data.chaveAtivacaoId is string
+            && request.resource.data.chaveAtivacaoId.matches('^[a-f0-9]{64}$')))
+        && (!changed.hasAny(['status'])
+          || (resource.data.status != 'banido'
+            && request.resource.data.status in ['bloqueado','banido'])
+          || (resource.data.status == 'bloqueado'
+            && request.resource.data.status == 'ativo'
+            && resource.data.chaveResgatadaId is string));
+    }
+
+    // Contas privadas. O usuário só muda de pendente para ativo ao consumir
+    // uma chave individual no mesmo commit atômico do Firestore.
     match /usuarios/{uid} {
       allow get: if owner(uid) || admin();
       allow list: if admin();
 
-      allow create: if admin() ||
-        (owner(uid)
+      allow create: if owner(uid)
           && request.resource.data.uid == uid
           && request.resource.data.status == 'pendente'
           && request.resource.data.keys().hasOnly([
@@ -113,9 +156,10 @@ service cloud.firestore {
             'fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom',
             'bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY',
             'bannerPosX','bannerPosY','bannerZoom'
-          ]));
+          ]);
 
-      allow update: if admin() ||
+      allow update: if
+        (admin() && adminMayChangeAccountStatus()) ||
         (owner(uid)
           && request.resource.data.uid == resource.data.uid
           && request.resource.data.status == resource.data.status
@@ -124,15 +168,51 @@ service cloud.firestore {
             'fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom',
             'bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY',
             'bannerPosX','bannerPosY','bannerZoom','nomeLower','atualizadoEm'
-          ]));
-      // Account deletion must run through the trusted administrative process.
-      // Client-side deletion would orphan the Firebase Authentication account.
+          ])) ||
+        (owner(uid)
+          && resource.data.status == 'pendente'
+          && request.resource.data.status == 'ativo'
+          && request.resource.data.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status','ativadoEm','chaveResgatadaId','atualizadoEm'
+          ])
+          && validActivationRedemption(uid));
       allow delete: if false;
+    }
+
+    // O identificador do documento é o SHA-256 da chave. A chave original
+    // nunca é armazenada. Só o titular pode consultar seu documento.
+    match /chaves_ativacao/{keyId} {
+      allow get: if admin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow list: if admin();
+      allow create: if admin()
+        && keyId.matches('^[a-f0-9]{64}$')
+        && request.resource.data.keys().hasOnly(['uid','usada','criadaEm','criadaPor'])
+        && request.resource.data.uid is string
+        && request.resource.data.usada == false
+        && request.resource.data.criadaEm is number
+        && request.resource.data.criadaPor == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/usuarios/$(request.resource.data.uid))
+        && getAfter(/databases/$(database)/documents/usuarios/$(request.resource.data.uid)).data.status == 'pendente'
+        && getAfter(/databases/$(database)/documents/usuarios/$(request.resource.data.uid)).data.chaveAtivacaoId == keyId;
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && resource.data.usada == false
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.usada == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usada','usadaEm'])
+        && request.resource.data.usadaEm is number
+        && existsAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.status == 'ativo'
+        && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.chaveResgatadaId == keyId;
+      allow delete: if admin();
     }
 
     // Searchable display-only profile. Never store email, status, PIN, or links here.
     match /perfis_publicos/{uid} {
-      allow get, list: if signedIn();
+      allow get, list: if activeAccount();
+      // Pending users may publish only their own display profile during onboarding.
+      // They still cannot read/browse social data or use protected features until active.
       allow create: if owner(uid) && validPublicProfile(uid);
       allow update: if owner(uid)
         && request.resource.data.uid == resource.data.uid
@@ -142,22 +222,22 @@ service cloud.firestore {
 
     // Social link is visible only to the owner, an admin, or an accepted friend.
     match /perfis_links/{uid} {
-      allow get: if owner(uid) || admin() || acceptedFriend(uid);
+      allow get: if (owner(uid) && activeAccount()) || admin() || acceptedFriend(uid);
       allow list: if false;
-      allow create, update: if owner(uid)
+      allow create, update: if (owner(uid) && activeAccount())
         && request.resource.data.uid == uid
         && request.resource.data.keys().hasOnly(['uid','link','atualizadoEm'])
         && request.resource.data.link is string
         && request.resource.data.link.size() <= 2048
         && request.resource.data.link.matches('^https://[^ ]+$');
-      allow delete: if owner(uid) || admin();
+      allow delete: if (owner(uid) && activeAccount()) || admin();
     }
 
     // Friend requests: participants can read/delete; only recipient can decide.
     match /solicitacoes/{solId} {
-      allow get, list: if signedIn()
+      allow get, list: if activeAccount()
         && (resource.data.de == request.auth.uid || resource.data.para == request.auth.uid);
-      allow create: if signedIn()
+      allow create: if activeAccount()
         && request.resource.data.de == request.auth.uid
         && request.resource.data.para is string
         && request.resource.data.para != request.auth.uid
@@ -174,7 +254,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'de','deNome','deInst','para','paraNome','paraInst','status'
         ]);
-      allow update: if signedIn() && (
+      allow update: if activeAccount() && (
         // O destinatário só pode decidir uma solicitação ainda pendente.
         (resource.data.para == request.auth.uid
           && resource.data.status == 'pendente'
@@ -199,13 +279,13 @@ service cloud.firestore {
             'de','deNome','deInst','para','paraNome','paraInst','status'
           ]))
       );
-      allow delete: if signedIn()
+      allow delete: if activeAccount()
         && (resource.data.de == request.auth.uid || resource.data.para == request.auth.uid);
     }
 
     // Notifications are private to the recipient. Admin messages require claim.
     match /notificacoes/{notifId} {
-      allow get, list: if signedIn() && resource.data.para == request.auth.uid;
+      allow get, list: if activeAccount() && resource.data.para == request.auth.uid;
       allow create: if
         (admin()
           && request.resource.data.tipo == 'admin_msg'
@@ -222,7 +302,7 @@ service cloud.firestore {
             'id','para','lida','tipo','titulo','desc','criadoEm','icone','origem','ts'
           ]))
         ||
-        (signedIn()
+        (activeAccount()
           && request.resource.data.tipo == 'convite_sala'
           && request.resource.data.de == request.auth.uid
           && request.resource.data.para is string
@@ -245,19 +325,19 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly([
             'id','para','lida','tipo','titulo','desc','criadoEm','codigo','de','deNome'
           ]));
-      allow update: if signedIn()
+      allow update: if activeAccount()
         && resource.data.para == request.auth.uid
         && resource.data.lida == false
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lida'])
         && request.resource.data.lida == true;
-      allow delete: if admin() || (signedIn() && resource.data.para == request.auth.uid);
+      allow delete: if admin() || (activeAccount() && resource.data.para == request.auth.uid);
     }
 
     // Backups and statistics are private to their owner.
     match /backups/{uid} {
-      allow get: if owner(uid) || admin();
+      allow get: if (owner(uid) && activeAccount()) || admin();
       allow list: if false;
-      allow create: if owner(uid)
+      allow create: if (owner(uid) && activeAccount())
         && request.resource.data.keys().hasOnly([
           'musicas','eventos','total','totalEventos','updatedAt'
         ])
@@ -267,7 +347,7 @@ service cloud.firestore {
           || (request.resource.data.eventos is string && request.resource.data.eventos.size() <= 850000));
       // Legacy fields may remain untouched during a backup refresh. Only the
       // documented backup fields can be added or changed by the owner.
-      allow update: if owner(uid)
+      allow update: if (owner(uid) && activeAccount())
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'musicas','eventos','total','totalEventos','updatedAt'
         ])
@@ -275,13 +355,13 @@ service cloud.firestore {
           || (request.resource.data.musicas is string && request.resource.data.musicas.size() <= 850000))
         && (!('eventos' in request.resource.data)
           || (request.resource.data.eventos is string && request.resource.data.eventos.size() <= 850000));
-      allow delete: if owner(uid) || admin();
+      allow delete: if (owner(uid) && activeAccount()) || admin();
     }
 
     match /estatisticas/{uid} {
-      allow get: if owner(uid) || admin();
+      allow get: if (owner(uid) && activeAccount()) || admin();
       allow list: if false;
-      allow create: if owner(uid)
+      allow create: if (owner(uid) && activeAccount())
         && request.resource.data.uid == uid
         && request.resource.data.keys().hasOnly([
           'uid','totalMusicas','totalEventos','bpmMedio','ultimaMusica'
@@ -293,7 +373,7 @@ service cloud.firestore {
           || request.resource.data.ultimaMusica == null
           || request.resource.data.ultimaMusica is string);
       // Existing legacy fields may remain untouched; only known statistic fields can change.
-      allow update: if owner(uid)
+      allow update: if (owner(uid) && activeAccount())
         && resource.data.uid == uid
         && request.resource.data.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -305,14 +385,14 @@ service cloud.firestore {
         && (!('ultimaMusica' in request.resource.data)
           || request.resource.data.ultimaMusica == null
           || request.resource.data.ultimaMusica is string);
-      allow delete: if owner(uid) || admin();
+      allow delete: if (owner(uid) && activeAccount()) || admin();
     }
 
     // Presence is visible only to the owner and accepted friends.
     match /presenca/{uid} {
-      allow get: if owner(uid) || admin() || acceptedFriend(uid);
+      allow get: if (owner(uid) && activeAccount()) || admin() || acceptedFriend(uid);
       allow list: if false;
-      allow create, update: if owner(uid)
+      allow create, update: if (owner(uid) && activeAccount())
         && request.resource.data.keys().hasOnly([
           'uid','nome','instrumento','online','onlineEm'
         ])
@@ -321,20 +401,20 @@ service cloud.firestore {
         && request.resource.data.nome.size() <= 80
         && request.resource.data.instrumento is string
         && request.resource.data.instrumento.size() <= 60;
-      allow delete: if owner(uid) || admin();
+      allow delete: if (owner(uid) && activeAccount()) || admin();
     }
 
     // A room's main document is controlled by its host.
     match /salas/{codigo} {
       // Código curto não é autorização: sala só pode ser lida pelo host,
       // por amigo aceito do host ou por participante já registrado.
-      allow get: if signedIn() && (
+      allow get: if activeAccount() && (
         resource.data.hostUid == request.auth.uid
         || acceptedFriend(resource.data.hostUid)
         || exists(/databases/$(database)/documents/salas/$(codigo)/participantes/$(request.auth.uid))
       );
       allow list: if false;
-      allow create: if signedIn()
+      allow create: if activeAccount()
         && request.resource.data.hostUid == request.auth.uid
         && request.resource.data.codigo == codigo
         && request.resource.data.hostNome is string
@@ -345,26 +425,26 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'codigo','hostUid','hostNome','estado','ativa','onlineCount'
         ]);
-      allow update: if signedIn()
+      allow update: if activeAccount()
         && resource.data.hostUid == request.auth.uid
         && request.resource.data.hostUid == resource.data.hostUid
         && request.resource.data.codigo == resource.data.codigo
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'hostNome','estado','ativa','onlineCount','ultimoAviso'
         ]);
-      allow delete: if admin() || (signedIn() && resource.data.hostUid == request.auth.uid);
+      allow delete: if admin() || (activeAccount() && resource.data.hostUid == request.auth.uid);
 
       match /participantes/{uid} {
         // Somente anfitrião ou participante já registrado pode consultar a lista.
         allow get, list: if roomMember(codigo);
-        allow create, update: if owner(uid)
+        allow create, update: if (owner(uid) && activeAccount())
           && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true
           && acceptedFriend(get(/databases/$(database)/documents/salas/$(codigo)).data.hostUid)
           && request.resource.data.uid == uid
           && request.resource.data.keys().hasOnly(['uid','nome','entrouEm'])
           && request.resource.data.nome is string
           && request.resource.data.nome.size() <= 80;
-        allow delete: if owner(uid) || admin();
+        allow delete: if (owner(uid) && activeAccount()) || admin();
       }
 
       // The client no longer writes room presence events to this legacy path.
@@ -378,7 +458,7 @@ service cloud.firestore {
     match /setlists_publicos/{slug} {
       allow get: if true;
       allow list: if false;
-      allow create: if signedIn()
+      allow create: if activeAccount()
         && request.resource.data.uid == request.auth.uid
         && slug.matches('^[a-z0-9]{8,32}$')
         && request.resource.data.keys().hasOnly(['uid','nome','data','criadoEm','musicas'])
@@ -388,7 +468,7 @@ service cloud.firestore {
         && request.resource.data.data.size() <= 20
         && request.resource.data.musicas is list
         && request.resource.data.musicas.size() <= 100;
-      allow update: if signedIn()
+      allow update: if activeAccount()
         && resource.data.uid == request.auth.uid
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.keys().hasOnly(['uid','nome','data','criadoEm','musicas'])
@@ -399,13 +479,13 @@ service cloud.firestore {
         && request.resource.data.musicas is list
         && request.resource.data.musicas.size() <= 100
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome','data','criadoEm','musicas']);
-      allow delete: if admin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow delete: if admin() || (activeAccount() && resource.data.uid == request.auth.uid);
     }
 
     match /musicas_publicas/{slug} {
       allow get: if true;
       allow list: if false;
-      allow create: if signedIn()
+      allow create: if activeAccount()
         && request.resource.data.uid == request.auth.uid
         && slug.matches('^[a-z0-9]{8,32}$')
         && request.resource.data.keys().hasOnly(['uid','nome','artista','bpm','parts','criadoEm'])
@@ -416,7 +496,7 @@ service cloud.firestore {
         && request.resource.data.artista.size() <= 160
         && request.resource.data.parts is list
         && request.resource.data.parts.size() <= 100;
-      allow update: if signedIn()
+      allow update: if activeAccount()
         && resource.data.uid == request.auth.uid
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.keys().hasOnly(['uid','nome','artista','bpm','parts','criadoEm'])
@@ -428,34 +508,34 @@ service cloud.firestore {
         && request.resource.data.parts is list
         && request.resource.data.parts.size() <= 100
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome','artista','bpm','parts','criadoEm']);
-      allow delete: if admin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow delete: if admin() || (activeAccount() && resource.data.uid == request.auth.uid);
     }
 
     // Legacy private collections. Owner-scoped reads require migrated ownerUid.
     match /shows_voc/{docId} {
-      allow get, list: if signedIn() && resource.data.ownerUid == request.auth.uid;
-      allow create: if signedIn()
+      allow get, list: if activeAccount() && resource.data.ownerUid == request.auth.uid;
+      allow create: if activeAccount()
         && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if signedIn()
+      allow update: if activeAccount()
         && resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerUid == resource.data.ownerUid;
-      allow delete: if admin() || (signedIn() && resource.data.ownerUid == request.auth.uid);
+      allow delete: if admin() || (activeAccount() && resource.data.ownerUid == request.auth.uid);
     }
 
     match /letras_voc/{docId} {
-      allow get, list: if signedIn() && resource.data.ownerUid == request.auth.uid;
-      allow create: if signedIn()
+      allow get, list: if activeAccount() && resource.data.ownerUid == request.auth.uid;
+      allow create: if activeAccount()
         && request.resource.data.ownerUid == request.auth.uid;
-      allow update: if signedIn()
+      allow update: if activeAccount()
         && resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerUid == resource.data.ownerUid;
-      allow delete: if admin() || (signedIn() && resource.data.ownerUid == request.auth.uid);
+      allow delete: if admin() || (activeAccount() && resource.data.ownerUid == request.auth.uid);
     }
 
     // Chat is authenticated; author is immutable and controls deletion.
     match /chat_global/{msgId} {
-      allow get, list: if signedIn();
-      allow create: if signedIn()
+      allow get, list: if activeAccount();
+      allow create: if activeAccount()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.texto is string
         && request.resource.data.texto.size() > 0
@@ -472,7 +552,7 @@ service cloud.firestore {
           'uid','nome','instrumento','foto','texto','hora','_t'
         ]);
       allow update: if false;
-      allow delete: if admin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow delete: if admin() || (activeAccount() && resource.data.uid == request.auth.uid);
     }
 
     // Friendship is derived from accepted requests; old duplicate docs are unused.

@@ -396,6 +396,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       else if ('integerValue' in v) obj[k] = parseInt(v.integerValue);
       else if ('doubleValue' in v) obj[k] = v.doubleValue;
       else if ('booleanValue' in v) obj[k] = v.booleanValue;
+      else if ('timestampValue' in v) obj[k] = Date.parse(v.timestampValue);
       else if ('nullValue' in v) obj[k] = null;
       else if ('arrayValue' in v) obj[k] = (v.arrayValue.values || []).map(x => _fromFirestore({_: x})._);
       else if ('mapValue' in v) obj[k] = _fromFirestore(v.mapValue.fields);
@@ -474,6 +475,25 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       }
     }
     return false;
+  }
+
+  // Grava o sinal com horário do servidor, evitando depender do relógio do celular.
+  async function _setServerTimestamp(path, data, fieldPath, createOnly) {
+    try {
+      const fields = _toFirestore(data || {});
+      const write = {
+        update: { name: _BASE.replace(/^https:\/\/firestore\.googleapis\.com\/v1\//, '') + '/' + path, fields },
+        updateTransforms: [{ fieldPath: fieldPath, setToServerValue: 'REQUEST_TIME' }]
+      };
+      if (Object.keys(fields).length) write.updateMask = { fieldPaths: Object.keys(fields) };
+      if (createOnly) write.currentDocument = { exists: false };
+      const r = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writes: [write] })
+      });
+      return r.ok;
+    } catch(e) { return false; }
   }
 
   async function _add(path, data) {
@@ -667,7 +687,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       }).filter(function(p) {
         if (!p.uid || p.uid !== p.id) return false;
         const sinal = Number(p.ultimoSinal || p.atualizadoEm || p.entrouEm || 0);
-        return !sinal || agora - sinal <= 60000;
+        return !sinal || agora - sinal <= 300000;
       });
     } catch(e) { return null; }
   }
@@ -957,7 +977,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           }
           const d = await r.json();
           if (d.error) return { ok: false, msg: _authErrLocal(d.error.message) };
-          _sessionIniciar(d);
+          await _sessionIniciar(d);
           return { ok: true, uid: d.localId, idToken: d.idToken };
         } catch(e) {
           const isTimeout = e.message === 'timeout';
@@ -1386,18 +1406,74 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async criarSalaFb(codigo, hostUid, hostNome, estado) {
       try {
         const uid = _authSession && _authSession.uid;
-        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        const existente = await _getComRetry('salas/' + codigo, 2);
-        if (existente.encontrado && (!existente.data || existente.data.hostUid !== uid)) return false;
-        const dados = { codigo, hostUid: uid, hostNome: String(hostNome || 'Host').slice(0, 80), estado: JSON.stringify(estado || {}), ativa: true };
-        if (!existente.encontrado) {
-          dados.onlineCount = 1;
-          // Precondição atômica: impede sobrescrever sala criada por outro host
-          // entre a leitura acima e esta gravação.
-          return await _set('salas/' + codigo, dados, true, 0, true);
+        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) {
+          return { ok: false, erro: 'permissao' };
         }
-        return await _set('salas/' + codigo, dados, true);
-      } catch(e) { if (window._DEBUG) console.error('criarSalaFb erro:', e.message, e); return false; }
+        const dados = {
+          codigo,
+          hostUid: uid,
+          hostNome: String(hostNome || 'Host').slice(0, 80),
+          estado: JSON.stringify(estado || {}),
+          ativa: true,
+          onlineCount: 1
+        };
+        // Criação atômica: o código só é criado se ainda não existir.
+        // O sinal inicial é definido pelo servidor na mesma gravação.
+        const nome = _BASE.replace(/^https:\/\/firestore\.googleapis\.com\/v1\//, '') + '/salas/' + codigo;
+        const resposta = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            writes: [{
+              update: { name: nome, fields: _toFirestore(dados) },
+              updateTransforms: [{ fieldPath: 'hostUltimoSinal', setToServerValue: 'REQUEST_TIME' }],
+              currentDocument: { exists: false }
+            }]
+          })
+        });
+        if (resposta.ok) return { ok: true };
+        const detalhe = await resposta.json().catch(function() { return {}; });
+        const erro = detalhe && detalhe.error || {};
+        const status = String(erro.status || '').toUpperCase();
+        if (resposta.status === 409 || status === 'ALREADY_EXISTS' || status === 'FAILED_PRECONDITION') {
+          return { ok: false, erro: 'colisao' };
+        }
+        if (resposta.status === 401 || resposta.status === 403 || status === 'PERMISSION_DENIED' || status === 'UNAUTHENTICATED') {
+          return { ok: false, erro: 'permissao' };
+        }
+        if (window._DEBUG) console.error('criarSalaFb falhou:', resposta.status, erro);
+        return { ok: false, erro: 'firebase', httpStatus: resposta.status, detalhe: String(erro.message || erro.status || 'Resposta inesperada do Firestore').slice(0, 240) };
+      } catch(e) {
+        if (window._DEBUG) console.error('criarSalaFb erro:', e && e.message, e);
+        return { ok: false, erro: 'rede', detalhe: String(e && e.message || 'Falha de rede ou tempo limite').slice(0, 160) };
+      }
+    },
+    async reativarSalaFb(codigo, hostUid, hostNome, estado) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) {
+          return { ok: false, erro: 'permissao' };
+        }
+        const existente = await _getComRetry('salas/' + codigo, 2);
+        if (!existente.encontrado || !existente.data) return { ok: false, erro: 'ausente' };
+        if (existente.data.hostUid !== uid) return { ok: false, erro: 'outro_host' };
+        if (existente.data.ativa === false) return { ok: false, erro: 'encerrada' };
+
+        // Atualiza somente uma sala ainda ativa e pertencente ao host.
+        // As regras do Firestore recusam esta renovação se o sinal já expirou.
+        const dados = {
+          hostUid: uid,
+          hostNome: String(hostNome || 'Host').slice(0, 80),
+          estado: JSON.stringify(estado || {}),
+          ativa: true,
+          onlineCount: 1
+        };
+        const ok = await _setServerTimestamp('salas/' + codigo, dados, 'hostUltimoSinal');
+        return ok ? { ok: true } : { ok: false, erro: 'permissao' };
+      } catch(e) {
+        if (window._DEBUG) console.error('reativarSalaFb erro:', e && e.message, e);
+        return { ok: false, erro: 'rede' };
+      }
     },
     async atualizarEstadoSala(codigo, estado, online, ultimoAviso) {
       try {
@@ -1481,11 +1557,25 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       doCheck();
       return function() { stopped = true; if (_nextTimer) { clearTimeout(_nextTimer); _nextTimer = null; } };
     },
+    async renovarHostSala(codigo, hostUid) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
+        return await _setServerTimestamp('salas/' + codigo, { hostUid: uid }, 'hostUltimoSinal');
+      } catch(e) { return false; }
+    },
     async renovarPresencaSala(codigo, viewerUid) {
       try {
         const uid = _authSession && _authSession.uid;
         if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        return await _set('salas/' + codigo + '/participantes/' + uid, { uid, ultimoSinal: Date.now() }, true, 0);
+        const path = 'salas/' + codigo + '/participantes/' + uid;
+        const atual = await _getComRetry(path, 2);
+        if (!atual.encontrado || !atual.data || atual.data.uid !== uid) return false;
+        return await _setServerTimestamp(path, {
+          uid: atual.data.uid,
+          nome: String(atual.data.nome || 'Músico').slice(0, 80),
+          entrouEm: Number(atual.data.entrouEm) || Date.now()
+        }, 'ultimoSinal');
       } catch(e) { return false; }
     },
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
@@ -1497,14 +1587,37 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const data = res.data;
         if (data.ativa === false) return { erro: 'encerrada' };
         if (data.hostUid === uid) return { erro: 'host' };
-        const ok = await _set('salas/' + codigo + '/participantes/' + uid, { uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now(), ultimoSinal: Date.now() }, true);
+
+        const participantePath = 'salas/' + codigo + '/participantes/' + uid;
+        const nomeParticipante = String(viewerNome || 'Músico').slice(0, 80);
+        const atual = await _getComRetry(participantePath, 2);
+        let ok = false;
+        if (atual.encontrado && atual.data && atual.data.uid === uid) {
+          // Mantém os campos obrigatórios e altera somente o timestamp do sinal.
+          ok = await _setServerTimestamp(participantePath, {
+            uid,
+            nome: String(atual.data.nome || nomeParticipante).slice(0, 80),
+            entrouEm: Number(atual.data.entrouEm) || Date.now()
+          }, 'ultimoSinal');
+          if (!ok) {
+            // Presença expirada: o dono pode remover apenas o próprio registro.
+            const removido = await _delete(participantePath);
+            if (!removido) return { erro: 'permissao' };
+          }
+        }
+        if (!ok) {
+          // Documento ausente ou presença expirada: cria sem sobrescrever registro alheio.
+          ok = await _setServerTimestamp(participantePath, {
+            uid,
+            nome: nomeParticipante,
+            entrouEm: Date.now()
+          }, 'ultimoSinal', true);
+        }
         if (!ok) return { erro: 'permissao' };
+
         const participantes = await _listarParticipantesSala(codigo);
         data.viewers = {};
         if (!participantes) {
-          // A presença já foi gravada e a sala foi validada. Não transformar
-          // falha transitória da lista em falha de entrada: o listener seguirá
-          // tentando sincronizar os participantes sem apagar a presença.
           data.onlineCount = Number(data.onlineCount) || 1;
           return { ok: true, data, sincronizando: true };
         }
@@ -1666,27 +1779,113 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return [];
       }
     },
+    async admGerarChave(uid) {
+      if (!(await _sessionEhAdmin())) throw new Error('Sessão administrativa não confirmada.');
+      if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
+          uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) {
+        throw new Error('Conta de destino inválida.');
+      }
+      const perfil = await _get('usuarios/' + uid);
+      if (!perfil || perfil.status !== 'pendente') {
+        throw new Error('A chave só pode ser gerada para uma conta pendente.');
+      }
+      if (!window.crypto || !window.crypto.getRandomValues || !window.crypto.subtle) {
+        throw new Error('Este navegador não oferece geração segura de chave.');
+      }
+      const bytes = new Uint8Array(24);
+      window.crypto.getRandomValues(bytes);
+      const chave = Array.from(bytes).map(function(b) {
+        return b.toString(16).padStart(2, '0');
+      }).join('');
+      const digest = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(chave));
+      const hash = Array.from(new Uint8Array(digest)).map(function(b) {
+        return b.toString(16).padStart(2, '0');
+      }).join('');
+      const agora = Date.now();
+      const baseName = 'projects/' + _PROJECT + '/databases/(default)/documents';
+      const userName = baseName + '/usuarios/' + uid;
+      const keyName = baseName + '/chaves_ativacao/' + hash;
+      const writes = [
+        {
+          update: { name: userName, fields: _toFirestore({ chaveAtivacaoId: hash }) },
+          updateMask: { fieldPaths: ['chaveAtivacaoId'] }
+        },
+        {
+          update: { name: keyName, fields: _toFirestore({
+            uid: uid, usada: false, criadaEm: agora, criadaPor: _authSession.uid
+          }) },
+          currentDocument: { exists: false }
+        }
+      ];
+      const response = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writes: writes })
+      });
+      if (!response.ok) {
+        const detail = await response.json().catch(function(){ return {}; });
+        throw new Error('Não foi possível gerar a chave (Firestore ' + response.status + ').');
+      }
+      return { ok: true, chave: chave };
+    },
+
+    async resgatarChave(chaveInformada) {
+      if (!_authSession || !_authSession.uid) throw new Error('Entre na sua conta para ativar.');
+      const uid = _authSession.uid;
+      const chave = String(chaveInformada || '').trim().toLowerCase();
+      if (!/^[a-f0-9]{48}$/.test(chave)) throw new Error('Confira a chave e tente novamente.');
+      if (!window.crypto || !window.crypto.subtle) throw new Error('Não foi possível validar a chave neste navegador.');
+      const perfil = await _get('usuarios/' + uid);
+      if (!perfil || perfil.status !== 'pendente' || !perfil.chaveAtivacaoId) {
+        throw new Error('Esta conta não está aguardando ativação ou ainda não recebeu uma chave.');
+      }
+      const digest = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(chave));
+      const hash = Array.from(new Uint8Array(digest)).map(function(b) {
+        return b.toString(16).padStart(2, '0');
+      }).join('');
+      if (hash !== perfil.chaveAtivacaoId) throw new Error('Chave inválida ou substituída.');
+      const agora = Date.now();
+      const baseName = 'projects/' + _PROJECT + '/databases/(default)/documents';
+      const writes = [
+        {
+          update: { name: baseName + '/chaves_ativacao/' + hash, fields: _toFirestore({ usada: true, usadaEm: agora }) },
+          updateMask: { fieldPaths: ['usada', 'usadaEm'] }
+        },
+        {
+          update: { name: baseName + '/usuarios/' + uid, fields: _toFirestore({
+            status: 'ativo', ativadoEm: agora, chaveResgatadaId: hash, atualizadoEm: agora
+          }) },
+          updateMask: { fieldPaths: ['status', 'ativadoEm', 'chaveResgatadaId', 'atualizadoEm'] }
+        }
+      ];
+      const response = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writes: writes })
+      });
+      if (!response.ok) {
+        throw new Error(response.status === 403
+          ? 'A chave não pôde ser validada. Verifique as regras de ativação do Firestore.'
+          : 'Não foi possível validar a chave. Tente novamente.');
+      }
+      return { ok: true };
+    },
+
     async admSetStatus(uid, status) {
       try {
         if (!(await _sessionEhAdmin())) return false;
         if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
             uid === 'admin_local' || uid === 'admin' || uid === 'local' || uid === _authSession.uid) return false;
-        if (['ativo', 'pendente', 'bloqueado', 'banido'].indexOf(status) === -1) return false;
+        // O painel não pode ativar diretamente uma conta pendente.
+        // A restauração só é permitida para conta antes ativada e agora bloqueada.
+        if (['ativo', 'bloqueado', 'banido'].indexOf(status) === -1) return false;
+        const perfil = await _get('usuarios/' + uid);
+        if (!perfil || perfil.status === 'banido') return false;
+        if (status === 'ativo' &&
+            (perfil.status !== 'bloqueado' ||
+             typeof perfil.chaveResgatadaId !== 'string' ||
+             !/^[a-f0-9]{64}$/.test(perfil.chaveResgatadaId))) return false;
         return await _set('usuarios/' + uid, { status: status, statusEm: Date.now() }, true);
-      } catch(e) { return false; }
-    },
-    async admSetAcesso(uid, status, expiraEm) {
-      try {
-        if (!(await _sessionEhAdmin())) return false;
-        if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
-            uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
-        if (['ativo', 'pendente', 'bloqueado', 'banido'].indexOf(status) === -1) return false;
-        var dados = { status: status, statusEm: Date.now() };
-        if (expiraEm !== undefined && expiraEm !== null) {
-          if (typeof expiraEm !== 'number' || !Number.isFinite(expiraEm) || expiraEm <= 0) return false;
-          dados.acessoExpiraEm = expiraEm;
-        }
-        return await _set('usuarios/' + uid, dados, true);
       } catch(e) { return false; }
     },
     // No plano Spark não existe backend confiável para excluir a conta Auth de terceiros.
@@ -2332,16 +2531,10 @@ function _pinGetSaved() {
   try { return _lsGet('map_perfil_v1', {}).pin || ''; } catch(e) { return ''; }
 }
 
-// A validade é calculada localmente a partir do perfil lido do Firestore.
-// O usuário não precisa (e não pode) alterar o próprio status administrativo.
-function _acessoExpirado(perfil) {
-  const expiraEm = Number(perfil && perfil.acessoExpiraEm);
-  return Number.isFinite(expiraEm) && expiraEm > 0 && expiraEm <= Date.now();
-}
-
+// Acesso permanente: campos de expiração legados não limitam contas ativadas.
+// Perfil sem status explícito nunca recebe acesso por padrão.
 function _statusAcessoEfetivo(perfil) {
-  const status = perfil && perfil.status ? perfil.status : 'ativo';
-  return status === 'ativo' && _acessoExpirado(perfil) ? 'pendente' : status;
+  return perfil && typeof perfil.status === 'string' ? perfil.status : 'pendente';
 }
 
 function _verificarPinNaEntrada() {
@@ -2394,9 +2587,10 @@ function _pinVerificar() {
     (async function() {
       try {
         var uid = localStorage.getItem('map_uid_v1');
-        if (uid && window._fb) {
-          var perfilAtual = await window._fb.carregarPerfilPorUid(uid);
-          var st = _statusAcessoEfetivo(perfilAtual);
+        if (!uid || !window._fb) throw new Error('Sessão não disponível.');
+        var perfilAtual = await window._fb.carregarPerfilPorUid(uid);
+        if (!perfilAtual) throw new Error('Não foi possível confirmar o perfil no Firestore.');
+        var st = _statusAcessoEfetivo(perfilAtual);
           if (st === 'pendente') {
             if (screen) screen.style.display = 'none';
             _mostrarTelaPendente(perfilAtual.nome || '');
@@ -2416,14 +2610,15 @@ function _pinVerificar() {
             setTimeout(function() { location.reload(); }, 2500);
             return;
           }
-          // Atualizar status local com o do servidor
-          if (perfilAtual) {
-            var pLocal = _lsGet('map_perfil_v1', {});
-            pLocal.status = st;
-            _lsSet('map_perfil_v1', pLocal);
-          }
-        }
-      } catch(e) { /* sem rede — deixa entrar offline, será verificado online depois */ }
+        // Atualizar status local somente após confirmação do servidor.
+        var pLocal = _lsGet('map_perfil_v1', {});
+        pLocal.status = st;
+        _lsSet('map_perfil_v1', pLocal);
+      } catch(e) {
+        if (screen) screen.style.display = 'none';
+        _mostrarTelaFalhaAcesso(e && e.message ? e.message : '');
+        return;
+      }
       _mostrarApp();
       if (screen) { screen.style.animation = 'pinShake 0s'; screen.style.opacity = '0'; screen.style.transition = 'opacity 0.3s'; setTimeout(() => { screen.style.display = 'none'; screen.style.opacity = ''; screen.style.transition = ''; }, 300); }
     })();
@@ -2448,6 +2643,110 @@ function _pinVerificar() {
 }
 
 // ── Init ─────────────────────────────────────────────────────────────────────
+
+  function _mostrarTelaFalhaAcesso(motivo) {
+    var existente = document.getElementById('mm-acesso-falha-overlay');
+    if (existente) existente.remove();
+    var overlay = document.createElement('div');
+    overlay.id = 'mm-acesso-falha-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100000003;background:#080d1a;display:flex;align-items:center;justify-content:center;padding:22px;box-sizing:border-box;color:#fff;font-family:inherit;';
+    overlay.innerHTML =
+      '<div style="width:100%;max-width:360px;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">'
+      + '<div style="font-size:21px;font-weight:900;">Não foi possível confirmar o acesso</div>'
+      + '<div style="font-size:13px;line-height:1.6;color:rgba(255,255,255,.62);">Por segurança, o aplicativo continuará bloqueado até confirmar sua conta com o Firestore.</div>'
+      + '<div id="mm-acesso-falha-detalhe" style="font-size:11px;color:rgba(255,255,255,.35);"></div>'
+      + '<button id="mm-acesso-falha-tentar" type="button" style="width:100%;padding:14px;border:0;border-radius:12px;background:#6366f1;color:#fff;font-size:13px;font-weight:900;">Tentar novamente</button>'
+      + '<button id="mm-acesso-falha-sair" type="button" style="padding:8px 12px;border:0;background:transparent;color:rgba(255,255,255,.45);font-size:12px;">Sair</button>'
+      + '</div>';
+    document.body.appendChild(overlay);
+    var detalhe = document.getElementById('mm-acesso-falha-detalhe');
+    if (detalhe && motivo) detalhe.textContent = String(motivo).slice(0, 100);
+    document.getElementById('mm-acesso-falha-tentar').addEventListener('click', function() {
+      overlay.remove();
+      location.reload();
+    });
+    document.getElementById('mm-acesso-falha-sair').addEventListener('click', function() {
+      try { window._fb.sessaoEncerrar(); } catch(e) {}
+      localStorage.removeItem('map_perfil_v1');
+      localStorage.removeItem('map_uid_v1');
+      sessionStorage.setItem('map_skip_splash', '1');
+      location.reload();
+    });
+  }
+
+  function _mostrarTelaBloqueada(status) {
+    var existente = document.getElementById('mm-conta-bloqueada-overlay');
+    if (existente) existente.remove();
+    var overlay = document.createElement('div');
+    overlay.id = 'mm-conta-bloqueada-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100000003;background:#080d1a;display:flex;align-items:center;justify-content:center;padding:22px;box-sizing:border-box;color:#fff;font-family:inherit;';
+    overlay.innerHTML =
+      '<div style="width:100%;max-width:360px;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">'
+      + '<div style="font-size:21px;font-weight:900;">' + (status === 'banido' ? 'Conta banida' : 'Conta bloqueada') + '</div>'
+      + '<div style="font-size:13px;line-height:1.6;color:rgba(255,255,255,.62);">' + (status === 'banido' ? 'Esta conta foi banida permanentemente.' : 'O acesso está bloqueado até que o administrador desbloqueie a conta.') + '</div>'
+      + '<button id="mm-conta-bloqueada-sair" type="button" style="width:100%;padding:14px;border:1px solid rgba(255,255,255,.12);border-radius:12px;background:rgba(255,255,255,.05);color:#fff;font-size:13px;font-weight:800;">Sair</button>'
+      + '</div>';
+    document.body.appendChild(overlay);
+    document.getElementById('mm-conta-bloqueada-sair').addEventListener('click', function() {
+      try { window._fb.sessaoEncerrar(); } catch(e) {}
+      localStorage.removeItem('map_perfil_v1');
+      localStorage.removeItem('map_uid_v1');
+      sessionStorage.setItem('map_skip_splash', '1');
+      location.reload();
+    });
+  }
+
+  function _mostrarTelaPendente(nomeUsuario) {
+    var existente = document.getElementById('mm-ativacao-overlay');
+    if (existente) existente.remove();
+    document.body.classList.add('auth-pending');
+    var overlay = document.createElement('div');
+    overlay.id = 'mm-ativacao-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100000002;background:#080d1a;display:flex;align-items:center;justify-content:center;padding:22px;box-sizing:border-box;color:#fff;font-family:inherit;';
+    overlay.innerHTML =
+      '<div style="width:100%;max-width:390px;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center;">'
+      + '<div style="width:62px;height:62px;border-radius:20px;background:rgba(99,102,241,.15);display:flex;align-items:center;justify-content:center;font-size:28px;">🔐</div>'
+      + '<div style="font-size:22px;font-weight:900;">Ativação da conta</div>'
+      + '<div style="font-size:13px;line-height:1.6;color:rgba(255,255,255,.62);">Olá, ' + String(nomeUsuario || 'músico').replace(/[&<>"']/g, '') + '. Insira a chave de acesso enviada pelo administrador para liberar sua conta.</div>'
+      + '<input id="mm-ativacao-chave" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="48" placeholder="Cole sua chave de acesso" style="width:100%;box-sizing:border-box;padding:15px;border-radius:13px;border:1px solid rgba(148,163,184,.28);background:#111827;color:#fff;font:600 14px monospace;letter-spacing:1px;text-align:center;outline:none;">'
+      + '<div id="mm-ativacao-erro" role="status" style="min-height:18px;font-size:12px;color:#f87171;"></div>'
+      + '<button id="mm-ativacao-validar" type="button" style="width:100%;padding:15px;border:0;border-radius:13px;background:#6366f1;color:#fff;font-size:14px;font-weight:900;">Validar chave e entrar</button>'
+      + '<button id="mm-ativacao-sair" type="button" style="padding:8px 12px;border:0;background:transparent;color:rgba(255,255,255,.48);font-size:12px;">Sair da conta</button>'
+      + '</div>';
+    document.body.appendChild(overlay);
+    var input = document.getElementById('mm-ativacao-chave');
+    var btn = document.getElementById('mm-ativacao-validar');
+    var erro = document.getElementById('mm-ativacao-erro');
+    btn.addEventListener('click', async function() {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = 'Validando...';
+      erro.textContent = '';
+      try {
+        await window._fb.resgatarChave(input.value);
+        var perfilLocal = _lsGet('map_perfil_v1', {});
+        perfilLocal.status = 'ativo';
+        _lsSet('map_perfil_v1', perfilLocal);
+        overlay.remove();
+        _mostrarApp();
+        _verificarPinNaEntrada();
+      } catch(e) {
+        erro.textContent = e && e.message ? e.message : 'Não foi possível validar a chave.';
+        btn.disabled = false;
+        btn.textContent = 'Validar chave e entrar';
+      }
+    });
+    input.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter') btn.click();
+    });
+    document.getElementById('mm-ativacao-sair').addEventListener('click', function() {
+      try { window._fb.sessaoEncerrar(); } catch(e) {}
+      localStorage.removeItem('map_perfil_v1');
+      localStorage.removeItem('map_uid_v1');
+      sessionStorage.setItem('map_skip_splash', '1');
+      location.reload();
+    });
+  }
 
   function _mostrarApp() {
     document.body.classList.remove('auth-pending');
@@ -2565,6 +2864,13 @@ async function obFazerLogin() {
     // ── BLOQUEIO: verificar status antes de dar acesso ──
     const statusConta = _statusAcessoEfetivo(perfil);
     if (statusConta === 'pendente') {
+      // Preserva o perfil e o UID localmente, sem abrir o aplicativo.
+      const pinPendente = _lsGet('map_perfil_v1', {}).pin || '';
+      _lsSet('map_perfil_v1', Object.assign({}, perfil, {
+        uid: uid,
+        pin: perfil.pin || pinPendente
+      }));
+      localStorage.setItem('map_uid_v1', uid);
       if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; }
       _mostrarTelaPendente(perfil.nome);
       return;
@@ -2938,41 +3244,39 @@ document.addEventListener('DOMContentLoaded', async function() {
     if (splash) splash.classList.add('exit');
 
     if (perfil.nome && perfil.nome.trim().length >= 2) {
-      // Utilizador registado — mostra app e aguarda splash terminar antes do PIN
-      _mostrarApp();
+      // O app permanece oculto até confirmar sessão e status no Firestore.
       const ov = document.getElementById('onboarding-overlay');
       if (ov) ov.remove();
-      // Atualiza badge/painel com notificacoes ja salvas no localStorage
-      // (sem esperar Firebase — corrige sino zerado ao recarregar o app)
-      setTimeout(function() {
-        if (typeof atualizarBadge === 'function') atualizarBadge();
-        if (typeof renderNotifPanel === 'function') renderNotifPanel();
-      }, 300);
-      setTimeout(function() { _verificarPinNaEntrada(); }, 750);
-      // Verificar status em background (sem bloquear UI)
-      // Se bloqueado/banido, fecha o app e mostra mensagem
       (async function() {
         try {
           var uid2 = localStorage.getItem('map_uid_v1');
-          if (!uid2 || !window._fb) return;
+          if (!uid2 || !window._fb) throw new Error('Sessão não disponível.');
+          await window._fb.sessaoRestaurar();
+          if (window._fb.sessaoUid() !== uid2) throw new Error('Não foi possível confirmar a sessão.');
           var pf2 = await window._fb.carregarPerfilPorUid(uid2);
-          if (!pf2) return;
+          if (!pf2) throw new Error('Não foi possível carregar o perfil da conta.');
           var st2 = _statusAcessoEfetivo(pf2);
           if (st2 === 'pendente') {
-            _mostrarTelaPendente(pf2.nome || '');
+            _mostrarTelaPendente(pf2.nome || perfil.nome || '');
             return;
           }
           if (st2 === 'banido' || st2 === 'bloqueado') {
-            localStorage.removeItem('map_perfil_v1');
-            localStorage.removeItem('map_uid_v1');
-            var m2 = st2 === 'banido'
-              ? 'Esta conta foi banida permanentemente.'
-              : 'Esta conta está temporariamente bloqueada.';
-            showToast(m2, 'error');
-            sessionStorage.setItem('map_skip_splash', '1');
-            location.reload();
+            _mostrarTelaBloqueada(st2);
+            return;
           }
-        } catch(e) {}
+          if (st2 !== 'ativo') throw new Error('O status da conta não permite acesso.');
+          var pLocal2 = _lsGet('map_perfil_v1', {});
+          pLocal2.status = 'ativo';
+          _lsSet('map_perfil_v1', pLocal2);
+          _mostrarApp();
+          setTimeout(function() {
+            if (typeof atualizarBadge === 'function') atualizarBadge();
+            if (typeof renderNotifPanel === 'function') renderNotifPanel();
+            _verificarPinNaEntrada();
+          }, 300);
+        } catch(e) {
+          _mostrarTelaFalhaAcesso(e && e.message ? e.message : '');
+        }
       })();
     } else {
       // Novo utilizador ou perfil incompleto — onboarding entra junto com saída do splash
@@ -9249,10 +9553,14 @@ let perfilFotoBase64 = null; // foto atual em edição
     try {
       var uid = localStorage.getItem('map_uid_v1');
       if (!uid) return;
-      if (!window._fb) return;
+      if (!window._fb) throw new Error('Serviço de autenticação indisponível.');
       var pf = await window._fb.carregarPerfilPorUid(uid);
-      if (!pf) return;
-      var st = pf.status || 'ativo';
+      if (!pf) throw new Error('Não foi possível confirmar o perfil no Firestore.');
+      var st = _statusAcessoEfetivo(pf);
+      if (st === 'pendente') {
+        _mostrarTelaPendente(pf.nome || '');
+        return;
+      }
       if (st === 'banido' || st === 'bloqueado') {
         localStorage.removeItem('map_perfil_v1');
         localStorage.removeItem('map_uid_v1');
@@ -9264,8 +9572,11 @@ let perfilFotoBase64 = null; // foto atual em edição
           sessionStorage.setItem('map_skip_splash', '1');
           location.reload();
         }, 2000);
+        return;
       }
+      if (st !== 'ativo') throw new Error('O status da conta não permite acesso.');
     } catch(e) {
+      _mostrarTelaFalhaAcesso(e && e.message ? e.message : '');
     } finally {
       _checarStatusEmAndamento = false; // libera guard em qualquer caso
     }
@@ -10510,35 +10821,40 @@ async function criarSala() {
   const estado = capturarEstado();
 
   let ok = false;
+  let erroCriacao = 'rede';
+  let resultadoSalaStatus = null;
+  let resultadoSalaDetalhe = null;
   let colisao = false;
   try {
-    // Tenta novos códigos apenas quando confirma que outro anfitrião
-    // ocupou o código. Falha de rede/permissão não vira falso retry.
+    // A gravação atômica informa colisão sem consultar salas de terceiros.
     for (let tentativa = 0; tentativa < 5; tentativa++) {
       code = gerarCodigo4();
       document.getElementById('criar-status').innerText =
         tentativa ? 'Código ocupado. Tentando outro (' + (tentativa + 1) + '/5)...' : 'Criando sala...';
-
-      ok = await window._fb.criarSalaFb(code, uid, perfil.nome || 'Host', estado);
+      const resultado = await window._fb.criarSalaFb(code, uid, perfil.nome || 'Host', estado);
+      ok = !!(resultado && resultado.ok);
       if (ok) break;
-
-      const verificacao = await window._fb.verificarSalaReconexao(code, uid);
-      if (verificacao && verificacao.status === 'outro_host') {
-        colisao = true;
-        continue;
-      }
-      // Ausente, erro de rede ou permissão: não assumir que foi colisão.
+      erroCriacao = resultado && resultado.erro || 'rede';
+      resultadoSalaStatus = resultado && resultado.httpStatus;
+      resultadoSalaDetalhe = resultado && resultado.detalhe;
+      if (erroCriacao === 'colisao') { colisao = true; continue; }
       break;
     }
   } catch(e) {
+    erroCriacao = 'rede';
+    resultadoSalaDetalhe = String(e && e.message || 'Falha inesperada').slice(0, 160);
     if (window._DEBUG) console.error('criarSala exception:', e);
   }
   if (!ok) {
     const msg = !navigator.onLine
       ? 'Sem internet. Liga a rede e tenta novamente.'
-      : colisao
-        ? 'Não foi possível encontrar um código livre agora. Tente novamente.'
-        : 'Não foi possível criar a sala. Verifique a conexão e sua conta.';
+      : erroCriacao === 'permissao'
+        ? 'O Firebase recusou a criação da sala (autenticação ou regras).'
+        : erroCriacao === 'firebase'
+          ? 'Firebase HTTP ' + (resultadoSalaStatus || '—') + ': ' + (resultadoSalaDetalhe || 'erro retornado pelo Firestore')
+        : colisao
+          ? 'Não foi possível encontrar um código livre agora. Tente novamente.'
+          : 'Falha de comunicação com o Firebase ao criar a sala. Tente novamente.';
     document.getElementById('criar-status').innerText = msg;
     showToast(msg);
     el.classList.remove('loading');
@@ -10570,6 +10886,8 @@ async function criarSala() {
   if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
   _salaOnlineTimer = setInterval(async () => {
     if (!isHost || !myRoomCode) { clearInterval(_salaOnlineTimer); return; }
+    // Renova o sinal do anfitrião usando o horário do servidor.
+    await window._fb.renovarHostSala(myRoomCode, uid);
     // Broadcast de estado: só em foreground (economiza dados)
     if (!window._appPaused) {
       broadcastEstado();
@@ -10980,24 +11298,31 @@ async function _sairDaSala() {
 // ── Encerrar sala (host) ─────────────────────────────────────────────────────
 async function encerrarSala() {
   try {
-  if (!isHost) return;
-  if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
-  clearInterval(_salaOnlineTimer);
-  if (_salaViewerTimer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; }
-  if (myRoomCode && _fbReady && window._fb) {
-    await window._fb.encerrarSala(myRoomCode);
-  }
-  isHost = false;
-  window._emSala = false;
-  _viewersOnline = {};
-  myRoomCode = null;
-  _salaAvisos = [];
-  var chatWrap = document.getElementById('sala-chat-host-wrap');
-  if (chatWrap) chatWrap.style.display = 'none';
-  atualizarSyncBar();
-  atualizarLetreiroDrumCam();
-  showToast('Sala encerrada');
-
+    if (!isHost) return;
+    const codigo = myRoomCode;
+    if (!codigo || !_fbReady || !window._fb) {
+      showToast('Não foi possível confirmar o encerramento da sala.');
+      return;
+    }
+    // A interface só muda depois da confirmação do Firestore.
+    const encerrada = await window._fb.encerrarSala(codigo);
+    if (!encerrada) {
+      showToast('Não foi possível encerrar a sala. Verifique a conexão e tente novamente.');
+      return;
+    }
+    if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
+    if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
+    if (_salaViewerTimer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; }
+    isHost = false;
+    window._emSala = false;
+    _viewersOnline = {};
+    myRoomCode = null;
+    _salaAvisos = [];
+    var chatWrap = document.getElementById('sala-chat-host-wrap');
+    if (chatWrap) chatWrap.style.display = 'none';
+    atualizarSyncBar();
+    atualizarLetreiroDrumCam();
+    showToast('Sala encerrada');
   } catch(e) {
     showToast('Erro ao encerrar sala.');
   }
@@ -14813,6 +15138,7 @@ function deleteSongBiblioteca(id, e) {
   var overlay = document.createElement('div');
   overlay.setAttribute('data-confirm-modal', '1');
   overlay.style.cssText = _overlayBg();
+  overlay.style.zIndex = '100000001'; // Confirmação acima do painel ADM.
   // Fecha ao clicar no backdrop (fora do box)
   overlay.addEventListener('click', function(ev) { if (ev.target === overlay) { ev.preventDefault(); overlay.remove(); _antiGhostClick(); } });
   overlay.addEventListener('touchend', function(ev) { if (ev.target === overlay) { ev.preventDefault(); overlay.remove(); _antiGhostClick(); } });
@@ -17596,9 +17922,12 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
       throw new Error('Estado de sala não reconhecido.');
     }
 
-    // criarSalaFb faz nova leitura protegida antes de gravar: se outro host
-    // ocupar o código entre a verificação e a gravação, a operação é recusada.
-    const ok = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
+    // Sala própria ativa: renova o sinal e os dados sem tentar recriar o documento.
+    // Sala ausente: cria com precondição atômica para impedir colisão de código.
+    const resultadoSala = verificacao.status === 'propria'
+      ? await window._fb.reativarSalaFb(savedCode, uid, perfil.nome || 'Host', estado)
+      : await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
+    const ok = !!(resultadoSala && resultadoSala.ok);
 
     if (ok) {
       isHost = true;
@@ -17614,8 +17943,14 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
         if (!isHost || !myRoomCode) { clearInterval(_salaOnlineTimer); return; }
         if (!window._appPaused) broadcastEstado();
       }, 15000);
-    } else {
+    } else if (resultadoSala && resultadoSala.erro === 'rede' && tentativa < 5) {
       await _reconectarHostFirebase(savedCode, el, st, tentativa + 1);
+    } else {
+      isHost = false;
+      myRoomCode = null;
+      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+      if (st) st.innerText = 'Não foi possível reativar esta sala. Crie uma nova sala.';
+      showToast('A sala não pôde ser reativada. Crie uma nova sala.');
     }
   } catch(e) {
     await _reconectarHostFirebase(savedCode, el, st, tentativa + 1);
@@ -21700,21 +22035,21 @@ function admAbrirAcao(u) {
   var badge = el('adm-acao-badge');
   if (badge) { badge.textContent = sc.label; badge.style.cssText = 'font-size:9px;font-weight:900;padding:4px 10px;border-radius:12px;letter-spacing:0.5px;flex-shrink:0;background:'+sc.bg+';color:'+sc.color+';'; }
 
-  // Expiração
-  var expEl = el('adm-btn-renovar-sub');
-  if (expEl && u.acessoExpiraEm) {
-    var dias = Math.ceil((u.acessoExpiraEm - Date.now()) / 86400000);
-    expEl.textContent = dias > 0 ? 'Expira em ' + dias + ' dia' + (dias !== 1 ? 's' : '') : 'Expirado!';
+  var isPendente = status === 'pendente';
+  var isBloqueado = status === 'bloqueado';
+  var isBanido = status === 'banido';
+  if (el('adm-btn-liberar')) el('adm-btn-liberar').style.display = isPendente ? 'flex' : 'none';
+  if (el('adm-btn-bloquear')) {
+    el('adm-btn-bloquear').style.display = isBanido ? 'none' : 'flex';
+    var tituloBloqueio = el('adm-btn-bloquear-titulo');
+    var subtituloBloqueio = el('adm-btn-bloquear-sub');
+    if (tituloBloqueio) tituloBloqueio.textContent = isBloqueado ? 'Desbloquear usuário' : 'Bloquear usuário';
+    if (subtituloBloqueio) subtituloBloqueio.textContent = isBloqueado
+      ? 'Restaura o acesso permanente já concedido'
+      : 'Bloqueia o acesso até o administrador desbloquear';
   }
-
-  var isBanOuBloq = (status === 'banido' || status === 'bloqueado');
-  var isPendente  = (status === 'pendente');
-  var isAtivo     = (status === 'ativo');
-
-  if (el('adm-btn-liberar'))    el('adm-btn-liberar').style.display    = isPendente           ? 'flex' : 'none';
-  if (el('adm-btn-renovar'))    el('adm-btn-renovar').style.display    = isAtivo              ? 'flex' : 'none';
-  if (el('adm-btn-bloquear'))   el('adm-btn-bloquear').style.display   = (status !== 'bloqueado' && status !== 'banido') ? 'flex' : 'none';
-  if (el('adm-btn-desbloquear'))el('adm-btn-desbloquear').style.display = isBanOuBloq          ? 'flex' : 'none';
+  if (el('adm-btn-renovar')) el('adm-btn-renovar').style.display = 'none';
+  if (el('adm-btn-desbloquear')) el('adm-btn-desbloquear').style.display = 'none';
   var m = el('modal-adm-acao');
   if (m) m.style.display = 'flex';
 }
@@ -21723,6 +22058,23 @@ function admFecharAcao() {
   var m = document.getElementById('modal-adm-acao');
   if (m) m.style.display = 'none';
   _admSelected = null;
+}
+
+// Helpers visuais compartilhados pelos modais. Mantidos no escopo global clássico.
+function _overlayBg() {
+  return 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(3,6,15,0.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);z-index:100020;box-sizing:border-box;';
+}
+function _boxBg(extra) {
+  return 'background:#111827;border:1px solid rgba(255,255,255,0.10);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,0.55);box-sizing:border-box;' + (extra || '');
+}
+function _overlayBgBottom() {
+  return 'position:fixed;inset:0;display:flex;align-items:flex-end;justify-content:center;padding:12px;background:rgba(3,6,15,0.82);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);z-index:100020;box-sizing:border-box;';
+}
+function _boxBgBottom(extra) {
+  return 'width:100%;max-height:90vh;overflow:auto;background:#111827;border:1px solid rgba(255,255,255,0.10);border-radius:20px 20px 12px 12px;box-shadow:0 20px 60px rgba(0,0,0,0.55);box-sizing:border-box;' + (extra || '');
+}
+function _txtColor() {
+  return '#ffffff';
 }
 
 function _admMsgFechar() {
@@ -21738,6 +22090,7 @@ function admAbrirMensagem() {
   var overlay = document.createElement('div');
   overlay.id = '_admMsgOverlay';
   overlay.style.cssText = _overlayBgBottom().replace('100020','100030');
+  overlay.style.zIndex = '100000002'; // Acima do painel ADM e da confirmação.
 
   // Sanitiza nome para evitar XSS no innerHTML
   var _nomeAdmSafe = (nome||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -21800,67 +22153,121 @@ async function admEnviarMensagem(uid) {
   }
 }
 
+function admAbrirGerarChave() {
+  var u = _admSelected;
+  if (!u || !u.uid || !window._fb) return;
+  var overlay = document.createElement('div');
+  overlay.id = '_adm-chave-overlay';
+  overlay.style.cssText = _overlayBg();
+  overlay.style.zIndex = '100000002';
+  overlay.innerHTML =
+    '<div style="' + _boxBg('padding:22px 18px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:14px;') + '">'
+    + '<div style="font-size:16px;font-weight:900;color:#fff;">Chave de acesso</div>'
+    + '<div style="font-size:12px;line-height:1.6;color:rgba(255,255,255,.58);">Será criada uma chave exclusiva para <b style="color:#fff;">' + String(u.nome || 'este usuário').replace(/[&<>"']/g, '') + '</b>. A chave anterior, se existir, deixará de funcionar.</div>'
+    + '<div id="_adm-chave-resultado" style="display:none;flex-direction:column;gap:10px;">'
+    + '<div style="font-size:11px;color:#fbbf24;">Copie agora. Por segurança, a chave não será exibida novamente.</div>'
+    + '<div id="_adm-chave-valor" style="padding:13px;border-radius:10px;background:#080d1a;border:1px solid rgba(255,255,255,.12);color:#fff;font:600 12px monospace;overflow-wrap:anywhere;user-select:all;text-align:center;"></div>'
+    + '<button id="_adm-chave-copiar" type="button" style="padding:12px;border:0;border-radius:10px;background:#0a9e6e;color:#fff;font-weight:900;">Copiar chave</button>'
+    + '</div>'
+    + '<div id="_adm-chave-erro" style="min-height:16px;font-size:11px;color:#f87171;"></div>'
+    + '<div style="display:flex;gap:10px;">'
+    + '<button id="_adm-chave-cancelar" type="button" style="flex:1;padding:12px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);color:rgba(255,255,255,.6);font-weight:700;">Fechar</button>'
+    + '<button id="_adm-chave-gerar" type="button" style="flex:1;padding:12px;border:0;border-radius:10px;background:#0a9e6e;color:#fff;font-weight:900;">Gerar chave</button>'
+    + '</div></div>';
+  document.body.appendChild(overlay);
+  var btnGerar = document.getElementById('_adm-chave-gerar');
+  var erro = document.getElementById('_adm-chave-erro');
+  var resultado = document.getElementById('_adm-chave-resultado');
+  var valor = document.getElementById('_adm-chave-valor');
+  document.getElementById('_adm-chave-cancelar').onclick = function(){ overlay.remove(); };
+  btnGerar.onclick = async function() {
+    if (btnGerar.disabled) return;
+    btnGerar.disabled = true;
+    btnGerar.textContent = 'Gerando...';
+    erro.textContent = '';
+    try {
+      var resposta = await window._fb.admGerarChave(u.uid);
+      if (!resposta || !resposta.ok || !resposta.chave) throw new Error('O Firebase não confirmou a geração.');
+      valor.textContent = resposta.chave;
+      resultado.style.display = 'flex';
+      btnGerar.style.display = 'none';
+      var copiar = document.getElementById('_adm-chave-copiar');
+      copiar.onclick = async function() {
+        try {
+          await navigator.clipboard.writeText(resposta.chave);
+          copiar.textContent = 'Chave copiada';
+        } catch(e) {
+          var area = document.createElement('textarea');
+          area.value = resposta.chave;
+          area.style.position = 'fixed';
+          area.style.opacity = '0';
+          document.body.appendChild(area);
+          area.select();
+          var ok = document.execCommand('copy');
+          area.remove();
+          copiar.textContent = ok ? 'Chave copiada' : 'Selecione e copie a chave';
+        }
+      };
+      u.chaveAtivacaoId = 'gerada';
+      showToast('Chave criada. Copie e envie ao usuário.', 'success');
+    } catch(e) {
+      erro.textContent = e && e.message ? e.message : 'Falha ao gerar a chave.';
+      btnGerar.disabled = false;
+      btnGerar.textContent = 'Tentar novamente';
+    }
+  };
+}
+
 function admAcao(tipo) {
   var u = _admSelected;
   if (!u || !u.uid) return;
-  if (['liberar', 'renovar', 'bloquear', 'desbloquear'].indexOf(tipo) === -1) {
+  if (tipo === 'liberar') {
+    admAbrirGerarChave();
+    return;
+  }
+  if (tipo === 'alternar-bloqueio') {
+    tipo = u.status === 'bloqueado' ? 'desbloquear' : 'bloquear';
+  }
+  if (['bloquear', 'desbloquear'].indexOf(tipo) === -1) {
     showToast('Ação administrativa indisponível.', 'error');
+    return;
+  }
+  if (tipo === 'desbloquear' && u.status !== 'bloqueado') {
+    showToast('Somente uma conta bloqueada pode ser desbloqueada.', 'error');
     return;
   }
   var nomeU = '@' + (u.nomeUsuario || u.nome || 'usuario');
   var cfg = {
-    liberar:     { titulo: 'Liberar acesso', msg: 'Ativar ' + nomeU + ' por 35 dias?', cor: '#0A9E6E' },
-    renovar:     { titulo: 'Renovar acesso', msg: 'Renovar o acesso de ' + nomeU + ' por mais 35 dias?', cor: '#8b7cf6' },
-    bloquear:    { titulo: 'Bloquear usuário', msg: 'Bloquear ' + nomeU + '? O acesso será impedido até a restauração.', cor: '#ffaa00' },
-    desbloquear: { titulo: 'Restaurar acesso', msg: 'Restaurar o acesso de ' + nomeU + '? A validade será renovada por 35 dias.', cor: '#0A9E6E' }
+    bloquear: { titulo: 'Bloquear usuário', msg: 'Bloquear ' + nomeU + '? O acesso ficará impedido até o administrador desbloquear.', cor: '#ffaa00' },
+    desbloquear: { titulo: 'Desbloquear usuário', msg: 'Restaurar o acesso permanente de ' + nomeU + '? Nenhuma nova chave será criada.', cor: '#0A9E6E' }
   };
   var c = cfg[tipo];
   var overlay = document.createElement('div');
   overlay.style.cssText = _overlayBg();
+  overlay.style.zIndex = '100000001';
   overlay.innerHTML =
     '<div style="' + _boxBg('padding:24px 20px;width:100%;max-width:320px;display:flex;flex-direction:column;gap:14px;') + '">'
-  + '<div style="font-size:15px;font-weight:900;color:#fff;">' + c.titulo + '</div>'
-  + '<div style="font-size:13px;color:rgba(255,255,255,0.5);line-height:1.5;">' + c.msg + '</div>'
-  + '<div style="display:flex;gap:10px;margin-top:4px;">'
-  + '<button id="_adm-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>'
-  + '<button id="_adm-confirm" style="flex:2;padding:12px;border-radius:12px;background:' + c.cor + ';border:none;color:#fff;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Confirmar</button>'
-  + '</div></div>';
+    + '<div style="font-size:15px;font-weight:900;color:#fff;">' + c.titulo + '</div>'
+    + '<div style="font-size:13px;color:rgba(255,255,255,0.5);line-height:1.5;">' + c.msg + '</div>'
+    + '<div style="display:flex;gap:10px;margin-top:4px;">'
+    + '<button id="_adm-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;">Cancelar</button>'
+    + '<button id="_adm-confirm" style="flex:2;padding:12px;border-radius:12px;background:' + c.cor + ';border:none;color:#fff;font-size:12px;font-weight:900;">Confirmar</button>'
+    + '</div></div>';
   document.body.appendChild(overlay);
-  document.getElementById('_adm-cancel').onclick = function() { overlay.remove(); };
+  document.getElementById('_adm-cancel').onclick = function(){ overlay.remove(); };
   document.getElementById('_adm-confirm').onclick = async function() {
     var btn = this;
     if (btn.disabled) return;
     btn.disabled = true;
     btn.textContent = 'Processando...';
     try {
-      if (!window._fb) throw new Error('Firebase indisponível.');
-      var ok = false;
-      if (tipo === 'liberar' || tipo === 'renovar' || tipo === 'desbloquear') {
-        var expira = Date.now() + (35 * 24 * 3600 * 1000);
-        ok = await window._fb.admSetAcesso(u.uid, 'ativo', expira);
-      } else {
-        ok = await window._fb.admSetStatus(u.uid, 'bloqueado');
-      }
-      if (!ok) {
-        btn.disabled = false;
-        btn.textContent = 'Tentar novamente';
-        showToast('Não foi possível atualizar. Confira a sessão administrativa e as regras do Firestore.', 'error');
-        return;
-      }
+      var novoStatus = tipo === 'bloquear' ? 'bloqueado' : 'ativo';
+      var ok = await window._fb.admSetStatus(u.uid, novoStatus);
+      if (!ok) throw new Error('O Firestore não autorizou a alteração. Verifique as regras e a sessão ADM.');
       await admCarregar();
-      if (tipo === 'liberar' || tipo === 'renovar' || tipo === 'desbloquear') {
-        var notifId = 'adm_cadastro_pendente_' + u.uid;
-        if (typeof notificacoes !== 'undefined') {
-          notificacoes = notificacoes.filter(function(n){ return n.id !== notifId; });
-          salvarNotifs(); renderNotifPanel(); atualizarBadge();
-        }
-      }
       overlay.remove();
       admFecharAcao();
-      var expData = new Date(Date.now() + (35 * 24 * 3600 * 1000)).toLocaleDateString('pt-BR');
-      showToast(tipo === 'liberar' ? 'Acesso liberado até ' + expData :
-        tipo === 'desbloquear' ? 'Acesso restaurado até ' + expData :
-        tipo === 'renovar' ? 'Acesso renovado até ' + expData : 'Usuário bloqueado', 'success');
+      showToast(tipo === 'bloquear' ? 'Usuário bloqueado.' : 'Acesso permanente restaurado. Nenhuma chave nova foi criada.', 'success');
     } catch(e) {
       btn.disabled = false;
       btn.textContent = 'Tentar novamente';
@@ -22547,26 +22954,19 @@ async function _fbFazerBackupAgora(btn) {
       <div id="adm-acao-badge" style="font-size:9px;font-weight:900;padding:4px 10px;border-radius:12px;letter-spacing:0.5px;flex-shrink:0;"></div>
     </div>
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
-      <button id="adm-btn-liberar" onclick="admAcao('liberar')"
+      <button id="adm-btn-liberar" data-adm-action="liberar"
         style="display:none;width:100%;padding:13px;border-radius:13px;background:rgba(10,158,110,0.12);border:1.5px solid rgba(10,158,110,0.35);color:#0A9E6E;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;align-items:center;gap:10px;text-align:left;">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        <div><div>Liberar Acesso</div><div style="font-size:10px;opacity:0.6;">Ativa a conta por 35 dias</div></div>
+        <div><div>Gerar chave de acesso</div><div style="font-size:10px;opacity:0.6;">Chave individual, válida uma única vez</div></div>
       </button>
-      <button id="adm-btn-renovar" onclick="admAcao('renovar')"
-        style="display:none;width:100%;padding:13px;border-radius:13px;background:rgba(138,92,246,0.10);border:1.5px solid rgba(138,92,246,0.3);color:#a78bfa;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;align-items:center;gap:10px;text-align:left;">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-        <div><div>Renovar +35 dias</div><div id="adm-btn-renovar-sub" style="font-size:10px;opacity:0.6;">Renova o acesso mensal</div></div>
-      </button>
-      <button id="adm-btn-bloquear" onclick="admAcao('bloquear')"
+
+      <button id="adm-btn-bloquear" data-adm-action="alternar-bloqueio"
         style="width:100%;padding:13px;border-radius:13px;background:rgba(255,170,0,0.08);border:1.5px solid rgba(255,170,0,0.2);color:#ffaa00;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;display:flex;align-items:center;gap:10px;text-align:left;">
-        <div><div>Bloquear temporariamente</div><div style="font-size:10px;opacity:0.6;">Impede acesso até ser restaurado</div></div>
+        <div><div id="adm-btn-bloquear-titulo">Bloquear / Desbloquear</div><div id="adm-btn-bloquear-sub" style="font-size:10px;opacity:0.6;">Controle administrativo permanente</div></div>
       </button>
-      <button id="adm-btn-desbloquear" onclick="admAcao('desbloquear')"
-        style="display:none;width:100%;padding:13px;border-radius:13px;background:rgba(10,158,110,0.08);border:1.5px solid rgba(10,158,110,0.2);color:#0A9E6E;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;align-items:center;gap:10px;text-align:left;">
-        <div><div>Restaurar acesso por 35 dias</div><div style="font-size:10px;opacity:0.6;">Reativa e renova a validade</div></div>
-      </button>
+
     </div>
-    <button id="adm-btn-mensagem" onclick="admAbrirMensagem()"
+    <button id="adm-btn-mensagem" data-adm-action="mensagem"
       style="width:100%;padding:13px;border-radius:13px;background:rgba(100,149,237,0.08);border:1.5px solid rgba(100,149,237,0.25);color:cornflowerblue;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;display:flex;align-items:center;gap:10px;text-align:left;margin-bottom:8px;">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
       <div><div>Enviar mensagem</div><div style="font-size:10px;opacity:0.6;">Aparece nas notificações do usuário</div></div>
@@ -22575,6 +22975,36 @@ async function _fbFazerBackupAgora(btn) {
   </div>
 </div>
 
+
+
+<script>
+/* Liga os controles do modal ADM por listeners diretos, sem depender de onclick inline. */
+(function() {
+  var modal = document.getElementById('modal-adm-acao');
+  if (!modal || modal.getAttribute('data-adm-events-ready') === '1') return;
+  modal.setAttribute('data-adm-events-ready', '1');
+  modal.style.pointerEvents = 'auto';
+  var actions = {
+    liberar: function(){ if (typeof admAcao === 'function') admAcao('liberar'); else throw new Error('Função de chave não carregada.'); },
+    'alternar-bloqueio': function(){ if (typeof admAcao === 'function') admAcao('alternar-bloqueio'); else throw new Error('Função de bloqueio não carregada.'); },
+    mensagem: function(){ if (typeof admAbrirMensagem === 'function') admAbrirMensagem(); else throw new Error('Função de mensagem não carregada.'); }
+  };
+  Object.keys(actions).forEach(function(key) {
+    var btn = modal.querySelector('[data-adm-action="' + key + '"]');
+    if (!btn) return;
+    btn.style.pointerEvents = 'auto';
+    btn.addEventListener('click', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      try { actions[key](); }
+      catch(err) {
+        if (typeof showToast === 'function') showToast('Ação ADM indisponível: ' + (err && err.message ? err.message : 'erro interno'), 'error');
+        else console.error(err);
+      }
+    });
+  });
+})();
+</script>
 
 <style id="adm-user-action-buttons-premium">
   /* Padronização premium restrita aos controles do modal de ações do usuário */
