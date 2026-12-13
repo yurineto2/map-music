@@ -69,7 +69,7 @@ test('acesso permanente ignora campos legados de expiração e exige status expl
   assert.match(source, /return perfil && typeof perfil\.status === 'string' \? perfil\.status : 'pendente'/);
   assert.doesNotMatch(source, /function _acessoExpirado\(perfil\)/);
   assert.doesNotMatch(source, /acessoExpiraEm/);
-  assert.match(source, /const statusConta = _statusAcessoEfetivo\(perfil\)/);
+  assert.match(source, /const statusConta = ehAdminSessao \? 'ativo' : _statusAcessoEfetivo\(perfil\)/);
   assert.match(source, /var st = _statusAcessoEfetivo\(perfilAtual\)/);
   assert.match(source, /var st2 = _statusAcessoEfetivo\(pf2\)/);
   assert.doesNotMatch(source, /admSetStatus\((?:uid|uid2),\s*'pendente'\)/);
