@@ -1448,6 +1448,33 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return { ok: false, erro: 'rede' };
       }
     },
+    async reativarSalaFb(codigo, hostUid, hostNome, estado) {
+      try {
+        const uid = _authSession && _authSession.uid;
+        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\\d{4}$/.test(codigo)) {
+          return { ok: false, erro: 'permissao' };
+        }
+        const existente = await _getComRetry('salas/' + codigo, 2);
+        if (!existente.encontrado || !existente.data) return { ok: false, erro: 'ausente' };
+        if (existente.data.hostUid !== uid) return { ok: false, erro: 'outro_host' };
+        if (existente.data.ativa === false) return { ok: false, erro: 'encerrada' };
+
+        // Atualiza somente uma sala ainda ativa e pertencente ao host.
+        // As regras do Firestore recusam esta renovação se o sinal já expirou.
+        const dados = {
+          hostUid: uid,
+          hostNome: String(hostNome || 'Host').slice(0, 80),
+          estado: JSON.stringify(estado || {}),
+          ativa: true,
+          onlineCount: 1
+        };
+        const ok = await _setServerTimestamp('salas/' + codigo, dados, 'hostUltimoSinal');
+        return ok ? { ok: true } : { ok: false, erro: 'permissao' };
+      } catch(e) {
+        if (window._DEBUG) console.error('reativarSalaFb erro:', e && e.message, e);
+        return { ok: false, erro: 'rede' };
+      }
+    },
     async atualizarEstadoSala(codigo, estado, online, ultimoAviso) {
       try {
         const uid = _authSession && _authSession.uid;
@@ -17689,10 +17716,12 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
       throw new Error('Estado de sala não reconhecido.');
     }
 
-    // criarSalaFb faz nova leitura protegida antes de gravar: se outro host
-    // ocupar o código entre a verificação e a gravação, a operação é recusada.
-    const resultadoCriacao = await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
-    const ok = !!(resultadoCriacao && resultadoCriacao.ok);
+    // Sala própria ativa: renova o sinal e os dados sem tentar recriar o documento.
+    // Sala ausente: cria com precondição atômica para impedir colisão de código.
+    const resultadoSala = verificacao.status === 'propria'
+      ? await window._fb.reativarSalaFb(savedCode, uid, perfil.nome || 'Host', estado)
+      : await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
+    const ok = !!(resultadoSala && resultadoSala.ok);
 
     if (ok) {
       isHost = true;
@@ -17708,8 +17737,14 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
         if (!isHost || !myRoomCode) { clearInterval(_salaOnlineTimer); return; }
         if (!window._appPaused) broadcastEstado();
       }, 15000);
-    } else {
+    } else if (resultadoSala && resultadoSala.erro === 'rede' && tentativa < 5) {
       await _reconectarHostFirebase(savedCode, el, st, tentativa + 1);
+    } else {
+      isHost = false;
+      myRoomCode = null;
+      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
+      if (st) st.innerText = 'Não foi possível reativar esta sala. Crie uma nova sala.';
+      showToast('A sala não pôde ser reativada. Crie uma nova sala.');
     }
   } catch(e) {
     await _reconectarHostFirebase(savedCode, el, st, tentativa + 1);
