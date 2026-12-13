@@ -1495,13 +1495,16 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (sala.ativa === false) return { status: 'encerrada', data: sala };
         if (papel === 'host') {
           if (sala.hostUid !== uid) return { status: 'outro_usuario', data: null };
-          // A própria leitura é autorizada pelo Firestore somente dentro da janela de 5 minutos.
+          // expiraEm é atualizado pelo servidor a cada heartbeat; as regras também
+          // bloqueiam qualquer renovação após os cinco minutos.
+          if (!Number(sala.expiraEm) || Number(sala.expiraEm) <= Date.now()) return { status: 'expirada', data: sala };
           return { status: 'reconectar', data: sala };
         }
         if (papel === 'participante') {
           const p = await _getComRetry('salas/' + codigo + '/participantes/' + uid, 2);
-          if (!p.encontrado || !p.data) return { status: 'expirada', data: sala };
-          // A leitura da presença também é bloqueada pelo Firestore quando o sinal expira.
+          if (!p.encontrado || !p.data || !Number(p.data.expiraEm) || Number(p.data.expiraEm) <= Date.now()) {
+            return { status: 'expirada', data: sala };
+          }
           return { status: 'reconectar', data: sala };
         }
         return { status: 'permissao', data: null };
@@ -10619,9 +10622,10 @@ async function _verificarSalaPendenteReconexao() {
   if (resultado.status === 'erro_rede') return; // não apaga referência por falha temporária
   if (resultado.status !== 'reconectar') {
     if (resultado.status === 'expirada' || resultado.status === 'encerrada' || resultado.status === 'ausente') {
-      if (pendente.papel === 'host') await window._fb.encerrarSala(pendente.codigo).catch(function(){});
-      else await window._fb.sairSalaFb(pendente.codigo, uid).catch(function(){});
-      _limparSalaPendente();
+      const limpou = pendente.papel === 'host'
+        ? await window._fb.encerrarSala(pendente.codigo).catch(function(){ return false; })
+        : await window._fb.sairSalaFb(pendente.codigo, uid).catch(function(){ return false; });
+      if (limpou) _limparSalaPendente();
     }
     return;
   }
@@ -10651,17 +10655,32 @@ function _mostrarConfirmacaoReconexaoSala(pendente, dadosSala) {
   back.style.cssText = 'flex:1;padding:12px 8px;border-radius:11px;background:#0a9e6e;border:0;color:#fff;font-weight:900;';
   later.onclick = async function() {
     later.disabled = true; back.disabled = true;
-    if (pendente.papel === 'host') await window._fb.encerrarSala(pendente.codigo);
-    else await window._fb.sairSalaFb(pendente.codigo, pendente.uid);
+    const limpou = pendente.papel === 'host'
+      ? await window._fb.encerrarSala(pendente.codigo)
+      : await window._fb.sairSalaFb(pendente.codigo, pendente.uid);
+    if (!limpou) {
+      later.disabled = false; back.disabled = false;
+      showToast('Não foi possível limpar a sala. Verifique a conexão e tente novamente.');
+      return;
+    }
     _limparSalaPendente(); overlay.remove();
     showToast('Sessão da sala encerrada.');
   };
   back.onclick = async function() {
     later.disabled = true; back.disabled = true; back.textContent = 'Reconectando…';
     const check = await window._fb.verificarPendenteSala(pendente.codigo, pendente.papel, pendente.uid);
+    if (check.status === 'erro_rede') {
+      later.disabled = false; back.disabled = false; back.textContent = 'Reconectar';
+      showToast('Sem conexão para validar a sala. Tente novamente.');
+      return;
+    }
     if (check.status !== 'reconectar') {
-      overlay.remove(); _limparSalaPendente();
-      showToast('O prazo de reconexão terminou. A sala não está mais disponível.');
+      const limpou = pendente.papel === 'host'
+        ? await window._fb.encerrarSala(pendente.codigo)
+        : await window._fb.sairSalaFb(pendente.codigo, pendente.uid);
+      if (limpou) _limparSalaPendente();
+      overlay.remove();
+      showToast(limpou ? 'O prazo terminou. Os registros temporários foram limpos.' : 'O prazo terminou, mas a limpeza falhou. Tente novamente.');
       return;
     }
     if (pendente.papel === 'host') {
