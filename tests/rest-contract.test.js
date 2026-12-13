@@ -191,12 +191,14 @@ test('disponibilidade de username consulta somente o documento público de reser
   assert.doesNotMatch(fn, /_query\('perfis_publicos'/);
 });
 
-test('reserva de username valida perfis legados e usa criação exclusiva', () => {
+test('reserva de username usa somente documento individual e criação exclusiva', () => {
   const start = source.indexOf('async reservarNomeUsuario(nomeUsuario, uid)');
   const end = source.indexOf('async excluirContaRecemCriada', start);
   const fn = source.slice(start, end);
-  assert.match(fn, /_query\('perfis_publicos'/);
+  assert.doesNotMatch(fn, /_query\('perfis_publicos'/);
+  assert.match(fn, /nomes_usuarios\/.*encodeURIComponent\(t\)/);
   assert.match(fn, /currentDocument: \{ exists: false \}/);
+  assert.match(fn, /t === 'admin'/);
   assert.match(fn, /code: 'TAKEN'/);
   assert.match(fn, /code: 'PERMISSION'/);
   assert.match(fn, /code: 'NETWORK'/);
@@ -249,10 +251,10 @@ test('painel administrativo exige confirmação manual antes de proteger usernam
 });
 
 test('wrapper de transporte autentica todas as chamadas REST de documentos do Firestore', () => {
-  assert.match(source, /function _ftRaw\\(url, opts\\)/);
-  assert.match(source, /async function _ft\\(url, opts\\)/);
+  assert.match(source, /function _ftRaw\(url, opts\)/);
+  assert.match(source, /async function _ft\(url, opts\)/);
   assert.match(source, /isFirestoreDocuments/);
-  assert.match(source, /var token;[\\s\\S]*?_sessionObterToken\\(\\)/);
-  assert.match(source, /Authorization: 'Bearer ' \\+ idToken/);
-  assert.match(source, /resposta\\.status === 401[\\s\\S]*?_sessionRenovar\\(\\)/);
+  assert.match(source, /var token;[\s\S]*?_sessionObterToken\(\)/);
+  assert.match(source, /Authorization: 'Bearer ' \+ idToken/);
+  assert.match(source, /resposta\.status === 401[\s\S]*?_sessionRenovar\(\)/);
 });
