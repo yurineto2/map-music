@@ -104,7 +104,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     });
   }
 
-  function _ft(url, opts) {
+  function _ftRaw(url, opts) {
     var reqOpts = Object.assign({}, opts || {});
     delete reqOpts.signal;
     delete reqOpts.mode; // Remover mode:'cors' — causa preflight que Safari bloqueia
@@ -118,6 +118,36 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       setTimeout(function() { reject(new Error('timeout')); }, timeoutMs);
     });
     return Promise.race([fetchPromise, timeoutPromise]);
+  }
+
+  async function _ft(url, opts) {
+    // Toda chamada à API REST do Firestore usa a sessão Firebase ativa.
+    // Sem sessão, mantém o comportamento anterior para fluxos públicos/locais.
+    var isFirestoreDocuments =
+      (url || '').indexOf('https://firestore.googleapis.com/v1/projects/') === 0 &&
+      (url || '').indexOf('/documents') >= 0;
+    if (!isFirestoreDocuments) return _ftRaw(url, opts);
+
+    var token;
+    try { token = await _sessionObterToken(); }
+    catch(e) { return _ftRaw(url, opts); }
+
+    async function enviar(idToken) {
+      var op = Object.assign({}, opts || {});
+      op.headers = Object.assign({}, op.headers || {}, {
+        Authorization: 'Bearer ' + idToken
+      });
+      return _ftRaw(url, op);
+    }
+
+    var resposta = await enviar(token);
+    if (resposta.status === 401) {
+      try {
+        token = await _sessionRenovar();
+        resposta = await enviar(token);
+      } catch(e) {}
+    }
+    return resposta;
   }
 
   const _BASE = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents';
