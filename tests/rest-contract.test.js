@@ -86,7 +86,7 @@ test('painel administrativo não oferece banimento ou remoção sem fluxo seguro
 
 test('restauração administrativa renova a validade por 35 dias', () => {
   assert.match(source, /tipo === 'liberar' \|\| tipo === 'renovar' \|\| tipo === 'desbloquear'/);
-  assert.match(source, /admSetAcesso\(u\.uid, 'ativo', _35dias\)/);
+  assert.match(source, /var expira = Date\.now\(\) \+ \(35 \* 24 \* 3600 \* 1000\);[\s\S]*?admSetAcesso\(u\.uid, 'ativo', expira\)/);
 });
 
 
@@ -185,7 +185,7 @@ test('rules limit username registry to direct public get and authenticated immut
   const block = rules.slice(start, end);
   assert.match(block, /allow get: if nomeId\.size\(\) >= 2 && nomeId\.size\(\) <= 24/);
   assert.match(block, /allow list: if false/);
-  assert.match(block, /allow create: if signedIn\(\)/);
+  assert.match(block, /allow create: if nomeId\.size\(\) >= 2 && nomeId\.size\(\) <= 24/);
   assert.match(block, /admin\(\) \|\| \(signedIn\(\) && request\.resource\.data\.uid == request\.auth\.uid\)/);
   assert.match(block, /allow update, delete: if false/);
 });
@@ -196,7 +196,7 @@ test('migração de usernames antigos exige admin, valida duplicidades e cria re
   assert.notEqual(start, -1);
   const fn = source.slice(start, end);
   assert.match(fn, /_sessionEhAdmin\(\)/);
-  assert.match(fn, /this\.listarTodosUsuarios\(limite \|\| 200\)/);
+  assert.match(fn, /this\.listarTodosUsuarios\(limite \|\| 200, true\)/);
   assert.match(fn, /user\.nomeUsuario/);
   assert.match(fn, /DUPLICATE_LEGACY/);
   assert.match(fn, /RESERVATION_OWNER_MISMATCH/);
@@ -211,6 +211,6 @@ test('painel administrativo exige confirmação manual antes de proteger usernam
   const end = source.indexOf('async function admCarregar()', start);
   const fn = source.slice(start, end);
   assert.match(fn, /_adminAutorizado\(\)/);
-  assert.match(fn, /confirm\('Proteger os nomes de usuário/);
+  assert.match(fn, /_modalConfirmar\('Proteger nomes de usuário\?/);
   assert.match(fn, /migrarNomesUsuariosLegados\(200\)/);
 });
