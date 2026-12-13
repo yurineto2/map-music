@@ -1442,10 +1442,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           return { ok: false, erro: 'permissao' };
         }
         if (window._DEBUG) console.error('criarSalaFb falhou:', resposta.status, erro);
-        return { ok: false, erro: 'rede' };
+        return { ok: false, erro: 'firebase', httpStatus: resposta.status, detalhe: String(erro.message || erro.status || 'Resposta inesperada do Firestore').slice(0, 240) };
       } catch(e) {
         if (window._DEBUG) console.error('criarSalaFb erro:', e && e.message, e);
-        return { ok: false, erro: 'rede' };
+        return { ok: false, erro: 'rede', detalhe: String(e && e.message || 'Falha de rede ou tempo limite').slice(0, 160) };
       }
     },
     async reativarSalaFb(codigo, hostUid, hostNome, estado) {
@@ -10624,6 +10624,8 @@ async function criarSala() {
 
   let ok = false;
   let erroCriacao = 'rede';
+  let resultadoSalaStatus = null;
+  let resultadoSalaDetalhe = null;
   let colisao = false;
   try {
     // A gravação atômica informa colisão sem consultar salas de terceiros.
@@ -10635,18 +10637,23 @@ async function criarSala() {
       ok = !!(resultado && resultado.ok);
       if (ok) break;
       erroCriacao = resultado && resultado.erro || 'rede';
+      resultadoSalaStatus = resultado && resultado.httpStatus;
+      resultadoSalaDetalhe = resultado && resultado.detalhe;
       if (erroCriacao === 'colisao') { colisao = true; continue; }
       break;
     }
   } catch(e) {
     erroCriacao = 'rede';
+    resultadoSalaDetalhe = String(e && e.message || 'Falha inesperada').slice(0, 160);
     if (window._DEBUG) console.error('criarSala exception:', e);
   }
   if (!ok) {
     const msg = !navigator.onLine
       ? 'Sem internet. Liga a rede e tenta novamente.'
       : erroCriacao === 'permissao'
-        ? 'O Firebase recusou a criação da sala. Verifique a permissão da coleção salas nas regras do Firestore.'
+        ? 'O Firebase recusou a criação da sala (autenticação ou regras).'
+        : erroCriacao === 'firebase'
+          ? 'Firebase HTTP ' + (resultadoSalaStatus || '—') + ': ' + (resultadoSalaDetalhe || 'erro retornado pelo Firestore')
         : colisao
           ? 'Não foi possível encontrar um código livre agora. Tente novamente.'
           : 'Falha de comunicação com o Firebase ao criar a sala. Tente novamente.';
