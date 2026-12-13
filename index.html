@@ -478,12 +478,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return false;
   }
 
-  async function _setServerTimestamp(path, data, fieldPath, createOnly) {
+  async function _setServerTimestamp(path, data, fieldPath, createOnly, extraTransforms) {
     try {
       const fields = _toFirestore(data || {});
       const write = {
         update: { name: _BASE + '/' + path, fields },
-        updateTransforms: [{ fieldPath: fieldPath, setToServerValue: 'REQUEST_TIME' }]
+        updateTransforms: [{ fieldPath: fieldPath, setToServerValue: 'REQUEST_TIME' }].concat(extraTransforms || [])
       };
       if (Object.keys(fields).length) write.updateMask = { fieldPaths: Object.keys(fields) };
       if (createOnly) write.currentDocument = { exists: false };
@@ -1433,7 +1433,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         // As regras também exigem hostUid imutável, portanto outro usuário não
         // consegue assumir ou sobrescrever a sala.
         if (atualizarExistente === true) {
-          const atualizada = await _setServerTimestamp('salas/' + codigo, dados, 'hostUltimoSinal');
+          const atualizada = await _setServerTimestamp('salas/' + codigo, dados, 'hostUltimoSinal', false, [{ fieldPath: 'expiraEm', setToServerValue: 'REQUEST_TIME' }]);
           return atualizada
             ? { ok: true }
             : { ok: false, erro: 'permissao' };
@@ -1450,7 +1450,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           body: JSON.stringify({
             writes: [{
               update: { name: nome, fields: _toFirestore(dados) },
-              updateTransforms: [{ fieldPath: 'hostUltimoSinal', setToServerValue: 'REQUEST_TIME' }],
+              updateTransforms: [
+                { fieldPath: 'hostUltimoSinal', setToServerValue: 'REQUEST_TIME' },
+                { fieldPath: 'expiraEm', setToServerValue: 'REQUEST_TIME' }
+              ],
               currentDocument: { exists: false }
             }]
           })
@@ -1598,14 +1601,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         const uid = _authSession && _authSession.uid;
         if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        return await _setServerTimestamp('salas/' + codigo, {}, 'hostUltimoSinal');
+        return await _setServerTimestamp('salas/' + codigo, {}, 'hostUltimoSinal', false, [{ fieldPath: 'expiraEm', setToServerValue: 'REQUEST_TIME' }]);
       } catch(e) { return false; }
     },
     async renovarPresencaSala(codigo, viewerUid) {
       try {
         const uid = _authSession && _authSession.uid;
         if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        return await _setServerTimestamp('salas/' + codigo + '/participantes/' + uid, { uid }, 'ultimoSinal');
+        return await _setServerTimestamp('salas/' + codigo + '/participantes/' + uid, { uid }, 'ultimoSinal', false, [{ fieldPath: 'expiraEm', setToServerValue: 'REQUEST_TIME' }]);
       } catch(e) { return false; }
     },
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
@@ -1619,7 +1622,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (data.hostUid === uid) return { erro: 'host' };
         const ok = await _setServerTimestamp('salas/' + codigo + '/participantes/' + uid, {
           uid, nome: String(viewerNome || 'Músico').slice(0, 80), entrouEm: Date.now()
-        }, 'ultimoSinal');
+        }, 'ultimoSinal', false, [{ fieldPath: 'expiraEm', setToServerValue: 'REQUEST_TIME' }]);
         if (!ok) return { erro: 'permissao' };
         const participantes = await _listarParticipantesSala(codigo);
         data.viewers = {};
