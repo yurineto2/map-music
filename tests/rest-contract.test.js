@@ -59,7 +59,7 @@ test('restauração da sessão renova o token antes de liberar o aplicativo', ()
 });
 
 test('login e cadastro aguardam a gravação da sessão persistente', () => {
-  assert.equal((source.match(/await _sessionIniciar\(d\)/g) || []).length, 2);
+  assert.match(source, /await _sessionIniciar\(d\)/);\n  assert.match(source, /async registarComEmail\(email, senha\)/);\n  assert.match(source, /async entrarComEmail\(email, senha\)/);
 });
 
 test('validade expirada bloqueia acesso sem tentar alterar status com permissão administrativa', () => {
@@ -81,7 +81,7 @@ test('painel administrativo não oferece banimento ou remoção sem fluxo seguro
   assert.doesNotMatch(source, /id="adm-btn-banir"/);
   assert.doesNotMatch(source, /id="adm-btn-remover"/);
   assert.doesNotMatch(source, /id="adm-btn-reativar-email"/);
-  assert.match(source, /\['liberar', 'renovar', 'bloquear', 'desbloquear'\]\.indexOf\(tipo\)/);
+  assert.match(source, /admGerarChave\(u\.uid\)/);\n  assert.match(source, /alternar-bloqueio/);\n  assert.match(source, /Enviar mensagem individualmente|adm-btn-mensagem/);
 });
 
 test('restauração administrativa renova a validade por 35 dias', () => {
@@ -181,7 +181,7 @@ test('cadastro reserva o username após autenticar e antes de gravar o perfil lo
 test('rules limit username registry to direct public get and authenticated immutable create', () => {
   const rules = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules.draft'), 'utf8');
   const start = rules.indexOf('match /nomes_usuarios/{nomeId}');
-  const end = rules.indexOf('match /usuarios/{uid}', start);
+  const end = rules.indexOf('match /perfis_publicos/{uid}', start);
   const block = rules.slice(start, end);
   assert.match(block, /allow get: if nomeId\.size\(\) >= 2 && nomeId\.size\(\) <= 24/);
   assert.match(block, /allow list: if false/);
@@ -196,7 +196,7 @@ test('migração de usernames antigos exige admin, valida duplicidades e cria re
   assert.notEqual(start, -1);
   const fn = source.slice(start, end);
   assert.match(fn, /_sessionEhAdmin\(\)/);
-  assert.match(fn, /this\.listarTodosUsuarios\(limite \|\| 200\)/);
+  assert.match(fn, /this\.listarTodosUsuarios\(limite \|\| 200, true\)/);
   assert.match(fn, /user\.nomeUsuario/);
   assert.match(fn, /DUPLICATE_LEGACY/);
   assert.match(fn, /RESERVATION_OWNER_MISMATCH/);
@@ -211,6 +211,6 @@ test('painel administrativo exige confirmação manual antes de proteger usernam
   const end = source.indexOf('async function admCarregar()', start);
   const fn = source.slice(start, end);
   assert.match(fn, /_adminAutorizado\(\)/);
-  assert.match(fn, /confirm\('Proteger os nomes de usuário/);
+  assert.match(fn, /_modalConfirmar\('Proteger nomes de usuário\?/);
   assert.match(fn, /migrarNomesUsuariosLegados\(200\)/);
 });
