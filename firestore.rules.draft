@@ -329,9 +329,12 @@ service cloud.firestore {
       // Código curto não é autorização: sala só pode ser lida pelo host,
       // por amigo aceito do host ou por participante já registrado.
       allow get: if signedIn() && (
+        // O host pode consultar a sala mesmo expirada para executar a limpeza.
         resource.data.hostUid == request.auth.uid
-        || acceptedFriend(resource.data.hostUid)
-        || exists(/databases/$(database)/documents/salas/$(codigo)/participantes/$(request.auth.uid))
+        || (resource.data.hostUltimoSinal is timestamp
+          && resource.data.hostUltimoSinal + duration.value(5, 'm') > request.time
+          && (acceptedFriend(resource.data.hostUid)
+            || exists(/databases/$(database)/documents/salas/$(codigo)/participantes/$(request.auth.uid))))
       );
       allow list: if false;
       allow create: if signedIn()
@@ -344,37 +347,47 @@ service cloud.firestore {
         && codigo.matches('^[0-9]{4}$')
         && request.resource.data.keys().hasOnly([
           'codigo','hostUid','hostNome','estado','ativa','onlineCount',
-          'hostUltimoSinal','expiraEm'
+          'hostUltimoSinal'
         ])
-        && request.resource.data.hostUltimoSinal is number
-        && request.resource.data.expiraEm is timestamp;
+        && request.resource.data.hostUltimoSinal is timestamp;
       allow update: if signedIn()
         && resource.data.hostUid == request.auth.uid
+        && resource.data.hostUltimoSinal is timestamp
+        && resource.data.hostUltimoSinal + duration.value(5, 'm') > request.time
         && request.resource.data.hostUid == resource.data.hostUid
         && request.resource.data.codigo == resource.data.codigo
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'hostNome','estado','ativa','onlineCount','ultimoAviso',
-          'hostUltimoSinal','expiraEm'
+          'hostNome','estado','ativa','onlineCount','ultimoAviso','hostUltimoSinal'
         ])
-        && (!('hostUltimoSinal' in request.resource.data)
-          || request.resource.data.hostUltimoSinal is number)
-        && (!('expiraEm' in request.resource.data)
-          || request.resource.data.expiraEm is timestamp);
+        && request.resource.data.hostUltimoSinal is timestamp;
       allow delete: if admin() || (signedIn() && resource.data.hostUid == request.auth.uid);
 
       match /participantes/{uid} {
         // Somente anfitrião ou participante já registrado pode consultar a lista.
-        allow get, list: if roomMember(codigo);
-        allow create, update: if owner(uid)
+        allow get: if roomMember(codigo)
+          && resource.data.ultimoSinal is timestamp
+          && resource.data.ultimoSinal + duration.value(5, 'm') > request.time;
+        allow list: if roomMember(codigo);
+        allow create: if owner(uid)
           && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true
+          && get(/databases/$(database)/documents/salas/$(codigo)).data.hostUltimoSinal is timestamp
+          && get(/databases/$(database)/documents/salas/$(codigo)).data.hostUltimoSinal + duration.value(5, 'm') > request.time
           && acceptedFriend(get(/databases/$(database)/documents/salas/$(codigo)).data.hostUid)
           && request.resource.data.uid == uid
-          && request.resource.data.keys().hasOnly(['uid','nome','entrouEm','ultimoSinal','expiraEm'])
+          && request.resource.data.keys().hasOnly(['uid','nome','entrouEm','ultimoSinal'])
           && request.resource.data.nome is string
           && request.resource.data.nome.size() <= 80
           && request.resource.data.entrouEm is number
-          && (!('ultimoSinal' in request.resource.data) || request.resource.data.ultimoSinal is number)
-          && request.resource.data.expiraEm is timestamp;
+          && request.resource.data.ultimoSinal is timestamp;
+        allow update: if owner(uid)
+          && resource.data.ultimoSinal is timestamp
+          && resource.data.ultimoSinal + duration.value(5, 'm') > request.time
+          && get(/databases/$(database)/documents/salas/$(codigo)).data.ativa == true
+          && get(/databases/$(database)/documents/salas/$(codigo)).data.hostUltimoSinal is timestamp
+          && get(/databases/$(database)/documents/salas/$(codigo)).data.hostUltimoSinal + duration.value(5, 'm') > request.time
+          && request.resource.data.uid == uid
+          && request.resource.data.ultimoSinal is timestamp
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ultimoSinal']);
         allow delete: if owner(uid) || admin() || roomHost(codigo);
       }
 
