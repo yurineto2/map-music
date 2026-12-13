@@ -38,8 +38,8 @@ window.addEventListener('unhandledrejection', function(e) {
 <meta name="theme-color" content="#06060c">
 <meta name="msapplication-TileColor" content="#06060c">
 <link rel="manifest" href="/manifest.json">
-<link rel="icon" type="image/jpeg" sizes="256x256" href="/icons/map-music-icon.jpg">
-<link rel="apple-touch-icon" sizes="256x256" href="/icons/map-music-icon.jpg">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" sizes="192x192" href="/icons/apple-touch-icon.png">
 <title>Map Music Pro - Elite Edition</title>
 <style>
 #noscript-banner {
@@ -16906,6 +16906,12 @@ document.addEventListener('DOMContentLoaded', function() {
   var _pwaPrompt = null;
   var _PWA_KEY   = 'map_pwa_banner_v1';
 
+  // Registra o service worker já no carregamento: a instalabilidade no
+  // Chrome não pode depender do boot do Firebase nem do suporte a push.
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function() {});
+  }
+
   // Não mostra se já foi dispensado nos últimos 7 dias
   function _pwaBannerDispensado() {
     var ts = parseInt(localStorage.getItem(_PWA_KEY) || '0', 10);
@@ -16919,7 +16925,7 @@ document.addEventListener('DOMContentLoaded', function() {
   }
 
   function _pwaMostrarBanner(tipo) {
-    if (_pwaBannerDispensado() || _pwaJaInstalado()) return;
+    if (_pwaBannerDispensado() || _pwaJaInstalado() || document.getElementById('_pwa-banner')) return;
 
     var banner = document.createElement('div');
     banner.id  = '_pwa-banner';
@@ -16994,13 +17000,14 @@ document.addEventListener('DOMContentLoaded', function() {
     var installBtn = document.getElementById('_pwa-install-btn');
     if (installBtn && _pwaPrompt) {
       installBtn.addEventListener('click', function() {
-        _pwaPrompt.prompt();
-        _pwaPrompt.userChoice.then(function(result) {
+        var promptEvent = _pwaPrompt;
+        _pwaPrompt = null;
+        promptEvent.prompt();
+        promptEvent.userChoice.then(function(result) {
           localStorage.setItem(_PWA_KEY, String(Date.now()));
           banner.style.transform = 'translateY(100%)';
           setTimeout(function() { if (banner.parentNode) banner.remove(); }, 360);
-          _pwaPrompt = null;
-        });
+        }).catch(function() {});
       });
     }
   }
@@ -17011,6 +17018,13 @@ document.addEventListener('DOMContentLoaded', function() {
     _pwaPrompt = e;
     // Mostra banner 3s após o app carregar
     setTimeout(function() { _pwaMostrarBanner('android'); }, 3000);
+  });
+
+  window.addEventListener('appinstalled', function() {
+    _pwaPrompt = null;
+    localStorage.setItem(_PWA_KEY, String(Date.now()));
+    var banner = document.getElementById('_pwa-banner');
+    if (banner) banner.remove();
   });
 
   // iOS Safari — detecta se é Safari sem standalone
@@ -24091,13 +24105,14 @@ function _vapidToUint8(base64String) {
 
 // Inicializa service worker e solicita permissão
 async function _pushInit() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+  if (!('serviceWorker' in navigator)) return;
   try {
-    // Registra o SW
-    var reg = await navigator.serviceWorker.register('/sw.js');
+    // Registra o SW (mesmo registro do bloco PWA; reaproveitado aqui)
+    var reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
     _pushSW = reg;
     // Aguarda SW estar ativo
     await navigator.serviceWorker.ready;
+    if (!('PushManager' in window) || !('Notification' in window)) return;
     // Pede permissão só se ainda não decidiu
     if (Notification.permission === 'default') {
       // Aguarda interação do usuário para pedir permissão (melhor UX)
