@@ -18401,6 +18401,8 @@ async function aceitarSolicitacaoFb(solId, deNome) {
       _atualizarBadgesAmigos();
       _amigosCache = (await window._fb.listarAmigos(_getUid())).filter(function(a){ return a.uid !== 'admin_local' && a.uid !== 'admin'; });
       amigoTab('amigos');
+    } else {
+      showToast('Erro ao aceitar solicitação. Tente novamente.', 'error');
     }
   } catch(e) { showToast('Erro ao aceitar solicitação.', 'error'); }
 }
@@ -18408,7 +18410,8 @@ async function aceitarSolicitacaoFb(solId, deNome) {
 async function recusarSolicitacaoFb(solId, deNome) {
   if (!_isFbReady()) return;
   try {
-    await window._fb.recusarSolicitacao(solId);
+    const ok = await window._fb.recusarSolicitacao(solId);
+    if (!ok) { showToast('Erro ao recusar solicitação. Tente novamente.', 'error'); return; }
     _solicitacoesPendentes = _solicitacoesPendentes.filter(s => s.id !== solId);
     _atualizarBadgesAmigos();
     showToast('Solicitação de ' + (_ve(deNome) || 'usuário') + ' recusada');
@@ -18424,9 +18427,10 @@ async function convidarAmigo(nome, amigoUid) {
   const msg = meuNome + ' convidou você para a sala ' + myRoomCode + ' no Map Music Pro!\n\nCódigo: ' + myRoomCode;
 
   // 1. Envia notificação no app para o amigo via Firebase
+  let conviteEnviado = false;
   if (_isFbReady() && amigoUid) {
     try {
-      await window._fb.enviarNotifParaUsuario(amigoUid, {
+      conviteEnviado = await window._fb.enviarNotifParaUsuario(amigoUid, {
         tipo: 'convite_sala',
         titulo: meuNome + ' te convidou',
         desc: 'Entre na sala ' + myRoomCode + ' no Map Music Pro',
@@ -18435,10 +18439,14 @@ async function convidarAmigo(nome, amigoUid) {
         deNome: meuNome,
         criadoEm: Date.now()
       });
-      showToast('Convite enviado para ' + (_ve(nome) || 'amigo') + '.');
     } catch(e) {
-      showToast('Convite enviado (offline)');
+      conviteEnviado = false;
     }
+  }
+  if (conviteEnviado) {
+    showToast('Convite enviado para ' + (_ve(nome) || 'amigo') + '.');
+  } else {
+    showToast('Não foi possível enviar o convite no app para ' + (_ve(nome) || 'amigo') + '. Tente novamente.', 'error');
   }
 
   // 2. Também partilha externamente se disponível
@@ -18605,7 +18613,7 @@ async function _renderAmigos() {
       ? `<img src="${a.foto}" style="width:100%;height:100%;object-fit:cover;object-position:${(a.fotoOffX||0)*-1}px ${(a.fotoOffY||0)*-1}px;transform:scale(${a.fotoZoom||1});transform-origin:center;" />`
       : inicial;
     const btnConvidar = (isHost && myRoomCode)
-      ? `<button class="amigo-btn amigo-btn-convidar" onclick="convidarAmigo('${(a.nome||'').replace(/'/g,"\'")}')">Convidar</button>`
+      ? `<button class="amigo-btn amigo-btn-convidar" onclick="convidarAmigo('${(a.nome||'').replace(/'/g,"\'")}','${(a.uid||'').replace(/'/g,"\'")}')">Convidar</button>`
       : '';
     const _aUid  = (a.uid||'').replace(/"/g,'');
     const _aNome = _ve(a.nome||'').replace(/"/g,'&quot;');
