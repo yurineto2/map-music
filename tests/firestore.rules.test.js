@@ -50,6 +50,19 @@ before(async () => {
 
 beforeEach(async () => {
   await testEnv.clearFirestore();
+  // Protected app features require an existing Firestore account with status ativo.
+  // Seed ordinary active users for legacy feature tests; individual tests may
+  // overwrite these profiles with pendente/bloqueado to verify denial.
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    for (const uid of [
+      'alice','bob','carol','host','hostA','hostB','outsider','mallory'
+    ]) {
+      await setDoc(doc(db, 'usuarios/' + uid), {
+        uid, nome: uid, status: 'ativo'
+      });
+    }
+  });
 });
 
 after(async () => {
@@ -81,6 +94,59 @@ test('usuário não autenticado não lê perfis privados', async () => {
   await assertFails(getDoc(doc(db, 'usuarios/alice')));
 });
 
+test('contas pendentes, bloqueadas ou sem perfil não acessam recursos protegidos', async () => {
+  await seed('usuarios/pending-user', {
+    uid: 'pending-user', nome: 'Pendente', status: 'pendente'
+  });
+  await seed('usuarios/blocked-user', {
+    uid: 'blocked-user', nome: 'Bloqueado', status: 'bloqueado'
+  });
+  await seed('salas/1234', {
+    codigo: '1234', hostUid: 'alice', hostNome: 'Alice',
+    estado: '{}', ativa: true, onlineCount: 1
+  });
+
+  const pending = dbFor('pending-user');
+  const blocked = dbFor('blocked-user');
+  const noProfile = dbFor('no-profile');
+
+  await assertFails(getDoc(doc(pending, 'salas/1234')));
+  await assertFails(setDoc(doc(pending, 'presenca/pending-user'), {
+    uid: 'pending-user', nome: 'Pendente', instrumento: 'Voz',
+    online: true, onlineEm: Date.now()
+  }));
+  await assertFails(getDoc(doc(blocked, 'perfis_publicos/alice')));
+  await assertFails(setDoc(doc(blocked, 'chat_global/blocked-message'), {
+    uid: 'blocked-user', nome: 'Bloqueado', instrumento: 'Voz',
+    foto: '', texto: 'Não deve entrar', hora: '12:00'
+  }));
+  await assertFails(getDoc(doc(noProfile, 'salas/1234')));
+});
+
+test('administrador só altera campos administrativos permitidos e não ativa pendente manualmente', async () => {
+  await seed('usuarios/pending-admin-test', {
+    uid: 'pending-admin-test', nome: 'Pendente', status: 'pendente'
+  });
+  await seed('usuarios/blocked-admin-test', {
+    uid: 'blocked-admin-test', nome: 'Bloqueado', status: 'bloqueado',
+    chaveResgatadaId: 'e'.repeat(64)
+  });
+  const admin = dbFor('root-admin', { admin: true });
+
+  await assertFails(updateDoc(doc(admin, 'usuarios/pending-admin-test'), {
+    nome: 'Nome adulterado'
+  }));
+  await assertFails(updateDoc(doc(admin, 'usuarios/pending-admin-test'), {
+    status: 'ativo', statusEm: Date.now()
+  }));
+  await assertSucceeds(updateDoc(doc(admin, 'usuarios/pending-admin-test'), {
+    status: 'bloqueado', statusEm: Date.now()
+  }));
+  await assertSucceeds(updateDoc(doc(admin, 'usuarios/blocked-admin-test'), {
+    status: 'ativo', statusEm: Date.now()
+  }));
+});
+
 test('usuário autenticado lê apenas o próprio documento privado', async () => {
   await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'ativo' });
   await seed('usuarios/bob', { uid: 'bob', nome: 'Bob', status: 'ativo' });
@@ -91,13 +157,13 @@ test('usuário autenticado lê apenas o próprio documento privado', async () =>
 });
 
 test('cadastro comum só pode criar conta pendente', async () => {
-  const alice = dbFor('alice');
-  await assertSucceeds(setDoc(doc(alice, 'usuarios/alice'), {
-    uid: 'alice',
-    nome: 'Alice',
+  const fresh = dbFor('fresh-user');
+  await assertSucceeds(setDoc(doc(fresh, 'usuarios/fresh-user'), {
+    uid: 'fresh-user',
+    nome: 'Novo usuário',
     status: 'pendente'
   }));
-  await assertFails(setDoc(doc(alice, 'usuarios/evil'), {
+  await assertFails(setDoc(doc(fresh, 'usuarios/evil'), {
     uid: 'evil',
     nome: 'Conta indevida',
     status: 'ativo'
