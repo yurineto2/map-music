@@ -690,12 +690,12 @@ test('commit Firestore cria duas reservas de nome atomicamente no emulador', asy
 
   assert.equal(response.ok, true, `commit falhou: ${response.status} ${await response.text()}`);
 
-  const alice = await testEnv.withSecurityRulesDisabled(context =>
-    getDoc(doc(context.firestore(), 'nomes_usuarios/alice'))
-  );
-  const bob = await testEnv.withSecurityRulesDisabled(context =>
-    getDoc(doc(context.firestore(), 'nomes_usuarios/bob'))
-  );
+  let alice;
+  let bob;
+  await testEnv.withSecurityRulesDisabled(async context => {
+    alice = await getDoc(doc(context.firestore(), 'nomes_usuarios/alice'));
+    bob = await getDoc(doc(context.firestore(), 'nomes_usuarios/bob'));
+  });
 
   assert.equal(alice.exists(), true);
   assert.equal(alice.data().uid, 'uid-alice');
