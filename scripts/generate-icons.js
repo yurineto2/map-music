@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 /*
- * Gera os ícones do Map Music: grade de acordes simples e elegante,
- * inspirada no ícone da aba Dicionário de Acordes (grade 2x2 com dois
- * pontos na diagonal), sobre o fundo escuro com verde-menta dos painéis.
+ * Gera os ícones do Map Music: letra "M" maiúscula bold em verde-menta
+ * sobre fundo escuro com moldura fina arredondada, inspirada no ícone
+ * do cabeçalho da tela Dicionário de Acordes — simples e elegante.
  *
  * Sem dependências (só a stdlib do Node): roda no predeploy do Firebase
  * Hosting (firebase.json) e também manualmente: node scripts/generate-icons.js
@@ -18,7 +18,6 @@ const BG_TOP = [9, 24, 19];
 const BG_BOTTOM = [6, 6, 12]; // #06060c, fundo do app
 const MINT = [46, 230, 168];
 const MINT_DEEP = [10, 158, 110];
-const CREAM = [234, 255, 245];
 const BORDER = [29, 92, 70];
 
 const lerp = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
@@ -32,6 +31,23 @@ function sdRoundRect(x, y, half, radius) {
   return Math.hypot(ax, ay) + Math.min(Math.max(qx, qy), 0) - radius;
 }
 
+// Distância de um ponto ao segmento (x1,y1)-(x2,y2).
+function segDist(x, y, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const t = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy));
+}
+
+// "M" bold centrado: hastes de x=126..172 e 340..386, y=156..356;
+// diagonais dos topos internos ao vértice (256,262), espessura 42.
+function inM(x, y) {
+  if (y < 156 || y > 356 || x < 126 || x > 386) return false;
+  if (x <= 172 || x >= 340) return true; // hastes
+  if (x <= 256) return segDist(x, y, 172, 156, 256, 262) <= 21;
+  return segDist(x, y, 340, 156, 256, 262) <= 21;
+}
+
 function pixel(x, y, scale) {
   // fundo: gradiente vertical + brilho verde suave no centro
   let rgb = lerp(BG_TOP, BG_BOTTOM, y / SIZE);
@@ -39,22 +55,17 @@ function pixel(x, y, scale) {
   const glow = Math.max(0, 1 - d) ** 2 * 0.16;
   rgb = rgb.map((v, i) => Math.min(255, Math.round(v + MINT_DEEP[i] * glow)));
 
-  // moldura fina, como os painéis do app
-  if (Math.abs(sdRoundRect(x, y, 222, 92)) < 1.5) rgb = BORDER;
-
-  // símbolo (grade de acordes), escalado em torno do centro
+  // composição (moldura + M) escalada em torno do centro;
+  // no maskable ela encolhe p/ caber na zona segura das máscaras
   const sx = 256 + (x - 256) / scale;
   const sy = 256 + (y - 256) / scale;
-  const off = 84;   // linhas internas a ±84 do centro
-  const half = 140; // grade de 280px
-  const w = 10;     // meia-espessura da linha (20px)
-  const inV = (Math.abs(Math.abs(sx - 256) - off) <= w) && Math.abs(sy - 256) <= half;
-  const inH = (Math.abs(Math.abs(sy - 256) - off) <= w) && Math.abs(sx - 256) <= half;
-  if (inV || inH) rgb = MINT;
-  // pontos na diagonal, como no ícone da aba
-  for (const s of [-1, 1]) {
-    if (Math.hypot(sx - (256 + s * off), sy - (256 + s * off)) <= 27) rgb = CREAM;
-  }
+
+  // moldura fina arredondada, como o ícone do cabeçalho e os painéis
+  if (Math.abs(sdRoundRect(sx, sy, 228, 96)) < 1.8) rgb = BORDER;
+
+  // letra "M" geométrica: duas hastes verticais + duas diagonais grossas
+  // até o vértice central (sem depender de fonte externa)
+  if (inM(sx, sy)) rgb = MINT;
   return rgb;
 }
 
