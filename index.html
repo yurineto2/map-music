@@ -161,12 +161,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   }
 
   async function _ft(url, opts) {
-    // Toda chamada REST ao Firestore deve reutilizar a sessão Firebase ativa.
-    // Isso inclui presença, perfil, backups, amigos, notificações e Sala.
-    // Chamadas de Authentication e outros serviços continuam sem esse tratamento.
-    var isFirestore = (url || '').indexOf('firestore.googleapis.com/v1/projects/') >= 0 &&
-                      (url || '').indexOf('/documents') >= 0;
-    if (!isFirestore) return _ftRaw(url, opts);
+    // Toda chamada à API REST do Firestore usa a sessão Firebase ativa,
+    // não apenas as operações da Sala. Sem sessão, mantém o comportamento
+    // anterior para fluxos públicos/locais que dependem das regras atuais.
+    var isFirestoreDocuments =
+      (url || '').indexOf('https://firestore.googleapis.com/v1/projects/') === 0 &&
+      (url || '').indexOf('/documents') >= 0;
+    if (!isFirestoreDocuments) return _ftRaw(url, opts);
 
     var token;
     try { token = await _sessionObterToken(); }
@@ -174,13 +175,18 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async function enviar(idToken) {
       var op = Object.assign({}, opts || {});
-      op.headers = Object.assign({}, op.headers || {}, { Authorization: 'Bearer ' + idToken });
+      op.headers = Object.assign({}, op.headers || {}, {
+        Authorization: 'Bearer ' + idToken
+      });
       return _ftRaw(url, op);
     }
+
     var resposta = await enviar(token);
     if (resposta.status === 401) {
-      token = await _sessionRenovar();
-      resposta = await enviar(token);
+      try {
+        token = await _sessionRenovar();
+        resposta = await enviar(token);
+      } catch(e) {}
     }
     return resposta;
   }
