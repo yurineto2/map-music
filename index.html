@@ -1495,15 +1495,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (sala.ativa === false) return { status: 'encerrada', data: sala };
         if (papel === 'host') {
           if (sala.hostUid !== uid) return { status: 'outro_usuario', data: null };
-          // O Firestore valida o prazo usando request.time; o timestamp é gerado no servidor.
-          const renovou = await _setServerTimestamp('salas/' + codigo, { hostUid: uid }, 'hostUltimoSinal');
-          return renovou ? { status: 'reconectar', data: sala } : { status: 'expirada', data: sala };
+          // A própria leitura é autorizada pelo Firestore somente dentro da janela de 5 minutos.
+          return { status: 'reconectar', data: sala };
         }
         if (papel === 'participante') {
-          if (!sala.hostUid) return { status: 'ausente', data: null };
-          // A atualização só é permitida se o heartbeat anterior e o do host ainda estiverem dentro dos 5 minutos.
-          const renovou = await _setServerTimestamp('salas/' + codigo + '/participantes/' + uid, { uid }, 'ultimoSinal');
-          return renovou ? { status: 'reconectar', data: sala } : { status: 'expirada', data: sala };
+          const p = await _getComRetry('salas/' + codigo + '/participantes/' + uid, 2);
+          if (!p.encontrado || !p.data) return { status: 'expirada', data: sala };
+          // A leitura da presença também é bloqueada pelo Firestore quando o sinal expira.
+          return { status: 'reconectar', data: sala };
         }
         return { status: 'permissao', data: null };
       } catch(e) {
