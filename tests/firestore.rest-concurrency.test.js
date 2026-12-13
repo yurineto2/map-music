@@ -12,7 +12,7 @@ const PROJECT_ID = 'demo-map-music-rules';
 const AUTH_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
 const FIRESTORE_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 const API_KEY = 'fake-api-key';
-const CREATE_ONLY_QUERY = '?updateMask.fieldPaths=codigo&updateMask.fieldPaths=hostUid&updateMask.fieldPaths=hostNome&updateMask.fieldPaths=estado&updateMask.fieldPaths=ativa&updateMask.fieldPaths=onlineCount&currentDocument.exists=false';
+const COMMIT_URL = `http://${FIRESTORE_HOST}/v1/projects/${PROJECT_ID}/databases/(default)/documents:commit`;
 
 async function criarUsuario(email) {
   const response = await fetch(
@@ -33,31 +33,44 @@ async function criarUsuario(email) {
   return { uid: body.localId, token: body.idToken };
 }
 
-function salaUrl(code, query) {
-  return `http://${FIRESTORE_HOST}/v1/projects/${PROJECT_ID}/databases/(default)/documents/salas/${code}${query || ''}`;
+function salaName(code) {
+  return `projects/${PROJECT_ID}/databases/(default)/documents/salas/${code}`;
 }
 
-function salaBody(code, hostUid) {
+function salaFields(code, hostUid) {
   return {
-    fields: {
-      codigo: { stringValue: code },
-      hostUid: { stringValue: hostUid },
-      hostNome: { stringValue: hostUid },
-      estado: { stringValue: '{}' },
-      ativa: { booleanValue: true },
-      onlineCount: { integerValue: '1' }
-    }
+    codigo: { stringValue: code },
+    hostUid: { stringValue: hostUid },
+    hostNome: { stringValue: hostUid },
+    estado: { stringValue: '{}' },
+    ativa: { booleanValue: true },
+    onlineCount: { integerValue: '1' }
   };
 }
 
-async function patchSala(code, user, query) {
-  return fetch(salaUrl(code, query), {
-    method: 'PATCH',
+async function criarSala(code, user) {
+  return fetch(COMMIT_URL, {
+    method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${user.token}`
     },
-    body: JSON.stringify(salaBody(code, user.uid))
+    body: JSON.stringify({
+      writes: [{
+        update: { name: salaName(code), fields: salaFields(code, user.uid) },
+        updateTransforms: [{
+          fieldPath: 'hostUltimoSinal',
+          setToServerValue: 'REQUEST_TIME'
+        }],
+        currentDocument: { exists: false }
+      }]
+    })
+  });
+}
+
+async function lerSala(code, user) {
+  return fetch(`http://${FIRESTORE_HOST}/v1/${salaName(code)}`, {
+    headers: { Authorization: `Bearer ${user.token}` }
   });
 }
 
@@ -69,23 +82,32 @@ test('REST: precondição create-only impede takeover concorrente de sala', asyn
   // Dispara as duas criações ao mesmo tempo: a precondição deve eleger
   // exatamente um proprietário, sem permitir que o outro sobrescreva a sala.
   const [responseA, responseB] = await Promise.all([
-    patchSala(code, hostA, CREATE_ONLY_QUERY),
-    patchSala(code, hostB, CREATE_ONLY_QUERY)
+    criarSala(code, hostA),
+    criarSala(code, hostB)
   ]);
-  const statuses = [responseA.status, responseB.status].sort((a, b) => a - b);
-  assert.deepEqual(statuses, [200, 409], 'Exatamente um anfitrião deve criar a sala; o outro deve receber conflito');
+  const responses = [responseA, responseB];
+  assert.equal(responses.filter(response => response.status === 200).length, 1,
+    'Exatamente um anfitrião deve criar a sala');
+  const rejected = responses.find(response => response.status !== 200);
+  assert.ok(rejected, 'A segunda criação deve ser rejeitada pela precondição create-only');
+  const rejectedBody = await rejected.json();
+  assert.ok(
+    rejected.status === 409 ||
+    (rejected.status === 400 && ['FAILED_PRECONDITION', 'ALREADY_EXISTS'].includes(
+      String(rejectedBody.error && rejectedBody.error.status || '').toUpperCase()
+    )),
+    'A segunda criação deve falhar por conflito/precondição, não por permissão: ' + JSON.stringify(rejectedBody)
+  );
 
   const owner = responseA.status === 200 ? hostA : hostB;
   const nonOwner = responseA.status === 200 ? hostB : hostA;
 
-  const read = await fetch(salaUrl(code), {
-    headers: { Authorization: `Bearer ${owner.token}` }
-  });
+  const read = await lerSala(code, owner);
   assert.equal(read.status, 200, 'O anfitrião vencedor deve continuar lendo a própria sala');
   const stored = await read.json();
   assert.equal(stored.fields.hostUid.stringValue, owner.uid, 'A sala deve pertencer ao único anfitrião vencedor');
 
-  const takeover = await fetch(salaUrl(code, '?updateMask.fieldPaths=hostUid'), {
+  const takeover = await fetch(`http://${FIRESTORE_HOST}/v1/${salaName(code)}?updateMask.fieldPaths=hostUid`, {
     method: 'PATCH',
     headers: {
       'Content-Type': 'application/json',
