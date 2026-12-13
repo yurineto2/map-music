@@ -20,7 +20,7 @@ test('falha de rede entra offline; sessão inválida encerra sem loop', () => {
   assert.match(html, /function _erroAcessoTransitorio\(e\)/);
   assert.match(html, /function _erroSessaoDefinitivo\(e\)/);
   assert.match(html, /INVALID_REFRESH_TOKEN\|TOKEN_EXPIRED\|USER_NOT_FOUND\|USER_DISABLED/);
-  assert.match(html, /function _entrarOfflineSePermitido\(uid\)/);
+  assert.match(html, /function _entrarOfflineSePermitido\(uid, erro\)/);
   assert.match(html, /Sem conexão — usando dados salvos neste aparelho/);
   assert.match(html, /window\._reconfirmarAcesso = _checarStatus/);
 });
@@ -31,4 +31,19 @@ test('boot, PIN, login e checagem periódica usam a graça offline', () => {
   assert.ok(usos.length >= 4, 'usos de _entrarOfflineSePermitido: ' + usos.length);
   const registros = html.match(/_registrarAcessoConfirmado\(/g) || [];
   assert.ok(registros.length >= 5, 'registros de confirmação: ' + registros.length);
+});
+
+test('cota esgotada (429) não é disfarçada de falha de rede', () => {
+  // _getComRetry lança 429 na hora, com status real, sem retries.
+  assert.match(html, /r\.status === 403 \|\| r\.status === 401 \|\| r\.status === 429/);
+  assert.match(html, /ultimoErroHttp/);
+  // 429 conta como transitório para a graça offline, com motivo próprio.
+  assert.match(html, /status === 429/);
+  assert.match(html, /function _motivoFalhaAcesso\(e\)/);
+  assert.match(html, /limite diário gratuito/);
+  assert.match(html, /Servidor no limite diário — usando dados salvos neste aparelho/);
+  // Reconfirmação espaçada e polling social menos frequente (economia de cota).
+  assert.match(html, /30 \* 60 \* 1000/);
+  assert.match(html, /'solicitacoes'.*60000/);
+  assert.match(html, /'notificacoes'.*60000/);
 });

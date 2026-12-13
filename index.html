@@ -455,11 +455,15 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   // _getComRetry: diferencia "nao existe" (404) de "erro de rede" (lança erro)
   async function _getComRetry(path, maxT) {
     maxT = maxT || 3;
+    var ultimoErroHttp = null;
     for (var t = 0; t < maxT; t++) {
       try {
         var r = await _ftFirestore(_url(path));
         if (r.status === 404) return { encontrado: false, data: null };
-        if (r.status === 403 || r.status === 401) {
+        if (r.status === 403 || r.status === 401 || r.status === 429) {
+          // 429 = cota diária do Firestore esgotada (RESOURCE_EXHAUSTED).
+          // Não é falha de rede e repetir só piora: lança na hora com o
+          // status real para a interface mostrar o motivo certo.
           var e403 = new Error('HTTP ' + r.status); e403.status = r.status; throw e403;
         }
         if (!r.ok) {
@@ -470,10 +474,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         var data = d.fields ? _fromFirestore(d.fields) : {};
         return { encontrado: true, data: data };
       } catch(e) {
-        if (e && (e.status === 403 || e.status === 401)) throw e;
+        if (e && (e.status === 403 || e.status === 401 || e.status === 429)) throw e;
+        if (e && typeof e.status === 'number' && e.status > 0) ultimoErroHttp = e;
         if (t < maxT - 1) { await new Promise(function(res){ setTimeout(res, 1200*(t+1)); }); }
       }
     }
+    // Preserva o erro HTTP real (ex.: 500) em vez de disfarçar tudo de rede.
+    if (ultimoErroHttp) throw ultimoErroHttp;
     var eNet = new Error('network'); eNet.status = 0; throw eNet;
   }
 
@@ -657,7 +664,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           callback(rows);
         }
       } catch(e) {
-        errCount++;
+        // Cota esgotada (429): recua direto para o intervalo máximo em vez
+        // de continuar batendo no servidor a cada poucos segundos.
+        errCount = (e && e.status === 429) ? 10 : errCount + 1;
       }
 
       if (!stopped) {
@@ -1231,7 +1240,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     ouvirSolicitacoes(uid, callback) {
       if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
-      return _pollQuery('solicitacoes', [['para','==',uid],['status','==','pendente']], callback, 20000);
+      return _pollQuery('solicitacoes', [['para','==',uid],['status','==','pendente']], callback, 60000);
     },
     async listarAmigos(uid) {
       const _ADMIN = ['admin_local', 'admin'];
@@ -1314,7 +1323,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     ouvirNotificacoes(uid, callback) {
       if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
-      return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 30000);
+      return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 60000);
     },
     async marcarNotificacaoLida(uid, id) {
       try {
@@ -2670,9 +2679,34 @@ function _erroAcessoTransitorio(e) {
   if (!e) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
   var status = e.status;
-  if (status === 0 || status === 403 || (typeof status === 'number' && status >= 500)) return true;
+  if (status === 0 || status === 403 || status === 429 || (typeof status === 'number' && status >= 500)) return true;
   var msg = String(e.message || e);
   return /network|timeout|failed to fetch|load failed|networkerror|network request failed|sem conexão|erro de rede/i.test(msg);
+}
+
+// Motivo da falha em linguagem simples, para a tela de falha e para o
+// aviso offline. Antes tudo virava "network", inclusive cota esgotada.
+function _motivoFalhaAcesso(e) {
+  var status = e && e.status;
+  var msg = String((e && e.message) || e || '');
+  if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+    return 'O servidor atingiu o limite diário gratuito de uso (cota do Firestore). O acesso volta sozinho quando a cota renovar, no início da madrugada. Seus dados salvos neste aparelho continuam disponíveis.';
+  }
+  if (/INVALID_REFRESH_TOKEN|TOKEN_EXPIRED|USER_NOT_FOUND|USER_DISABLED/i.test(msg)) {
+    return 'Sua sessão expirou ou a conta não está mais disponível. Saia e entre novamente.';
+  }
+  if (status === 403) return 'O servidor recusou a leitura da sua conta (permissão negada). Saia e entre novamente; se persistir, avise o administrador.';
+  if (status === 401) return 'Sua sessão expirou. Saia e entre novamente.';
+  if (typeof status === 'number' && status >= 500) return 'O servidor está temporariamente indisponível. Tente novamente em alguns minutos.';
+  if (/timeout/i.test(msg)) return 'A conexão demorou demais para responder. Verifique sua internet e tente novamente.';
+  if (/network|failed to fetch|load failed|networkerror|sem conexão/i.test(msg) ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+    return 'Sem conexão com a internet neste aparelho. Verifique o Wi-Fi ou os dados móveis e tente novamente.';
+  }
+  return msg && msg !== 'network' ? msg : 'Não foi possível falar com o servidor. Tente novamente em alguns minutos.';
+}
+function _ehCotaEsgotada(e) {
+  return !!e && (e.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(String(e.message || '')));
 }
 
 // Sessão definitivamente inválida: conta excluída/desativada ou refresh
@@ -2696,13 +2730,19 @@ function _encerrarSessaoDefinitiva(mensagem) {
 
 // Aviso discreto de modo offline + reconfirmação automática em segundo plano.
 var _offlineRetryTimer = null;
-function _mostrarAvisoOffline() {
-  if (document.getElementById('mm-offline-aviso')) return;
+function _mostrarAvisoOffline(erro) {
+  var existente = document.getElementById('mm-offline-aviso');
+  if (existente) {
+    if (_ehCotaEsgotada(erro)) existente.textContent = 'Servidor no limite diário — usando dados salvos neste aparelho';
+    return;
+  }
   var aviso = document.createElement('div');
   aviso.id = 'mm-offline-aviso';
   aviso.setAttribute('role', 'status');
   aviso.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom, 0px));z-index:99999990;max-width:calc(100vw - 32px);padding:9px 16px;border-radius:999px;border:1px solid rgba(142,170,157,.35);background:rgba(8,13,18,.92);color:#b9cdc2;font:700 11px Arial,sans-serif;letter-spacing:.04em;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.45);pointer-events:none;';
-  aviso.textContent = 'Sem conexão — usando dados salvos neste aparelho';
+  aviso.textContent = _ehCotaEsgotada(erro)
+    ? 'Servidor no limite diário — usando dados salvos neste aparelho'
+    : 'Sem conexão — usando dados salvos neste aparelho';
   document.body.appendChild(aviso);
 }
 function _ocultarAvisoOffline() {
@@ -2710,12 +2750,15 @@ function _ocultarAvisoOffline() {
   if (aviso) aviso.remove();
   if (_offlineRetryTimer) { clearTimeout(_offlineRetryTimer); _offlineRetryTimer = null; }
 }
-function _agendarReconfirmacaoAcesso() {
+function _agendarReconfirmacaoAcesso(erro) {
   if (_offlineRetryTimer) return;
+  // Cota esgotada não volta em 1 minuto: reconfirma só daqui a 30 min
+  // para não gastar o restante da cota com tentativas inúteis.
+  var atraso = _ehCotaEsgotada(erro) ? 30 * 60 * 1000 : 60000;
   _offlineRetryTimer = setTimeout(function() {
     _offlineRetryTimer = null;
     if (typeof window._reconfirmarAcesso === 'function') window._reconfirmarAcesso();
-  }, 60000);
+  }, atraso);
 }
 window.addEventListener('online', function() {
   if (document.getElementById('mm-offline-aviso') &&
@@ -2724,12 +2767,12 @@ window.addEventListener('online', function() {
 
 // Entrada com graça offline: abre o app com dados locais e agenda a
 // reconfirmação. Retorna false se não houver graça válida para este uid.
-function _entrarOfflineSePermitido(uid) {
+function _entrarOfflineSePermitido(uid, erro) {
   if (!_acessoOfflineValido(uid)) return false;
   document.body.classList.remove('auth-pending');
   _mostrarApp();
-  _mostrarAvisoOffline();
-  _agendarReconfirmacaoAcesso();
+  _mostrarAvisoOffline(erro);
+  _agendarReconfirmacaoAcesso(erro);
   return true;
 }
 
@@ -2820,8 +2863,8 @@ function _pinVerificar() {
         }
         // Falha de rede com conta já confirmada neste aparelho: entra offline.
         if (_erroAcessoTransitorio(e) &&
-            _entrarOfflineSePermitido(localStorage.getItem('map_uid_v1'))) return;
-        _mostrarTelaFalhaAcesso(e && e.message ? e.message : '');
+            _entrarOfflineSePermitido(localStorage.getItem('map_uid_v1'), e)) return;
+        _mostrarTelaFalhaAcesso(e);
         return;
       }
       _mostrarApp();
@@ -2865,7 +2908,7 @@ function _pinVerificar() {
       + '</div>';
     document.body.appendChild(overlay);
     var detalhe = document.getElementById('mm-acesso-falha-detalhe');
-    if (detalhe && motivo) detalhe.textContent = String(motivo).slice(0, 100);
+    if (detalhe) detalhe.textContent = _motivoFalhaAcesso(motivo).slice(0, 300);
     document.getElementById('mm-acesso-falha-tentar').addEventListener('click', function() {
       overlay.remove();
       location.reload();
@@ -3256,11 +3299,11 @@ async function obFazerLogin() {
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
     var ovOffline = document.getElementById('onboarding-overlay');
     if (ovOffline) { ovOffline.classList.add('done'); setTimeout(function() { ovOffline.remove(); }, 650); }
-    _entrarOfflineSePermitido(uid);
+    _entrarOfflineSePermitido(uid, erroConsultaPerfil);
     return;
   }
   if (erroConsultaPerfil) {
-    if (msg) msg.textContent = 'Autenticado, mas não foi possível consultar seu perfil (' + (erroConsultaPerfil.message || 'erro de conexão') + '). Tente novamente.';
+    if (msg) msg.textContent = 'Autenticado, mas não foi possível consultar seu perfil. ' + _motivoFalhaAcesso(erroConsultaPerfil);
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
     return;
   }
@@ -3722,11 +3765,11 @@ document.addEventListener('DOMContentLoaded', async function() {
           // Falha de rede com conta já confirmada neste aparelho: entra
           // offline com os dados salvos em vez de travar na tela de falha.
           if (_erroAcessoTransitorio(e) &&
-              _entrarOfflineSePermitido(localStorage.getItem('map_uid_v1'))) {
+              _entrarOfflineSePermitido(localStorage.getItem('map_uid_v1'), e)) {
             setTimeout(function() { _verificarPinNaEntrada(); }, 300);
             return;
           }
-          _mostrarTelaFalhaAcesso(e && e.message ? e.message : '');
+          _mostrarTelaFalhaAcesso(e);
         }
       })();
     } else {
@@ -10187,12 +10230,12 @@ let perfilFotoBase64 = null; // foto atual em edição
         // com aviso discreto e reconfirma em segundo plano. Nunca trava
         // quem já está tocando por causa de uma falha de rede.
         if (!document.body.classList.contains('auth-pending')) {
-          _mostrarAvisoOffline();
-          _agendarReconfirmacaoAcesso();
+          _mostrarAvisoOffline(e);
+          _agendarReconfirmacaoAcesso(e);
         }
         return;
       }
-      _mostrarTelaFalhaAcesso(e && e.message ? e.message : '');
+      _mostrarTelaFalhaAcesso(e);
     } finally {
       _checarStatusEmAndamento = false; // libera guard em qualquer caso
     }
