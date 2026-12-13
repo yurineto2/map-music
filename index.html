@@ -2654,6 +2654,58 @@ function _pinVerificar() {
 
 // ── Init ─────────────────────────────────────────────────────────────────────
 
+  function _mostrarTelaFalhaAcesso(motivo) {
+    var existente = document.getElementById('mm-acesso-falha-overlay');
+    if (existente) existente.remove();
+    var overlay = document.createElement('div');
+    overlay.id = 'mm-acesso-falha-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100000003;background:#080d1a;display:flex;align-items:center;justify-content:center;padding:22px;box-sizing:border-box;color:#fff;font-family:inherit;';
+    overlay.innerHTML =
+      '<div style="width:100%;max-width:360px;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">'
+      + '<div style="font-size:21px;font-weight:900;">Não foi possível confirmar o acesso</div>'
+      + '<div style="font-size:13px;line-height:1.6;color:rgba(255,255,255,.62);">Por segurança, o aplicativo continuará bloqueado até confirmar sua conta com o Firestore.</div>'
+      + '<div id="mm-acesso-falha-detalhe" style="font-size:11px;color:rgba(255,255,255,.35);"></div>'
+      + '<button id="mm-acesso-falha-tentar" type="button" style="width:100%;padding:14px;border:0;border-radius:12px;background:#6366f1;color:#fff;font-size:13px;font-weight:900;">Tentar novamente</button>'
+      + '<button id="mm-acesso-falha-sair" type="button" style="padding:8px 12px;border:0;background:transparent;color:rgba(255,255,255,.45);font-size:12px;">Sair</button>'
+      + '</div>';
+    document.body.appendChild(overlay);
+    var detalhe = document.getElementById('mm-acesso-falha-detalhe');
+    if (detalhe && motivo) detalhe.textContent = String(motivo).slice(0, 100);
+    document.getElementById('mm-acesso-falha-tentar').addEventListener('click', function() {
+      overlay.remove();
+      location.reload();
+    });
+    document.getElementById('mm-acesso-falha-sair').addEventListener('click', function() {
+      try { window._fb.sessaoEncerrar(); } catch(e) {}
+      localStorage.removeItem('map_perfil_v1');
+      localStorage.removeItem('map_uid_v1');
+      sessionStorage.setItem('map_skip_splash', '1');
+      location.reload();
+    });
+  }
+
+  function _mostrarTelaBloqueada(status) {
+    var existente = document.getElementById('mm-conta-bloqueada-overlay');
+    if (existente) existente.remove();
+    var overlay = document.createElement('div');
+    overlay.id = 'mm-conta-bloqueada-overlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:100000003;background:#080d1a;display:flex;align-items:center;justify-content:center;padding:22px;box-sizing:border-box;color:#fff;font-family:inherit;';
+    overlay.innerHTML =
+      '<div style="width:100%;max-width:360px;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">'
+      + '<div style="font-size:21px;font-weight:900;">' + (status === 'banido' ? 'Conta banida' : 'Conta bloqueada') + '</div>'
+      + '<div style="font-size:13px;line-height:1.6;color:rgba(255,255,255,.62);">' + (status === 'banido' ? 'Esta conta foi banida permanentemente.' : 'O acesso está bloqueado até que o administrador desbloqueie a conta.') + '</div>'
+      + '<button id="mm-conta-bloqueada-sair" type="button" style="width:100%;padding:14px;border:1px solid rgba(255,255,255,.12);border-radius:12px;background:rgba(255,255,255,.05);color:#fff;font-size:13px;font-weight:800;">Sair</button>'
+      + '</div>';
+    document.body.appendChild(overlay);
+    document.getElementById('mm-conta-bloqueada-sair').addEventListener('click', function() {
+      try { window._fb.sessaoEncerrar(); } catch(e) {}
+      localStorage.removeItem('map_perfil_v1');
+      localStorage.removeItem('map_uid_v1');
+      sessionStorage.setItem('map_skip_splash', '1');
+      location.reload();
+    });
+  }
+
   function _mostrarTelaPendente(nomeUsuario) {
     var existente = document.getElementById('mm-ativacao-overlay');
     if (existente) existente.remove();
@@ -3195,41 +3247,39 @@ document.addEventListener('DOMContentLoaded', async function() {
     if (splash) splash.classList.add('exit');
 
     if (perfil.nome && perfil.nome.trim().length >= 2) {
-      // Utilizador registado — mostra app e aguarda splash terminar antes do PIN
-      _mostrarApp();
+      // O app permanece oculto até confirmar sessão e status no Firestore.
       const ov = document.getElementById('onboarding-overlay');
       if (ov) ov.remove();
-      // Atualiza badge/painel com notificacoes ja salvas no localStorage
-      // (sem esperar Firebase — corrige sino zerado ao recarregar o app)
-      setTimeout(function() {
-        if (typeof atualizarBadge === 'function') atualizarBadge();
-        if (typeof renderNotifPanel === 'function') renderNotifPanel();
-      }, 300);
-      setTimeout(function() { _verificarPinNaEntrada(); }, 750);
-      // Verificar status em background (sem bloquear UI)
-      // Se bloqueado/banido, fecha o app e mostra mensagem
       (async function() {
         try {
           var uid2 = localStorage.getItem('map_uid_v1');
-          if (!uid2 || !window._fb) return;
+          if (!uid2 || !window._fb) throw new Error('Sessão não disponível.');
+          await window._fb.sessaoRestaurar();
+          if (window._fb.sessaoUid() !== uid2) throw new Error('Não foi possível confirmar a sessão.');
           var pf2 = await window._fb.carregarPerfilPorUid(uid2);
-          if (!pf2) return;
+          if (!pf2) throw new Error('Não foi possível carregar o perfil da conta.');
           var st2 = _statusAcessoEfetivo(pf2);
           if (st2 === 'pendente') {
-            _mostrarTelaPendente(pf2.nome || '');
+            _mostrarTelaPendente(pf2.nome || perfil.nome || '');
             return;
           }
           if (st2 === 'banido' || st2 === 'bloqueado') {
-            localStorage.removeItem('map_perfil_v1');
-            localStorage.removeItem('map_uid_v1');
-            var m2 = st2 === 'banido'
-              ? 'Esta conta foi banida permanentemente.'
-              : 'Esta conta está temporariamente bloqueada.';
-            showToast(m2, 'error');
-            sessionStorage.setItem('map_skip_splash', '1');
-            location.reload();
+            _mostrarTelaBloqueada(st2);
+            return;
           }
-        } catch(e) {}
+          if (st2 !== 'ativo') throw new Error('O status da conta não permite acesso.');
+          var pLocal2 = _lsGet('map_perfil_v1', {});
+          pLocal2.status = 'ativo';
+          _lsSet('map_perfil_v1', pLocal2);
+          _mostrarApp();
+          setTimeout(function() {
+            if (typeof atualizarBadge === 'function') atualizarBadge();
+            if (typeof renderNotifPanel === 'function') renderNotifPanel();
+            _verificarPinNaEntrada();
+          }, 300);
+        } catch(e) {
+          _mostrarTelaFalhaAcesso(e && e.message ? e.message : '');
+        }
       })();
     } else {
       // Novo utilizador ou perfil incompleto — onboarding entra junto com saída do splash
