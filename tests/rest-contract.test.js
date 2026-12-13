@@ -163,7 +163,7 @@ test('reserva de username valida perfis legados e usa criação exclusiva', () =
   const end = source.indexOf('async excluirContaRecemCriada', start);
   const fn = source.slice(start, end);
   assert.match(fn, /_query\('perfis_publicos'/);
-  assert.match(fn, /currentDocument\.exists=false/);
+  assert.match(fn, /currentDocument: \{ exists: false \}/);
   assert.match(fn, /code: 'TAKEN'/);
   assert.match(fn, /code: 'PERMISSION'/);
   assert.match(fn, /code: 'NETWORK'/);
