@@ -247,3 +247,12 @@ test('painel administrativo exige confirmação manual antes de proteger usernam
   assert.match(fn, /_modalConfirmar\('Proteger nomes de usuário\?/);
   assert.match(fn, /migrarNomesUsuariosLegados\(200\)/);
 });
+
+test('wrapper de transporte autentica todas as chamadas REST de documentos do Firestore', () => {
+  assert.match(source, /function _ftRaw\\(url, opts\\)/);
+  assert.match(source, /async function _ft\\(url, opts\\)/);
+  assert.match(source, /isFirestoreDocuments/);
+  assert.match(source, /var token;[\\s\\S]*?_sessionObterToken\\(\\)/);
+  assert.match(source, /Authorization: 'Bearer ' \\+ idToken/);
+  assert.match(source, /resposta\\.status === 401[\\s\\S]*?_sessionRenovar\\(\\)/);
+});
