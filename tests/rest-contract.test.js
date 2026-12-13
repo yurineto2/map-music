@@ -59,7 +59,7 @@ test('restauração da sessão renova o token antes de liberar o aplicativo', ()
 });
 
 test('login e cadastro aguardam a gravação da sessão persistente', () => {
-  assert.match(source, /await _sessionIniciar\(d\)/);\n  assert.match(source, /async registarComEmail\(email, senha\)/);\n  assert.match(source, /async entrarComEmail\(email, senha\)/);
+  assert.match(source, /await _sessionIniciar\(d\)/);\n  assert.match(source, /async registarComEmail\(email, senha\)/);\n  assert.match(source, /async loginComEmail\(email, senha\)/);
 });
 
 test('validade expirada bloqueia acesso sem tentar alterar status com permissão administrativa', () => {
