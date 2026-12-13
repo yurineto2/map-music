@@ -775,6 +775,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async verificarNomeDisponivel(nomeUsuario) {
       const t = String(nomeUsuario || '').trim().toLowerCase();
       if (t.length < 2 || t.length > 24 || t.indexOf('/') !== -1) throw new Error('INVALID_USERNAME');
+      // "admin" é reservado para a conta administrativa, mesmo antes de existir
+      // um documento de reserva na coleção.
+      if (t === 'admin') return false;
       // Consulta pública somente ao documento mínimo de reserva; nunca lista perfis.
       const r = await _ftFirestore(_url('nomes_usuarios/' + encodeURIComponent(t)), { method: 'GET' }, false);
       if (r.status === 404) return true;
@@ -789,15 +792,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       if (!uid || !_authSession || _authSession.uid !== uid || t.length < 2 || t.length > 24 || t.indexOf('/') !== -1) {
         return { ok: false, code: 'INVALID' };
       }
-      // Depois do Auth, a consulta autenticada protege também nomes de perfis legados
-      // que ainda não tenham sido migrados para nomes_usuarios.
-      let rows;
-      try {
-        rows = await _query('perfis_publicos', [['nomeLower','==',t]], null, 2, true);
-      } catch(e) {
-        return { ok: false, code: e && e.status === 403 ? 'PERMISSION' : 'NETWORK' };
-      }
-      if (rows.some(function(p) { return p.uid !== uid; })) return { ok: false, code: 'TAKEN' };
+      // O nome administrativo é reservado explicitamente. Todos os demais nomes
+      // são protegidos pela reserva individual create-only, sem listar perfis.
+      if (t === 'admin') return { ok: false, code: 'TAKEN' };
 
       const path = 'nomes_usuarios/' + encodeURIComponent(t);
       let atual;
