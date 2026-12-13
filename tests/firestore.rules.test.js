@@ -280,6 +280,36 @@ test('participante só cria sua própria presença em sala ativa', async () => {
   }));
 });
 
+test('anfitrião não consegue reativar uma sala após cinco minutos sem heartbeat', async () => {
+  await seed('salas/9753', {
+    codigo: '9753', hostUid: 'host', hostNome: 'Host', estado: '{}',
+    ativa: true, onlineCount: 1,
+    hostUltimoSinal: new Date(Date.now() - 6 * 60 * 1000)
+  });
+  const host = dbFor('host');
+  await assertFails(updateDoc(doc(host, 'salas/9753'), {
+    hostUltimoSinal: new Date()
+  }));
+  await assertSucceeds(deleteDoc(doc(host, 'salas/9753')));
+});
+
+test('participante não consegue renovar presença após cinco minutos sem heartbeat', async () => {
+  await seed('salas/9754', {
+    codigo: '9754', hostUid: 'host', hostNome: 'Host', estado: '{}',
+    ativa: true, onlineCount: 2,
+    hostUltimoSinal: new Date()
+  });
+  await seed('solicitacoes/host_alice', { de: 'host', para: 'alice', status: 'aceito' });
+  await seed('salas/9754/participantes/alice', {
+    uid: 'alice', nome: 'Alice', entrouEm: Date.now(),
+    ultimoSinal: new Date(Date.now() - 6 * 60 * 1000)
+  });
+  const alice = dbFor('alice');
+  await assertFails(updateDoc(doc(alice, 'salas/9754/participantes/alice'), {
+    ultimoSinal: new Date()
+  }));
+});
+
 test('anfitrião pode apagar presenças temporárias e a sala sem apagar dados pessoais', async () => {
   await seed('salas/8642', {
     codigo: '8642', hostUid: 'host', hostNome: 'Host', estado: '{}',
