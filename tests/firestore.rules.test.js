@@ -290,6 +290,8 @@ test('anfitrião não consegue reativar uma sala após cinco minutos sem heartbe
   await assertFails(updateDoc(doc(host, 'salas/9753'), {
     hostUltimoSinal: new Date()
   }));
+  // O host ainda pode ler a sala vencida para apagar seus registros temporários.
+  await assertSucceeds(getDoc(doc(host, 'salas/9753')));
   await assertSucceeds(deleteDoc(doc(host, 'salas/9753')));
 });
 
