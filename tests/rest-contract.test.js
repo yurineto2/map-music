@@ -191,7 +191,7 @@ test('rules limit username registry to direct public get and authenticated immut
   const block = rules.slice(start, end);
   assert.match(block, /allow get: if nomeId\.size\(\) >= 2 && nomeId\.size\(\) <= 24/);
   assert.match(block, /allow list: if false/);
-  assert.match(block, /allow create: if signedIn\(\)/);
+  assert.match(block, /allow create: if nomeId\.size\(\) >= 2 && nomeId\.size\(\) <= 24/);
   assert.match(block, /admin\(\) \|\| \(signedIn\(\) && request\.resource\.data\.uid == request\.auth\.uid\)/);
   assert.match(block, /allow update, delete: if false/);
 });
