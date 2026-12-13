@@ -38,7 +38,7 @@ let testEnv;
 
 before(async () => {
   const rules = fs.readFileSync(
-    path.join(__dirname, '..', 'firestore.rules.draft'),
+    path.join(__dirname, '..', 'firestore.rules'),
     'utf8'
   );
   testEnv = await initializeTestEnvironment({
