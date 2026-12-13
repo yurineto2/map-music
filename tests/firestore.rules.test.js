@@ -288,7 +288,7 @@ test('anfitrião pode apagar presenças temporárias e a sala sem apagar dados p
   });
   await seed('salas/8642/participantes/alice', {
     uid: 'alice', nome: 'Alice', entrouEm: Date.now(),
-    ultimoSinal: new Date(), expiraEm: new Date(Date.now() + 300000)
+    ultimoSinal: new Date()
   });
   await seed('salas/8642/mensagens/evento1', { texto: 'registro temporário' });
   await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'ativo' });
