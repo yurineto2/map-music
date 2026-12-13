@@ -214,8 +214,7 @@ test('anfitrião cria sala sem leitura prévia e não pode sobrescrever sala alh
     hostNome: 'Host',
     estado: '{}',
     ativa: true,
-    hostUltimoSinal: Date.now(),
-    expiraEm: new Date(Date.now() + 300000),
+    hostUltimoSinal: new Date(),
     onlineCount: 1
   };
 
@@ -245,8 +244,7 @@ test('participante só cria sua própria presença em sala ativa', async () => {
     hostNome: 'Host',
     estado: '{}',
     ativa: true,
-    hostUltimoSinal: Date.now(),
-    expiraEm: new Date(Date.now() + 300000),
+    hostUltimoSinal: new Date(),
     onlineCount: 1
   });
   await seed('solicitacoes/host_alice', {
@@ -260,12 +258,11 @@ test('participante só cria sua própria presença em sala ativa', async () => {
     uid: 'alice',
     nome: 'Alice',
     entrouEm: Date.now(),
-    ultimoSinal: Date.now(),
-    expiraEm: new Date(Date.now() + 300000)
+    ultimoSinal: new Date()
   }));
   // O heartbeat atualiza somente o sinal, mantendo a presença autorizada.
   await assertSucceeds(updateDoc(doc(alice, 'salas/1234/participantes/alice'), {
-    ultimoSinal: Date.now()
+    ultimoSinal: new Date()
   }));
   await assertFails(updateDoc(doc(alice, 'salas/1234/participantes/alice'), {
     ultimoSinal: 'invalido'
@@ -287,12 +284,11 @@ test('anfitrião pode apagar presenças temporárias e a sala sem apagar dados p
   await seed('salas/8642', {
     codigo: '8642', hostUid: 'host', hostNome: 'Host', estado: '{}',
     ativa: true, onlineCount: 2,
-    hostUltimoSinal: Date.now(),
-    expiraEm: new Date(Date.now() + 300000)
+    hostUltimoSinal: new Date()
   });
   await seed('salas/8642/participantes/alice', {
     uid: 'alice', nome: 'Alice', entrouEm: Date.now(),
-    ultimoSinal: Date.now(), expiraEm: new Date(Date.now() + 300000)
+    ultimoSinal: new Date(), expiraEm: new Date(Date.now() + 300000)
   });
   await seed('salas/8642/mensagens/evento1', { texto: 'registro temporário' });
   await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'ativo' });
@@ -316,8 +312,7 @@ test('somente anfitrião ou participante registrado pode listar participantes da
     hostNome: 'Host',
     estado: '{}',
     ativa: true,
-    hostUltimoSinal: Date.now(),
-    expiraEm: new Date(Date.now() + 300000),
+    hostUltimoSinal: new Date(),
     onlineCount: 2
   });
   await seed('salas/1234/participantes/alice', {
@@ -452,8 +447,7 @@ test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente
     hostNome: 'Alice',
     estado: '{}',
     ativa: true,
-    hostUltimoSinal: Date.now(),
-    expiraEm: new Date(Date.now() + 300000),
+    hostUltimoSinal: new Date(),
     onlineCount: 1
   });
   await seed('solicitacoes/alice_bob', { de: 'alice', para: 'bob', status: 'aceito' });
@@ -482,8 +476,7 @@ test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente
     hostNome: 'Bob',
     estado: '{}',
     ativa: true,
-    hostUltimoSinal: Date.now(),
-    expiraEm: new Date(Date.now() + 300000),
+    hostUltimoSinal: new Date(),
     onlineCount: 1
   });
   const wrongRoom = { ...payload, id: 'invite3', codigo: '5678' };
@@ -594,8 +587,7 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
     hostNome: 'Anfitrião A',
     estado: '{}',
     ativa: true,
-    hostUltimoSinal: Date.now(),
-    expiraEm: new Date(Date.now() + 300000),
+    hostUltimoSinal: new Date(),
     onlineCount: 1
   });
   await seed('salas/2468', {
@@ -604,8 +596,7 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
     hostNome: 'Anfitrião B',
     estado: '{}',
     ativa: true,
-    hostUltimoSinal: Date.now(),
-    expiraEm: new Date(Date.now() + 300000),
+    hostUltimoSinal: new Date(),
     onlineCount: 1
   });
   await seed('solicitacoes/hostA_alice', { de: 'hostA', para: 'alice', status: 'aceito' });
@@ -658,8 +649,7 @@ test('somente anfitrião pode alterar estado ou encerrar sala', async () => {
     hostNome: 'Alice',
     estado: '{}',
     ativa: true,
-    hostUltimoSinal: Date.now(),
-    expiraEm: new Date(Date.now() + 300000),
+    hostUltimoSinal: new Date(),
     onlineCount: 1
   });
   const alice = dbFor('alice');
