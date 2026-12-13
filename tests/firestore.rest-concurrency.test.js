@@ -50,6 +50,27 @@ function salaBody(code, hostUid) {
   };
 }
 
+async function criarPerfilAtivo(user) {
+  const url = 'http://' + FIRESTORE_HOST
+    + '/v1/projects/' + PROJECT_ID
+    + '/databases/(default)/documents/usuarios/' + user.uid
+    + '?updateMask.fieldPaths=uid&updateMask.fieldPaths=status';
+  const response = await fetch(url, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer owner'
+    },
+    body: JSON.stringify({
+      fields: {
+        uid: { stringValue: user.uid },
+        status: { stringValue: 'ativo' }
+      }
+    })
+  });
+  assert.equal(response.ok, true, 'Firestore emulator seed: ' + response.status + ' ' + await response.text());
+}
+
 async function patchSala(code, user, query) {
   return fetch(salaUrl(code, query), {
     method: 'PATCH',
@@ -64,6 +85,8 @@ async function patchSala(code, user, query) {
 test('REST: precondição create-only impede takeover concorrente de sala', async () => {
   const hostA = await criarUsuario(`host-a-${Date.now()}@example.test`);
   const hostB = await criarUsuario(`host-b-${Date.now()}@example.test`);
+  // A conta precisa existir e estar ativa no Firestore antes de criar sala.
+  await Promise.all([criarPerfilAtivo(hostA), criarPerfilAtivo(hostB)]);
   const code = '8642';
 
   // Dispara as duas criações ao mesmo tempo: a precondição deve eleger
