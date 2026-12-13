@@ -633,7 +633,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return function() { stopped = true; if (_nextTimer) { clearTimeout(_nextTimer); _nextTimer = null; } };
   }
 
-  function _pollQuery(col, filters, callback, intervalMs) {
+  function _pollQuery(col, filters, callback, intervalMs, limitN) {
     intervalMs = intervalMs || 4000;
     let last = null;
     let stopped = false;
@@ -655,7 +655,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         // Consultas de polling precisam distinguir erro de resultado vazio.
         // Sem strict=true, _query converte HTTP/rede em [] e pode apagar
         // visualmente listas de amigos/notificações durante uma falha.
-        const rows = await _query(col, filters, null, undefined, true);
+        const rows = await _query(col, filters, null, limitN || undefined, true);
         if (stopped) return;
         errCount = 0;
         const str = JSON.stringify(rows);
@@ -1258,8 +1258,16 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         // Dedup por uid
         const vistos = new Set();
         const uniq = amigos.filter(a => { if (vistos.has(a.uid)) return false; vistos.add(a.uid); return true; });
-        // Busca perfil real de cada amigo para nome e foto atualizados
-        const perfis = await Promise.all(uniq.map(a => _get('perfis_publicos/' + a.uid).catch(() => null)));
+        // Perfil de amigo com cache de 5 min (evita reler todos a cada abertura)
+        if (!window._perfisAmigosCache) window._perfisAmigosCache = {};
+        const _cache = window._perfisAmigosCache;
+        const perfis = await Promise.all(uniq.map(async a => {
+          const c = _cache[a.uid];
+          if (c && Date.now() - c.em < 300000) return c.dados;
+          const dados = await _get('perfis_publicos/' + a.uid).catch(() => null);
+          if (dados) _cache[a.uid] = { dados, em: Date.now() };
+          return dados;
+        }));
         return uniq.map((a, i) => {
           const p = perfis[i];
           return {
@@ -1563,8 +1571,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async atualizarEstadoSala(codigo, estado, online, ultimoAviso) {
       try {
         const uid = _authSession && _authSession.uid;
-        const sala = await _get('salas/' + codigo);
-        if (!uid || !sala || sala.hostUid !== uid || sala.ativa === false) return false;
+        if (!uid) return false; // regras do Firestore garantem que só o host grava
         const dados = { estado: JSON.stringify(estado || {}) };
         if (ultimoAviso) dados.ultimoAviso = ultimoAviso;
         return await _set('salas/' + codigo, dados, true);
@@ -1616,28 +1623,42 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return false; }
     },
     ouvirSala(codigo, callback) {
-      // Polling com intervalo limitado: 1,5s em performance e 3s no normal.
-      var ms = (document.body && document.body.classList.contains('performance-mode')) ? 1500 : 3000;
+      // Cota: o documento da sala é lido a cada ciclo (sincronia), mas a
+      // lista de participantes (1 leitura por músico) só a cada 30s, com
+      // cache entre ciclos. Aba oculta pausa; erro recua (429 = 60s).
       var stopped = false, _nextTimer = null, _lastEstado = null;
+      var _viewersCache = {}, _onlineCache = 1, _ultimaLista = 0, _erros = 0;
+      function _intervalo() {
+        return (document.body && document.body.classList.contains('performance-mode')) ? 2000 : 4000;
+      }
       async function doCheck() {
         if (stopped) return;
+        var delay = _intervalo();
+        if (window._appPaused) { _nextTimer = setTimeout(doCheck, 5000); return; }
         try {
           const data = await _get('salas/' + codigo);
           if (stopped) return;
           if (data) {
-            const participantes = await _listarParticipantesSala(codigo);
-            if (!participantes) throw new Error('Falha ao consultar participantes');
-            data.viewers = {};
-            participantes.forEach(p => { data.viewers[p.uid] = p.nome || 'Músico'; });
-            data.onlineCount = participantes.length + 1;
+            if (Date.now() - _ultimaLista >= 30000) {
+              const participantes = await _listarParticipantesSala(codigo);
+              if (participantes) {
+                _viewersCache = {};
+                participantes.forEach(p => { _viewersCache[p.uid] = p.nome || 'Músico'; });
+                _onlineCache = participantes.length + 1;
+                _ultimaLista = Date.now();
+              }
+            }
+            data.viewers = _viewersCache;
+            data.onlineCount = _onlineCache;
             const sig = JSON.stringify([data.estado, data.onlineCount, data.ativa, data.ultimoAviso && data.ultimoAviso._t, Object.keys(data.viewers).sort().join(',')]);
             if (sig !== _lastEstado) { _lastEstado = sig; callback(data); }
           }
-        } catch(e) {}
-        if (!stopped) {
-          ms = (document.body && document.body.classList.contains('performance-mode')) ? 1500 : 3000;
-          _nextTimer = setTimeout(doCheck, ms);
+          _erros = 0;
+        } catch(e) {
+          _erros++;
+          delay = (e && e.status === 429) ? 60000 : Math.min(_intervalo() * Math.pow(2, _erros), 60000);
         }
+        if (!stopped) _nextTimer = setTimeout(doCheck, delay);
       }
       doCheck();
       return function() { stopped = true; if (_nextTimer) { clearTimeout(_nextTimer); _nextTimer = null; } };
@@ -1725,9 +1746,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
     _set, _get, // expostos para setlist público e outras features internas
     ouvirMensagensSala(codigo, callback) {
-      let _lastViewers = '{}', _lastOnline = 1, _stopped = false, _timer = null;
+      let _lastViewers = '{}', _lastOnline = 1, _stopped = false, _timer = null, _erros = 0;
       async function _check() {
         if (_stopped) return;
+        if (window._appPaused) { _timer = setTimeout(_check, 5000); return; }
         try {
           const participantes = await _listarParticipantesSala(codigo);
           if (_stopped) return;
@@ -1746,10 +1768,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
             _lastViewers = viewersStr; _lastOnline = onlineCount;
             if (msgs.length) callback(msgs, data);
           }
-        } catch(e) {}
-        // A lista de participantes é consultada em intervalo moderado;
-        // eventos de entrada/saída são detectados na próxima verificação.
-        if (!_stopped) _timer = setTimeout(_check, 3000);
+          _erros = 0;
+        } catch(e) { _erros++; }
+        // Cota: lista de participantes a cada 15s (1 leitura por músico);
+        // entrada/saída é detectada na próxima verificação. Erro recua.
+        if (!_stopped) _timer = setTimeout(_check, _erros ? Math.min(15000 * Math.pow(2, _erros), 120000) : 15000);
       }
       _check();
       return function() { _stopped = true; if (_timer) { clearTimeout(_timer); _timer = null; } };
@@ -1778,7 +1801,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return null; }
     },
 
-    async marcarOnline(uid, nome, instrumento, profileId) {
+    async marcarOnline(uid, nome, instrumento, profileId, somentePresenca) {
       try {
         if (!_authSession || uid !== _authSession.uid) return false;
         const nomeSeguro = String(nome || '').trim().slice(0, 80);
@@ -1787,7 +1810,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           uid, nome: nomeSeguro, instrumento: instrumentoSeguro, online: true, onlineEm: Date.now()
         }, true);
         if (!presencaOk) return false;
-        if (profileId) {
+        if (profileId && !somentePresenca) {
           const idSeguro = String(profileId).slice(0, 8);
           const perfilOk = await _set('perfis_publicos/' + uid, {
             uid, nome: nomeSeguro, nomeLower: nomeSeguro.toLowerCase(),
@@ -1840,6 +1863,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return []; }
     },
 
+    async listarUsuariosPendentes(limite) {
+      // Consulta filtrada: lê só pendentes (limite pequeno), em vez de
+      // listar todos os usuários a cada verificação do admin.
+      if (!(await _sessionEhAdmin())) return [];
+      return await _query('usuarios', [['status','==','pendente']], null, limite || 20, true);
+    },
     async listarTodosUsuarios(limite, propagarErro) {
       try {
         if (!(await _sessionEhAdmin())) return [];
@@ -10182,6 +10211,7 @@ let perfilFotoBase64 = null; // foto atual em edição
   var _checarStatusEmAndamento = false; // guard de concorrência
   async function _checarStatus() {
     if (_checarStatusEmAndamento) return; // evita chamadas simultâneas
+    if (document.visibilityState === 'hidden') return; // cota: sem consulta em background
     _checarStatusEmAndamento = true;
     try {
       var uid = localStorage.getItem('map_uid_v1');
@@ -11541,37 +11571,15 @@ async function criarSala() {
   // Escuta mensagens dos viewers (join/leave/ping)
   _iniciarListenerMensagens(code, uid);
 
-  // Keepalive — sincroniza estado e contador a cada 15s para reduzir leituras.
-  // Bug fix: limpa timer anterior para evitar múltiplos intervals sobrepostos
+  // Keepalive de cota mínima: renova o sinal do host a cada 60s (regras
+  // expiram em 5 min). O contador de online vem do listener de
+  // participantes (15s) e o estado só é gravado quando muda
+  // (broadcastEstado com deduplicação) — nada de reler a sala aqui.
   if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
   _salaOnlineTimer = setInterval(async () => {
     if (!isHost || !myRoomCode) { clearInterval(_salaOnlineTimer); return; }
-    // Renova o sinal do anfitrião usando o horário do servidor.
     await window._fb.renovarHostSala(myRoomCode, uid);
-    // Broadcast de estado: só em foreground (economiza dados)
-    if (!window._appPaused) {
-      broadcastEstado();
-    }
-    // Leitura do onlineCount: SEMPRE (garante contador correto mesmo em background)
-    try {
-      const salaData = await window._fb.getSala(myRoomCode);
-      if (salaData) {
-        const total = salaData.onlineCount || 1;
-        window._onlineCountCache = total;
-        // Atualiza UI diretamente
-        const sc = document.querySelector('#sync-guests-count');
-        if (sc) sc.innerText = total + ' online';
-        // Atualiza viewers local com dados do Firestore
-        if (salaData.viewers) {
-          Object.keys(salaData.viewers).forEach(uid => {
-            if (!_viewersOnline[uid]) {
-              _viewersOnline[uid] = salaData.viewers[uid];
-            }
-          });
-        }
-      }
-    } catch(e) {}
-  }, 15000);
+  }, 60000);
 }
 
 function copiarCodigo() {
@@ -11579,9 +11587,21 @@ function copiarCodigo() {
 }
 
 // ── HOST: Broadcast de Estado ────────────────────────────────────────────────
+var _broadcastTimer = null, _broadcastUltimoHash = null;
 function broadcastEstado() {
   if (!isHost || syncPaused) return;
+  // Cota: agrupa chamadas em rajada (digitação, vários eventos) e só
+  // grava quando o estado realmente muda.
+  if (_broadcastTimer) clearTimeout(_broadcastTimer);
+  _broadcastTimer = setTimeout(_broadcastEstadoAgora, 700);
+}
+function _broadcastEstadoAgora() {
+  _broadcastTimer = null;
+  if (!isHost || syncPaused) return;
   const estado = capturarEstado();
+  const _hash = JSON.stringify(estado);
+  if (_hash === _broadcastUltimoHash) return;
+  _broadcastUltimoHash = _hash;
   // LOG SEMPRE para diagnóstico
   console.log('[MAP HOST] broadcastEstado:', JSON.stringify({
     currentSongName: estado.currentSongName,
@@ -11876,7 +11896,7 @@ async function entrarNaSala() {
     if (document.visibilityState === 'visible' && navigator.onLine && window._fb) {
       window._fb.renovarPresencaSala(code, _getSalaUid()).catch(function(){});
     }
-  }, 15000);
+  }, 60000); // cota: sinal expira em 5 min nas regras; 60s basta
 
   // Escuta atualizações de estado em tempo real (polling autenticado do Firestore)
   _salaListener = window._fb.ouvirSala(code, function(data) {
@@ -16959,7 +16979,7 @@ function _chatGlobalIniciarPolling() {
         localStorage.setItem(_CHAT_GLOBAL_T_KEY, String(ultimoT));
       }
       _chatGlobalUltimoT = ultimoT;
-    }, 5000
+    }, 15000, 30
   );
 }
 
@@ -17905,6 +17925,12 @@ async function _fbBackupMusicas() {
     try {
       const uid = _getUid();
       const eventosAtuais = _lsGet('map_pro_eventos_v1', []);
+      // Cota: não regrava backup idêntico a cada abertura/edição.
+      const _jsonBackup = JSON.stringify([songs, eventosAtuais]);
+      let _h = 0;
+      for (let i = 0; i < _jsonBackup.length; i++) _h = ((_h << 5) - _h + _jsonBackup.charCodeAt(i)) | 0;
+      const _hashBackup = _jsonBackup.length + ':' + _h;
+      if (localStorage.getItem('map_backup_hash_v1') === _hashBackup) return;
       // Salva músicas e eventos juntos para garantir consistência
       let ok;
       if (window._fb.salvarBackupCompleto) {
@@ -17913,7 +17939,10 @@ async function _fbBackupMusicas() {
         ok = await window._fb.backupMusicas(uid, songs);
       }
       if (ok) {
-        try { localStorage.setItem('map_backup_ts_v1', String(Date.now())); } catch(e) {}
+        try {
+          localStorage.setItem('map_backup_ts_v1', String(Date.now()));
+          localStorage.setItem('map_backup_hash_v1', _hashBackup);
+        } catch(e) {}
         _fbAtualizarStats();
       }
     } catch(e) {}
@@ -18024,12 +18053,12 @@ async function _fbAtualizarStats() {
 }
 
 // ── Presença Online ───────────────────────────────────────────────────────────
-function _fbMarcarOnline() {
+function _fbMarcarOnline(somentePresenca) {
   if (!_isFbReady()) return;
   const perfil = _getPerfilLocal();
   if (!perfil.nome) return;
   const profileId = _getProfileId();
-  window._fb.marcarOnline(_getUid(), perfil.nome, perfil.instrumento || null, profileId);
+  window._fb.marcarOnline(_getUid(), perfil.nome, perfil.instrumento || null, profileId, !!somentePresenca);
 }
 
 function _fbMarcarOffline() {
@@ -18043,7 +18072,7 @@ window.addEventListener('firebase-ready', function() {
   // Heartbeat a cada 4 minutos para manter presença viva no mobile
   setInterval(function() {
     if (document.visibilityState !== 'hidden') {
-      _fbMarcarOnline();
+      _fbMarcarOnline(true); // heartbeat: só presença, sem regravar perfil público
     }
   }, 4 * 60 * 1000);
   // Backup inicial silencioso + verificação de nuvem mais recente
@@ -18446,8 +18475,8 @@ async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
       if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
       _salaOnlineTimer = setInterval(async () => {
         if (!isHost || !myRoomCode) { clearInterval(_salaOnlineTimer); return; }
-        if (!window._appPaused) broadcastEstado();
-      }, 15000);
+        await window._fb.renovarHostSala(myRoomCode, uid);
+      }, 60000);
     } else if (resultadoSala && resultadoSala.erro === 'rede' && tentativa < 5) {
       await _reconectarHostFirebase(savedCode, el, st, tentativa + 1);
     } else {
@@ -18542,7 +18571,8 @@ async function _iniciarListenerCadastrosPendentesAdmin() {
   const verificar = async function() {
     try {
       if (!window._fb || !(await window._fb.sessaoEhAdmin())) return;
-      const usuarios = await window._fb.listarTodosUsuarios(200);
+      if (document.visibilityState === 'hidden') return;
+      const usuarios = await window._fb.listarUsuariosPendentes(20);
       if (!Array.isArray(usuarios)) return;
       usuarios.forEach(function(u) {
         if (!u || !u.uid || _statusAcessoEfetivo(u) !== 'pendente') return;
@@ -18557,7 +18587,7 @@ async function _iniciarListenerCadastrosPendentesAdmin() {
     }
   };
   verificar();
-  window._admCadastrosWatchTimer = setInterval(verificar, 45000);
+  window._admCadastrosWatchTimer = setInterval(verificar, 180000); // cota: 3 min, só pendentes
 }
 
 async function admAbrirCadastrosPendentes() {
