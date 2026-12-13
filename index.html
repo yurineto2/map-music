@@ -161,18 +161,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   }
 
   async function _ft(url, opts) {
-    var isSala = /\/documents\/salas(?:\/|\?|:)/.test(url || '');
-    if (!isSala && (url || '').indexOf('/documents:commit') >= 0) {
-      try { isSala = JSON.stringify(JSON.parse((opts || {}).body || '{}')).indexOf('/documents/salas/') >= 0; } catch(e) {}
-    }
-    if (!isSala && (url || '').indexOf('/documents:runQuery') >= 0) {
-      try {
-        var q = JSON.parse((opts || {}).body || '{}').structuredQuery;
-        var col = q && q.from && q.from[0] && q.from[0].collectionId;
-        isSala = col === 'participantes' || col === 'mensagens';
-      } catch(e) {}
-    }
-    if (!isSala) return _ftRaw(url, opts);
+    // Toda chamada REST ao Firestore deve reutilizar a sessão Firebase ativa.
+    // Isso inclui presença, perfil, backups, amigos, notificações e Sala.
+    // Chamadas de Authentication e outros serviços continuam sem esse tratamento.
+    var isFirestore = (url || '').indexOf('firestore.googleapis.com/v1/projects/') >= 0 &&
+                      (url || '').indexOf('/documents') >= 0;
+    if (!isFirestore) return _ftRaw(url, opts);
 
     var token;
     try { token = await _sessionObterToken(); }
