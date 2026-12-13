@@ -328,12 +328,14 @@ service cloud.firestore {
     match /salas/{codigo} {
       // Código curto não é autorização: sala só pode ser lida pelo host,
       // por amigo aceito do host ou por participante já registrado.
-      allow get: if signedIn()
-        && resource.data.hostUltimoSinal is timestamp
-        && resource.data.hostUltimoSinal + duration.value(5, 'm') > request.time
-        && (resource.data.hostUid == request.auth.uid
-          || acceptedFriend(resource.data.hostUid)
-          || exists(/databases/$(database)/documents/salas/$(codigo)/participantes/$(request.auth.uid)));
+      allow get: if signedIn() && (
+        // O anfitrião precisa conseguir ler a própria sala expirada para limpá-la.
+        resource.data.hostUid == request.auth.uid
+        || (resource.data.hostUltimoSinal is timestamp
+          && resource.data.hostUltimoSinal + duration.value(5, 'm') > request.time
+          && (acceptedFriend(resource.data.hostUid)
+            || exists(/databases/$(database)/documents/salas/$(codigo)/participantes/$(request.auth.uid))))
+      );
       allow list: if false;
       allow create: if signedIn()
         && request.resource.data.hostUid == request.auth.uid
@@ -344,9 +346,10 @@ service cloud.firestore {
         && request.resource.data.estado.size() <= 250000
         && codigo.matches('^[0-9]{4}$')
         && request.resource.data.keys().hasOnly([
-          'codigo','hostUid','hostNome','estado','ativa','onlineCount','hostUltimoSinal'
+          'codigo','hostUid','hostNome','estado','ativa','onlineCount','hostUltimoSinal','expiraEm'
         ])
-        && request.resource.data.hostUltimoSinal is timestamp;
+        && request.resource.data.hostUltimoSinal is timestamp
+        && request.resource.data.expiraEm is timestamp;
       allow update: if signedIn()
         && resource.data.hostUid == request.auth.uid
         && resource.data.hostUltimoSinal is timestamp
@@ -354,9 +357,10 @@ service cloud.firestore {
         && request.resource.data.hostUid == resource.data.hostUid
         && request.resource.data.codigo == resource.data.codigo
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'hostNome','estado','ativa','onlineCount','ultimoAviso','hostUltimoSinal'
+          'hostNome','estado','ativa','onlineCount','ultimoAviso','hostUltimoSinal','expiraEm'
         ])
-        && request.resource.data.hostUltimoSinal is timestamp;
+        && request.resource.data.hostUltimoSinal is timestamp
+        && request.resource.data.expiraEm is timestamp;
       allow delete: if admin() || (signedIn() && resource.data.hostUid == request.auth.uid);
 
       match /participantes/{uid} {
@@ -371,11 +375,12 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/salas/$(codigo)).data.hostUltimoSinal + duration.value(5, 'm') > request.time
           && acceptedFriend(get(/databases/$(database)/documents/salas/$(codigo)).data.hostUid)
           && request.resource.data.uid == uid
-          && request.resource.data.keys().hasOnly(['uid','nome','entrouEm','ultimoSinal'])
+          && request.resource.data.keys().hasOnly(['uid','nome','entrouEm','ultimoSinal','expiraEm'])
           && request.resource.data.nome is string
           && request.resource.data.nome.size() <= 80
           && request.resource.data.entrouEm is number
-          && request.resource.data.ultimoSinal is timestamp;
+          && request.resource.data.ultimoSinal is timestamp
+          && request.resource.data.expiraEm is timestamp;
         allow update: if owner(uid)
           && resource.data.ultimoSinal is timestamp
           && resource.data.ultimoSinal + duration.value(5, 'm') > request.time
@@ -387,7 +392,8 @@ service cloud.firestore {
           && request.resource.data.nome.size() <= 80
           && request.resource.data.entrouEm is number
           && request.resource.data.ultimoSinal is timestamp
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome','entrouEm','ultimoSinal']);
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome','entrouEm','ultimoSinal','expiraEm'])
+          && request.resource.data.expiraEm is timestamp;
         allow delete: if owner(uid) || admin() || roomHost(codigo);
       }
 
