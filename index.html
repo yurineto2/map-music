@@ -3404,7 +3404,10 @@ async function obFazerLogin() {
       const semDadosLocais = localMusicas.length === 0 && localEventos.length === 0;
       // Só vai à nuvem se: não há dados locais, OU não há timestamp (primeira vez)
       // Caso contrário, confia no localStorage e sincroniza em background silenciosamente
-      if (semDadosLocais || localTs === 0) {
+      if (_syncPendente()) {
+        // Edição offline ainda não subiu: o local manda; sobe antes de baixar.
+        setTimeout(_processarFilaSync, 1500);
+      } else if (semDadosLocais || localTs === 0) {
         const backup = await window._fb.restaurarMusicas(uid);
         if (backup) {
           const backupTs = backup.updatedAt || 0;
@@ -11486,6 +11489,10 @@ function setConnStatus(msg, type) {
 // ── HOST: Criar Sala ─────────────────────────────────────────────────────────
 async function criarSala() {
   if (isHost) { showToast('Sala ja ativa - codigo: ' + myRoomCode); return; }
+  if (navigator.onLine === false) {
+    showToast('A sala ao vivo precisa de internet. Suas cifras continuam disponíveis offline.');
+    return;
+  }
   // Sincroniza _fbReady com window._fbReady
   if (!_fbReady && window._fbReady && window._fb) _fbReady = true;
   if (!window._fb) { showToast('Firebase indisponivel. Verifique a conexao.'); return; }
@@ -11777,6 +11784,10 @@ async function diagnosticarSala() {
 
 // ── VIEWER: Entrar na Sala ───────────────────────────────────────────────────
 async function entrarNaSala() {
+  if (navigator.onLine === false) {
+    setConnStatus('Sem internet: a sala ao vivo precisa de conexão. Suas cifras continuam disponíveis offline.', 'error');
+    return;
+  }
   const code = ['d0','d1','d2','d3']
     .map(id => document.getElementById(id).value).join('').trim().toUpperCase();
 
@@ -17916,51 +17927,132 @@ function escapeHtml(str) {
 
 // ─── FIREBASE HELPERS ────────────────────────────────────────────────────────
 
-// Debounce backup — não spama o Firestore
-let _backupTimer = null;
-async function _fbBackupMusicas() {
-  if (!_isFbReady()) return;
-  clearTimeout(_backupTimer);
-  _backupTimer = setTimeout(async () => {
-    try {
-      const uid = _getUid();
-      const eventosAtuais = _lsGet('map_pro_eventos_v1', []);
-      // Cota: não regrava backup idêntico a cada abertura/edição.
-      const _jsonBackup = JSON.stringify([songs, eventosAtuais]);
-      let _h = 0;
-      for (let i = 0; i < _jsonBackup.length; i++) _h = ((_h << 5) - _h + _jsonBackup.charCodeAt(i)) | 0;
-      const _hashBackup = _jsonBackup.length + ':' + _h;
-      if (localStorage.getItem('map_backup_hash_v1') === _hashBackup) return;
-      // Salva músicas e eventos juntos para garantir consistência
-      let ok;
-      if (window._fb.salvarBackupCompleto) {
-        ok = await window._fb.salvarBackupCompleto(uid, songs, eventosAtuais);
-      } else {
-        ok = await window._fb.backupMusicas(uid, songs);
-      }
-      if (ok) {
-        try {
-          localStorage.setItem('map_backup_ts_v1', String(Date.now()));
-          localStorage.setItem('map_backup_hash_v1', _hashBackup);
-        } catch(e) {}
-        _fbAtualizarStats();
-      }
-    } catch(e) {}
-  }, 2000);
+// ── Fila de sincronização offline ────────────────────────────────────────────
+// Edição feita sem rede (ou com cota esgotada) fica gravada no aparelho e
+// marcada como pendente; ao voltar a conexão, o backup completo sobe sozinho.
+// A fila é persistente: fechar o app não perde a pendência, e falha de rede
+// nunca descarta a edição local — só agenda nova tentativa com backoff.
+const _SYNC_QUEUE_KEY = 'map_sync_queue_v1';
+let _syncTimer = null;
+let _syncEmAndamento = false;
+
+function _syncFilaLer() {
+  try {
+    const fila = JSON.parse(localStorage.getItem(_SYNC_QUEUE_KEY) || 'null');
+    return (fila && fila.pendente) ? fila : null;
+  } catch(e) { return null; }
+}
+function _syncPendente() {
+  const fila = _syncFilaLer();
+  if (!fila) return false;
+  // Fila de outra conta neste aparelho não bloqueia a conta atual.
+  let uidAtual = null;
+  try { uidAtual = (_lsGet('map_perfil_v1', {}) || {}).uid || localStorage.getItem('map_uid_v1'); } catch(e) {}
+  return !uidAtual || fila.uid === uidAtual;
 }
 
-let _backupEventosTimer = null;
-async function _fbBackupEventos() {
-  if (!_isFbReady()) return;
-  clearTimeout(_backupEventosTimer);
-  _backupEventosTimer = setTimeout(async () => {
-    try {
-      const uid = _getUid();
-      const eventos = _lsGet('map_pro_eventos_v1', []);
-      await window._fb.backupEventos(uid, eventos);
-    } catch(e) {}
-  }, 2000);
+function _mostrarAvisoSync(texto) {
+  var aviso = document.getElementById('mm-sync-aviso');
+  if (!aviso) {
+    aviso = document.createElement('div');
+    aviso.id = 'mm-sync-aviso';
+    aviso.setAttribute('role', 'status');
+    aviso.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(58px + env(safe-area-inset-bottom, 0px));z-index:99999990;max-width:calc(100vw - 32px);padding:9px 16px;border-radius:999px;border:1px solid rgba(46,230,168,.4);background:rgba(8,13,18,.92);color:#b9cdc2;font:700 11px Arial,sans-serif;letter-spacing:.04em;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.45);pointer-events:none;';
+    document.body.appendChild(aviso);
+  }
+  aviso.textContent = texto;
 }
+function _ocultarAvisoSync() {
+  var aviso = document.getElementById('mm-sync-aviso');
+  if (aviso) aviso.remove();
+}
+
+function _marcarSyncPendente() {
+  const uid = (typeof _getUid === 'function') ? _getUid() : null;
+  if (!uid || uid === 'admin_local' || uid === 'admin' || String(uid).startsWith('u_')) return;
+  const fila = _syncFilaLer() || { pendente: true, uid: uid, desde: Date.now(), tentativas: 0 };
+  fila.uid = uid;
+  try { localStorage.setItem(_SYNC_QUEUE_KEY, JSON.stringify(fila)); } catch(e) {}
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    _mostrarAvisoSync('Sem conexão — alterações salvas neste aparelho');
+  }
+}
+function _limparSyncPendente() {
+  try { localStorage.removeItem(_SYNC_QUEUE_KEY); } catch(e) {}
+  _ocultarAvisoSync();
+}
+
+function _hashBackupAtual() {
+  const eventosAtuais = _lsGet('map_pro_eventos_v1', []);
+  const json = JSON.stringify([songs, eventosAtuais]);
+  let h = 0;
+  for (let i = 0; i < json.length; i++) h = ((h << 5) - h + json.charCodeAt(i)) | 0;
+  return { hash: json.length + ':' + h, eventos: eventosAtuais };
+}
+
+async function _processarFilaSync() {
+  if (_syncEmAndamento) return false;
+  const fila = _syncFilaLer();
+  if (!fila) return true;
+  if (!_isFbReady()) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    _mostrarAvisoSync('Sem conexão — alterações salvas neste aparelho');
+    return false;
+  }
+  const uid = _getUid();
+  if (!uid || uid !== fila.uid) return false;
+  const atual = _hashBackupAtual();
+  if (localStorage.getItem('map_backup_hash_v1') === atual.hash) {
+    _limparSyncPendente();
+    return true;
+  }
+  _syncEmAndamento = true;
+  _mostrarAvisoSync('Sincronizando alterações…');
+  let ok = false;
+  try {
+    ok = window._fb.salvarBackupCompleto
+      ? await window._fb.salvarBackupCompleto(uid, songs, atual.eventos)
+      : await window._fb.backupMusicas(uid, songs);
+  } catch(e) { ok = false; }
+  _syncEmAndamento = false;
+  if (ok) {
+    try {
+      localStorage.setItem('map_backup_ts_v1', String(Date.now()));
+      localStorage.setItem('map_backup_hash_v1', atual.hash);
+    } catch(e) {}
+    _limparSyncPendente();
+    if (typeof showToast === 'function') showToast('Alterações sincronizadas');
+    _fbAtualizarStats();
+    return true;
+  }
+  // Falhou (rede/cota/servidor): mantém a fila e tenta de novo com backoff.
+  fila.tentativas = (fila.tentativas || 0) + 1;
+  try { localStorage.setItem(_SYNC_QUEUE_KEY, JSON.stringify(fila)); } catch(e) {}
+  _mostrarAvisoSync('Alterações salvas neste aparelho — sincroniza quando a conexão voltar');
+  const atrasos = [30000, 60000, 120000, 300000, 900000, 1800000];
+  const atraso = atrasos[Math.min(fila.tentativas - 1, atrasos.length - 1)];
+  clearTimeout(_syncTimer);
+  _syncTimer = setTimeout(_processarFilaSync, atraso);
+  return false;
+}
+
+// Debounce: edição marca pendência na hora e agenda a subida em 2s.
+function _agendarSyncBackup() {
+  _marcarSyncPendente();
+  clearTimeout(_syncTimer);
+  _syncTimer = setTimeout(_processarFilaSync, 2000);
+}
+async function _fbBackupMusicas() { _agendarSyncBackup(); }
+async function _fbBackupEventos() { _agendarSyncBackup(); }
+
+window.addEventListener('online', function() {
+  _ocultarAvisoOffline();
+  _processarFilaSync();
+});
+window.addEventListener('offline', function() {
+  _mostrarAvisoOffline();
+  if (_syncPendente()) _mostrarAvisoSync('Sem conexão — alterações salvas neste aparelho');
+});
 
 async function _fbRestaurarBackup() {
   if (!_isFbReady()) { showToast('Firebase indisponível'); return; }
@@ -18079,8 +18171,9 @@ window.addEventListener('firebase-ready', function() {
   setTimeout(async function() {
     try {
       var uid = _getUid();
-      if (!uid || uid === 'admin_local' || uid === 'admin') return;
+      if (!uid || uid === 'admin_local' || uid === 'admin' || String(uid).startsWith('u_')) return;
       var localTs = parseInt(localStorage.getItem('map_backup_ts_v1') || '0');
+      if (_syncPendente()) { _processarFilaSync(); return; }
       var backup = await window._fb.restaurarMusicas(uid);
       if (backup && backup.updatedAt && backup.updatedAt > localTs) {
         var atualizou = false;
@@ -18653,6 +18746,9 @@ function _atualizarBadgesAmigos() {
 }
 
 async function abrirModalAmigos() {
+  if (navigator.onLine === false) {
+    showToast('Amigos e convites precisam de internet. Suas cifras continuam disponíveis offline.');
+  }
   var _mao = document.getElementById('modal-amigos');
   if (!_mao) {
     showToast('Não foi possível abrir amigos.');

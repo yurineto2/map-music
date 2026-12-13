@@ -6,14 +6,19 @@
  * reserva offline e nunca prende o usuário numa versão antiga.
  * Dados e APIs do Firebase não passam por aqui (só GET da mesma origem).
  */
-const CACHE_NAME = 'map-music-shell-v2';
+const CACHE_NAME = 'map-music-shell-v3';
+const RUNTIME_CACHE = 'map-music-runtime-v1';
+// Rede lenta (igreja/palco) não pode prender a abertura: passado o prazo,
+// serve o shell em cache e atualiza em segundo plano.
+const NETWORK_TIMEOUT_MS = 3500;
 const APP_SHELL = '/';
 const PWA_ASSETS = [
   '/',
   '/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
-  '/icons/apple-touch-icon.png'
+  '/icons/apple-touch-icon.png',
+  '/icons/icon-maskable-512.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -32,7 +37,7 @@ self.addEventListener('activate', (event) => {
     const keys = await caches.keys();
     await Promise.all(
       keys
-        .filter((key) => key.startsWith('map-music-shell-') && key !== CACHE_NAME)
+        .filter((key) => (key.startsWith('map-music-shell-') && key !== CACHE_NAME) || (key.startsWith('map-music-runtime-') && key !== RUNTIME_CACHE))
         .map((key) => caches.delete(key))
     );
     await self.clients.claim();
@@ -46,26 +51,55 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   const isNavigation = request.mode === 'navigate';
   const isPwaAsset = url.origin === self.location.origin && PWA_ASSETS.includes(url.pathname);
-  if (!isNavigation && !isPwaAsset) return;
+  // Bibliotecas de importação (PDF/DOC) do CDN: cache de runtime para
+  // importar cifra offline depois do primeiro uso online.
+  const isCdnLib = url.origin === 'https://cdnjs.cloudflare.com';
+  if (!isNavigation && !isPwaAsset && !isCdnLib) return;
 
   event.respondWith((async () => {
-    try {
-      const fresh = await fetch(request);
-      if (fresh && fresh.ok) {
-        const cache = await caches.open(CACHE_NAME);
-        cache.put(isNavigation ? APP_SHELL : request, fresh.clone());
+    const cache = await caches.open(isCdnLib ? RUNTIME_CACHE : CACHE_NAME);
+    const cacheKey = isNavigation ? APP_SHELL : request;
+    const network = fetch(request).then(async (fresh) => {
+      if (fresh && (fresh.ok || fresh.type === 'opaque')) {
+        try { await cache.put(cacheKey, fresh.clone()); } catch (_) {}
       }
       return fresh;
-    } catch (_) {
-      const cached = await caches.match(isNavigation ? APP_SHELL : request);
-      if (cached) return cached;
-      if (isNavigation) {
-        return new Response(
-          'Você está offline. Conecte-se à internet para abrir o Map Music Pro.',
-          { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
-        );
+    });
+    if (isCdnLib) {
+      // Stale-while-revalidate: responde do cache e atualiza atrás.
+      const cachedLib = await cache.match(request);
+      if (cachedLib) {
+        event.waitUntil(network.catch(() => {}));
+        return cachedLib;
       }
-      throw _;
+      return network;
+    }
+    try {
+      // Network-first com prazo: versão nova quando a rede responde;
+      // shell em cache quando a rede está lenta ou caiu.
+      return await Promise.race([
+        network,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), NETWORK_TIMEOUT_MS))
+      ]);
+    } catch (_) {
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        // Atualiza o cache em segundo plano para a próxima abertura.
+        event.waitUntil(network.catch(() => {}));
+        return cached;
+      }
+      // Sem cache: espera a rede de verdade antes de desistir.
+      try {
+        return await network;
+      } catch (__) {
+        if (isNavigation) {
+          return new Response(
+            'Você está offline. Conecte-se à internet para abrir o Map Music Pro.',
+            { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
+          );
+        }
+        throw __;
+      }
     }
   })());
 });
