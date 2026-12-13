@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
@@ -16,6 +17,8 @@ function pngSize(file) {
 }
 
 test('manifest atende aos critérios de instalabilidade do Chrome', () => {
+  // Os PNGs são gerados pelo script (mesmo passo do predeploy do hosting).
+  execFileSync(process.execPath, [path.join(root, 'scripts', 'generate-icons.js')]);
   const manifest = JSON.parse(read('manifest.json'));
   assert.ok(manifest.name && manifest.short_name);
   assert.equal(manifest.start_url, '/');
