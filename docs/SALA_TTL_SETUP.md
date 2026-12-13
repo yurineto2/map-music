@@ -5,7 +5,7 @@ O código usa carimbos de data/hora gerados pelo próprio Firestore:
 - Documento `salas/{codigo}`: campo `hostUltimoSinal`.
 - Documento `salas/{codigo}/participantes/{uid}`: campo `ultimoSinal`.
 
-As regras do Firestore bloqueiam a leitura/renovação quando o último sinal já passou de cinco minutos. Para a limpeza física automática quando ninguém voltar ao aplicativo, habilitar duas políticas TTL no banco `(default)` do projeto `map-music-eb8aa`:
+As regras do Firestore bloqueiam a entrada e a renovação após cinco minutos. O anfitrião mantém permissão para ler e apagar a própria sala vencida, permitindo a limpeza explícita. Para a limpeza física automática quando ninguém voltar ao aplicativo, habilitar duas políticas TTL no banco `(default)` do projeto `map-music-eb8aa`:
 
 1. Grupo de coleções: `salas`; campo de timestamp: `hostUltimoSinal`; deslocamento de expiração: **5 minutos**.
 2. Grupo de coleções: `participantes`; campo de timestamp: `ultimoSinal`; deslocamento de expiração: **5 minutos**.
