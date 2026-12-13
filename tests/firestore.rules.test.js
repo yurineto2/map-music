@@ -315,6 +315,23 @@ test('participante não consegue renovar presença após cinco minutos sem heart
   }));
 });
 
+test('anfitrião pode limpar sala expirada sem conseguir reabri-la', async () => {
+  await seed('salas/8641', {
+    codigo: '8641', hostUid: 'host', hostNome: 'Host', estado: '{}',
+    ativa: true, onlineCount: 2,
+    hostUltimoSinal: new Date(Date.now() - 6 * 60 * 1000)
+  });
+  await seed('salas/8641/participantes/alice', {
+    uid: 'alice', nome: 'Alice', entrouEm: Date.now(),
+    ultimoSinal: new Date(Date.now() - 6 * 60 * 1000)
+  });
+  const host = dbFor('host');
+  await assertFails(getDoc(doc(host, 'salas/8641')));
+  await assertSucceeds(getDocs(collection(host, 'salas/8641/participantes')));
+  await assertSucceeds(deleteDoc(doc(host, 'salas/8641/participantes/alice')));
+  await assertSucceeds(deleteDoc(doc(host, 'salas/8641')));
+});
+
 test('anfitrião pode apagar presenças temporárias e a sala sem apagar dados pessoais', async () => {
   await seed('salas/8642', {
     codigo: '8642', hostUid: 'host', hostNome: 'Host', estado: '{}',
