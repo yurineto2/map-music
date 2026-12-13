@@ -713,12 +713,12 @@ test('commit Firestore rejeita conflito sem gravar parcialmente outra reserva', 
 
   assert.equal(response.ok, false, 'commit deveria falhar porque bob já existe');
 
-  const alice = await testEnv.withSecurityRulesDisabled(context =>
-    getDoc(doc(context.firestore(), 'nomes_usuarios/alice'))
-  );
-  const bob = await testEnv.withSecurityRulesDisabled(context =>
-    getDoc(doc(context.firestore(), 'nomes_usuarios/bob'))
-  );
+  let alice;
+  let bob;
+  await testEnv.withSecurityRulesDisabled(async context => {
+    alice = await getDoc(doc(context.firestore(), 'nomes_usuarios/alice'));
+    bob = await getDoc(doc(context.firestore(), 'nomes_usuarios/bob'));
+  });
 
   assert.equal(alice.exists(), false, 'alice não pode ser criada parcialmente');
   assert.equal(bob.exists(), true);
