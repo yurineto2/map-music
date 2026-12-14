@@ -35,3 +35,10 @@ test('só visitante vê/salva; cópia completa sem duplicar', () => {
   assert.ok(html.includes('salva na sua biblioteca!'));
   assert.match(html, /updateStorage\(\); \/\/ escopado na conta do visitante/);
 });
+
+test('no show, salvar cifra é vermelho elegante com letra verde', () => {
+  const tp = html.slice(html.indexOf('salvar-cifra-show'), html.indexOf('>Rolagem<'));
+  assert.ok(tp.includes('border:1px solid rgba(255,62,62,.55)'));
+  assert.ok(tp.includes('background:rgba(255,62,62,.14)'));
+  assert.ok(tp.includes('color:#7ff0c4'), 'só a letra verde');
+});
