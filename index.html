@@ -570,15 +570,19 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     } catch(e) { return false; }
   }
 
-  async function _add(path, data) {
+  async function _addDetalhado(path, data) {
     try {
       const r = await _ftFirestore(_url(path), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fields: _toFirestore(data) })
       });
-      return r.ok;
-    } catch(e) { return false; }
+      return { ok: r.ok, status: r.status };
+    } catch(e) { return { ok: false, status: 0 }; }
+  }
+
+  async function _add(path, data) {
+    return (await _addDetalhado(path, data)).ok;
   }
 
   async function _delete(path) {
@@ -670,7 +674,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return function() { stopped = true; if (_nextTimer) { clearTimeout(_nextTimer); _nextTimer = null; } };
   }
 
-  function _pollQuery(col, filters, callback, intervalMs, limitN) {
+  function _pollQuery(col, filters, callback, intervalMs, limitN, opcoes) {
     intervalMs = intervalMs || 4000;
     let last = null;
     let stopped = false;
@@ -683,7 +687,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     async function check() {
       if (stopped) return;
-      if (window._appPaused) {
+      if (window._appPaused || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
         schedule(2000);
         return;
       }
@@ -692,7 +696,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         // Consultas de polling precisam distinguir erro de resultado vazio.
         // Sem strict=true, _query converte HTTP/rede em [] e pode apagar
         // visualmente listas de amigos/notificações durante uma falha.
-        const rows = await _query(col, filters, null, limitN || undefined, true);
+        const rows = await _query(col, filters, (opcoes && opcoes.orderField) || null, limitN || undefined, true);
         if (stopped) return;
         errCount = 0;
         const str = JSON.stringify(rows);
@@ -704,6 +708,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         // Cota esgotada (429): recua direto para o intervalo máximo em vez
         // de continuar batendo no servidor a cada poucos segundos.
         errCount = (e && e.status === 429) ? 10 : errCount + 1;
+        if (opcoes && typeof opcoes.onError === 'function') {
+          try { opcoes.onError(e); } catch(err) {}
+        }
       }
 
       if (!stopped) {
@@ -1468,20 +1475,50 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async enviarChatGlobal(msg) {
       try {
         const uid = _authSession && _authSession.uid;
-        if (!uid || !msg || typeof msg.texto !== 'string') return false;
+        if (!uid || !msg || typeof msg.texto !== 'string') return { ok: false, code: 'SEM_SESSAO' };
         const texto = msg.texto.trim();
-        if (!texto || texto.length > 1000) return false;
+        if (!texto || texto.length > 1000) return { ok: false, code: 'TEXTO_INVALIDO' };
+        // Conta ativa de verdade: carimbo assinado ou status no perfil do
+        // servidor. Pendente/bloqueada não fala, mesmo chamando a API.
+        const carimbo = await _sessionCarimbo();
+        if (!carimbo.ativo) {
+          const perfil = await _get('usuarios/' + uid);
+          if (!perfil || perfil.status !== 'ativo') return { ok: false, code: 'CONTA_NAO_ATIVA', status: 403 };
+        }
+        // Nome/instrumento/foto vêm do perfil público do servidor quando
+        // existe, não do que o cliente declarar na mensagem.
+        let nome = String(msg.nome || 'Músico').slice(0, 80);
+        let instrumento = String(msg.instrumento || '').slice(0, 60);
+        let foto = String(msg.foto || '');
+        try {
+          const publico = await _get('perfis_publicos/' + uid);
+          if (publico) {
+            if (publico.nome) nome = String(publico.nome).slice(0, 80);
+            instrumento = String(publico.instrumento || '').slice(0, 60);
+            foto = String(publico.foto || '');
+          }
+        } catch(e) {}
+        // Foto enxuta e validada: nada de copiar 100 mil caracteres em toda
+        // mensagem nem aceitar esquema estranho (XSS no avatar).
+        const fotoOk = foto.length <= 30000 &&
+          (/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(foto) ||
+           /^https:\/\/[^\s"'<>]+$/.test(foto));
+        const agora = Date.now();
+        const tCliente = parseInt(msg._t, 10);
+        const _t = (tCliente > agora - 300000 && tCliente < agora + 60000) ? tCliente : agora;
         const payload = {
           uid,
-          nome: String(msg.nome || 'Músico').slice(0, 80),
-          instrumento: String(msg.instrumento || '').slice(0, 60),
-          foto: (function(){ var foto = String(msg.foto || ''); return foto.length <= 100000 ? foto : ''; })(),
+          nome,
+          instrumento,
+          foto: fotoOk ? foto : '',
           texto,
-          hora: String(msg.hora || '').slice(0, 12),
-          _t: String(Date.now())
+          hora: new Date(_t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+          _t: String(_t)
         };
-        return await _add('chat_global', payload);
-      } catch(e) { return false; }
+        const r = await _addDetalhado('chat_global', payload);
+        if (!r.ok) return { ok: false, status: r.status, code: r.status === 429 ? 'COTA' : r.status === 403 ? 'SEM_PERMISSAO' : 'REDE' };
+        return { ok: true, _t: payload._t, hora: payload.hora, nome, instrumento, foto: payload.foto };
+      } catch(e) { return { ok: false, code: 'REDE', status: 0 }; }
     },
     async excluirChatGlobalMsg(id) {
       try {
@@ -7013,7 +7050,7 @@ body.theme-light .rede-scan-titulo { color:#14201a; }
 }
 .amigos-close {
   background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
-  color: rgba(255,255,255,0.4); width: 30px; height: 30px;
+  color: rgba(255,255,255,0.55); width: 44px; height: 44px; flex-shrink: 0;
   border-radius: 50%; display: flex; align-items: center; justify-content: center;
   cursor: pointer; font-size: 14px; transition: 0.2s;
 }
@@ -7695,7 +7732,7 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
   border: 1px solid rgba(138,92,246,0.2);
   border-bottom: none;
   width: 100%; max-width: 600px;
-  height: 85vh;
+  height: 85vh; height: 85dvh; max-height: 100dvh;
   display: flex; flex-direction: column;
   overflow: hidden;
   transform: translateY(100%);
@@ -7712,10 +7749,6 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
 .chat-global-title {
   font-size: 15px; font-weight: 900; color: #fff; letter-spacing: -0.3px;
   display: flex; align-items: center; gap: 8px;
-}
-.chat-global-online {
-  font-size: 9px; font-weight: 700; letter-spacing: 1px;
-  color: rgba(138,92,246,0.7); text-transform: uppercase;
 }
 .chat-global-close {
   background: none; border: 1px solid rgba(255,255,255,0.1);
@@ -7759,6 +7792,7 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
   font-size: 9px; color: rgba(255,255,255,0.25); font-weight: 600;
 }
 .chat-msg-texto {
+  overflow-wrap: anywhere; word-break: break-word; white-space: pre-wrap;
   background: rgba(255,255,255,0.06);
   border: 1px solid rgba(255,255,255,0.08);
   border-radius: 12px 12px 12px 4px;
@@ -7771,13 +7805,21 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
   border-radius: 12px 12px 4px 12px;
 }
 .chat-msg-del {
-  position: absolute; top: 4px; right: 6px;
-  background: none; border: none; color: rgba(255,255,255,0.15);
-  cursor: pointer; font-size: 10px; padding: 2px; line-height: 1;
-  transition: 0.15s; display: none;
+  background: rgba(248,113,113,0.08); border: 1px solid rgba(248,113,113,0.25);
+  color: rgba(248,113,113,0.85); cursor: pointer; padding: 0; line-height: 1;
+  width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  touch-action: manipulation; transition: 0.15s;
 }
-.chat-global-msg.mine .chat-msg-texto:hover .chat-msg-del { display: block; }
-.chat-msg-del:hover { color: rgba(248,113,113,0.8); }
+.chat-msg-del:hover { color: #fca5a5; background: rgba(248,113,113,0.18); }
+.chat-msg-del:disabled { opacity: 0.4; cursor: default; }
+.chat-msg-link { color: #a78bfa; text-decoration: underline; overflow-wrap: anywhere; }
+.chat-global-status {
+  display: none; padding: 8px 16px; font-size: 11px; font-weight: 700;
+  color: rgba(251,191,36,0.9); background: rgba(251,191,36,0.08);
+  border-bottom: 1px solid rgba(251,191,36,0.18); flex-shrink: 0;
+}
+.chat-global-status.show { display: block; }
 .chat-global-input-row {
   display: flex; gap: 8px; padding: 12px 16px 20px;
   border-top: 1px solid rgba(255,255,255,0.06);
@@ -7788,7 +7830,7 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
   flex: 1; background: rgba(255,255,255,0.05);
   border: 1px solid rgba(255,255,255,0.1);
   border-radius: 12px; padding: 11px 14px;
-  color: #fff; font-size: 13px; font-weight: 500;
+  color: #fff; font-size: 16px; font-weight: 500; min-height: 44px; box-sizing: border-box;
   outline: none; font-family: inherit; transition: border-color 0.18s;
 }
 .chat-global-input:focus { border-color: rgba(138,92,246,0.5); }
@@ -9885,23 +9927,23 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 </div>
 
 <!-- CHAT GLOBAL -->
-<div id="modal-chat-global" onclick="if(event.target===this)fecharChatGlobal()">
+<div id="modal-chat-global" role="dialog" aria-modal="true" aria-label="Chat Global" onclick="if(event.target===this)fecharChatGlobal()">
   <div class="chat-global-sheet">
     <div class="chat-global-header">
       <div class="chat-global-title">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(138,92,246,0.8)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         Chat Global
-        <span class="chat-global-online" id="chat-global-online"></span>
       </div>
-      <button class="chat-global-close" onclick="fecharChatGlobal()">
+      <button type="button" class="chat-global-close" aria-label="Fechar chat" onclick="fecharChatGlobal()">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
     </div>
+    <div class="chat-global-status" id="chat-global-status" role="status" aria-live="polite"></div>
     <div class="chat-global-msgs" id="chat-global-msgs"></div>
     <div class="chat-global-input-row">
-      <input class="chat-global-input" id="chat-global-input" placeholder="Mensagem para todos os músicos..." maxlength="200"
+      <input class="chat-global-input" id="chat-global-input" placeholder="Mensagem para todos os músicos..." maxlength="1000" aria-label="Mensagem para todos os músicos"
         onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();enviarChatGlobal();}">
-      <button class="chat-global-send" onclick="enviarChatGlobal()">
+      <button type="button" class="chat-global-send" aria-label="Enviar mensagem" onclick="enviarChatGlobal()">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
       </button>
     </div>
@@ -19788,10 +19830,84 @@ function _tunerSetLeds(cents) {
 var _chatGlobalAberto   = false;
 var _chatGlobalStop     = null;
 var _CHAT_GLOBAL_COL    = 'chat_global';
-var _CHAT_GLOBAL_T_KEY  = 'map_chat_global_ultimo_t_v1';
-// Carrega o timestamp da última mensagem lida do localStorage
-var _chatGlobalUltimoT  = parseInt(localStorage.getItem(_CHAT_GLOBAL_T_KEY) || '0', 10);
+var _chatGlobalUid      = null;
+var _chatGlobalUltimoLido = 0;
 var _chatGlobalNaoLidas = 0;
+var _chatGlobalEnviando = false;
+var _chatGlobalUltimoEnvio = 0;
+var _chatGlobalEhAdmin  = false;
+var _chatGlobalCarregou = false;
+
+function _chatGlobalSessaoUid() {
+  try {
+    return (window._fb && typeof window._fb.sessaoUid === 'function')
+      ? window._fb.sessaoUid() : null;
+  } catch(e) { return null; }
+}
+
+function _chatGlobalChaveLido(uid) {
+  return 'map_chat_global_ultimo_t_v2_' + uid;
+}
+
+function _chatGlobalCarregarLido(uid) {
+  var v = 0;
+  try { v = parseInt(localStorage.getItem(_chatGlobalChaveLido(uid)) || '0', 10) || 0; } catch(e) {}
+  // Migração da chave antiga compartilhada: só aproveita se ainda não há
+  // registro por conta, para não recontar tudo como não lido.
+  if (!v) {
+    try { v = parseInt(localStorage.getItem('map_chat_global_ultimo_t_v1') || '0', 10) || 0; } catch(e) {}
+  }
+  return v;
+}
+
+function _chatGlobalSalvarLido() {
+  if (!_chatGlobalUid) return;
+  try { localStorage.setItem(_chatGlobalChaveLido(_chatGlobalUid), String(_chatGlobalUltimoLido)); } catch(e) {}
+}
+
+function _chatGlobalStatus(texto) {
+  var el = document.getElementById('chat-global-status');
+  if (!el) return;
+  el.textContent = texto || '';
+  el.classList.toggle('show', !!texto);
+}
+
+function _chatGlobalFotoSegura(foto) {
+  foto = String(foto || '');
+  if (!foto || foto.length > 30000) return '';
+  if (/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(foto)) return foto;
+  if (/^https:\/\/[^\s"'<>]+$/.test(foto)) return foto;
+  return '';
+}
+
+function _chatGlobalHoraSegura(msg) {
+  var hora = String((msg && msg.hora) || '');
+  if (/^\d{2}:\d{2}$/.test(hora)) return hora;
+  var t = parseInt(msg && msg._t, 10);
+  if (t > 0) return new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return '';
+}
+
+function _chatGlobalT(msg) {
+  var t = parseInt(msg && msg._t, 10) || 0;
+  // Timestamp futuro envenenado não manda na ordem nem no contador.
+  return Math.min(t, Date.now() + 300000);
+}
+
+async function _chatGlobalPodeUsar() {
+  var uid = _chatGlobalSessaoUid();
+  if (!uid || !window._fb) return null;
+  try {
+    if (typeof window._fb.sessaoCarimbo === 'function') {
+      var carimbo = await window._fb.sessaoCarimbo();
+      _chatGlobalEhAdmin = !!(carimbo && carimbo.admin);
+      if (carimbo && carimbo.ativo) return uid;
+    }
+  } catch(e) {}
+  var perfil = (typeof _getPerfilLocal === 'function') ? _getPerfilLocal() : {};
+  if (perfil && perfil.uid === uid && perfil.status === 'ativo') return uid;
+  return null;
+}
 
 function abrirChatGlobal() {
   var modal = document.getElementById('modal-chat-global');
@@ -19804,6 +19920,8 @@ function abrirChatGlobal() {
   setTimeout(function() {
     var input = document.getElementById('chat-global-input');
     if (input) input.focus();
+    var container = document.getElementById('chat-global-msgs');
+    if (container) container.scrollTop = container.scrollHeight;
   }, 350);
 }
 
@@ -19811,220 +19929,298 @@ function fecharChatGlobal() {
   var modal = document.getElementById('modal-chat-global');
   if (modal) modal.classList.remove('show');
   _chatGlobalAberto = false;
-  // Para o polling ao fechar — reinicia ao abrir novamente
-  if (_chatGlobalStop) { _chatGlobalStop(); _chatGlobalStop = null; }
-  // Salva o timestamp atual como "lido até aqui"
-  localStorage.setItem(_CHAT_GLOBAL_T_KEY, String(_chatGlobalUltimoT));
+  _chatGlobalSalvarLido();
+  // Fechado, o polling continua econômico só para o badge de não lidas.
+  _chatGlobalIniciarPolling();
 }
 
-function _chatGlobalIniciarPolling() {
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape' && _chatGlobalAberto) fecharChatGlobal();
+});
+
+async function _chatGlobalIniciarPolling() {
   if (_chatGlobalStop) { _chatGlobalStop(); _chatGlobalStop = null; }
   if (!window._fb || !window._fb._pollQuery) return;
-
-  // Na primeira execução, define _chatGlobalUltimoT como o maior _t das mensagens existentes
-  // para não contar mensagens antigas como novas
-  var _primeiroCarregamento = true;
-
+  var uid = await _chatGlobalPodeUsar();
+  if (!uid) {
+    _chatGlobalUid = null;
+    _chatGlobalNaoLidas = 0;
+    _atualizarBadgeChatGlobal();
+    if (_chatGlobalAberto) {
+      _chatGlobalStatus('Entre com uma conta ativa para usar o Chat Global.');
+      _chatGlobalRenderMsgs([]);
+    }
+    return;
+  }
+  if (uid !== _chatGlobalUid) {
+    _chatGlobalUid = uid;
+    _chatGlobalUltimoLido = _chatGlobalCarregarLido(uid);
+    _chatGlobalCarregou = false;
+    var container = document.getElementById('chat-global-msgs');
+    if (container) container.innerHTML = '';
+  }
+  // Aberto: 8s. Fechado: 60s só para o badge. Oculto/offline: _pollQuery
+  // pausa sem consultar. Consulta ordenada: as 50 mais recentes de verdade.
+  var intervalo = _chatGlobalAberto ? 8000 : 60000;
   _chatGlobalStop = window._fb._pollQuery(
     _CHAT_GLOBAL_COL, [], function(msgs) {
-      _chatGlobalRenderMsgs(msgs);
-
-      if (msgs.length === 0) return;
-      var ultimoT = msgs.reduce(function(max, m) { return Math.max(max, m._t || 0); }, 0);
-
-      if (_primeiroCarregamento) {
-        // Primeiro carregamento — marca todas como lidas se chat está aberto
-        // ou atualiza o baseline sem contar como novas
-        if (_chatGlobalAberto) {
-          _chatGlobalUltimoT = ultimoT;
-          localStorage.setItem(_CHAT_GLOBAL_T_KEY, String(ultimoT));
-        } else {
-          // Só conta como novas as que chegaram após o último acesso
-          var novas = msgs.filter(function(m) { return (m._t || 0) > _chatGlobalUltimoT; });
-          if (novas.length > 0) {
-            _chatGlobalNaoLidas = novas.length;
-            _atualizarBadgeChatGlobal();
-          }
-          _chatGlobalUltimoT = ultimoT;
-        }
-        _primeiroCarregamento = false;
-        return;
-      }
-
-      // Polling subsequente — conta só mensagens realmente novas
-      if (!_chatGlobalAberto && ultimoT > _chatGlobalUltimoT) {
-        var novasMsgs = msgs.filter(function(m) { return (m._t || 0) > _chatGlobalUltimoT; });
-        _chatGlobalNaoLidas += novasMsgs.length;
-        _atualizarBadgeChatGlobal();
-      }
+      if (_chatGlobalSessaoUid() !== uid) return;
+      _chatGlobalCarregou = true;
+      _chatGlobalStatus('');
+      var lista = (msgs || []).slice().sort(function(a, b) {
+        return _chatGlobalT(a) - _chatGlobalT(b);
+      });
       if (_chatGlobalAberto) {
-        // Chat aberto — zera não lidas e salva timestamp
+        _chatGlobalRenderMsgs(lista);
+        lista.forEach(function(m) {
+          _chatGlobalUltimoLido = Math.max(_chatGlobalUltimoLido, _chatGlobalT(m));
+        });
         _chatGlobalNaoLidas = 0;
-        _atualizarBadgeChatGlobal();
-        localStorage.setItem(_CHAT_GLOBAL_T_KEY, String(ultimoT));
+        _chatGlobalSalvarLido();
+      } else {
+        // Não lidas: só dos outros, depois do último lido desta conta.
+        _chatGlobalNaoLidas = lista.filter(function(m) {
+          return m.uid !== uid && _chatGlobalT(m) > _chatGlobalUltimoLido;
+        }).length;
       }
-      _chatGlobalUltimoT = ultimoT;
-    }, 15000, 30
+      _atualizarBadgeChatGlobal();
+    }, intervalo, 50, {
+      orderField: '_t',
+      onError: function(e) {
+        if (!_chatGlobalAberto) return;
+        var status = e && e.status;
+        _chatGlobalStatus(
+          status === 429 ? 'Servidor no limite diário. As mensagens voltam quando a cota renovar.' :
+          status === 403 ? 'Sem permissão para ler o chat. Confira se sua conta está ativa.' :
+          'Sem conexão com o chat agora. Tentando de novo…');
+        if (!_chatGlobalCarregou) _chatGlobalRenderMsgs([]);
+      }
+    }
   );
 }
 
 function _chatGlobalRenderMsgs(msgs) {
   var container = document.getElementById('chat-global-msgs');
   if (!container) return;
-  var uid = _getUid();
-  var sorted = (msgs || []).slice().sort(function(a,b){ return (a._t||0)-(b._t||0); }).slice(-100);
+  var sorted = (msgs || []).slice()
+    .sort(function(a, b) { return _chatGlobalT(a) - _chatGlobalT(b); })
+    .slice(-50);
 
   if (!sorted.length) {
-    // Só mostra empty se não há mensagens temporárias pendentes
-    var hasTemp = container.querySelector('.chat-msg-sending');
-    if (!hasTemp) {
-      container.innerHTML = '<div class="chat-global-empty">' +
-        '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>' +
-        '<span style="font-size:12px;font-weight:600;">Nenhuma mensagem ainda</span>' +
-        '<span style="font-size:10px;">Seja o primeiro a falar!</span>' +
-        '</div>';
+    if (!container.querySelector('.chat-msg-sending')) {
+      container.innerHTML = '';
+      var empty = document.createElement('div');
+      empty.className = 'chat-global-empty';
+      empty.innerHTML = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+      var t1 = document.createElement('span');
+      t1.style.cssText = 'font-size:12px;font-weight:600;';
+      t1.textContent = _chatGlobalCarregou ? 'Nenhuma mensagem ainda' : 'Carregando mensagens…';
+      var t2 = document.createElement('span');
+      t2.style.cssText = 'font-size:10px;';
+      t2.textContent = _chatGlobalCarregou ? 'Seja o primeiro a falar!' : '';
+      empty.append(t1, t2);
+      container.appendChild(empty);
     }
     return;
   }
 
   var atBottom = container.scrollTop + container.clientHeight >= container.scrollHeight - 40;
-
-  // Guarda IDs já renderizados (excluindo temporários)
   var existingIds = {};
   container.querySelectorAll('.chat-global-msg:not(.chat-msg-sending)').forEach(function(el) {
     existingIds[el.getAttribute('data-id')] = true;
   });
-
-  // Remove mensagens temporárias que já foram confirmadas pelo Firebase
-  var tempEls = container.querySelectorAll('.chat-msg-sending');
-  var tempTs = {};
-  tempEls.forEach(function(el) {
-    var id = el.getAttribute('data-id') || '';
-    if (id.startsWith('temp-')) {
-      tempTs[id.replace('temp-','')] = el;
-    }
-  });
-
-  // Adiciona só mensagens novas
+  // Temporária casa com a confirmada por autor + texto + _t (o _t é o mesmo
+  // que o cliente gerou e o servidor validou).
+  var temps = Array.prototype.slice.call(container.querySelectorAll('.chat-msg-sending'));
   var addedAny = false;
   sorted.forEach(function(msg) {
-    var id = msg.id || '';
-    if (existingIds[id]) return; // já existe
-
-    // Remove temp correspondente se existir (mesmo _t)
-    var tempEl = tempTs[String(msg._t)];
-    if (tempEl) tempEl.remove();
-
-    _chatGlobalAppendMsg(msg, false);
+    var id = String(msg.id || '');
+    if (!id || existingIds[id]) return;
+    for (var i = 0; i < temps.length; i++) {
+      var el = temps[i];
+      if (el.getAttribute('data-t') === String(msg._t) &&
+          el.getAttribute('data-texto') === String(msg.texto || '')) {
+        el.remove();
+        temps.splice(i, 1);
+        break;
+      }
+    }
+    _chatGlobalAppendMsg(msg, false, atBottom);
     addedAny = true;
   });
-
-  // Remove mensagens que sumiram do Firebase (deletadas)
   container.querySelectorAll('.chat-global-msg:not(.chat-msg-sending)').forEach(function(el) {
     var id = el.getAttribute('data-id');
-    if (id && !sorted.find(function(m){ return m.id === id; })) {
-      el.remove();
-    }
+    if (id && !sorted.find(function(m) { return String(m.id) === id; })) el.remove();
   });
-
   if (addedAny && atBottom) container.scrollTop = container.scrollHeight;
 }
 
-function enviarChatGlobal() {
+function _chatGlobalMotivoErro(r) {
+  if (!navigator.onLine) return 'Sem internet. Sua mensagem voltou para o campo.';
+  if (r && r.code === 'CONTA_NAO_ATIVA') return 'Sua conta ainda não está ativa para falar no chat.';
+  if (r && (r.code === 'COTA' || r.status === 429)) return 'Servidor no limite diário. Tente mais tarde.';
+  if (r && (r.code === 'SEM_PERMISSAO' || r.status === 403)) return 'Sem permissão para enviar. Confira se sua conta está ativa.';
+  if (r && r.code === 'SEM_SESSAO') return 'Entre na sua conta para enviar.';
+  return 'Não foi possível enviar. Sua mensagem voltou para o campo.';
+}
+
+async function enviarChatGlobal() {
   var input = document.getElementById('chat-global-input');
   var texto = (input ? input.value : '').trim();
-  if (!texto) return;
+  if (!texto || _chatGlobalEnviando) return;
+  if (Date.now() - _chatGlobalUltimoEnvio < 1200) {
+    if (typeof showToast === 'function') showToast('Aguarde um instante para enviar outra mensagem.', 'error');
+    return;
+  }
+  var uid = await _chatGlobalPodeUsar();
+  if (!uid || !window._fb || !window._fb.enviarChatGlobal) {
+    if (typeof showToast === 'function') showToast(_chatGlobalMotivoErro({ code: uid ? 'REDE' : 'CONTA_NAO_ATIVA' }), 'error');
+    return;
+  }
   var perfil = _getPerfilLocal();
-  var uid    = _getUid();
-  var hora   = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  var _t     = String(Date.now());
-  var tempId = 'temp-' + _t;
-
+  var _t = String(Date.now());
+  var tempId = 'temp-' + _t + '-' + Math.random().toString(36).slice(2, 8);
   var msg = {
-    uid:         uid,
-    nome:        perfil.nome || 'Músico',
+    uid: uid,
+    nome: perfil.nome || 'Músico',
     instrumento: perfil.instrumento || '',
-    foto:        perfil.foto || '',
-    texto:       texto,
-    hora:        hora,
-    _t:          _t
+    foto: _chatGlobalFotoSegura(perfil.foto || ''),
+    texto: texto.slice(0, 1000),
+    hora: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
+    _t: _t
   };
-
-  // Limpa input imediatamente
+  _chatGlobalEnviando = true;
+  _chatGlobalUltimoEnvio = Date.now();
   if (input) { input.value = ''; input.focus(); }
-
-  // Renderiza a mensagem imediatamente (optimistic update)
-  _chatGlobalAppendMsg(Object.assign({}, msg, { id: tempId }), true);
-
-  // Envia para o Firebase
-  if (window._fb && window._fb.enviarChatGlobal) {
-    window._fb.enviarChatGlobal(msg).then(function(ok) {
-      if (!ok) {
-        // Falhou — remove a mensagem temporária
-        var el = document.querySelector('[data-id="' + tempId + '"]');
-        if (el) el.remove();
-        showToast && showToast('Erro ao enviar mensagem', 'error');
-      }
-      // Se ok, o polling vai substituir a temp pelo id real naturalmente
-    }).catch(function() {
-      var el = document.querySelector('[data-id="' + tempId + '"]');
-      if (el) el.remove();
-    });
+  _chatGlobalAppendMsg(Object.assign({}, msg, { id: tempId }), true, true);
+  try {
+    var r = await window._fb.enviarChatGlobal(msg);
+    if (!r || !r.ok) throw r || { code: 'REDE' };
+    // Atualiza a temporária com os dados do perfil do servidor; o polling
+    // troca pelo documento confirmado.
+    var el = document.querySelector('[data-id="' + tempId + '"]');
+    if (el && r.nome) {
+      var nomeEl = el.querySelector('.chat-msg-nome');
+      if (nomeEl) nomeEl.textContent = r.nome;
+    }
+  } catch(r) {
+    var temp = document.querySelector('[data-id="' + tempId + '"]');
+    if (temp) temp.remove();
+    if (input && !input.value) { input.value = texto; input.focus(); }
+    if (typeof showToast === 'function') showToast(_chatGlobalMotivoErro(r), 'error');
+  } finally {
+    _chatGlobalEnviando = false;
   }
 }
 
-// Adiciona uma única mensagem ao final do chat sem re-renderizar tudo
-function _chatGlobalAppendMsg(msg, isTemp) {
+function _chatGlobalTextoComLinks(el, texto) {
+  var partes = String(texto || '').split(/(https?:\/\/[^\s<>"']+)/g);
+  partes.forEach(function(parte) {
+    if (/^https?:\/\//.test(parte)) {
+      var a = document.createElement('a');
+      a.className = 'chat-msg-link';
+      a.href = parte;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = parte;
+      el.appendChild(a);
+    } else if (parte) {
+      el.appendChild(document.createTextNode(parte));
+    }
+  });
+}
+
+// Adiciona uma única mensagem sem re-renderizar tudo. Tudo via DOM/texto:
+// nome, foto, hora e id de outro usuário nunca viram HTML (XSS).
+function _chatGlobalAppendMsg(msg, isTemp, rolar) {
   var container = document.getElementById('chat-global-msgs');
   if (!container) return;
-
-  // Remove empty state se existir
   var empty = container.querySelector('.chat-global-empty');
   if (empty) empty.remove();
 
-  var uid      = _getUid();
-  var isMine   = msg.uid === uid;
-  var nome     = _ve(msg.nome || 'Músico');
-  var inst     = msg.instrumento ? _ve(msg.instrumento) : '';
-  var texto    = _ve(msg.texto || '');
-  var hora     = msg.hora || '';
-  var foto     = msg.foto || '';
-  var iniciais = (msg.nome || 'M').charAt(0).toUpperCase();
-  var id       = msg.id || '';
-
-  var avatarHtml = foto
-    ? '<img src="' + foto + '" style="width:100%;height:100%;object-fit:cover;border-radius:10px;">'
-    : '<span>' + iniciais + '</span>';
+  var uid = _chatGlobalSessaoUid();
+  var isMine = !!uid && msg.uid === uid;
+  var nome = String(msg.nome || 'Músico').slice(0, 80);
+  var foto = _chatGlobalFotoSegura(msg.foto);
+  var id = String(msg.id || '');
 
   var div = document.createElement('div');
   div.className = 'chat-global-msg' + (isMine ? ' mine' : '') + (isTemp ? ' chat-msg-sending' : '');
   div.setAttribute('data-id', id);
-  div.innerHTML =
-    '<div class="chat-msg-avatar">' + avatarHtml + '</div>' +
-    '<div class="chat-msg-bubble">' +
-      '<div class="chat-msg-meta">' +
-        '<span class="chat-msg-nome">' + nome + '</span>' +
-        (inst ? '<span class="chat-msg-inst">' + inst + '</span>' : '') +
-        '<span class="chat-msg-hora">' + hora + (isTemp ? ' <span style="opacity:0.4;font-size:8px;">●</span>' : '') + '</span>' +
-      '</div>' +
-      '<div class="chat-msg-texto">' +
-        texto +
-        (isMine && !isTemp ? '<button class="chat-msg-del" onclick="excluirChatGlobalMsg(\'' + id + '\',this)" title="Apagar"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>' : '') +
-      '</div>' +
-    '</div>';
+  div.setAttribute('data-t', String(msg._t || ''));
+  div.setAttribute('data-texto', String(msg.texto || ''));
 
+  var avatar = document.createElement('div');
+  avatar.className = 'chat-msg-avatar';
+  if (foto) {
+    var img = document.createElement('img');
+    img.src = foto;
+    img.alt = '';
+    img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:10px;';
+    img.addEventListener('error', function() {
+      avatar.textContent = (nome.charAt(0) || 'M').toUpperCase();
+    });
+    avatar.appendChild(img);
+  } else {
+    avatar.textContent = (nome.charAt(0) || 'M').toUpperCase();
+  }
+
+  var bubble = document.createElement('div');
+  bubble.className = 'chat-msg-bubble';
+  var meta = document.createElement('div');
+  meta.className = 'chat-msg-meta';
+  var nomeEl = document.createElement('span');
+  nomeEl.className = 'chat-msg-nome';
+  nomeEl.textContent = nome;
+  meta.appendChild(nomeEl);
+  if (msg.instrumento) {
+    var inst = document.createElement('span');
+    inst.className = 'chat-msg-inst';
+    inst.textContent = String(msg.instrumento).slice(0, 60);
+    meta.appendChild(inst);
+  }
+  var horaEl = document.createElement('span');
+  horaEl.className = 'chat-msg-hora';
+  horaEl.textContent = _chatGlobalHoraSegura(msg) + (isTemp ? ' ●' : '');
+  meta.appendChild(horaEl);
+  if (!isTemp && id && (isMine || _chatGlobalEhAdmin)) {
+    var del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'chat-msg-del';
+    del.title = 'Apagar mensagem';
+    del.setAttribute('aria-label', 'Apagar mensagem');
+    del.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
+    del.addEventListener('click', function() { excluirChatGlobalMsg(id, del); });
+    meta.appendChild(del);
+  }
+  var textoEl = document.createElement('div');
+  textoEl.className = 'chat-msg-texto';
+  _chatGlobalTextoComLinks(textoEl, String(msg.texto || '').slice(0, 1000));
+  bubble.append(meta, textoEl);
+  div.append(avatar, bubble);
   container.appendChild(div);
-  container.scrollTop = container.scrollHeight;
+  if (rolar) container.scrollTop = container.scrollHeight;
 }
 
-function excluirChatGlobalMsg(id, btnEl) {
+async function excluirChatGlobalMsg(id, btnEl) {
   if (!id || !window._fb || !window._fb.excluirChatGlobalMsg) return;
-  window._fb.excluirChatGlobalMsg(id).then(function(ok) {
-    if (ok && btnEl) {
-      var msgEl = btnEl.closest('.chat-global-msg');
-      if (msgEl) msgEl.remove();
-    }
-  }).catch(function(){});
+  var confirmar = (typeof _confirmarAcao === 'function')
+    ? function() { return new Promise(function(res) {
+        _confirmarAcao('Apagar mensagem?', 'Esta mensagem será apagada para todos os músicos.',
+          'Apagar', 'danger', function() { res(true); }).then(function(ok) { if (!ok) res(false); });
+      }); }
+    : function() { return Promise.resolve(window.confirm('Apagar esta mensagem para todos?')); };
+  if (!(await confirmar())) return;
+  if (btnEl) btnEl.disabled = true;
+  try {
+    var ok = await window._fb.excluirChatGlobalMsg(id);
+    if (!ok) throw new Error('delete failed');
+    var msgEl = btnEl && btnEl.closest('.chat-global-msg');
+    if (msgEl) msgEl.remove();
+  } catch(e) {
+    if (btnEl) btnEl.disabled = false;
+    if (typeof showToast === 'function') showToast('Não foi possível apagar a mensagem.', 'error');
+  }
 }
 
 function _atualizarBadgeChatGlobal() {
@@ -20038,10 +20234,13 @@ function _atualizarBadgeChatGlobal() {
   }
 }
 
-// Inicia polling do chat ao carregar
-document.addEventListener('DOMContentLoaded', function() {
-  setTimeout(_chatGlobalIniciarPolling, 3000);
+// Polling só com sessão ativa; retoma ao voltar/ficar online e troca de conta.
+window.addEventListener('firebase-ready', function() { _chatGlobalIniciarPolling(); });
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') _chatGlobalIniciarPolling();
 });
+window.addEventListener('online', function() { _chatGlobalIniciarPolling(); });
+setTimeout(_chatGlobalIniciarPolling, 3000);
 
 // ── Fim Chat Global ───────────────────────────────────────────────────────────
 

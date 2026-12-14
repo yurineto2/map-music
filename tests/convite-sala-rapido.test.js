@@ -6,7 +6,7 @@ const html = fs.readFileSync(__dirname + '/../index.html', 'utf8');
 test('convite aparece rápido: polling de notificações em 5s, pausa em background', () => {
   assert.match(html, /_pollQuery\('notificacoes', \[\['para','==',uid\],\['lida','==',false\]\], callback, 5000\)/);
   const poll = html.slice(html.indexOf('function _pollQuery'), html.indexOf('// ── API pública'));
-  assert.match(poll, /if \(window\._appPaused\)/);
+  assert.match(poll, /if \(window\._appPaused \|\|/);
   assert.match(poll, /e\.status === 429/); // cota: recua, não martela
 });
 

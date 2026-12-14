@@ -532,7 +532,37 @@ service cloud.firestore {
       allow delete: if admin() || (activeAccount() && resource.data.ownerUid == request.auth.uid);
     }
 
-    // Chat is authenticated; author is immutable and controls deletion.
+    // Chat: só conta ativa lê/fala; autor imutável; _t/hora/foto validados
+    // para não envenenar ordem, contador nem avatar dos outros.
+    match /chat_global/{msgId} {
+      allow get, list: if activeAccount();
+      allow create: if activeAccount()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.texto is string
+        && request.resource.data.texto.size() > 0
+        && request.resource.data.texto.size() <= 1000
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() <= 80
+        && request.resource.data.instrumento is string
+        && request.resource.data.instrumento.size() <= 60
+        && request.resource.data.foto is string
+        && request.resource.data.foto.size() <= 30000
+        && (request.resource.data.foto == ''
+          || request.resource.data.foto.matches('^data:image/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$')
+          || request.resource.data.foto.matches('^https://[^\\s"<>]+$'))
+        && request.resource.data.hora is string
+        && request.resource.data.hora.matches('^[0-9]{2}:[0-9]{2}$')
+        && request.resource.data._t is string
+        && request.resource.data._t.matches('^[0-9]{13}$')
+        && int(request.resource.data._t) > 1700000000000
+        && int(request.resource.data._t) < 4102444800000
+        && request.resource.data.keys().hasOnly([
+          'uid','nome','instrumento','foto','texto','hora','_t'
+        ]);
+      allow update: if false;
+      allow delete: if admin() || (activeAccount() && resource.data.uid == request.auth.uid);
+    }
+
     match /chat_global/{msgId} {
       allow get, list: if activeAccount();
       allow create: if activeAccount()
