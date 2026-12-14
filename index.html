@@ -3844,6 +3844,14 @@ document.addEventListener('DOMContentLoaded', async function() {
   // ── Failsafe Safari iOS: se auth-pending não for removido em 6s, força remoção ──
   // Previne tela preta caso qualquer erro silencioso interrompa o fluxo de inicialização
   setTimeout(function() {
+    // Com conta registada, a verificação pode demorar (rede lenta): o splash
+    // fica com aviso, sem revelar o app antes de confirmar o acesso.
+    var _perfilFailsafe = _lsGet('map_perfil_v1', {});
+    if (_perfilFailsafe.nome && document.getElementById('ob-splash')) {
+      var _msgFailsafe = document.getElementById('ob-splash-msg');
+      if (_msgFailsafe) _msgFailsafe.textContent = 'Ainda carregando...';
+      return;
+    }
     if (document.body.classList.contains('auth-pending')) {
       document.body.classList.remove('auth-pending');
       var splash = document.getElementById('ob-splash');
@@ -3884,6 +3892,75 @@ document.addEventListener('DOMContentLoaded', async function() {
     }
   }, 500);
 
+  // ── Abertura suave ────────────────────────────────────────────────────────
+  // O splash mostra marcos reais do boot (nada de passos falsos por timer),
+  // a verificação de acesso roda ATRÁS do splash e ele só sai quando a
+  // próxima tela já está pronta — sem tela vazia nem travada no meio.
+  var _bootInicio = (window.performance && performance.now) ? performance.now() : Date.now();
+  var _splashSaiu = false;
+  function _splashStep(msg, pct) {
+    var bar = document.getElementById('ob-splash-bar');
+    var txt = document.getElementById('ob-splash-msg');
+    if (bar) bar.style.transform = 'scaleX(' + Math.max(0.04, Math.min(1, pct / 100)) + ')';
+    if (txt && msg) txt.textContent = msg;
+  }
+  function _aposSplash() {
+    // Ajustes visuais e checagens públicas: depois da primeira pintura,
+    // em tempo ocioso, para não competir com a entrada.
+    var aplicar = function() {
+      try {
+        if (typeof _FONTE_SHOW_KEY !== 'undefined') {
+          window._fonteShow = parseInt(localStorage.getItem(_FONTE_SHOW_KEY) || '48');
+        }
+        if (typeof _aplicarFontePartes === 'function' && typeof _fontePartes !== 'undefined') {
+          _aplicarFontePartes(_fontePartes);
+        }
+        if (typeof _cifraFontSincLabel === 'function') _cifraFontSincLabel();
+        if (typeof _aplicarTituloFonte === 'function' && typeof _tituloFonte !== 'undefined') {
+          _aplicarTituloFonte(_tituloFonte);
+        }
+        if (typeof _tituloFontSincLabel === 'function') _tituloFontSincLabel();
+        if (typeof _aplicarLayoutSecoes === 'function') _aplicarLayoutSecoes();
+      } catch(e) {}
+      if (typeof _verificarSetlistPublico === 'function') _verificarSetlistPublico();
+      if (typeof _verificarMusicaPublica === 'function') _verificarMusicaPublica();
+    };
+    if (window.requestIdleCallback) requestIdleCallback(aplicar, { timeout: 1500 });
+    else setTimeout(aplicar, 120);
+  }
+  function _sairSplash() {
+    if (_splashSaiu) return Promise.resolve();
+    _splashSaiu = true;
+    document.body.classList.add('pronto');
+    var splash = document.getElementById('ob-splash');
+    if (!splash) { _aposSplash(); return Promise.resolve(); }
+    _splashStep('Pronto!', 100);
+    return new Promise(function(resolve) {
+      // Dois frames: a tela de destino pinta atrás antes de o splash sair.
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+          splash.classList.add('exit');
+          setTimeout(function() {
+            splash.remove();
+            _aposSplash();
+            resolve();
+          }, 470);
+        });
+      });
+    });
+  }
+  // Tempo mínimo só para a animação respirar, contado desde o início do
+  // boot — nunca somado depois de cada espera de rede.
+  function _concluirAbertura(registrado) {
+    var minimo = registrado ? 950 : 1250;
+    var agora = (window.performance && performance.now) ? performance.now() : Date.now();
+    var restante = Math.max(0, minimo - (agora - _bootInicio));
+    return new Promise(function(resolve) {
+      setTimeout(function() { _sairSplash().then(resolve); }, restante);
+    });
+  }
+  _splashStep('Restaurando sessão...', 22);
+
   // Restaurar autenticação antes de permitir a abertura do app.
   // O perfil local, sozinho, não comprova que o usuário está autenticado.
   var _sessaoValida = false;
@@ -3910,37 +3987,16 @@ document.addEventListener('DOMContentLoaded', async function() {
 
   // Libera os listeners Firebase somente após decidir a sessão deste boot.
   // Assim, operações internas não começam com um UID antigo do localStorage.
-  window.dispatchEvent(new Event('firebase-ready'));
+  _splashStep('Preparando...', 55);
+  // Listeners não essenciais (presença, perfil público, solicitações, push)
+  // começam depois da primeira pintura, sem competir com a abertura.
+  setTimeout(function() {
+    window.dispatchEvent(new Event('firebase-ready'));
+  }, 400);
 
   const perfil = _lsGet('map_perfil_v1', {});
   const splash = document.getElementById('ob-splash');
   const skipSplash = sessionStorage.getItem('map_skip_splash') === '1';
-
-  // ── Splash informativo: anima steps de loading ──────────────────────────────
-  (function() {
-    function _splashStep(msg, pct) {
-      var bar = document.getElementById('ob-splash-bar');
-      var txt = document.getElementById('ob-splash-msg');
-      if(bar) bar.style.width = pct + '%';
-      if(txt) txt.textContent = msg;
-    }
-    // Step 1: imediato
-    _splashStep('Iniciando...', 10);
-    // Step 2: verificando Firebase
-    setTimeout(function() { _splashStep('Conectando ao servidor...', 35); }, 200);
-    // Step 3: autenticando
-    setTimeout(function() {
-      var uid = localStorage.getItem('map_uid_v1');
-      _splashStep(uid ? 'Autenticando...' : 'Preparando...', 60);
-    }, 600);
-    // Step 4: carregando dados
-    setTimeout(function() {
-      var perfil2 = _lsGet('map_perfil_v1', {});
-      _splashStep(perfil2.nome ? ('Olá, ' + perfil2.nome.split(' ')[0] + '!') : 'Carregando dados...', 85);
-    }, 1100);
-    // Step 5: pronto (logo antes de fechar)
-    setTimeout(function() { _splashStep('Pronto!', 100); }, 1500);
-  })();
 
   // O acesso administrativo é liberado por custom claim após a sessão Firebase.
 
@@ -3967,8 +4023,10 @@ document.addEventListener('DOMContentLoaded', async function() {
     // Vem de um logout — pula splash, vai direto ao cadastro
     sessionStorage.removeItem('map_skip_splash');
     if (splash) splash.remove();
+    _splashSaiu = true;
     document.body.classList.add('pronto');
     _mostrarOnboarding();
+    _aposSplash();
     var msgLogin = sessionStorage.getItem('map_msg_login');
     if (msgLogin) {
       sessionStorage.removeItem('map_msg_login');
@@ -3980,128 +4038,97 @@ document.addEventListener('DOMContentLoaded', async function() {
     return;
   }
 
-  // Mostra nome no splash se já registado
+  // Boas-vindas pelo nome (reforço do script imediato do splash)
   if (perfil.nome) {
     const userEl = document.getElementById('ob-splash-user');
-    if (userEl) { userEl.style.display = 'block'; userEl.textContent = perfil.nome; }
+    if (userEl) {
+      userEl.style.display = 'block';
+      userEl.textContent = 'Bem-vindo, ' + String(perfil.nome).trim().split(/\s+/)[0];
+    }
   }
 
-  // Após 1.8s: inicia saída do splash E entrada do próximo ecrã em simultâneo
-  setTimeout(function() {
-    document.body.classList.add('pronto');
-    if (splash) splash.classList.add('exit');
-
-    if (perfil.nome && perfil.nome.trim().length >= 2) {
-      // O app permanece oculto até confirmar sessão e status no Firestore.
-      const ov = document.getElementById('onboarding-overlay');
-      if (ov) ov.remove();
-      (async function() {
-        try {
-          var uid2 = localStorage.getItem('map_uid_v1');
-          if (!uid2 || !window._fb) throw new Error('Sessão não disponível.');
-          await window._fb.sessaoRestaurar();
-          if (window._fb.sessaoUid() !== uid2) {
-            // Sessão local existia mas o servidor a invalidou de forma
-            // definitiva (conta excluída/desativada/token revogado).
-            _encerrarSessaoDefinitiva('Sua sessão não é mais válida. Entre novamente.');
-            return;
-          }
-          var carimboBoot = await _carimboSessao();
-          if (carimboBoot.ativo) {
-            _entrarComCarimbo(uid2, perfil.email || carimboBoot.email, carimboBoot.admin);
-            setTimeout(function() {
-              if (typeof atualizarBadge === 'function') atualizarBadge();
-              if (typeof renderNotifPanel === 'function') renderNotifPanel();
-              _verificarPinNaEntrada();
-            }, 300);
-            return;
-          }
-          var pf2 = await window._fb.carregarPerfilPorUid(uid2);
-          var adminBoot = !!carimboBoot.admin;
-          if (!pf2 && !adminBoot) {
-            // Servidor respondeu: o perfil não existe mais (conta excluída).
-            _encerrarSessaoDefinitiva('Esta conta não está mais disponível. Entre com outra conta.');
-            return;
-          }
-          var st2 = adminBoot ? 'ativo' : _statusAcessoEfetivo(pf2);
-          _registrarAcessoConfirmado(uid2, st2, adminBoot);
-          if (st2 === 'pendente') {
-            _mostrarPendenteComConfirmacao(pf2.nome || perfil.nome || '', pf2.email || perfil.email || '');
-            return;
-          }
-          if (st2 === 'banido' || st2 === 'bloqueado') {
-            _mostrarTelaBloqueada(st2);
-            return;
-          }
-          if (st2 !== 'ativo') throw new Error('O status da conta não permite acesso.');
-          var pLocal2 = _lsGet('map_perfil_v1', {});
-          pLocal2.status = 'ativo';
-          _lsSet('map_perfil_v1', pLocal2);
-          _mostrarApp();
-          setTimeout(function() {
-            if (typeof atualizarBadge === 'function') atualizarBadge();
-            if (typeof renderNotifPanel === 'function') renderNotifPanel();
-            _verificarPinNaEntrada();
-          }, 300);
-        } catch(e) {
-          if (_erroSessaoDefinitivo(e)) {
-            _encerrarSessaoDefinitiva('Sua sessão não é mais válida. Entre novamente.');
-            return;
-          }
-          // Falha de rede com conta já confirmada neste aparelho: entra
-          // offline com os dados salvos em vez de travar na tela de falha.
-          if (_erroAcessoTransitorio(e) &&
-              _entrarOfflineSePermitido(localStorage.getItem('map_uid_v1'), e)) {
-            setTimeout(function() { _verificarPinNaEntrada(); }, 300);
-            return;
-          }
-          // Cota esgotada + e-mail confirmado: provisório somente-local.
-          if (_ehCotaEsgotada(e)) {
-            var carimboBoot2 = await _carimboSessao();
-            if (carimboBoot2.emailVerificado &&
-                _entrarProvisorioCota(localStorage.getItem('map_uid_v1'),
-                  perfil.email || carimboBoot2.email, e)) {
-              setTimeout(function() { _verificarPinNaEntrada(); }, 300);
-              return;
-            }
-          }
-          _mostrarTelaFalhaAcesso(e);
-        }
-      })();
-    } else {
-      // Novo utilizador ou perfil incompleto — onboarding entra junto com saída do splash
-      if (perfil.uid && !perfil.nome) {
-        localStorage.removeItem('map_perfil_v1');
-        localStorage.removeItem('map_uid_v1');
-      }
-      _mostrarOnboarding();
-    }
-
-    // Remove splash do DOM após animação terminar
-    setTimeout(function() {
-      if (splash) splash.remove();
-      document.body.classList.add('pronto'); // garante
-      // Aplica tamanho de fonte salvo (uma única vez no carregamento)
+  // Destino preparado atrás do splash; ele sai só com a tela pronta.
+  if (perfil.nome && perfil.nome.trim().length >= 2) {
+    const ov = document.getElementById('onboarding-overlay');
+    if (ov) ov.remove();
+    _splashStep('Confirmando acesso...', 78);
+    (async function() {
+      var posEntrada = function() {
+        _concluirAbertura(true).then(function() {
+          if (typeof atualizarBadge === 'function') atualizarBadge();
+          if (typeof renderNotifPanel === 'function') renderNotifPanel();
+          _verificarPinNaEntrada();
+        });
+      };
       try {
-        if (typeof _FONTE_SHOW_KEY !== 'undefined') {
-          window._fonteShow = parseInt(localStorage.getItem(_FONTE_SHOW_KEY) || '48');
+        var uid2 = localStorage.getItem('map_uid_v1');
+        if (!uid2 || !window._fb) throw new Error('Sessão não disponível.');
+        await window._fb.sessaoRestaurar();
+        if (window._fb.sessaoUid() !== uid2) {
+          _encerrarSessaoDefinitiva('Sua sessão não é mais válida. Entre novamente.');
+          return;
         }
-        if (typeof _aplicarFontePartes === 'function' && typeof _fontePartes !== 'undefined') {
-          _aplicarFontePartes(_fontePartes);
+        var carimboBoot = await _carimboSessao();
+        if (carimboBoot.ativo) {
+          _entrarComCarimbo(uid2, perfil.email || carimboBoot.email, carimboBoot.admin);
+          posEntrada();
+          return;
         }
-        if (typeof _cifraFontSincLabel === 'function') _cifraFontSincLabel();
-        if (typeof _aplicarTituloFonte === 'function' && typeof _tituloFonte !== 'undefined') {
-          _aplicarTituloFonte(_tituloFonte);
+        var pf2 = await window._fb.carregarPerfilPorUid(uid2);
+        var adminBoot = !!carimboBoot.admin;
+        if (!pf2 && !adminBoot) {
+          _encerrarSessaoDefinitiva('Esta conta não está mais disponível. Entre com outra conta.');
+          return;
         }
-        if (typeof _tituloFontSincLabel === 'function') _tituloFontSincLabel();
-        if (typeof _aplicarLayoutSecoes === 'function') _aplicarLayoutSecoes();
-      } catch(e) {}
-      // Verifica se URL tem ?setlist= (view pública) — apenas no carregamento
-      if (typeof _verificarSetlistPublico === 'function') _verificarSetlistPublico();
-      if (typeof _verificarMusicaPublica === 'function') _verificarMusicaPublica();
-    }, 300);
-  // Usuário já registado: splash mais curto (1800ms); novo usuário: 4000ms
-  }, perfil.nome ? 1800 : 4000);
+        var st2 = adminBoot ? 'ativo' : _statusAcessoEfetivo(pf2);
+        _registrarAcessoConfirmado(uid2, st2, adminBoot);
+        if (st2 === 'pendente') {
+          await _mostrarPendenteComConfirmacao(pf2.nome || perfil.nome || '', pf2.email || perfil.email || '');
+          _concluirAbertura(true);
+          return;
+        }
+        if (st2 === 'banido' || st2 === 'bloqueado') {
+          _mostrarTelaBloqueada(st2);
+          _concluirAbertura(true);
+          return;
+        }
+        if (st2 !== 'ativo') throw new Error('O status da conta não permite acesso.');
+        var pLocal2 = _lsGet('map_perfil_v1', {});
+        pLocal2.status = 'ativo';
+        _lsSet('map_perfil_v1', pLocal2);
+        _mostrarApp();
+        posEntrada();
+      } catch(e) {
+        if (_erroSessaoDefinitivo(e)) {
+          _encerrarSessaoDefinitiva('Sua sessão não é mais válida. Entre novamente.');
+          return;
+        }
+        if (_erroAcessoTransitorio(e) &&
+            _entrarOfflineSePermitido(localStorage.getItem('map_uid_v1'), e)) {
+          posEntrada();
+          return;
+        }
+        if (_ehCotaEsgotada(e)) {
+          var carimboBoot2 = await _carimboSessao();
+          if (carimboBoot2.emailVerificado &&
+              _entrarProvisorioCota(localStorage.getItem('map_uid_v1'),
+                perfil.email || carimboBoot2.email, e)) {
+            posEntrada();
+            return;
+          }
+        }
+        _mostrarTelaFalhaAcesso(e);
+        _concluirAbertura(true);
+      }
+    })();
+  } else {
+    if (perfil.uid && !perfil.nome) {
+      localStorage.removeItem('map_perfil_v1');
+      localStorage.removeItem('map_uid_v1');
+    }
+    _mostrarOnboarding();
+    _concluirAbertura(false);
+  }
 });
 
 // ── Auto-foco no campo de busca após 5s — apenas no primeiro acesso ───────────
@@ -8008,11 +8035,13 @@ body.viewer-mode input[type="text"] { pointer-events: none; }
 }
 #ob-splash-user {
   position: relative; z-index: 1;
-  margin-top: 12px;
-  font-size: 18px; font-weight: 600; color: rgba(255,255,255,0.4);
+  margin-top: 14px;
+  font-size: 19px; font-weight: 700; letter-spacing: .2px;
+  color: rgba(255,255,255,0.82);
   text-align: center; display: none;
   opacity: 0; transform: translateY(10px);
-  animation: splashName 0.8s 0.7s cubic-bezier(0.22,1,0.36,1) forwards;
+  animation: splashName 0.8s 0.45s cubic-bezier(0.22,1,0.36,1) forwards;
+  will-change: opacity, transform;
 }
 #ob-splash-sub {
   position: relative; z-index: 1;
@@ -8024,7 +8053,7 @@ body.viewer-mode input[type="text"] { pointer-events: none; }
 }
 /* Saída: desliza para cima e desaparece */
 #ob-splash.exit {
-  animation: splashExit 0.7s cubic-bezier(0.4,0,0.2,1) forwards;
+  animation: splashExit 0.45s cubic-bezier(0.4,0,0.2,1) forwards;
   pointer-events: none;
 }
 @keyframes splashExit {
@@ -9205,12 +9234,29 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
   <div id="ob-splash-sub">Para músicos ao vivo</div>
   <div id="ob-splash-status" style="position:absolute;bottom:60px;left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding:0 40px;">
     <div style="width:100%;max-width:200px;height:2px;background:rgba(255,255,255,0.08);border-radius:2px;overflow:hidden;">
-      <div id="ob-splash-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#0A9E6E,#a78bfa);border-radius:2px;transition:width 0.4s ease;"></div>
+      <div id="ob-splash-bar" style="height:100%;width:100%;background:linear-gradient(90deg,#0A9E6E,#a78bfa);border-radius:2px;transform:scaleX(0.08);transform-origin:left center;transition:transform 0.5s cubic-bezier(0.22,1,0.36,1);will-change:transform;"></div>
     </div>
-    <div id="ob-splash-msg" style="font-size:10px;color:rgba(255,255,255,0.25);letter-spacing:1px;font-weight:600;text-transform:uppercase;min-height:14px;"></div>
+    <div id="ob-splash-msg" role="status" aria-live="polite" style="font-size:10px;color:rgba(255,255,255,0.35);letter-spacing:1px;font-weight:600;text-transform:uppercase;min-height:14px;">Iniciando...</div>
   </div>
   <div style="position:absolute;bottom:20px;font-size:8px;color:rgba(255,255,255,0.12);letter-spacing:1px;font-weight:300;">por Jurandir Neto</div>
 </div>
+<script>
+// Boas-vindas imediatas: roda assim que o splash existe, antes de o resto
+// do app terminar de carregar — nada de nome aparecendo atrasado.
+(function() {
+  try {
+    var el = document.getElementById('ob-splash-user');
+    if (!el) return;
+    var nome = '';
+    if (localStorage.getItem('map_uid_v1')) {
+      var perfil = JSON.parse(localStorage.getItem('map_perfil_v1') || '{}');
+      nome = String((perfil && perfil.nome) || '').trim().split(/\s+/)[0] || '';
+    }
+    el.textContent = nome ? ('Bem-vindo, ' + nome) : 'Bem-vindo';
+    el.style.display = 'block';
+  } catch(e) {}
+})();
+</script>
 
 <!-- ONBOARDING — PRIMEIRO ACESSO -->
 <div id="onboarding-overlay">
