@@ -15,7 +15,8 @@ test('seções sem setinhas nem xzinho; opções discretas são o caminho acess�
   assert.doesNotMatch(html, /_partMover|Mover para cima|Mover para baixo/);
   assert.doesNotMatch(html, /closest\('\\.song-part'\)\.remove\(\); broadcastEstado/);
   assert.match(html, /class="part-opcoes-btn" onclick="_partAlternarAcoes\(this\)"[^>]*aria-label="Opções da seção" aria-expanded="false"/);
-  assert.match(html, /id="part-gestos-dica">Puxe uma seção para a esquerda para editar ou excluir · segure e arraste para reordenar/);
+  assert.doesNotMatch(html, /part-gestos-dica|Puxe uma seção/); // dica removida a pedido
+  assert.match(html, /id="cifra-cabecalho"/);
 });
 
 test('puxar para a esquerda revela Editar e Excluir', () => {
