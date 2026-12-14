@@ -1,0 +1,170 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+
+function carregar() {
+  const ini = html.indexOf('// ─── CAMPO HARMONICO ─');
+  const fim = html.indexOf('// ─── FONTE POR MÚSICA (MODO SHOW) ─', ini);
+  assert.ok(ini > 0 && fim > ini, 'bloco do campo harmônico encontrado');
+  const iniEh = html.indexOf('function ehAcorde(tk)');
+  const fimEh = html.indexOf('const CORDAS_GUITARRA', iniEh);
+  const iniOn = html.indexOf('function onChordInput(ta)');
+  const fimOn = html.indexOf('// ─── TRANSPOSIÇÃO ─', iniOn);
+  assert.ok(iniEh > 0 && iniOn > 0, 'ehAcorde e onChordInput encontrados');
+
+  const timers = [];
+  const popup = {
+    classes: new Set(), style: {}, offsetHeight: 190, offsetWidth: 320,
+    classList: {
+      add: (c) => popup.classes.add(c),
+      remove: (c) => popup.classes.delete(c),
+      contains: (c) => popup.classes.has(c),
+    },
+    contains: () => false,
+  };
+  const grid = { innerHTML: '' };
+  const label = { innerText: '' };
+  const estado = { dirty: 0, broadcast: 0, areas: [] };
+  const ctx = {
+    console,
+    notesArr: ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'],
+    isViewer: false,
+    currentSongIndex: 3,
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout: () => {},
+    requestAnimationFrame: (fn) => fn(),
+    _markDirty: () => { estado.dirty++; },
+    broadcastEstado: () => { estado.broadcast++; },
+    window: {
+      innerHeight: 800, innerWidth: 400, visualViewport: null,
+      addEventListener: () => {},
+    },
+    document: {
+      body: { classList: { contains: () => false } },
+      activeElement: null,
+      getElementById: (id) => ({ 'harmonic-popup': popup, 'hp-grid': grid, 'hp-key-label': label }[id] || null),
+      querySelectorAll: () => estado.areas,
+      addEventListener: () => {},
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(html.slice(iniEh, fimEh), ctx);
+  vm.runInContext(html.slice(ini, fim), ctx);
+  vm.runInContext(html.slice(iniOn, fimOn), ctx);
+  return { ctx, timers, popup, grid, label, estado };
+}
+
+function textarea(ctx, estado, valor, cursor) {
+  const ta = {
+    value: valor, selectionStart: cursor, selectionEnd: cursor,
+    style: {}, scrollHeight: 60, isConnected: true,
+    classList: { contains: (c) => c === 'chord-area' },
+    closest: () => ({ getBoundingClientRect: () => ({ top: 400, bottom: 460, left: 20 }) }),
+    focus() { ctx.document.activeElement = ta; },
+    setSelectionRange(a, b) { ta.selectionStart = a; ta.selectionEnd = b; },
+  };
+  estado.areas = [ta];
+  ctx.document.activeElement = ta;
+  return ta;
+}
+
+test('extrai acordes com separadores, bemóis, dim/m7b5 e minúscula', () => {
+  const { ctx } = carregar();
+  assert.deepEqual([...ctx.extrairAcordes('C|G Am-F')], ['C', 'G', 'Am', 'F']);
+  assert.deepEqual([...ctx.extrairAcordes('Bb Eb Bbm7b5 Bdim am')], ['A#', 'D#', 'A#dim', 'Bdim', 'Am']);
+  assert.deepEqual([...ctx.extrairAcordes('F#m7(11)/C# C/E')], ['F#m', 'C']);
+  // menor puro é acorde (antes Am/Dm/Em eram rejeitados)
+  assert.equal(ctx.ehAcorde('Am'), true);
+  assert.equal(ctx.ehAcorde('F#m'), true);
+});
+
+test('tom com bemol tem grafia correta: Bb, não A#', () => {
+  const { ctx } = carregar();
+  const tom = ctx.detectarTonalidade(ctx.extrairAcordes('Bb Eb F Gm Bb'));
+  assert.equal(tom.rotulo, 'Bb');
+  const campo = ctx.gerarCampoHarmonico(tom.tonica, tom.menor).map((c) => c.nome);
+  assert.deepEqual([...campo], ['Bb', 'Cm', 'Dm', 'Eb', 'F', 'Gm', 'Am7b5']);
+});
+
+test('menor com dominante maior do louvor: Am F G E é Am', () => {
+  const { ctx } = carregar();
+  const tom = ctx.detectarTonalidade(ctx.extrairAcordes('Am F G E Am'));
+  assert.equal(tom.rotulo, 'Am');
+  const campo = ctx.gerarCampoHarmonico(tom.tonica, tom.menor).map((c) => c.nome);
+  assert.deepEqual([...campo], ['Am', 'Bm7b5', 'C', 'Dm', 'E', 'F', 'G']);
+});
+
+test('sem confiança mínima não sugere', () => {
+  const { ctx } = carregar();
+  assert.equal(ctx.detectarTonalidade(ctx.extrairAcordes('C F# Bb E')), null);
+  assert.equal(ctx.detectarTonalidade(['C']), null);
+});
+
+test('só sugere com acorde completo; fechar no X silencia na seção', () => {
+  const { ctx, timers, popup, estado } = carregar();
+  // digitando F# a caminho de F#m: nenhum popup agendado
+  const ta = textarea(ctx, estado, 'C F#', 4);
+  ctx.onChordInput(ta);
+  assert.equal(timers.length, 0, 'nota incompleta não agenda popup');
+  // acorde completo com espaço: agenda e abre
+  ta.value = 'C G '; ta.selectionStart = ta.selectionEnd = 4;
+  ctx.onChordInput(ta);
+  assert.equal(timers.length, 1);
+  timers.shift()();
+  assert.ok(popup.classes.has('visible'), 'popup abriu');
+  // X fecha e silencia: digitar de novo não reabre
+  ctx.fecharHarmonic(true);
+  assert.ok(!popup.classes.has('visible'));
+  ta.value = 'C G Am '; ta.selectionStart = ta.selectionEnd = 7;
+  ctx.onChordInput(ta);
+  assert.equal(timers.length, 0, 'silêncio do X respeitado');
+});
+
+test('debounce antigo não abre depois de fechar/trocar de seção', () => {
+  const { ctx, timers, popup, estado } = carregar();
+  const ta = textarea(ctx, estado, 'C G ', 4);
+  ctx.onChordInput(ta);
+  ctx.fecharHarmonic();
+  timers.shift()();
+  assert.ok(!popup.classes.has('visible'), 'timer invalidado não abre');
+});
+
+test('inserir não parte acorde, marca salvar e atualiza sugestões', () => {
+  const { ctx, timers, grid, estado } = carregar();
+  const ta = textarea(ctx, estado, 'C G ', 4);
+  ctx.onChordInput(ta);
+  timers.shift()();
+  assert.match(grid.innerHTML, /<button type="button" class="hp-chord/);
+  assert.match(grid.innerHTML, /aria-label="Inserir acorde/);
+  // cursor no meio de "Am" existente
+  ta.value = 'C Am G'; ta.selectionStart = ta.selectionEnd = 3;
+  ctx.inserirAcorde('F', { stopPropagation() {} });
+  assert.equal(ta.value, 'C Am F G');
+  assert.equal(estado.dirty, 1, 'alteração marcada para salvar');
+});
+
+test('popup acessível, alvos grandes e tema claro legível; sem código morto', () => {
+  assert.match(html, /role="dialog" aria-label="Sugestões do campo harmônico"/);
+  assert.match(html, /class="hp-close" aria-label="Fechar sugestões" onclick="fecharHarmonic\(true\)"/);
+  assert.match(html, /\.hp-close \{[\s\S]*?width: 44px; height: 44px;/);
+  assert.match(html, /\.hp-chord \{[\s\S]*?min-height: 52px;/);
+  assert.match(html, /body\.theme-light \.hp-chord-name \{ color: #1A1A1E !important; \}/);
+  assert.doesNotMatch(html, /CAMPOS_SET/);
+  assert.doesNotMatch(html, /classList\.contains\('show'\)\) return;\n  if \(e\.target\.closest\('#harmonic-popup/);
+});
+
+test('inversões da tônica e do campo, maior e menor', () => {
+  const { ctx } = carregar();
+  assert.deepEqual([...ctx.gerarInversoes('C', false).map((c) => c.nome)],
+    ['C/E', 'C/G', 'Am/G', 'F/G']);
+  assert.deepEqual([...ctx.gerarInversoes('A', true).map((c) => c.nome)],
+    ['Am/C', 'Am/E', 'F/A', 'Dm/A']);
+  // grafia com bemol também nas inversões: Bb/D, Bb/F, Gm/F, Eb/F
+  assert.deepEqual([...ctx.gerarInversoes('A#', false).map((c) => c.nome)],
+    ['Bb/D', 'Bb/F', 'Gm/F', 'Eb/F']);
+  assert.match(html, /<span class="hp-rotulo">Inversões<\/span>/);
+});
