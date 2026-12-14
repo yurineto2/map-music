@@ -9,10 +9,12 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 test('um único botão salvar, grande e opaco', () => {
   assert.strictEqual((html.match(/id="btn-save-vitro"/g) || []).length, 1);
   const css = html.match(/\.btn-save-vitro \{[\s\S]*?\}/)[0];
-  assert.ok(css.includes('min-height: 48px'));
+  assert.ok(css.includes('min-height: var(--acoes-altura)'));
+  assert.ok(html.includes('--acoes-altura: 48px'));
   assert.ok(css.includes('background: #101018'));
   assert.ok(css.includes('z-index: 2100'));
-  assert.ok(css.includes('safe-area-inset-bottom'));
+  assert.ok(css.includes('bottom: var(--acoes-bottom)'));
+  assert.ok(html.includes('--acoes-bottom: calc(24px + env(safe-area-inset-bottom, 0px))'));
 });
 
 test('banner de instalação não esconde Salvar/Modo Show', () => {
