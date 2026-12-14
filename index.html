@@ -810,6 +810,18 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     sessaoCarimbo: _sessionCarimbo,
 
 
+    // Nome de usuário não muda: quem já tem um mantém o mesmo para
+    // sempre. A tentativa de trocar é ignorada aqui (o nome existente
+    // é forçado) e recusada nas regras do Firestore. Só quem ainda não
+    // tem nome de usuário (legado) pode defini-lo uma única vez.
+    // O nome de exibição (nome / banda) continua editável.
+    _protegerNomeUsuario(existente, destino) {
+      const atual = existente && typeof existente.nomeUsuario === 'string'
+        ? existente.nomeUsuario.trim() : '';
+      if (atual) destino.nomeUsuario = existente.nomeUsuario;
+      return destino;
+    },
+
     // Publica somente campos de exibição; dados privados nunca entram aqui.
     async salvarPerfilPublico(uid, dados) {
       if (!_authSession || _authSession.uid !== uid || !uid || uid.indexOf('/') !== -1) return false;
@@ -818,7 +830,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       campos.forEach(function(k) {
         if (Object.prototype.hasOwnProperty.call(dados || {}, k)) publico[k] = dados[k];
       });
-      if (publico.nome !== undefined || publico.nomeUsuario !== undefined) publico.nomeLower = String(publico.nomeUsuario || publico.nome || '').trim().toLowerCase();
+      if (publico.nomeUsuario !== undefined) {
+        let existente;
+        try { existente = await _get('perfis_publicos/' + uid); }
+        catch(e) { return false; }
+        this._protegerNomeUsuario(existente, publico);
+        publico.nomeLower = String(publico.nomeUsuario || '').trim().toLowerCase();
+      }
       return await _set('perfis_publicos/' + uid, publico, true);
     },
 
@@ -830,10 +848,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         campos.forEach(function(k) {
           if (Object.prototype.hasOwnProperty.call(dados, k)) privado[k] = dados[k];
         });
-        if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
-          privado.nomeLower = String(privado.nomeUsuario || privado.nome || '').trim().toLowerCase();
-        }
         const existente = await _get('usuarios/' + uid);
+        if (privado.nomeUsuario !== undefined) {
+          this._protegerNomeUsuario(existente, privado);
+          privado.nomeLower = String(privado.nomeUsuario || '').trim().toLowerCase();
+        }
         if (!existente) privado.status = 'pendente';
         const salvo = await _set('usuarios/' + uid, privado, true);
         if (!salvo) return false;
@@ -1169,12 +1188,19 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           // Status não é editável pelo cliente. Somente a criação inicial recebe pendente;
           // ativação/bloqueio posterior exige Custom Claim admin nas regras do Firestore.
           const existente = await _get('usuarios/' + uid);
+          if (privado.nomeUsuario !== undefined) this._protegerNomeUsuario(existente, privado);
           if (!existente) privado.status = 'pendente';
         } else {
+          // Nem o ADM troca o nome de usuário de quem já tem um.
           privado = { ...dados, uid };
+          if (privado.nomeUsuario !== undefined) {
+            this._protegerNomeUsuario(await _get('usuarios/' + uid), privado);
+          }
         }
-        if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
-          privado.nomeLower = String(privado.nomeUsuario || privado.nome || '').trim().toLowerCase();
+        if (privado.nomeUsuario !== undefined) {
+          privado.nomeLower = String(privado.nomeUsuario || '').trim().toLowerCase();
+          // O perfil público recebe o nome já protegido, nunca o tentado.
+          dados = { ...dados, nomeUsuario: privado.nomeUsuario };
         }
         const salvo = await _set('usuarios/' + uid, privado, true);
         if (salvo !== true) return false;
@@ -9822,6 +9848,12 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           </div>
         </div>
+        <!-- Nome de usuário: somente leitura, não pode ser alterado -->
+        <div id="perfil-usuario-wrap" style="display:none;align-items:center;gap:6px;margin-top:6px;padding-left:2px;">
+          <span style="font-size:9px;font-weight:700;color:rgba(255,255,255,0.2);letter-spacing:1px;text-transform:uppercase;">Usuário</span>
+          <span id="perfil-usuario-display" style="font-size:11px;font-weight:800;color:rgba(255,255,255,0.45);letter-spacing:0.5px;"></span>
+          <span style="font-size:9px;color:rgba(255,255,255,0.25);">(não pode ser alterado)</span>
+        </div>
         <!-- ID numérico abaixo do nome -->
         <div style="display:flex;align-items:center;gap:6px;margin-top:6px;padding-left:2px;">
           <span style="font-size:9px;font-weight:700;color:rgba(255,255,255,0.2);letter-spacing:1px;text-transform:uppercase;">ID</span>
@@ -11313,6 +11345,18 @@ function abrirModalPerfil() {
 
   document.getElementById('perfil-nome-input').value = nome;
   perfilFotoBase64 = perfil.foto || null;
+
+  // Nome de usuário é fixo: exibido sem campo de edição.
+  var usuarioWrap = document.getElementById('perfil-usuario-wrap');
+  var usuarioEl = document.getElementById('perfil-usuario-display');
+  if (usuarioWrap && usuarioEl) {
+    if (perfil.nomeUsuario) {
+      usuarioEl.textContent = '@' + perfil.nomeUsuario;
+      usuarioWrap.style.display = 'flex';
+    } else {
+      usuarioWrap.style.display = 'none';
+    }
+  }
 
   // Carrega link salvo
   var linkInput = document.getElementById('perfil-link-input');
@@ -23966,12 +24010,14 @@ async function salvarPerfil() {
     if (window._fb && window._fbReady && typeof window._fb.salvarPerfilCompleto === 'function') {
       const fbData = {
         nome: perfil.nome,
-        nomeUsuario: perfil.nomeUsuario || perfil.nome,
         instrumento: perfil.instrumento || null,
         profileId: perfil.profileId || _getProfileId(),
         criadoEm: perfil.criadoEm || Date.now(),
         link: perfil.link || null
       };
+      // Nome de usuário não é editável: só segue o já existente, sem
+      // derivar do nome de exibição (que pode mudar livremente).
+      if (perfil.nomeUsuario) fbData.nomeUsuario = perfil.nomeUsuario;
       if (perfil.foto) fbData.foto = perfil.foto;
       fbData.bannerFoto = perfil.bannerFoto || null;
       ['fotoOffX','fotoOffY','fotoZoom','fotoPosX','fotoPosY',
