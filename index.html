@@ -13593,16 +13593,28 @@ document.addEventListener('click', function(e) {
 
 // ─── FONTE DOS TÍTULOS DE SEÇÃO ──────────────────────────────────────────────
 var _TITULO_FONTE_KEY = 'map_fonte_titulo_v1';
-var _tituloFonte = parseInt(localStorage.getItem(_TITULO_FONTE_KEY) || '11');
+var _tituloFonte = parseInt(localStorage.getItem(_TITULO_FONTE_KEY) || '11', 10);
+if (isNaN(_tituloFonte)) _tituloFonte = 11;
+_tituloFonte = Math.min(28, Math.max(9, _tituloFonte));
 
 function _aplicarTituloFonte(size) {
+  size = parseInt(size, 10);
+  if (isNaN(size)) size = 11;
+  size = Math.min(28, Math.max(9, size));
   var el = document.getElementById('titulo-font-css');
   if (!el) {
     el = document.createElement('style');
     el.id = 'titulo-font-css';
     document.head.appendChild(el);
   }
-  el.textContent = '.part-title-input { font-size: ' + size + 'px !important; }';
+  // Seletor reforçado de propósito: a regra anti-zoom do iOS
+  // (input:not(...)... { font-size:16px !important } em telas <= 820px)
+  // tem especificidade alta e vencia '.part-title-input', travando os
+  // títulos em 16px no celular — o A-/A+ mudava o valor, mas não a tela.
+  // Ao editar (:focus), mantém no mínimo 16px para o Safari não dar zoom.
+  var sel = 'input[type="text"].part-title-input.part-title-input.part-title-input.part-title-input.part-title-input.part-title-input';
+  el.textContent = sel + ' { font-size: ' + size + 'px !important; }'
+    + '@media (max-width: 820px) { ' + sel + ':focus { font-size: max(16px, ' + size + 'px) !important; } }';
 }
 
 function _tituloFontAjustar(delta) {
