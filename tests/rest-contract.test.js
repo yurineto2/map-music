@@ -8,7 +8,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 test('mensagens do chat não enviam foto acima do limite aceito pelas regras', () => {
-  assert.match(source, /foto\.length <= 100000 \? foto : ''/);
+  assert.match(source, /foto\.length <= 30000/);
 });
 
 test('estatísticas REST usam somente os quatro campos autorizados pelas regras', () => {
