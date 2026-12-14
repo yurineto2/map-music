@@ -27,8 +27,10 @@ function carregar() {
     contains: () => false,
   };
   const grid = { innerHTML: '' };
+  const gridInv = { innerHTML: '' };
+  const ouvintes = {};
   const label = { innerText: '' };
-  const estado = { dirty: 0, broadcast: 0, areas: [] };
+  const estado = { dirty: 0, broadcast: 0, areas: [], ouvintes };
   const ctx = {
     console,
     notesArr: ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'],
@@ -46,9 +48,9 @@ function carregar() {
     document: {
       body: { classList: { contains: () => false } },
       activeElement: null,
-      getElementById: (id) => ({ 'harmonic-popup': popup, 'hp-grid': grid, 'hp-key-label': label }[id] || null),
+      getElementById: (id) => ({ 'harmonic-popup': popup, 'hp-grid': grid, 'hp-grid-inv': gridInv, 'hp-key-label': label }[id] || null),
       querySelectorAll: () => estado.areas,
-      addEventListener: () => {},
+      addEventListener: (tipo, fn) => { (ouvintes[tipo] = ouvintes[tipo] || []).push(fn); },
     },
   };
   vm.createContext(ctx);
@@ -167,4 +169,62 @@ test('inversões da tônica e do campo, maior e menor', () => {
   assert.deepEqual([...ctx.gerarInversoes('A#', false).map((c) => c.nome)],
     ['Bb/D', 'Bb/F', 'Gm/F', 'Eb/F']);
   assert.match(html, /<span class="hp-rotulo">Inversões<\/span>/);
+});
+
+test('toque na sugestão insere a nota sem fechar; clique duplicado não repete', () => {
+  const { ctx, timers, popup, grid, estado } = carregar();
+  const ta = textarea(ctx, estado, 'Am F G ', 7);
+  ctx.onChordInput(ta);
+  timers.shift()();
+  assert.ok(popup.classes.has('visible'), 'popup abriu com Am F G');
+  assert.match(grid.innerHTML, /onpointerdown="_harmonicToqueInicio\('C', event\)"/);
+  // foco indo para o botão da sugestão não fecha nem apaga a seção ativa
+  const botao = { closest: (sel) => (sel === '#harmonic-popup' ? {} : null),
+    classList: { contains: () => false } };
+  estado.ouvintes.focusin.forEach((fn) => fn({ target: botao }));
+  assert.ok(popup.classes.has('visible'), 'focusin no popup não fecha');
+  // toque curto na tônica C insere na escrita
+  let preveniu = false;
+  ctx._harmonicToqueInicio('C', { type: 'pointerdown',
+    preventDefault() { preveniu = true; }, stopPropagation() {} });
+  ctx._harmonicToqueFim('C', { type: 'pointerup', preventDefault() {}, stopPropagation() {} });
+  assert.equal(preveniu, true, 'pointerdown mantém foco/teclado');
+  assert.equal(ta.value, 'Am F G C ');
+  assert.equal(estado.dirty, 1, 'Salvar acende');
+  assert.ok(popup.classes.has('visible'), 'popup continua aberto');
+  // o clique do mesmo toque não insere de novo
+  ctx.inserirAcorde('C', { type: 'click', preventDefault() {}, stopPropagation() {} });
+  assert.equal(ta.value, 'Am F G C ');
+  // sugestões atualizam após inserir
+  while (timers.length) timers.shift()();
+  assert.ok(popup.classes.has('visible'), 'popup atualizado continua aberto');
+  // inversão pelo toque curto também insere
+  ctx._harmonicToqueInicio('Am/C', { type: 'pointerdown', preventDefault() {}, stopPropagation() {} });
+  ctx._harmonicToqueFim('Am/C', { type: 'pointerup', preventDefault() {}, stopPropagation() {} });
+  assert.equal(ta.value, 'Am F G C Am/C ');
+  assert.equal(estado.dirty, 2);
+});
+
+test('segurar na sugestão abre o mapa da nota sem inserir; mapa solo no dicionário', () => {
+  const { ctx, timers, estado } = carregar();
+  const ta = textarea(ctx, estado, 'Am F G ', 7);
+  ctx.onChordInput(ta);
+  timers.shift()();
+  let mapa = null;
+  ctx.window.abrirMapaAcordeDicionario = (nome) => { mapa = nome; };
+  ctx._harmonicToqueInicio('C', { type: 'pointerdown', preventDefault() {}, stopPropagation() {} });
+  timers.shift()(); // ~450ms segurando
+  assert.equal(mapa, 'C', 'mapa daquela nota abriu');
+  ctx._harmonicToqueFim('C', { type: 'pointerup', preventDefault() {}, stopPropagation() {} });
+  assert.equal(ta.value, 'Am F G ', 'segurar não insere');
+  // nota sob o cursor na cifra
+  ta.value = 'Am F G C/E'; ta.selectionStart = ta.selectionEnd = 9;
+  assert.equal(ctx._acordeNoCursor(ta), 'C/E');
+  ta.selectionStart = ta.selectionEnd = 1;
+  assert.equal(ctx._acordeNoCursor(ta), 'Am');
+  // dicionário solo: só aquela nota, fechar explícito, arrastar posições
+  assert.match(html, /abrirMapaAcordeDicionario/);
+  assert.match(html, /mapa-solo \.chdict-search/);
+  assert.match(html, /Mapa do acorde — /);
+  assert.match(html, /mapChordGalleryMove\(dx<0\?1:-1\)/);
 });
