@@ -69,6 +69,7 @@ function montarVisitante() {
   };
   sandbox.window = sandbox; // window._ultimoEstadoSala etc. no mesmo objeto
   const codigo = [
+    extrairFuncao('_atualizarCabecalhoCifra'),
     extrairFuncao('_atualizarProximaShow'),
     extrairFuncao('_mostrarAlertaProximaNome'),
     extrairFuncao('aplicarEstado')
@@ -81,7 +82,7 @@ function montarVisitante() {
 function estado(musica, proxima, bpmProx) {
   return {
     bpm: 90, transVal: 0, parts: [], perfMode: true,
-    currentSongIndex: 0, currentSongName: musica,
+    currentSongIndex: 0, currentSongName: musica, currentSongArtista: 'Artista Teste',
     setlistPos: 0, setlistTotal: 3, setlistNomes: [musica, proxima].filter(Boolean),
     nextSongName: proxima, nextSongBpm: bpmProx || null,
     onlineCount: 2, roomCode: '1234'
@@ -93,6 +94,8 @@ test('visitante em show recebe troca de música e vê o alerta A seguir', () => 
   // Estado inicial: tocando A, a seguir B
   v.aplicarEstado(estado('Musica A', 'Musica B', 90));
   assert.strictEqual(v.el('prox-nome').innerText, 'Musica B');
+  assert.strictEqual(v.el('cifra-titulo').textContent, 'Musica A');
+  assert.strictEqual(v.el('cifra-artista').textContent, 'Artista Teste');
   // Anfitrião passa a música: tocando B, a seguir C — era aqui que quebrava
   v.el('show-proxima-alerta').classList.remove('show');
   v.aplicarEstado(estado('Musica B', 'Musica C', 120));
