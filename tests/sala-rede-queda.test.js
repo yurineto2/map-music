@@ -45,7 +45,7 @@ test('visitante declara a queda e abre reconexão, sem tela morta', () => {
   assert.match(html, /id="rede-reconectar-bloco"/);
   assert.match(html, /onclick="redeReconectar\(\)"/);
   assert.match(html, /function redeReconectar\(\)/);
-  assert.match(html, /Peça um convite novo ao anfitrião e reconecte/);
+  assert.match(html, /Peça um convite\/código novo ao anfitrião e reconecte/);
   // o comportamento antigo (avisar e resetar o relógio) sumiu
   assert.doesNotMatch(html, /não repete o aviso em rajada/);
   // eventos de conexão antiga não derrubam a conexão nova

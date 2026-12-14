@@ -116,6 +116,6 @@ test('sala Firebase e convites de amigos ficam intactos', () => {
   assert.match(html, /async function criarSala\(\)/);
   assert.match(html, /async function entrarNaSala\(\)/);
   assert.match(html, /async function convidarAmigo\(nome, amigoUid\)/);
-  assert.match(html, /_salaTransporte !== 'rede'\)\n      \? `<button class="amigo-btn amigo-btn-convidar"/);
-  assert.match(html, /Sala via rede: convide pelo código\/QR/);
+  assert.match(html, /const btnConvidar = \(isHost && myRoomCode\)/);
+  assert.match(html, /redeConvidarAmigo\(nome, amigoUid\)/);
 });

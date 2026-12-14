@@ -1326,7 +1326,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
             !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
         const ehAdmin = await _sessionEhAdmin();
         const tipo = String(dados.tipo || '');
-        const convite = tipo === 'convite_sala';
+        const convite = tipo === 'convite_sala' || tipo === 'convite_rede';
         const avisoAdmin = tipo === 'admin_msg' && (dados.origem === 'admin' || dados.origem === 'admin_global');
         if (!convite && !avisoAdmin) return false;
         if (avisoAdmin && !ehAdmin) return false;
@@ -1353,7 +1353,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     ouvirNotificacoes(uid, callback) {
       if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
-      return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 60000);
+      return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 20000);
     },
     async marcarNotificacaoLida(uid, id) {
       try {
@@ -1516,6 +1516,100 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           eventos: json, totalEventos: eventos.length, updatedAt: Date.now()
         }, true);
       } catch(e) { return false; }
+    },
+
+
+    // ── Sala via rede simples: Firebase só apresenta os aparelhos ──────
+    // Documentos pequenos e temporários em salas_rede/{codigo}/sinais.
+    // O estado da sala NUNCA passa por aqui: depois da apresentação, a
+    // sincronia é WebRTC direto no Wi-Fi (cota zero durante o show).
+    async _redeEscrever(path, dados, createOnly) {
+      try {
+        const fields = _toFirestore(dados || {});
+        const suffix = '&updateMask.fieldPaths=' + Object.keys(fields).join('&updateMask.fieldPaths=')
+          + (createOnly ? '&currentDocument.exists=false' : '');
+        const r = await _ftFirestore(_url(path, suffix), {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fields })
+        });
+        if (r.ok) return { ok: true };
+        return { ok: false, erro: r.status === 403 || r.status === 401 ? 'permissao'
+          : (r.status === 409 || r.status === 400) ? 'colisao' : 'firebase', httpStatus: r.status };
+      } catch(e) { return { ok: false, erro: 'rede' }; }
+    },
+    async redeCriarSalaSimples(codigo, hostNome) {
+      const uid = _authSession && _authSession.uid;
+      if (!uid || !/^\d{4}$/.test(codigo || '')) return { ok: false, erro: 'permissao' };
+      const agora = Date.now();
+      const dados = {
+        codigo: codigo, hostUid: uid,
+        hostNome: String(hostNome || 'Host').slice(0, 80),
+        ativa: true, modo: 'rede', criadoEm: agora, expiraEm: agora + 2 * 60 * 60 * 1000
+      };
+      try {
+        const nome = _BASE.replace(/^https:\/\/firestore\.googleapis\.com\/v1\//, '') + '/salas_rede/' + codigo;
+        const r = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ writes: [{
+            update: { name: nome, fields: _toFirestore(dados) },
+            updateTransforms: [{ fieldPath: 'hostUltimoSinal', setToServerValue: 'REQUEST_TIME' }],
+            currentDocument: { exists: false }
+          }] })
+        });
+        if (r.ok) return { ok: true };
+        const detalhe = await r.json().catch(function() { return {}; });
+        const status = String((detalhe.error || {}).status || '').toUpperCase();
+        if (r.status === 409 || status === 'ALREADY_EXISTS' || status === 'FAILED_PRECONDITION') return { ok: false, erro: 'colisao' };
+        if (r.status === 401 || r.status === 403) return { ok: false, erro: 'permissao', httpStatus: r.status };
+        return { ok: false, erro: 'firebase', httpStatus: r.status };
+      } catch(e) { return { ok: false, erro: 'rede' }; }
+    },
+    async redeObterSalaSimples(codigo) {
+      if (!/^\d{4}$/.test(codigo || '')) return { status: 'invalido', data: null };
+      try {
+        const res = await _getComRetry('salas_rede/' + codigo, 2);
+        if (!res.encontrado || !res.data) return { status: 'ausente', data: null };
+        if (res.data.ativa === false) return { status: 'encerrada', data: res.data };
+        if (Number(res.data.expiraEm || 0) && Number(res.data.expiraEm) < Date.now()) return { status: 'expirada', data: res.data };
+        return { status: 'ok', data: res.data };
+      } catch(e) {
+        return { status: e && (e.status === 401 || e.status === 403) ? 'permissao' : 'rede', data: null };
+      }
+    },
+    async redeRenovarSalaSimples(codigo) {
+      const uid = _authSession && _authSession.uid;
+      if (!uid || !/^\d{4}$/.test(codigo || '')) return false;
+      return await _setServerTimestamp('salas_rede/' + codigo,
+        { ativa: true, expiraEm: Date.now() + 2 * 60 * 60 * 1000 }, 'hostUltimoSinal');
+    },
+    async redeGravarSinal(codigo, guestUid, dados, createOnly) {
+      if (!/^\d{4}$/.test(codigo || '') || !guestUid || guestUid.indexOf('/') !== -1) return { ok: false, erro: 'permissao' };
+      return await this._redeEscrever('salas_rede/' + codigo + '/sinais/' + guestUid, dados, !!createOnly);
+    },
+    async redeObterSinal(codigo, guestUid) {
+      try {
+        const res = await _getComRetry('salas_rede/' + codigo + '/sinais/' + guestUid, 1);
+        return res.encontrado ? res.data : null;
+      } catch(e) {
+        const err = new Error('sinal'); err.status = e && e.status; throw err;
+      }
+    },
+    async redeListarSinais(codigo) {
+      const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
+        + '/databases/(default)/documents/salas_rede/' + codigo + '/sinais?pageSize=50&key=' + _API_KEY;
+      const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+      if (!r.ok) { const err = new Error('HTTP ' + r.status); err.status = r.status; throw err; }
+      const data = await r.json();
+      return (data.documents || []).map(function(doc) {
+        return Object.assign({ id: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
+      });
+    },
+    async redeExcluirSinal(codigo, guestUid) {
+      return await _delete('salas_rede/' + codigo + '/sinais/' + guestUid);
+    },
+    async redeExcluirSalaSimples(codigo) {
+      return await _delete('salas_rede/' + codigo);
     },
 
     async criarSalaFb(codigo, hostUid, hostNome, estado) {
@@ -6611,13 +6705,26 @@ body.performance-mode #perf-font-ctrl { display: flex; }
 .rede-acoes { display:flex; gap:8px; margin-top:8px; }
 .rede-acoes .modal-btn { flex:1; margin-top:0 !important; min-height:44px; }
 .rede-qr { display:flex; justify-content:center; margin:14px 0; }
-.rede-qr img, .rede-qr canvas { background:#fff; padding:10px; border-radius:14px; max-width:100%; height:auto; }
+.rede-qr img, .rede-qr canvas, .rede-qr table { background:#fff; padding:16px; border-radius:14px; width:min(340px,82vw) !important; height:auto !important; max-width:100%; box-sizing:border-box; image-rendering:pixelated; }
 .rede-conectado { display:flex; align-items:center; gap:8px; padding:9px 12px; background:rgba(255,255,255,0.03); border:1px solid var(--glass-border); border-radius:10px; margin-bottom:6px; font-size:12px; font-weight:700; }
 .rede-dot { width:8px; height:8px; border-radius:50%; background:rgba(255,255,255,0.25); flex-shrink:0; }
 .rede-dot.on { background:var(--accent-primary); box-shadow:0 0 8px rgba(10,158,110,0.8); }
 .rede-nome { flex:1; text-align:left; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rede-selo { font-size:9px; font-weight:900; letter-spacing:0.6px; text-transform:uppercase; color:var(--accent-primary); }
 .rede-vazio { font-size:11px; color:var(--text-secondary); text-align:center; padding:8px; line-height:1.5; }
+.rede-codigo-curto { font-size:44px; font-weight:900; letter-spacing:10px; text-align:center; color:var(--accent-primary); background:rgba(10,158,110,0.08); border:1px solid rgba(10,158,110,0.3); border-radius:16px; padding:14px 8px 14px 18px; margin:10px 0 6px; font-variant-numeric:tabular-nums; }
+.rede-simples-titulo { font-size:12px; font-weight:900; letter-spacing:0.4px; margin:16px 0 8px; color:var(--text-primary,#fff); }
+.rede-amigo { display:flex; align-items:center; gap:10px; padding:10px 12px; background:rgba(255,255,255,0.03); border:1px solid var(--glass-border); border-radius:12px; margin-bottom:6px; }
+.rede-amigo-nome { flex:1; min-width:0; text-align:left; font-size:12px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rede-amigo .modal-btn { width:auto; min-height:44px; margin-top:0 !important; padding:10px 16px; }
+.rede-pedido { display:flex; align-items:center; gap:8px; padding:10px 12px; background:rgba(10,158,110,0.07); border:1px solid rgba(10,158,110,0.3); border-radius:12px; margin-bottom:6px; }
+.rede-pedido .modal-btn { width:auto; min-height:44px; margin-top:0 !important; padding:10px 14px; }
+.rede-reserva { margin-top:16px; border:1px solid var(--glass-border); border-radius:14px; padding:4px 14px 14px; }
+.rede-reserva summary { min-height:44px; display:flex; align-items:center; cursor:pointer; font-size:11px; font-weight:900; letter-spacing:0.4px; color:var(--text-secondary); touch-action:manipulation; }
+.rede-codigo-input { width:100%; box-sizing:border-box; text-align:center; font-size:30px; font-weight:900; letter-spacing:10px; padding:12px 8px 12px 18px; border-radius:14px; border:1px solid var(--glass-border); background:rgba(255,255,255,0.04); color:var(--text-primary,#fff); font-variant-numeric:tabular-nums; }
+.rede-convite-banner { background:rgba(10,158,110,0.08); border:1px solid rgba(10,158,110,0.35); border-radius:14px; padding:14px; margin-bottom:14px; }
+body.theme-light .rede-simples-titulo { color:#14201a; }
+body.theme-light .rede-codigo-input { background:rgba(0,0,0,0.04); color:#14201a; }
 body.theme-light .rede-codigo { background:rgba(0,0,0,0.04); color:#14201a; }
 body.theme-light .sala-modo-seg { background:rgba(0,0,0,0.04); }
 /* Scanner de QR da sala via rede */
@@ -6625,9 +6732,15 @@ body.theme-light .sala-modo-seg { background:rgba(0,0,0,0.04); }
 .rede-scan-topo { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
 .rede-scan-titulo { font-size:13px; font-weight:900; letter-spacing:0.4px; color:var(--text-primary, #fff); }
 .rede-scan-fechar { width:44px; height:44px; flex-shrink:0; border-radius:12px; border:1px solid var(--glass-border); background:rgba(255,255,255,0.04); color:var(--text-secondary); font-size:20px; line-height:1; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
-.rede-scan-video { display:block; width:100%; max-height:52vh; object-fit:cover; border-radius:14px; background:#000; }
+.rede-scan-camera { position:relative; overflow:hidden; border-radius:14px; background:#000; }
+.rede-scan-video { display:block; width:100%; max-height:56vh; min-height:240px; object-fit:cover; background:#000; }
+.rede-scan-guia { position:absolute; left:50%; top:50%; width:min(72%,340px); aspect-ratio:1; transform:translate(-50%,-50%); border:3px solid rgba(46,230,168,0.95); border-radius:18px; box-shadow:0 0 0 999px rgba(0,0,0,0.28); pointer-events:none; }
+.rede-scan-guia::after { content:''; position:absolute; left:8%; right:8%; top:50%; height:2px; background:rgba(46,230,168,0.75); }
 .rede-scan-status { font-size:11px; color:var(--text-secondary); line-height:1.55; text-align:center; margin:12px 0 0; min-height:18px; }
+.rede-scan-acoes { display:flex; gap:8px; margin-top:12px; }
+.rede-scan-acoes .modal-btn { flex:1; margin-top:0 !important; min-height:44px; }
 .rede-scan-cancelar { margin-top:12px !important; min-height:44px; }
+@media (min-width:700px) { .rede-scan-painel { margin-left:40px; margin-right:40px; } .rede-scan-video { min-height:360px; } }
 body.theme-light .rede-scan-titulo { color:#14201a; }
 
 
@@ -9859,7 +9972,16 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
 
     <!-- ECRÃ REDE: anfitrião -->
     <div id="tab-rede-host" style="display:none; padding:24px 28px 28px;">
-      <div class="rede-selo-topo"><span class="rede-dot on"></span> Sala via rede (Wi-Fi) — sem gastar o limite diário</div>
+      <div class="rede-selo-topo"><span class="rede-dot on"></span> Sala via rede (Wi-Fi) — conexão simples, sincronia direta sem gastar o limite</div>
+      <p class="rede-passo">Convide um amigo da lista ou passe este código curto. A conexão abre sozinha — sem QR.</p>
+      <div class="rede-codigo-curto" id="rede-codigo-curto">····</div>
+      <div class="rede-simples-titulo">Pedidos para entrar</div>
+      <div id="rede-pedidos"><div class="rede-vazio">Nenhum pedido agora.</div></div>
+      <div class="rede-simples-titulo">Amigos para convidar</div>
+      <div id="rede-amigos-lista"><div class="rede-vazio">Carregando amigos...</div></div>
+      <button class="modal-btn secondary" onclick="redeRenderAmigosConvite(true)">Atualizar amigos</button>
+      <details class="rede-reserva">
+        <summary>Reserva sem internet (QR / código longo)</summary>
       <p class="rede-passo"><strong>Passo 1</strong> — Gere um convite para um músico (todos no mesmo Wi-Fi):</p>
       <button class="modal-btn primary" id="rede-btn-convite" onclick="redeGerarConvite()">Gerar convite</button>
       <div id="rede-convite-bloco" style="display:none;">
@@ -9875,7 +9997,9 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
       <div class="rede-acoes">
         <button class="modal-btn primary" onclick="redeAceitarResposta()">Conectar músico</button>
         <button class="modal-btn secondary" onclick="redeEscanearQr('rede-resposta-codigo','rede-host-status')">Escanear QR</button>
+        <button class="modal-btn secondary" onclick="redeFotoQr('rede-resposta-codigo','rede-host-status')">Foto do QR</button>
       </div>
+      </details>
       <div class="connect-status" id="rede-host-status"></div>
       <p class="rede-passo" style="margin-top:14px;">Conectados:</p>
       <div id="rede-conectados"></div>
@@ -9894,11 +10018,24 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
     <!-- ECRÃ REDE: músico -->
     <div id="tab-rede-entrar" style="display:none; padding:24px 28px 28px;">
       <div class="rede-selo-topo"><span class="rede-dot on"></span> Entrar via rede (Wi-Fi) — mesmo Wi-Fi do anfitrião</div>
+      <div class="rede-convite-banner" id="rede-convite-banner" style="display:none;">
+        <p class="rede-passo" style="margin-top:0;" id="rede-convite-banner-texto">Você recebeu um convite.</p>
+        <div class="rede-acoes">
+          <button class="modal-btn primary" onclick="redeAceitarConviteSimples()">Aceitar e conectar</button>
+          <button class="modal-btn secondary" onclick="redeRecusarConviteSimples()">Recusar</button>
+        </div>
+      </div>
+      <p class="rede-passo">Digite o código curto que o anfitrião mostrar. Ele aceita e a conexão abre sozinha.</p>
+      <input class="rede-codigo-input" id="rede-codigo-curto-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="0000" aria-label="Código curto da sala via rede">
+      <button class="modal-btn primary" style="margin-top:10px;" id="rede-btn-codigo-curto" onclick="redeEntrarCodigoCurto()">Entrar com código</button>
+      <details class="rede-reserva">
+        <summary>Reserva sem internet (QR / código longo)</summary>
       <p class="rede-passo"><strong>Passo 1</strong> — Cole ou escaneie o convite do anfitrião:</p>
       <textarea class="rede-codigo" id="rede-convite-recebido" rows="3" placeholder="Cole aqui o código de convite" aria-label="Código de convite do anfitrião"></textarea>
       <div class="rede-acoes">
         <button class="modal-btn primary" id="rede-btn-resposta" onclick="redeGerarResposta()">Gerar minha resposta</button>
         <button class="modal-btn secondary" onclick="redeEscanearQr('rede-convite-recebido','rede-entrar-status')">Escanear QR</button>
+        <button class="modal-btn secondary" onclick="redeFotoQr('rede-convite-recebido','rede-entrar-status')">Foto do QR</button>
       </div>
       <div id="rede-resposta-bloco" style="display:none;">
         <p class="rede-passo"><strong>Passo 2</strong> — Mostre o QR ou envie esta resposta ao anfitrião:</p>
@@ -9909,9 +10046,10 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
           <button class="modal-btn secondary" onclick="redeCompartilharCodigo('rede-resposta-saida')">Compartilhar</button>
         </div>
       </div>
+      </details>
       <div class="connect-status" id="rede-entrar-status"></div>
       <div id="rede-reconectar-bloco" style="display:none;margin-top:10px;">
-        <button class="modal-btn primary" onclick="redeReconectar()">Reconectar (escanear convite novo)</button>
+        <button class="modal-btn primary" onclick="redeReconectar()">Reconectar (convite ou código novo)</button>
       </div>
       <button class="modal-btn secondary" style="margin-top:10px;" onclick="fecharModal()">Fechar</button>
       <button class="modal-btn secondary" style="margin-top:6px;" onclick="voltarEscolhaSala()">Voltar</button>
@@ -9922,9 +10060,17 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
         <div class="rede-scan-titulo">Escanear QR Code</div>
         <button type="button" class="rede-scan-fechar" onclick="redePararScan(true)" aria-label="Fechar câmera">&times;</button>
       </div>
-      <video id="rede-scan-video" class="rede-scan-video" playsinline muted autoplay></video>
+      <div class="rede-scan-camera">
+        <video id="rede-scan-video" class="rede-scan-video" playsinline muted autoplay></video>
+        <div class="rede-scan-guia" aria-hidden="true"></div>
+      </div>
       <p class="rede-scan-status" id="rede-scan-status">Abrindo a câmera...</p>
+      <div class="rede-scan-acoes">
+        <button type="button" class="modal-btn secondary" id="rede-scan-lanterna" style="display:none;" onclick="redeAlternarLanterna()">Lanterna</button>
+        <button type="button" class="modal-btn secondary" onclick="redeFotoQrAtual()">Tirar foto do QR</button>
+      </div>
       <button type="button" class="modal-btn secondary rede-scan-cancelar" onclick="redePararScan(true)">Cancelar e colar o código</button>
+      <input type="file" id="rede-scan-foto" accept="image/*" capture="environment" style="display:none;" onchange="redeLerFotoQr(this)">
     </div>
 
   </div>
@@ -12055,6 +12201,20 @@ var _REDE_PING_MS = 5000;
 var _REDE_INSTAVEL_MS = 15000;
 var _REDE_TIMEOUT_MS = 30000;
 var _redePedacos = {};      // remontagem de mensagens fragmentadas
+// Conexão simples: Firebase só apresenta (salas_rede + sinais), depois
+// WebRTC direto. QR/código longo continua como reserva sem internet.
+var _redeCodigoCurto = '';
+var _redeSimplesAtivo = false;
+var _redeSinalTimer = null;
+var _redeSinalErros = 0;
+var _redeRenovarTimer = null;
+var _redeOfertasSimples = {}; // guestUid -> {id, pc, dc}
+var _redeSinaisHost = {};     // guestUid -> sinal (último polling)
+var _redeAmigosConvite = [];
+var _redeConviteRecebido = null; // {codigo, hostUid, hostNome}
+var _redeGuestSinal = null;      // {codigo, hostUid, respondido}
+var _redeGuestTimer = null;
+var _redeGuestErros = 0;
 
 // [rede-puro-inicio] — funções puras (testáveis sem DOM)
 function _redeB64UrlCodificar(texto) {
@@ -12084,6 +12244,33 @@ function _redeExtrairSdp(sdp) {
     // Só candidatos da rede local (host). srflx/relay exigiriam internet.
     if (/\styp host(\s|$)/.test(cand)) cands.push(cand);
   });
+  // Encurta o QR sem mudar o formato MMREDE1: remove duplicados e
+  // extensões que o outro lado não precisa (generation/network-id etc.),
+  // prefere UDP e mantém no máximo 4 endereços locais úteis. Tablet com
+  // várias interfaces gerava QR denso demais para a própria câmera.
+  var vistos = {};
+  cands = cands.map(function(cand) {
+    var partes = cand.split(/\s+/);
+    var base = partes.slice(0, 8).join(' ');
+    return { texto: base, partes: partes };
+  }).filter(function(item) {
+    var chave = item.partes[2] + '|' + item.partes[4] + '|' + item.partes[5];
+    if (vistos[chave]) return false;
+    vistos[chave] = true;
+    return true;
+  });
+  var udp = cands.filter(function(item) { return /^udp$/i.test(item.partes[2] || ''); });
+  if (udp.length) cands = udp;
+  cands.sort(function(a, b) {
+    var peso = function(item) {
+      var ip = item.partes[4] || '';
+      if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return 0;
+      if (/\.local$/i.test(ip)) return 1;
+      return 2;
+    };
+    return peso(a) - peso(b);
+  });
+  cands = cands.slice(0, 4).map(function(item) { return item.texto; });
   return { ufrag: ufrag, pwd: pwd, fp: fp, cands: cands };
 }
 function _redeMontarSdp(dados, tipo) {
@@ -12228,7 +12415,7 @@ function _redeRemoverPeer(id, motivo) {
   _redeEnviarPresenca();
   _redeRenderConectados();
   atualizarSyncBar('REDE');
-  _redeStatus('rede-host-status', nome + ' desconectou (' + motivo + '). Para ele voltar, gere um convite novo.');
+  _redeStatus('rede-host-status', nome + ' desconectou (' + motivo + '). Para ele voltar, convide de novo ou passe o código curto.');
   showToast(nome + ' saiu da sala via rede');
 }
 function _redeMarcarInstavel(id) {
@@ -12263,12 +12450,12 @@ function definirTransporteSala(transporte) {
   if (br) br.classList.toggle('ativo', _salaTransporte === 'rede');
   var sub = document.getElementById('sala-modo-desc');
   if (sub) sub.innerText = _salaTransporte === 'rede'
-    ? 'Aparelhos ligados direto no mesmo Wi-Fi, sem gastar o limite diário. Apresentação por código ou QR.'
+    ? 'Aparelhos ligados direto no mesmo Wi-Fi. Convite de amigo ou código curto; QR só como reserva sem internet.'
     : 'Sincroniza pela nuvem: funciona de qualquer lugar, usando o limite diário do servidor.';
   var tc = document.getElementById('sala-criar-desc');
   var te = document.getElementById('sala-entrar-desc');
-  if (tc) tc.innerText = _salaTransporte === 'rede' ? 'Você comanda; convida por código/QR' : 'Gera um código e convida músicos';
-  if (te) te.innerText = _salaTransporte === 'rede' ? 'Cola o convite do anfitrião' : 'Insere o código de 4 dígitos';
+  if (tc) tc.innerText = _salaTransporte === 'rede' ? 'Você comanda; convida amigos ou passa o código curto' : 'Gera um código e convida músicos';
+  if (te) te.innerText = _salaTransporte === 'rede' ? 'Aceita o convite ou digita o código curto' : 'Insere o código de 4 dígitos';
 }
 function _redeMostrarTela(id) {
   ['sala-escolha', 'tab-criar', 'tab-entrar', 'tab-rede-host', 'tab-rede-entrar'].forEach(function(t) {
@@ -12292,11 +12479,444 @@ function criarSalaRede() {
   _redeRenderConectados();
   atualizarSyncBar('REDE');
   atualizarLetreiroDrumCam();
-  _redeStatus('rede-host-status', 'Sala via rede aberta. Gere um convite para cada músico — todos no mesmo Wi-Fi.');
+  _redeStatus('rede-host-status', 'Sala via rede aberta. Convide um amigo ou passe o código curto — todos no mesmo Wi-Fi.');
   _redeWakeLock(true);
+  _redeIniciarSimplesHost();
   if (_redePingTimer) clearInterval(_redePingTimer);
   _redePingTimer = setInterval(_redeVerificarPeers, _REDE_PING_MS);
 }
+
+function _redeErroSimples(erro) {
+  if (erro === 'permissao') return 'A conexão simples foi recusada pelas regras do Firestore. Publique as regras novas (arquivo firestore.rules.txt) no Firebase Console — enquanto isso, use a reserva por QR abaixo.';
+  if (erro === 'colisao') return 'Código curto ocupado. Tentando outro...';
+  if (navigator.onLine === false) return 'Sem internet para a conexão simples. Use a reserva por QR abaixo, no mesmo Wi-Fi.';
+  return 'Não foi possível usar a conexão simples agora. Use a reserva por QR abaixo ou tente de novo.';
+}
+async function _redeCriarOferta() {
+  var pc = _redeNovoPc();
+  var dc = pc.createDataChannel('map-music-sala', { ordered: true });
+  var id = 'p' + (++_redePeerSeq);
+  _redeLigarPeerHost(id, pc, dc);
+  var oferta = await pc.createOffer();
+  await pc.setLocalDescription(oferta);
+  await _redeEsperarIce(pc);
+  return { id: id, pc: pc, dc: dc, codigo: _redeCodificarSinal('convite', _redeNomeLocal(), pc.localDescription.sdp) };
+}
+async function _redeAplicarRespostaPeer(id, pc, dc, texto, nome, guestUid) {
+  var dados = _redeDecodificarSinal(texto);
+  if (dados.t !== 'resposta') throw new Error('Esse código é um convite, não uma resposta. Peça o código de resposta do músico.');
+  _redePeers[id] = { pc: pc, dc: dc, nome: nome || dados.nome || 'Músico', estado: 'conectando', ultimoSinal: Date.now(), guestUid: guestUid || '' };
+  await pc.setRemoteDescription({ type: 'answer', sdp: _redeMontarSdp(dados, 'resposta') });
+  _redeRenderConectados();
+  return dados;
+}
+async function _redeCriarRespostaDeConvite(texto) {
+  var dados = _redeDecodificarSinal(texto);
+  if (dados.t !== 'convite') throw new Error('Esse código é uma resposta, não um convite. Peça o convite ao anfitrião.');
+  _redeHostNome = dados.nome || 'Anfitrião';
+  if (_redeViewerPc) { try { _redeViewerPc.close(); } catch (e) {} }
+  var pc = _redeNovoPc();
+  _redeViewerPc = pc;
+  _redeViewerDc = null;
+  pc.ondatachannel = function(ev) { _redeLigarCanalViewer(ev.channel); };
+  pc.onconnectionstatechange = function() {
+    if (_redeViewerPc !== pc) return;
+    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+      if (isViewer && _salaTransporte === 'rede') _redeViewerCaiu('a conexão com o anfitrião falhou');
+      else {
+        _redeStatus('rede-entrar-status', 'Não conectou. Confira o mesmo Wi-Fi nos dois aparelhos e peça um convite novo ao anfitrião.');
+        showToast('Sala via rede: não conectou. Mesmo Wi-Fi nos dois aparelhos?');
+      }
+    } else if (pc.connectionState === 'disconnected' && isViewer) {
+      _redeViewerInstavel = true;
+      showToast('Conexão com o anfitrião instável...');
+    } else if (pc.connectionState === 'connected' && isViewer) {
+      _redeUltimoSinal = Date.now();
+      _redeEnviar(_redeViewerDc, { tipo: 'ping' });
+    }
+  };
+  pc.oniceconnectionstatechange = function() {
+    if (_redeViewerPc !== pc) return;
+    if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
+      if (isViewer && _salaTransporte === 'rede') _redeViewerCaiu('a rede local interrompeu a conexão');
+    } else if (pc.iceConnectionState === 'disconnected' && isViewer) _redeViewerInstavel = true;
+  };
+  await pc.setRemoteDescription({ type: 'offer', sdp: _redeMontarSdp(dados, 'convite') });
+  var resposta = await pc.createAnswer();
+  await pc.setLocalDescription(resposta);
+  await _redeEsperarIce(pc);
+  return _redeCodificarSinal('resposta', _redeNomeLocal(), pc.localDescription.sdp);
+}
+
+// ── Conexão simples (anfitrião) ─────────────────────────────────────────────
+async function _redeIniciarSimplesHost() {
+  _redeSimplesAtivo = false;
+  _redeCodigoCurto = '';
+  _redeSinaisHost = {};
+  var elCodigo = document.getElementById('rede-codigo-curto');
+  if (elCodigo) elCodigo.innerText = '····';
+  _redeRenderPedidos();
+  redeRenderAmigosConvite(false);
+  var uid = _getSalaUid();
+  if (!window._fb || !uid || navigator.onLine === false) {
+    _redeStatus('rede-host-status', 'Conexão simples precisa de internet e conta ativa. A reserva por QR abaixo funciona só no Wi-Fi.');
+    return;
+  }
+  for (var tentativa = 0; tentativa < 5; tentativa++) {
+    var codigo = gerarCodigo4();
+    var resultado = await window._fb.redeCriarSalaSimples(codigo, _redeNomeLocal());
+    if (resultado && resultado.ok) {
+      _redeCodigoCurto = codigo;
+      _redeSimplesAtivo = true;
+      if (elCodigo) elCodigo.innerText = codigo;
+      _redeStatus('rede-host-status', 'Código curto ' + codigo + ' ativo. Convide um amigo abaixo ou passe o código — a conexão abre sozinha.');
+      _redeAgendarPollSinais(1000);
+      if (_redeRenovarTimer) clearInterval(_redeRenovarTimer);
+      _redeRenovarTimer = setInterval(function() {
+        if (isHost && _redeSimplesAtivo && _redeCodigoCurto) window._fb.redeRenovarSalaSimples(_redeCodigoCurto).catch(function() {});
+      }, 60000);
+      return;
+    }
+    if (!resultado || resultado.erro !== 'colisao') {
+      _redeStatus('rede-host-status', _redeErroSimples(resultado && resultado.erro));
+      return;
+    }
+  }
+  _redeStatus('rede-host-status', 'Não achei um código curto livre agora. Use a reserva por QR abaixo.');
+}
+function _redeAgendarPollSinais(atraso) {
+  if (_redeSinalTimer) clearTimeout(_redeSinalTimer);
+  _redeSinalTimer = setTimeout(_redePollSinaisHost, atraso);
+}
+async function _redePollSinaisHost() {
+  if (!isHost || _salaTransporte !== 'rede' || !_redeSimplesAtivo || !_redeCodigoCurto) return;
+  if (document.visibilityState === 'hidden') { _redeAgendarPollSinais(15000); return; }
+  var pendente = false;
+  try {
+    var sinais = await window._fb.redeListarSinais(_redeCodigoCurto);
+    _redeSinalErros = 0;
+    var agora = Date.now();
+    var mapa = {};
+    for (var i = 0; i < sinais.length; i++) {
+      var sinal = sinais[i];
+      var guestUid = sinal.guestUid || sinal.id;
+      if (!guestUid) continue;
+      if (Number(sinal.expiraEm || 0) && Number(sinal.expiraEm) < agora && sinal.status !== 'conectado') {
+        window._fb.redeExcluirSinal(_redeCodigoCurto, guestUid).catch(function() {});
+        continue;
+      }
+      mapa[guestUid] = sinal;
+      if (sinal.status === 'aguardando_host' || sinal.status === 'convidado' || sinal.status === 'conectando') pendente = true;
+      if (sinal.status === 'conectando' && sinal.resposta && _redeOfertasSimples[guestUid]) {
+        var oferta = _redeOfertasSimples[guestUid];
+        delete _redeOfertasSimples[guestUid];
+        _redeStatus('rede-host-status', 'Conectando com ' + (sinal.guestNome || 'músico') + '... (mesmo Wi-Fi)');
+        try {
+          await _redeAplicarRespostaPeer(oferta.id, oferta.pc, oferta.dc, sinal.resposta, sinal.guestNome, guestUid);
+        } catch (e) {
+          try { oferta.pc.close(); } catch (_) {}
+          _redeStatus('rede-host-status', 'Resposta inválida de ' + (sinal.guestNome || 'músico') + '. Convide de novo.');
+          window._fb.redeExcluirSinal(_redeCodigoCurto, guestUid).catch(function() {});
+        }
+      }
+      if (sinal.status === 'recusado') {
+        _redeStatus('rede-host-status', (sinal.guestNome || 'O músico') + ' recusou o convite.');
+        window._fb.redeExcluirSinal(_redeCodigoCurto, guestUid).catch(function() {});
+        delete mapa[guestUid];
+      }
+    }
+    _redeSinaisHost = mapa;
+    _redeRenderPedidos();
+    redeRenderAmigosConvite(false);
+  } catch (e) {
+    _redeSinalErros++;
+    if (e && e.status === 403) {
+      _redeStatus('rede-host-status', _redeErroSimples('permissao'));
+      return;
+    }
+  }
+  // Cota: 4s só enquanto alguém está entrando; ocioso, 12s.
+  var atraso = _redeSinalErros
+    ? Math.min(12000 * Math.pow(2, Math.min(_redeSinalErros, 4)), 120000)
+    : (pendente ? 4000 : 12000);
+  _redeAgendarPollSinais(atraso);
+}
+function _redeRenderPedidos() {
+  var lista = document.getElementById('rede-pedidos');
+  if (!lista) return;
+  var pedidos = Object.keys(_redeSinaisHost).map(function(uid) { return _redeSinaisHost[uid]; })
+    .filter(function(s) { return s.status === 'aguardando_host'; });
+  if (!pedidos.length) { lista.innerHTML = '<div class="rede-vazio">Nenhum pedido agora.</div>'; return; }
+  lista.innerHTML = pedidos.map(function(s) {
+    var uid = String(s.guestUid || s.id || '').replace(/"/g, '');
+    return '<div class="rede-pedido"><span class="rede-amigo-nome">' + _ve(s.guestNome || 'Músico') + ' quer entrar</span>'
+      + '<button class="modal-btn primary" data-uid="' + uid + '" onclick="redeAceitarPedido(this.dataset.uid)">Aceitar</button>'
+      + '<button class="modal-btn secondary" data-uid="' + uid + '" onclick="redeRecusarPedido(this.dataset.uid)">Recusar</button></div>';
+  }).join('');
+}
+async function redeRenderAmigosConvite(atualizar) {
+  var lista = document.getElementById('rede-amigos-lista');
+  if (!lista) return;
+  var uid = _getSalaUid();
+  if (atualizar || !_redeAmigosConvite.length) {
+    if (window._fb && uid && navigator.onLine !== false) {
+      try { _redeAmigosConvite = await window._fb.listarAmigos(uid); } catch (e) {}
+    }
+  }
+  if (!_redeAmigosConvite.length) {
+    lista.innerHTML = '<div class="rede-vazio">Nenhum amigo aceito ainda. Passe o código curto ou adicione amigos em Amigos.</div>';
+    return;
+  }
+  lista.innerHTML = _redeAmigosConvite.map(function(a) {
+    var sinal = _redeSinaisHost[a.uid];
+    var conectado = Object.keys(_redePeers).some(function(id) { return _redePeers[id].guestUid === a.uid && _redePeers[id].estado === 'conectado'; });
+    var rotulo = conectado ? 'Conectado' : (sinal ? (sinal.status === 'conectando' ? 'Conectando…' : 'Convidado') : 'Convidar');
+    var desativado = conectado || !!sinal || !_redeSimplesAtivo;
+    return '<div class="rede-amigo"><span class="rede-amigo-nome">' + _ve(a.nome || 'Músico') + '</span>'
+      + '<button class="modal-btn ' + (desativado ? 'secondary' : 'primary') + '" ' + (desativado ? 'disabled ' : '')
+      + 'data-uid="' + String(a.uid || '').replace(/"/g, '') + '" data-nome="' + _ve(a.nome || '').replace(/"/g, '&quot;') + '" '
+      + 'onclick="redeConvidarAmigo(this.dataset.nome,this.dataset.uid)">' + rotulo + '</button></div>';
+  }).join('');
+}
+async function _redeEnviarOfertaSimples(guestUid, guestNome, origem) {
+  var uid = _getSalaUid();
+  if (!_redeSimplesAtivo || !_redeCodigoCurto || !uid) {
+    _redeStatus('rede-host-status', _redeErroSimples('permissao'));
+    return false;
+  }
+  if (_redeOfertasSimples[guestUid]) {
+    try { _redeOfertasSimples[guestUid].pc.close(); } catch (e) {}
+    delete _redeOfertasSimples[guestUid];
+  }
+  var oferta = await _redeCriarOferta();
+  _redeOfertasSimples[guestUid] = oferta;
+  var agora = Date.now();
+  var resultado = await window._fb.redeGravarSinal(_redeCodigoCurto, guestUid, {
+    codigo: _redeCodigoCurto, hostUid: uid, guestUid: guestUid,
+    guestNome: String(guestNome || 'Músico').slice(0, 80), hostNome: _redeNomeLocal(),
+    origem: origem, status: 'convidado', oferta: oferta.codigo, resposta: '',
+    criadoEm: agora, atualizadoEm: agora, expiraEm: agora + 15 * 60 * 1000
+  }, false);
+  if (!resultado || !resultado.ok) {
+    try { oferta.pc.close(); } catch (e) {}
+    delete _redeOfertasSimples[guestUid];
+    _redeStatus('rede-host-status', _redeErroSimples(resultado && resultado.erro));
+    return false;
+  }
+  _redeSinaisHost[guestUid] = { guestUid: guestUid, guestNome: guestNome, status: 'convidado', origem: origem };
+  _redeRenderPedidos();
+  redeRenderAmigosConvite(false);
+  _redeAgendarPollSinais(1500);
+  return true;
+}
+async function redeConvidarAmigo(nome, amigoUid) {
+  if (!isHost || _salaTransporte !== 'rede' || !amigoUid) return;
+  _redeStatus('rede-host-status', 'Convidando ' + (nome || 'amigo') + '...');
+  try {
+    var ok = await _redeEnviarOfertaSimples(amigoUid, nome, 'convite');
+    if (!ok) return;
+    var notificado = false;
+    try {
+      notificado = await window._fb.enviarNotifParaUsuario(amigoUid, {
+        tipo: 'convite_rede', titulo: _redeNomeLocal() + ' te convidou',
+        desc: 'Entre na sala via rede ' + _redeCodigoCurto + ' (mesmo Wi-Fi)',
+        codigo: _redeCodigoCurto, de: _getSalaUid(), deNome: _redeNomeLocal(), criadoEm: Date.now()
+      });
+    } catch (e) {}
+    _redeStatus('rede-host-status', notificado
+      ? 'Convite enviado para ' + (nome || 'amigo') + '. Quando ele tocar Aceitar, conecta sozinho.'
+      : 'Convite criado para ' + (nome || 'amigo') + ', mas a notificação não saiu. Peça para ele abrir SALA → Via rede → Entrar e digitar ' + _redeCodigoCurto + '.');
+    showToast('Convite enviado para ' + (nome || 'amigo'));
+  } catch (e) {
+    _redeStatus('rede-host-status', 'Não foi possível convidar: ' + (e.message || e));
+  }
+}
+async function redeAceitarPedido(guestUid) {
+  var sinal = _redeSinaisHost[guestUid];
+  if (!sinal) return;
+  _redeStatus('rede-host-status', 'Aceitando ' + (sinal.guestNome || 'músico') + ' e conectando...');
+  try { await _redeEnviarOfertaSimples(guestUid, sinal.guestNome, 'codigo'); }
+  catch (e) { _redeStatus('rede-host-status', 'Não foi possível aceitar: ' + (e.message || e)); }
+}
+async function redeRecusarPedido(guestUid) {
+  var sinal = _redeSinaisHost[guestUid];
+  if (!_redeCodigoCurto || !guestUid) return;
+  await window._fb.redeGravarSinal(_redeCodigoCurto, guestUid, {
+    status: 'recusado', atualizadoEm: Date.now()
+  }, false).catch(function() {});
+  delete _redeSinaisHost[guestUid];
+  _redeRenderPedidos();
+  _redeStatus('rede-host-status', 'Pedido de ' + ((sinal && sinal.guestNome) || 'músico') + ' recusado.');
+}
+
+// ── Conexão simples (músico) ────────────────────────────────────────────────
+function _redeMostrarConviteRecebido(codigo, hostUid, hostNome) {
+  _redeConviteRecebido = { codigo: codigo, hostUid: hostUid || '', hostNome: hostNome || 'Anfitrião' };
+  var banner = document.getElementById('rede-convite-banner');
+  var texto = document.getElementById('rede-convite-banner-texto');
+  if (texto) texto.innerText = (hostNome || 'Anfitrião') + ' convidou você para a sala via rede ' + codigo + '. Mesmo Wi-Fi, conexão direta.';
+  if (banner) banner.style.display = 'block';
+}
+function redeAceitarConviteNotificacao(codigo, hostUid, hostNome) {
+  _salaTransporte = 'rede';
+  if (typeof abrirModalSala === 'function') abrirModalSala();
+  _redeMostrarTela('tab-rede-entrar');
+  _redeMostrarConviteRecebido(codigo, hostUid, hostNome);
+  if (typeof fecharNotifPanel === 'function') fecharNotifPanel();
+}
+async function redeAceitarConviteSimples() {
+  var convite = _redeConviteRecebido;
+  var uid = _getSalaUid();
+  if (!convite || !uid) { _redeStatus('rede-entrar-status', 'Convite não encontrado. Digite o código curto do anfitrião.'); return; }
+  _redeStatus('rede-entrar-status', 'Aceitando e conectando com ' + convite.hostNome + '...');
+  try {
+    var sinal = await window._fb.redeObterSinal(convite.codigo, uid);
+    if (!sinal || !sinal.oferta || sinal.status === 'recusado') {
+      _redeStatus('rede-entrar-status', 'Este convite expirou ou foi recusado. Peça um convite novo ou digite o código curto.');
+      return;
+    }
+    if (Number(sinal.expiraEm || 0) && Number(sinal.expiraEm) < Date.now()) {
+      _redeStatus('rede-entrar-status', 'Este convite expirou. Peça um convite novo ao anfitrião.');
+      return;
+    }
+    _redeGuestSinal = { codigo: convite.codigo, hostUid: sinal.hostUid || convite.hostUid, respondido: false };
+    var resposta = await _redeCriarRespostaDeConvite(sinal.oferta);
+    var resultado = await window._fb.redeGravarSinal(convite.codigo, uid, {
+      status: 'conectando', resposta: resposta, atualizadoEm: Date.now()
+    }, false);
+    if (!resultado || !resultado.ok) {
+      _redeStatus('rede-entrar-status', _redeErroSimples(resultado && resultado.erro));
+      return;
+    }
+    _redeGuestSinal.respondido = true;
+    var banner = document.getElementById('rede-convite-banner');
+    if (banner) banner.style.display = 'none';
+    _redeStatus('rede-entrar-status', 'Conectando com ' + convite.hostNome + '... (mesmo Wi-Fi)');
+    _redeAgendarPollGuest(4000);
+  } catch (e) {
+    _redeStatus('rede-entrar-status', e && e.status === 403 ? _redeErroSimples('permissao') : 'Não foi possível aceitar o convite. Tente o código curto ou a reserva por QR.');
+  }
+}
+async function redeRecusarConviteSimples() {
+  var convite = _redeConviteRecebido;
+  var uid = _getSalaUid();
+  var banner = document.getElementById('rede-convite-banner');
+  if (banner) banner.style.display = 'none';
+  if (convite && uid && window._fb) {
+    await window._fb.redeGravarSinal(convite.codigo, uid, { status: 'recusado', atualizadoEm: Date.now() }, false).catch(function() {});
+  }
+  _redeConviteRecebido = null;
+  _redeStatus('rede-entrar-status', 'Convite recusado.');
+}
+async function redeEntrarCodigoCurto() {
+  var input = document.getElementById('rede-codigo-curto-input');
+  var codigo = String(input ? input.value : '').replace(/\D/g, '').slice(0, 4);
+  var uid = _getSalaUid();
+  if (codigo.length !== 4) { _redeStatus('rede-entrar-status', 'Digite os 4 dígitos do código curto.'); return; }
+  if (!window._fb || !uid || navigator.onLine === false) {
+    _redeStatus('rede-entrar-status', 'Código curto precisa de internet e conta ativa. Sem internet, use a reserva por QR abaixo.');
+    return;
+  }
+  _redeStatus('rede-entrar-status', 'Procurando a sala ' + codigo + '...');
+  try {
+    var sala = await window._fb.redeObterSalaSimples(codigo);
+    if (!sala || sala.status !== 'ok') {
+      _redeStatus('rede-entrar-status',
+        sala && sala.status === 'permissao' ? _redeErroSimples('permissao')
+        : sala && sala.status === 'encerrada' ? 'Esta sala já foi encerrada. Confira o código com o anfitrião.'
+        : sala && sala.status === 'expirada' ? 'Este código expirou. Peça o código novo ao anfitrião.'
+        : 'Sala ' + codigo + ' não encontrada. Confira os 4 dígitos e se o anfitrião está com a sala aberta.');
+      return;
+    }
+    if (sala.data.hostUid === uid) { _redeStatus('rede-entrar-status', 'Este código é da sua própria sala.'); return; }
+    var agora = Date.now();
+    var resultado = await window._fb.redeGravarSinal(codigo, uid, {
+      codigo: codigo, hostUid: sala.data.hostUid, guestUid: uid,
+      guestNome: _redeNomeLocal(), hostNome: String(sala.data.hostNome || 'Anfitrião').slice(0, 80),
+      origem: 'codigo', status: 'aguardando_host', oferta: '', resposta: '',
+      criadoEm: agora, atualizadoEm: agora, expiraEm: agora + 15 * 60 * 1000
+    }, false);
+    if (!resultado || !resultado.ok) { _redeStatus('rede-entrar-status', _redeErroSimples(resultado && resultado.erro)); return; }
+    _redeHostNome = sala.data.hostNome || 'Anfitrião';
+    _redeGuestSinal = { codigo: codigo, hostUid: sala.data.hostUid, respondido: false, inicio: agora };
+    _redeStatus('rede-entrar-status', 'Pedido enviado para ' + _redeHostNome + '. Aguardando ele aceitar...');
+    _redeAgendarPollGuest(2500);
+  } catch (e) {
+    _redeStatus('rede-entrar-status', e && e.status === 403 ? _redeErroSimples('permissao') : 'Não foi possível pedir entrada. Tente de novo ou use a reserva por QR.');
+  }
+}
+function _redeAgendarPollGuest(atraso) {
+  if (_redeGuestTimer) clearTimeout(_redeGuestTimer);
+  _redeGuestTimer = setTimeout(_redePollGuest, atraso);
+}
+async function _redePollGuest() {
+  if (!_redeGuestSinal || isViewer) return;
+  var uid = _getSalaUid();
+  if (!uid) return;
+  if (_redeGuestSinal.inicio && Date.now() - _redeGuestSinal.inicio > 3 * 60 * 1000) {
+    _redeStatus('rede-entrar-status', 'O anfitrião não aceitou a tempo (pedido expirado). Confira o código e tente de novo.');
+    window._fb.redeExcluirSinal(_redeGuestSinal.codigo, uid).catch(function() {});
+    _redeGuestSinal = null;
+    return;
+  }
+  try {
+    var sinal = await window._fb.redeObterSinal(_redeGuestSinal.codigo, uid);
+    _redeGuestErros = 0;
+    if (!sinal) {
+      _redeStatus('rede-entrar-status', 'O pedido foi encerrado pelo anfitrião. Tente de novo ou peça um convite.');
+      _redeGuestSinal = null;
+      return;
+    }
+    if (sinal.status === 'recusado') {
+      _redeStatus('rede-entrar-status', 'O anfitrião recusou o pedido de entrada.');
+      _redeGuestSinal = null;
+      return;
+    }
+    if (sinal.oferta && !_redeGuestSinal.respondido) {
+      _redeStatus('rede-entrar-status', 'Anfitrião aceitou. Conectando...');
+      var resposta = await _redeCriarRespostaDeConvite(sinal.oferta);
+      var resultado = await window._fb.redeGravarSinal(_redeGuestSinal.codigo, uid, {
+        status: 'conectando', resposta: resposta, atualizadoEm: Date.now()
+      }, false);
+      if (!resultado || !resultado.ok) {
+        _redeStatus('rede-entrar-status', _redeErroSimples(resultado && resultado.erro));
+        return;
+      }
+      _redeGuestSinal.respondido = true;
+      _redeStatus('rede-entrar-status', 'Conectando com ' + (_redeHostNome || 'anfitrião') + '... (mesmo Wi-Fi)');
+    }
+  } catch (e) {
+    _redeGuestErros++;
+    if (e && e.status === 403) { _redeStatus('rede-entrar-status', _redeErroSimples('permissao')); return; }
+  }
+  _redeAgendarPollGuest(_redeGuestErros ? Math.min(4000 * Math.pow(2, Math.min(_redeGuestErros, 4)), 60000) : 4000);
+}
+function _redePararSimples() {
+  if (_redeSinalTimer) { clearTimeout(_redeSinalTimer); _redeSinalTimer = null; }
+  if (_redeGuestTimer) { clearTimeout(_redeGuestTimer); _redeGuestTimer = null; }
+  if (_redeRenovarTimer) { clearInterval(_redeRenovarTimer); _redeRenovarTimer = null; }
+  Object.keys(_redeOfertasSimples).forEach(function(uid) {
+    try { _redeOfertasSimples[uid].pc.close(); } catch (e) {}
+  });
+  _redeOfertasSimples = {};
+  if (_redeSimplesAtivo && _redeCodigoCurto && window._fb) {
+    var codigo = _redeCodigoCurto;
+    Object.keys(_redeSinaisHost).forEach(function(uid) {
+      window._fb.redeExcluirSinal(codigo, uid).catch(function() {});
+    });
+    window._fb.redeExcluirSalaSimples(codigo).catch(function() {});
+  }
+  if (_redeGuestSinal && window._fb) {
+    var meuUid = _getSalaUid();
+    if (meuUid) window._fb.redeExcluirSinal(_redeGuestSinal.codigo, meuUid).catch(function() {});
+  }
+  _redeSimplesAtivo = false;
+  _redeCodigoCurto = '';
+  _redeSinaisHost = {};
+  _redeGuestSinal = null;
+  _redeConviteRecebido = null;
+}
+
 async function redeGerarConvite() {
   if (!isHost || _salaTransporte !== 'rede') return;
   var btn = document.getElementById('rede-btn-convite');
@@ -12304,15 +12924,9 @@ async function redeGerarConvite() {
   _redeStatus('rede-host-status', 'Gerando convite...');
   try {
     if (_redePendente) { try { _redePendente.pc.close(); } catch (e) {} _redePendente = null; }
-    var pc = _redeNovoPc();
-    var dc = pc.createDataChannel('map-music-sala', { ordered: true });
-    var id = 'p' + (++_redePeerSeq);
-    _redePendente = { id: id, pc: pc, dc: dc };
-    _redeLigarPeerHost(id, pc, dc);
-    var oferta = await pc.createOffer();
-    await pc.setLocalDescription(oferta);
-    await _redeEsperarIce(pc);
-    var codigo = _redeCodificarSinal('convite', _redeNomeLocal(), pc.localDescription.sdp);
+    var ofertaQr = await _redeCriarOferta();
+    _redePendente = { id: ofertaQr.id, pc: ofertaQr.pc, dc: ofertaQr.dc };
+    var codigo = ofertaQr.codigo;
     var campo = document.getElementById('rede-convite-codigo');
     if (campo) campo.value = codigo;
     var bloco = document.getElementById('rede-convite-bloco');
@@ -12333,12 +12947,9 @@ async function redeAceitarResposta() {
     return;
   }
   try {
-    var dados = _redeDecodificarSinal(texto);
-    if (dados.t !== 'resposta') throw new Error('Esse código é um convite, não uma resposta. Peça o código de resposta do músico.');
     var pendente = _redePendente;
-    _redePeers[pendente.id] = { pc: pendente.pc, dc: pendente.dc, nome: dados.nome || 'Músico', estado: 'conectando', ultimoSinal: Date.now() };
+    var dados = await _redeAplicarRespostaPeer(pendente.id, pendente.pc, pendente.dc, texto, '', '');
     _redePendente = null;
-    await pendente.pc.setRemoteDescription({ type: 'answer', sdp: _redeMontarSdp(dados, 'resposta') });
     if (campo) campo.value = '';
     var bloco = document.getElementById('rede-convite-bloco');
     if (bloco) bloco.style.display = 'none';
@@ -12365,7 +12976,13 @@ function _redeLigarPeerHost(id, pc, dc) {
     _redeEnviarPresenca();
     _redeRenderConectados();
     atualizarSyncBar('REDE');
-    _redeStatus('rede-host-status', (peer.nome || 'Músico') + ' conectado via rede. Para outro músico, gere um novo convite.');
+    if (peer.guestUid && _redeCodigoCurto && window._fb) {
+      window._fb.redeExcluirSinal(_redeCodigoCurto, peer.guestUid).catch(function() {});
+      delete _redeSinaisHost[peer.guestUid];
+      _redeRenderPedidos();
+      redeRenderAmigosConvite(false);
+    }
+    _redeStatus('rede-host-status', (peer.nome || 'Músico') + ' conectado via rede. Convide outro amigo ou passe o código curto.');
     showToast((peer.nome || 'Músico') + ' entrou na sala via rede');
   };
   dc.onmessage = function(ev) {
@@ -12460,44 +13077,7 @@ async function redeGerarResposta() {
   var btn = document.getElementById('rede-btn-resposta');
   if (btn) btn.disabled = true;
   try {
-    var dados = _redeDecodificarSinal(texto);
-    if (dados.t !== 'convite') throw new Error('Esse código é uma resposta, não um convite. Peça o convite ao anfitrião.');
-    _redeHostNome = dados.nome || 'Anfitrião';
-    if (_redeViewerPc) { try { _redeViewerPc.close(); } catch (e) {} }
-    var pc = _redeNovoPc();
-    _redeViewerPc = pc;
-    _redeViewerDc = null;
-    pc.ondatachannel = function(ev) { _redeLigarCanalViewer(ev.channel); };
-    pc.onconnectionstatechange = function() {
-      if (_redeViewerPc !== pc) return; // evento de conexão antiga
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        if (isViewer && _salaTransporte === 'rede') {
-          _redeViewerCaiu('a conexão com o anfitrião falhou');
-        } else {
-          _redeStatus('rede-entrar-status', 'Não conectou. Confira o mesmo Wi-Fi nos dois aparelhos e peça um convite novo ao anfitrião.');
-          showToast('Sala via rede: não conectou. Mesmo Wi-Fi nos dois aparelhos?');
-        }
-      } else if (pc.connectionState === 'disconnected' && isViewer) {
-        _redeViewerInstavel = true;
-        showToast('Conexão com o anfitrião instável...');
-      } else if (pc.connectionState === 'connected' && isViewer) {
-        _redeUltimoSinal = Date.now();
-        _redeEnviar(_redeViewerDc, { tipo: 'ping' });
-      }
-    };
-    pc.oniceconnectionstatechange = function() {
-      if (_redeViewerPc !== pc) return;
-      if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
-        if (isViewer && _salaTransporte === 'rede') _redeViewerCaiu('a rede local interrompeu a conexão');
-      } else if (pc.iceConnectionState === 'disconnected' && isViewer) {
-        _redeViewerInstavel = true;
-      }
-    };
-    await pc.setRemoteDescription({ type: 'offer', sdp: _redeMontarSdp(dados, 'convite') });
-    var resposta = await pc.createAnswer();
-    await pc.setLocalDescription(resposta);
-    await _redeEsperarIce(pc);
-    var codigo = _redeCodificarSinal('resposta', _redeNomeLocal(), pc.localDescription.sdp);
+    var codigo = await _redeCriarRespostaDeConvite(texto);
     var saida = document.getElementById('rede-resposta-saida');
     if (saida) saida.value = codigo;
     var bloco = document.getElementById('rede-resposta-bloco');
@@ -12524,6 +13104,12 @@ function _redeLigarCanalViewer(dc) {
     _redeEnviar(dc, { tipo: 'ola', nome: _redeNomeLocal() });
     atualizarSyncBar('REDE');
     atualizarLetreiroDrumCam();
+    if (_redeGuestSinal && window._fb) {
+      var _meuUidSinal = _getSalaUid();
+      if (_meuUidSinal) window._fb.redeExcluirSinal(_redeGuestSinal.codigo, _meuUidSinal).catch(function() {});
+      _redeGuestSinal = null;
+      if (_redeGuestTimer) { clearTimeout(_redeGuestTimer); _redeGuestTimer = null; }
+    }
     _redeStatus('rede-entrar-status', 'Conectado à sala de ' + (_redeHostNome || 'anfitrião') + ' via rede. Pode fechar esta janela.');
     showToast('Sala via rede — modo visualização');
     _redeViewerInstavel = false;
@@ -12599,16 +13185,23 @@ function _redeViewerCaiu(motivo) {
   _redeMostrarTela('tab-rede-entrar');
   var bloco = document.getElementById('rede-reconectar-bloco');
   if (bloco) bloco.style.display = 'block';
-  _redeStatus('rede-entrar-status', 'Você saiu da sala via rede: ' + motivo + '. Peça um convite novo ao anfitrião e reconecte abaixo (mesmo Wi-Fi).');
+  _redeStatus('rede-entrar-status', 'Você saiu da sala via rede: ' + motivo + '. Peça um convite/código novo ao anfitrião e reconecte abaixo (mesmo Wi-Fi).');
   showToast('Você saiu da sala via rede');
 }
 function redeReconectar() {
   var bloco = document.getElementById('rede-reconectar-bloco');
   if (bloco) bloco.style.display = 'none';
-  _redeStatus('rede-entrar-status', 'Escaneie o convite novo do anfitrião ou cole o código acima.');
-  if (typeof redeEscanearQr === 'function') redeEscanearQr('rede-convite-recebido', 'rede-entrar-status');
+  _redeStatus('rede-entrar-status', 'Digite o código curto novo do anfitrião ou aceite um convite novo. Sem internet, use a reserva por QR.');
+  var input = document.getElementById('rede-codigo-curto-input');
+  if (input) { input.value = ''; try { input.focus(); } catch (e) {} }
 }
 function _redeSairViewer(restaurar) {
+  if (_redeGuestTimer) { clearTimeout(_redeGuestTimer); _redeGuestTimer = null; }
+  if (_redeGuestSinal && window._fb) {
+    var _uidSair = _getSalaUid();
+    if (_uidSair) window._fb.redeExcluirSinal(_redeGuestSinal.codigo, _uidSair).catch(function() {});
+    _redeGuestSinal = null;
+  }
   if (_redePingTimer) { clearInterval(_redePingTimer); _redePingTimer = null; }
   _redeViewerInstavel = false;
   _redeWakeLock(false);
@@ -12630,6 +13223,7 @@ function _redeSairViewer(restaurar) {
   }
 }
 function _redeEncerrarHost() {
+  _redePararSimples();
   if (_redePingTimer) { clearInterval(_redePingTimer); _redePingTimer = null; }
   _redeWakeLock(false);
   Object.keys(_redePeers).forEach(function(id) {
@@ -12712,9 +13306,13 @@ async function _redeMostrarQr(idEl, codigo) {
     return;
   }
   try {
+    var tamanhoQr = Math.max(260, Math.min(340, Math.round((window.innerWidth || 360) * 0.82)));
     new window.QRCode(el, {
-      text: codigo, width: 220, height: 220,
-      correctLevel: window.QRCode.CorrectLevel.M
+      text: codigo, width: tamanhoQr, height: tamanhoQr,
+      colorDark: '#000000', colorLight: '#ffffff',
+      // L gera menos módulos que M: numa tela, QR maior e menos denso
+      // é mais fácil para câmera fraca de tablet do que correção extra.
+      correctLevel: window.QRCode.CorrectLevel.L
     });
   } catch (e) {
     el.innerHTML = '<div class="rede-vazio">QR indisponível — use Copiar/Compartilhar o código.</div>';
@@ -12723,34 +13321,48 @@ async function _redeMostrarQr(idEl, codigo) {
 var _redeScanStream = null;
 var _redeScanTimer = null;
 var _redeScanStatusId = null;
+var _redeScanCampoId = null;
+var _redeScanTrack = null;
+var _redeScanLanterna = false;
 var _redeJsQrPromise = null;
 // Decodificador QR no aparelho para navegadores sem BarcodeDetector
-// (Safari/iOS não tem): jsQR leve, cacheado pelo service worker depois
-// do primeiro uso online, como as outras bibliotecas do app.
+// (Safari/iOS não tem) e como reserva quando o detector nativo do
+// tablet existe mas não lê: jsQR leve, cacheado pelo service worker
+// depois do primeiro uso online, como as outras bibliotecas do app.
 function _redeCarregarJsQr() {
   if (window.jsQR) return Promise.resolve(true);
   if (_redeJsQrPromise) return _redeJsQrPromise;
   _redeJsQrPromise = new Promise(function(resolve) {
-    var s = document.createElement('script');
-    s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';
-    s.onload = function() { resolve(!!window.jsQR); };
-    s.onerror = function() { _redeJsQrPromise = null; resolve(false); };
-    document.head.appendChild(s);
+    var fontes = [
+      'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js'
+    ];
+    var indice = 0;
+    var tentarFonte = function() {
+      if (window.jsQR) { resolve(true); return; }
+      if (indice >= fontes.length) { _redeJsQrPromise = null; resolve(false); return; }
+      var script = document.createElement('script');
+      script.src = fontes[indice++];
+      script.onload = function() { if (window.jsQR) resolve(true); else tentarFonte(); };
+      script.onerror = tentarFonte;
+      document.head.appendChild(script);
+    };
+    tentarFonte();
   });
   return _redeJsQrPromise;
 }
 function _redeScanMensagemErro(e) {
   var nome = (e && e.name) || '';
   if (nome === 'NotAllowedError' || nome === 'SecurityError') {
-    return 'Permissão da câmera negada. Toque em Escanear QR de novo e permita a câmera quando o aparelho pedir — ou cole o código recebido.';
+    return 'Permissão da câmera negada. Toque em Escanear QR de novo e permita a câmera quando o aparelho pedir; se já negou antes, libere a câmera nas permissões deste site no navegador — ou use Foto do QR / cole o código recebido.';
   }
   if (nome === 'NotFoundError' || nome === 'OverconstrainedError') {
-    return 'Nenhuma câmera encontrada neste aparelho. Cole o código recebido.';
+    return 'Nenhuma câmera utilizável encontrada neste aparelho. Use Foto do QR ou cole o código recebido.';
   }
   if (nome === 'NotReadableError' || nome === 'AbortError') {
-    return 'A câmera está ocupada ou indisponível agora. Feche outros apps que usam a câmera e tente de novo — ou cole o código recebido.';
+    return 'A câmera está ocupada ou indisponível agora. Feche outros apps que usam a câmera e tente de novo — ou use Foto do QR / cole o código recebido.';
   }
-  return 'Não foi possível abrir a câmera. Cole o código recebido.';
+  return 'Não foi possível abrir a câmera. Use Foto do QR ou cole o código recebido.';
 }
 function _redeScanAvisar(idStatus, msg) {
   _redeStatus(idStatus, msg);
@@ -12758,11 +13370,102 @@ function _redeScanAvisar(idStatus, msg) {
   if (el) el.innerText = msg;
   if (typeof showToast === 'function') showToast(msg);
 }
+function _redeScanPreencher(idCampo, idStatus, lido) {
+  var campo = document.getElementById(idCampo);
+  if (campo) {
+    campo.value = lido;
+    campo.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  redePararScan();
+  _redeScanAvisar(idStatus, 'QR lido! Agora toque no botão para continuar.');
+}
+// Desenha a fonte inteira ou só o quadrado central (onde fica a guia).
+// Câmera de tablet costuma ser fraca e sem foco: o recorte central
+// entrega o QR com muito mais pixels ao decodificador do que o quadro
+// inteiro reduzido, que era o comportamento anterior.
+function _redeScanDesenhar(fonte, larguraFonte, alturaFonte, canvas, modo, limite) {
+  var sx = 0, sy = 0, sw = larguraFonte, sh = alturaFonte;
+  if (modo === 'centro') {
+    var lado = Math.min(larguraFonte, alturaFonte);
+    sx = Math.round((larguraFonte - lado) / 2);
+    sy = Math.round((alturaFonte - lado) / 2);
+    sw = lado; sh = lado;
+  }
+  var escala = Math.min(1, (limite || 1280) / Math.max(sw, sh));
+  canvas.width = Math.max(1, Math.round(sw * escala));
+  canvas.height = Math.max(1, Math.round(sh * escala));
+  var ctx2d = canvas.getContext('2d', { willReadFrequently: true });
+  ctx2d.drawImage(fonte, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  return ctx2d;
+}
+function _redeScanDecodificarCanvas(canvas, ctx2d) {
+  if (!window.jsQR || !canvas.width || !canvas.height) return '';
+  var img = ctx2d.getImageData(0, 0, canvas.width, canvas.height);
+  var achado = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
+  return (achado && achado.data) || '';
+}
+// Tenta câmera traseira em alta resolução, depois alternativas cada
+// vez mais simples. Permissão negada não repete o pedido em sequência.
+async function _redeAbrirCamera() {
+  var tentativas = [
+    { video: { facingMode: { exact: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: false },
+    { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } }, audio: false },
+    { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+    { video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+    { video: true, audio: false }
+  ];
+  var ultimoErro = null;
+  for (var i = 0; i < tentativas.length; i++) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(tentativas[i]);
+    } catch (e) {
+      ultimoErro = e;
+      if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) throw e;
+    }
+  }
+  throw ultimoErro || new Error('camera');
+}
+async function _redePrepararCamera(stream, idStatus) {
+  _redeScanTrack = stream && stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+  _redeScanLanterna = false;
+  var botao = document.getElementById('rede-scan-lanterna');
+  if (botao) botao.style.display = 'none';
+  if (!_redeScanTrack) return;
+  try {
+    var caps = _redeScanTrack.getCapabilities ? _redeScanTrack.getCapabilities() : {};
+    var avancado = [];
+    if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) avancado.push({ focusMode: 'continuous' });
+    if (caps.exposureMode && caps.exposureMode.indexOf('continuous') >= 0) avancado.push({ exposureMode: 'continuous' });
+    if (avancado.length && _redeScanTrack.applyConstraints) {
+      await _redeScanTrack.applyConstraints({ advanced: avancado });
+    }
+    if (caps.torch && botao) botao.style.display = 'block';
+  } catch (e) {}
+  _redeScanTrack.onended = function() {
+    if (_redeScanStream) {
+      redePararScan();
+      _redeScanAvisar(idStatus, 'A câmera parou. Toque em Escanear QR para tentar de novo, use Foto do QR ou cole o código.');
+    }
+  };
+}
+async function redeAlternarLanterna() {
+  if (!_redeScanTrack || !_redeScanTrack.applyConstraints) return;
+  try {
+    _redeScanLanterna = !_redeScanLanterna;
+    await _redeScanTrack.applyConstraints({ advanced: [{ torch: _redeScanLanterna }] });
+    var botao = document.getElementById('rede-scan-lanterna');
+    if (botao) botao.innerText = _redeScanLanterna ? 'Apagar lanterna' : 'Lanterna';
+  } catch (e) {
+    _redeScanLanterna = false;
+    showToast('Lanterna não disponível nesta câmera');
+  }
+}
 async function redeEscanearQr(idCampo, idStatus) {
   redePararScan();
+  _redeScanCampoId = idCampo;
   _redeScanStatusId = idStatus;
   if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    _redeScanAvisar(idStatus, 'Câmera não suportada neste navegador. Cole o código recebido no campo acima.');
+    _redeScanAvisar(idStatus, 'Câmera ao vivo não suportada neste navegador. Toque em Foto do QR para tirar uma foto do código, ou cole o código recebido.');
     return;
   }
   var painel = document.getElementById('rede-scan-painel');
@@ -12775,70 +13478,68 @@ async function redeEscanearQr(idCampo, idStatus) {
   var scanStatus = document.getElementById('rede-scan-status');
   if (scanStatus) scanStatus.innerText = 'Abrindo a câmera... permita o acesso quando o aparelho pedir.';
   try {
-    try {
-      _redeScanStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' } }, audio: false
-      });
-    } catch (e1) {
-      if (e1 && (e1.name === 'OverconstrainedError' || e1.name === 'NotFoundError')) {
-        _redeScanStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      } else { throw e1; }
-    }
+    _redeScanStream = await _redeAbrirCamera();
+    await _redePrepararCamera(_redeScanStream, idStatus);
     if (video) {
       video.setAttribute('playsinline', '');
+      video.setAttribute('webkit-playsinline', '');
       video.muted = true;
+      video.autoplay = true;
       video.srcObject = _redeScanStream;
-      await video.play();
+      try { await video.play(); } catch (e) {
+        // Alguns tablets só tocam depois de um instante; os quadros
+        // ainda podem chegar e o laço abaixo continua tentando.
+        setTimeout(function() { if (video && _redeScanStream) video.play().catch(function() {}); }, 350);
+      }
     }
-    // BarcodeDetector é rápido onde existe (Chrome/Android); no
-    // Safari/iOS quem decodifica é o jsQR sobre os quadros do vídeo.
+    // BarcodeDetector onde existe E jsQR como reserva: no tablet o
+    // detector nativo pode existir e mesmo assim não ler QR denso.
     var detector = null;
     if ('BarcodeDetector' in window) {
       try { detector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { detector = null; }
     }
-    if (!detector && !(await _redeCarregarJsQr())) {
+    var temJsQr = await _redeCarregarJsQr();
+    if (!detector && !temJsQr) {
       redePararScan();
-      _redeScanAvisar(idStatus, 'Leitor de QR indisponível agora (sem internet no primeiro uso?). Cole o código recebido no campo acima.');
+      _redeScanAvisar(idStatus, 'Leitor de QR indisponível agora (sem internet no primeiro uso?). Use Foto do QR depois de abrir o app online uma vez, ou cole o código recebido.');
       return;
     }
     _redeStatus(idStatus, 'Aponte a câmera para o QR Code...');
-    if (scanStatus) scanStatus.innerText = 'Aponte a câmera para o QR Code do outro aparelho.';
+    if (scanStatus) scanStatus.innerText = 'Encaixe o QR inteiro dentro do quadrado verde, sem cortar as bordas.';
     var canvas = document.createElement('canvas');
-    var limite = Date.now() + 90000;
+    var inicio = Date.now();
+    var limite = inicio + 180000;
+    var ciclo = 0;
+    var avisouDica = false;
     var tentar = async function() {
       if (!_redeScanStream) return;
       if (Date.now() > limite) {
         redePararScan();
-        _redeScanAvisar(idStatus, 'Tempo esgotado sem ler o QR. Tente de novo ou cole o código recebido.');
+        _redeScanAvisar(idStatus, 'Tempo esgotado sem ler o QR. Aproxime ou afaste devagar, melhore a luz, use Foto do QR ou cole o código recebido.');
         return;
+      }
+      if (!avisouDica && Date.now() - inicio > 12000 && scanStatus) {
+        avisouDica = true;
+        scanStatus.innerText = 'Ainda não leu: afaste um pouco, deixe o QR inteiro no quadrado, aumente o brilho da outra tela ou toque em Tirar foto do QR.';
       }
       var lido = '';
+      ciclo++;
       try {
-        if (detector) {
-          var codigos = await detector.detect(video);
-          if (codigos && codigos.length && codigos[0].rawValue) lido = codigos[0].rawValue;
-        } else if (video && video.readyState >= 2 && video.videoWidth > 0) {
-          var escala = Math.min(1, 1280 / video.videoWidth);
-          canvas.width = Math.round(video.videoWidth * escala);
-          canvas.height = Math.round(video.videoHeight * escala);
-          var ctx2d = canvas.getContext('2d', { willReadFrequently: true });
-          ctx2d.drawImage(video, 0, 0, canvas.width, canvas.height);
-          var img = ctx2d.getImageData(0, 0, canvas.width, canvas.height);
-          var achado = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
-          if (achado && achado.data) lido = achado.data;
+        if (detector && video && video.readyState >= 2) {
+          try {
+            var codigos = await detector.detect(video);
+            if (codigos && codigos.length && codigos[0].rawValue) lido = codigos[0].rawValue;
+          } catch (e) { detector = null; }
+        }
+        if (!lido && temJsQr && video && video.readyState >= 2 && video.videoWidth > 0) {
+          // Alterna centro (mais pixels no QR) e quadro inteiro.
+          var modo = ciclo % 2 ? 'centro' : 'inteiro';
+          var ctx2d = _redeScanDesenhar(video, video.videoWidth, video.videoHeight, canvas, modo, modo === 'centro' ? 1400 : 1600);
+          lido = _redeScanDecodificarCanvas(canvas, ctx2d);
         }
       } catch (e) {}
-      if (lido) {
-        var campo = document.getElementById(idCampo);
-        if (campo) {
-          campo.value = lido;
-          campo.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-        redePararScan();
-        _redeScanAvisar(idStatus, 'QR lido! Agora toque no botão para continuar.');
-        return;
-      }
-      _redeScanTimer = setTimeout(tentar, 250);
+      if (lido) { _redeScanPreencher(idCampo, idStatus, lido); return; }
+      _redeScanTimer = setTimeout(tentar, 180);
     };
     tentar();
   } catch (e) {
@@ -12846,8 +13547,84 @@ async function redeEscanearQr(idCampo, idStatus) {
     _redeScanAvisar(idStatus, _redeScanMensagemErro(e));
   }
 }
+// Alternativa para tablet cuja câmera ao vivo não lê: foto do QR,
+// decodificada no próprio aparelho em vários recortes/escalas.
+function redeFotoQr(idCampo, idStatus) {
+  _redeScanCampoId = idCampo;
+  _redeScanStatusId = idStatus;
+  var input = document.getElementById('rede-scan-foto');
+  if (!input) { _redeScanAvisar(idStatus, 'Foto do QR indisponível. Cole o código recebido.'); return; }
+  input.value = '';
+  input.click();
+}
+function redeFotoQrAtual() {
+  if (_redeScanCampoId && _redeScanStatusId) redeFotoQr(_redeScanCampoId, _redeScanStatusId);
+}
+async function _redeCarregarImagemFoto(arquivo) {
+  if (window.createImageBitmap) {
+    try { return await createImageBitmap(arquivo, { imageOrientation: 'from-image' }); } catch (e) {}
+    try { return await createImageBitmap(arquivo); } catch (e) {}
+  }
+  return await new Promise(function(resolve, reject) {
+    var url = URL.createObjectURL(arquivo);
+    var img = new Image();
+    img.onload = function() { resolve(img); };
+    img.onerror = function() { URL.revokeObjectURL(url); reject(new Error('imagem')); };
+    img.src = url;
+  });
+}
+async function redeLerFotoQr(input) {
+  var arquivo = input && input.files && input.files[0];
+  var idCampo = _redeScanCampoId;
+  var idStatus = _redeScanStatusId;
+  if (!arquivo || !idCampo || !idStatus) return;
+  redePararScan();
+  _redeScanCampoId = idCampo;
+  _redeScanStatusId = idStatus;
+  _redeStatus(idStatus, 'Lendo a foto do QR...');
+  try {
+    var detector = null;
+    if ('BarcodeDetector' in window) {
+      try { detector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { detector = null; }
+    }
+    var temJsQr = await _redeCarregarJsQr();
+    if (!detector && !temJsQr) throw new Error('leitor');
+    var imagem = await _redeCarregarImagemFoto(arquivo);
+    var largura = imagem.naturalWidth || imagem.width;
+    var altura = imagem.naturalHeight || imagem.height;
+    var lido = '';
+    if (detector) {
+      try {
+        var codigos = await detector.detect(imagem);
+        if (codigos && codigos.length && codigos[0].rawValue) lido = codigos[0].rawValue;
+      } catch (e) { detector = null; }
+    }
+    if (!lido && temJsQr && largura && altura) {
+      var canvas = document.createElement('canvas');
+      var tentativas = [
+        ['inteiro', 2048], ['centro', 2048], ['inteiro', 1280], ['centro', 1024]
+      ];
+      for (var i = 0; i < tentativas.length && !lido; i++) {
+        var ctx2d = _redeScanDesenhar(imagem, largura, altura, canvas, tentativas[i][0], tentativas[i][1]);
+        lido = _redeScanDecodificarCanvas(canvas, ctx2d);
+      }
+    }
+    if (imagem.close) { try { imagem.close(); } catch (e) {} }
+    if (lido) { _redeScanPreencher(idCampo, idStatus, lido); return; }
+    _redeScanAvisar(idStatus, 'Não consegui ler o QR nesta foto. Tire outra com o QR inteiro, reto, sem reflexo e ocupando boa parte da foto — ou cole o código recebido.');
+  } catch (e) {
+    _redeScanAvisar(idStatus, 'Não consegui abrir/ler esta foto do QR. Tente outra foto, o Escanear QR ou cole o código recebido.');
+  } finally {
+    if (input) input.value = '';
+  }
+}
 function redePararScan(cancelado) {
   if (_redeScanTimer) { clearTimeout(_redeScanTimer); _redeScanTimer = null; }
+  if (_redeScanTrack && _redeScanLanterna && _redeScanTrack.applyConstraints) {
+    try { _redeScanTrack.applyConstraints({ advanced: [{ torch: false }] }); } catch (e) {}
+  }
+  _redeScanLanterna = false;
+  _redeScanTrack = null;
   if (_redeScanStream) {
     _redeScanStream.getTracks().forEach(function(t) { t.stop(); });
     _redeScanStream = null;
@@ -12856,11 +13633,12 @@ function redePararScan(cancelado) {
   if (video) { try { video.pause(); } catch (e) {} video.srcObject = null; }
   var painel = document.getElementById('rede-scan-painel');
   if (painel) painel.style.display = 'none';
+  var botaoLanterna = document.getElementById('rede-scan-lanterna');
+  if (botaoLanterna) { botaoLanterna.style.display = 'none'; botaoLanterna.innerText = 'Lanterna'; }
   if (cancelado && _redeScanStatusId) {
-    _redeStatus(_redeScanStatusId, 'Câmera fechada. Cole o código recebido no campo acima.');
+    _redeStatus(_redeScanStatusId, 'Câmera fechada. Use Foto do QR ou cole o código recebido no campo acima.');
   }
 }
-
 
 function enviarAvisoSalaRede() {
   var input = document.getElementById('rede-chat-input');
@@ -20119,7 +20897,18 @@ function _iniciarListenerSolicitacoes() {
       if (!n.id) return;
       const jaExiste = notificacoes.some(x => x.id === n.id);
       if (!jaExiste) {
-        adicionarNotif(n.tipo || 'event', n.titulo || 'Mensagem do Administrador', n.desc || '', n.id);
+        var acaoNotif = null;
+        if (n.tipo === 'convite_rede' && /^\d{4}$/.test(String(n.codigo || ''))) {
+          acaoNotif = {
+            label: 'Aceitar convite',
+            fn: "redeAceitarConviteNotificacao('" + n.codigo + "','" + String(n.de || '').replace(/[^A-Za-z0-9_-]/g, '') + "','" + String(n.deNome || 'Anfitrião').replace(/['\\]/g, '') + "')"
+          };
+          if (typeof _redeMostrarConviteRecebido === 'function') {
+            _redeMostrarConviteRecebido(n.codigo, n.de || '', n.deNome || 'Anfitrião');
+          }
+          showToast((n.deNome || 'Anfitrião') + ' convidou você para a sala via rede ' + n.codigo + '. Toque na notificação para aceitar.');
+        }
+        adicionarNotif(n.tipo || 'event', n.titulo || 'Mensagem do Administrador', n.desc || '', n.id, acaoNotif);
         // Marca como lida no Firebase
         try { _fb.marcarNotificacaoLida(uid, n.id).catch(function(){}); } catch(e) {}
       }
@@ -20211,9 +21000,9 @@ function _atualizarBannerSala() {
   const banner = document.getElementById('amigos-sala-banner');
   const codeEl = document.getElementById('amigos-sala-code');
   if (!banner) return;
-  if (isHost && myRoomCode && _salaTransporte !== 'rede') {
+  if (isHost && myRoomCode) {
     banner.classList.add('show');
-    if (codeEl) codeEl.textContent = myRoomCode;
+    if (codeEl) codeEl.textContent = _salaTransporte === 'rede' ? (_redeCodigoCurto || 'REDE') : myRoomCode;
   } else {
     banner.classList.remove('show');
   }
@@ -20360,7 +21149,11 @@ async function recusarSolicitacaoFb(solId, deNome) {
 
 // ── Convidar para sala ───────────────────────────────────────────────────────
 async function convidarAmigo(nome, amigoUid) {
-  if (_salaTransporte === 'rede') { showToast('Sala via rede: convide pelo código/QR na tela da sala.'); return; }
+  if (_salaTransporte === 'rede') {
+    if (isHost && typeof redeConvidarAmigo === 'function') { await redeConvidarAmigo(nome, amigoUid); return; }
+    showToast('Crie a sala via rede primeiro para convidar.');
+    return;
+  }
   if (!isHost || !myRoomCode) { showToast('Cria uma sala primeiro'); return; }
   const perfil = _getPerfilLocal();
   const meuNome = perfil.nome || 'Músico';
@@ -20552,7 +21345,7 @@ async function _renderAmigos() {
     const avatarContent = a.foto
       ? `<img src="${a.foto}" style="width:100%;height:100%;object-fit:cover;object-position:${(a.fotoOffX||0)*-1}px ${(a.fotoOffY||0)*-1}px;transform:scale(${a.fotoZoom||1});transform-origin:center;" />`
       : inicial;
-    const btnConvidar = (isHost && myRoomCode && _salaTransporte !== 'rede')
+    const btnConvidar = (isHost && myRoomCode)
       ? `<button class="amigo-btn amigo-btn-convidar" onclick="convidarAmigo('${(a.nome||'').replace(/'/g,"\'")}','${(a.uid||'').replace(/'/g,"\'")}')">Convidar</button>`
       : '';
     const _aUid  = (a.uid||'').replace(/"/g,'');
