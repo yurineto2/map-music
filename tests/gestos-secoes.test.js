@@ -37,16 +37,16 @@ test('segurar e arrastar reordena com placeholder e feedback', () => {
   assert.match(html, /Seção movida para a posição /);
 });
 
-test('excluir pede confirmação e oferece desfazer; editar não sai do show', () => {
+test('excluir pede confirmação e oferece desfazer; editar só fora do show', () => {
   assert.match(html, /_modalConfirmar\('Excluir seção\?'/);
   assert.match(html, /_partMostrarDesfazer\(nome, function\(\) \{/);
   assert.match(html, /btn\.textContent = 'Desfazer'/);
-  assert.match(html, /function _partEditar\(btn\) \{[\s\S]*?performance-mode[\s\S]*?_mapDialogBase\('Editar seção'/);
+  assert.match(html, /function _partEditar\(btn\) \{\s+if \(isViewer \|\| _emModoShow\(\)\) return;/);
 });
 
 test('ordem persiste na biblioteca/offline e sincroniza a sala; visitante não edita', () => {
   assert.match(html, /function _partesPersistir\(\) \{[\s\S]*?songs\[currentSongIndex\]\.parts = _partesDaTela\(\);[\s\S]*?updateStorage\(\);[\s\S]*?broadcastEstado\(\);/);
-  assert.match(html, /if \(!grid \|\| isViewer \|\| _partGesto\) return;/);
+  assert.match(html, /if \(!grid \|\| isViewer \|\| _partGesto \|\| _emModoShow\(\)\) return;/);
   assert.match(html, /body\.viewer-mode \.part-opcoes-btn, body\.viewer-mode \.part-acoes \{ display: none !important; \}/);
 });
 
