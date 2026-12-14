@@ -19,9 +19,9 @@ test('seções sem setinhas nem xzinho; opções discretas são o caminho acess�
   assert.match(html, /id="cifra-cabecalho"/);
 });
 
-test('puxar para a esquerda revela Editar e Excluir', () => {
-  assert.match(html, /\.song-part\.acoes-abertas \.part-conteudo \{ transform: translateX\(-148px\); \}/);
-  assert.match(html, /class="part-acao-btn part-acao-editar"[^>]*onclick="_partEditar\(this\)"/);
+test('puxar para a esquerda revela só Excluir, sem Editar', () => {
+  assert.match(html, /\.song-part\.acoes-abertas \.part-conteudo \{ transform: translateX\(-84px\); \}/);
+  assert.doesNotMatch(html, /part-acao-editar|_partEditar/);
   assert.match(html, /class="part-acao-btn part-acao-excluir"[^>]*onclick="_partExcluir\(this\)"/);
   // swipe só com horizontal dominante; vertical continua rolagem da página
   assert.match(html, /Math\.abs\(dx\) > 12 && Math\.abs\(dx\) > Math\.abs\(dy\) \* 1\.4/);
@@ -37,11 +37,19 @@ test('segurar e arrastar reordena com placeholder e feedback', () => {
   assert.match(html, /Seção movida para a posição /);
 });
 
-test('excluir pede confirmação e oferece desfazer; editar só fora do show', () => {
+test('puxar até o fim exclui direto com desfazer; botão pede confirmação', () => {
+  assert.match(html, /function _partSwipeExcluirLimite\(part\)/);
+  assert.match(html, /Math\.max\(180, Math\.min\(320, largura \* 0\.55\)\)/);
+  assert.match(html, /posicaoFinal <= -_partSwipeExcluirLimite\(g\.part\)/);
+  assert.match(html, /_partExcluir\(btnExcluir, true\)/);
+  assert.match(html, /var ok = direto \? true :/);
+  assert.match(html, /swipe-excluir-total/);
+});
+
+test('excluir pede confirmação e oferece desfazer', () => {
   assert.match(html, /_modalConfirmar\('Excluir seção\?'/);
   assert.match(html, /_partMostrarDesfazer\(nome, function\(\) \{/);
   assert.match(html, /btn\.textContent = 'Desfazer'/);
-  assert.match(html, /function _partEditar\(btn\) \{\s+if \(isViewer \|\| _emModoShow\(\)\) return;/);
 });
 
 test('ordem persiste na biblioteca/offline e sincroniza a sala; visitante não edita', () => {

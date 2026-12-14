@@ -6412,7 +6412,7 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
   box-shadow: 0 -6px 20px rgba(10,158,110,0.4) !important;
   transition: margin-top 0.15s ease, border 0.08s ease !important;
 }
-/* Gestos das seções: puxar p/ esquerda revela Editar/Excluir; segurar e
+/* Gestos das seções: puxar p/ esquerda revela Excluir; segurar e
    arrastar reordena. Sem setinhas nem xzinho — só o botão discreto de opções
    como caminho acessível equivalente. */
 .part-conteudo {
@@ -6423,10 +6423,10 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
   -webkit-touch-callout: none;
 }
 body.theme-light .part-conteudo { background: #FFFFFF; }
-.song-part.acoes-abertas .part-conteudo { transform: translateX(-148px); }
+.song-part.acoes-abertas .part-conteudo { transform: translateX(-84px); }
 .song-part.gesto-ativo .part-conteudo { transition: none; }
 .part-acoes {
-  position: absolute; top: 0; right: 0; bottom: 0; width: 148px; z-index: 0;
+  position: absolute; top: 0; right: 0; bottom: 0; width: 84px; z-index: 0;
   display: flex; visibility: hidden;
 }
 .song-part.acoes-abertas .part-acoes, .song-part.gesto-ativo .part-acoes { visibility: visible; }
@@ -6436,10 +6436,9 @@ body.theme-light .part-conteudo { background: #FFFFFF; }
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
   touch-action: manipulation; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none;
 }
-.part-acao-editar { background: rgba(11,122,88,0.78); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-.part-acao-editar:active { background: #0A9E6E; }
 .part-acao-excluir { background: rgba(178,58,70,0.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
 .part-acao-excluir:active { background: rgba(205,72,84,0.85); }
+.song-part.swipe-excluir-total .part-acao-excluir { background: rgba(205,50,64,0.92); }
 .part-opcoes-btn {
   position: absolute; top: 4px; right: 4px; z-index: 2;
   width: 36px; height: 36px; border-radius: 50%; padding: 0;
@@ -6604,7 +6603,7 @@ body.performance-mode .song-part,
 body.performance-mode .part-conteudo { touch-action: pan-y; }
 body.performance-mode .song-part .part-title-input { pointer-events: none; }
 /* Show é só tocar: nenhuma função de edição de seção aparece, em
-   nenhuma sala/papel — sem Editar/Excluir, sem opções (⋮). */
+   nenhuma sala/papel — sem Excluir, sem opções (⋮). */
 body.performance-mode .song-part .part-opcoes-btn,
 body.performance-mode .song-part .part-acoes { display: none !important; }
 
@@ -16026,7 +16025,7 @@ function _perfFontCarregar() {
 }
 
 // ─── PARTES / SEÇÕES DA CIFRA ─────────────────────────────────────────────
-// Gestos: puxar a seção para a esquerda revela Editar/Excluir; pressionar e
+// Gestos: puxar a seção para a esquerda revela Excluir; pressionar e
 // segurar permite arrastar para reordenar. Sem setinhas nem xzinho: o botão
 // discreto de opções (⋮) é o caminho acessível equivalente ao swipe.
 function addPart(title = "PARTE", content = "") {
@@ -16035,8 +16034,6 @@ function addPart(title = "PARTE", content = "") {
   var _esc = function(s){ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); };
   div.innerHTML =
     '<div class="part-acoes" aria-hidden="true">'
-    + '<button type="button" class="part-acao-btn part-acao-editar" tabindex="-1" onclick="_partEditar(this)">'
-    +   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>Editar</button>'
     + '<button type="button" class="part-acao-btn part-acao-excluir" tabindex="-1" onclick="_partExcluir(this)">'
     +   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>Excluir</button>'
     + '</div>'
@@ -16106,17 +16103,6 @@ function _partAlternarAcoes(btn) {
   _partDefinirAcoes(part, !(part && part.classList.contains('acoes-abertas')));
 }
 
-function _partEditar(btn) {
-  if (isViewer || _emModoShow()) return; // show é só tocar, sem edição de seção
-  var part = btn.closest('.song-part');
-  if (!part) return;
-  _partDefinirAcoes(part, false);
-  var titulo = part.querySelector('.part-title-input');
-  // Edição inline fora do show, do jeito que a cifra já funciona.
-  part.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  setTimeout(function() { if (titulo) { titulo.focus(); titulo.select(); } }, 250);
-}
-
 var _partUndoTimer = null;
 function _partMostrarDesfazer(nome, restaurar) {
   var toast = document.getElementById('part-undo-toast');
@@ -16142,13 +16128,21 @@ function _partMostrarDesfazer(nome, restaurar) {
   _partUndoTimer = setTimeout(function() { toast.classList.remove('show'); }, 6000);
 }
 
-async function _partExcluir(btn) {
+// Puxar pouco revela Excluir; puxar até o fim (estilo WhatsApp) exclui
+// direto ao soltar — sempre com Desfazer, nunca sem volta. Tocar no
+// botão Excluir continua pedindo confirmação.
+function _partSwipeExcluirLimite(part) {
+  var largura = part ? part.offsetWidth : 0;
+  return Math.max(180, Math.min(320, largura * 0.55));
+}
+
+async function _partExcluir(btn, direto) {
   if (isViewer || _emModoShow()) return;
   var part = btn.closest('.song-part');
   if (!part) return;
   var nome = ((part.querySelector('.part-title-input') || {}).value || 'PARTE').trim() || 'PARTE';
   _partDefinirAcoes(part, false);
-  var ok = (typeof _modalConfirmar === 'function')
+  var ok = direto ? true : (typeof _modalConfirmar === 'function')
     ? await _modalConfirmar('Excluir seção?', 'A seção “' + nome + '” e os acordes dela serão removidos desta cifra.', 'Excluir', true)
     : true;
   if (!ok || !part.isConnected) return;
@@ -16197,7 +16191,9 @@ function _partGestoLimpar() {
   clearTimeout(_partGesto.timer);
   clearInterval(_partGesto.scrollTimer);
   if (_partGesto.part) {
-    _partGesto.part.classList.remove('gesto-ativo', 'segurando');
+    _partGesto.part.classList.remove('gesto-ativo', 'segurando', 'swipe-excluir-total');
+    var acoesLimpar = _partGesto.part.querySelector('.part-acoes');
+    if (acoesLimpar) acoesLimpar.style.width = '';
     var conteudo = _partGesto.part.querySelector('.part-conteudo');
     if (conteudo) conteudo.style.transform = '';
   }
@@ -16278,7 +16274,7 @@ function _partArrastarTerminar(g, cancelar) {
 
 document.addEventListener('pointerdown', function(e) {
   var grid = document.getElementById('notes-grid');
-  // No Modo Show não há gesto de seção: swipe não abre Editar/Excluir e
+  // No Modo Show não há gesto de seção: swipe não abre Excluir e
   // segurar não arrasta/reordena — o gesto vertical só rola a cifra.
   // Edição/gestos continuam fora do show para anfitrião/solo.
   if (!grid || isViewer || _partGesto || _emModoShow()) return;
@@ -16314,10 +16310,14 @@ document.addEventListener('pointermove', function(e) {
   }
   if (g.modo === 'swipe') {
     e.preventDefault();
-    var base = g.aberta ? -148 : 0;
-    var tx = Math.max(-148, Math.min(0, base + dx));
+    var base = g.aberta ? -84 : 0;
+    var limiteTotal = _partSwipeExcluirLimite(g.part);
+    var tx = Math.max(-(limiteTotal + 48), Math.min(0, base + dx));
     var conteudo = g.part.querySelector('.part-conteudo');
     if (conteudo) conteudo.style.transform = 'translateX(' + tx + 'px)';
+    var acoes = g.part.querySelector('.part-acoes');
+    if (acoes) acoes.style.width = tx < -84 ? Math.abs(tx) + 'px' : '';
+    g.part.classList.toggle('swipe-excluir-total', tx <= -limiteTotal);
     return;
   }
   if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) {
@@ -16351,11 +16351,21 @@ function _partGestoFim(e, cancelar) {
     document.addEventListener('click', engolir3, { capture: true, once: true });
     setTimeout(function() { document.removeEventListener('click', engolir3, true); }, 350);
   } else if (g.modo === 'swipe' && !cancelar) {
-    // Posição final decide: esquerda abre, direita fecha, seguindo o dedo.
-    var abrir = ((g.aberta ? -148 : 0) + dx) < -64;
+    // Posição final decide: pouco p/ esquerda revela Excluir, direita
+    // fecha, e puxar até o fim exclui direto (com Desfazer).
+    var posicaoFinal = (g.aberta ? -84 : 0) + dx;
     var conteudo = g.part.querySelector('.part-conteudo');
     if (conteudo) conteudo.style.transform = '';
-    _partDefinirAcoes(g.part, abrir);
+    var acoesFim = g.part.querySelector('.part-acoes');
+    if (acoesFim) acoesFim.style.width = '';
+    g.part.classList.remove('swipe-excluir-total');
+    if (posicaoFinal <= -_partSwipeExcluirLimite(g.part)) {
+      var btnExcluir = g.part.querySelector('.part-acao-excluir');
+      _partDefinirAcoes(g.part, false);
+      if (btnExcluir) _partExcluir(btnExcluir, true);
+    } else {
+      _partDefinirAcoes(g.part, posicaoFinal < -36);
+    }
     var engolir2 = function(ev) { ev.stopPropagation(); ev.preventDefault(); };
     document.addEventListener('click', engolir2, { capture: true, once: true });
     setTimeout(function() { document.removeEventListener('click', engolir2, true); }, 350);
