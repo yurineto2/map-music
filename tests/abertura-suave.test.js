@@ -14,10 +14,11 @@ test('boas-vindas pelo nome aparecem já no splash', () => {
   assert.ok(html.indexOf('Boas-vindas imediatas') < html.indexOf('id="onboarding-overlay"'));
 });
 
-test('sem passos falsos nem espera fixa longa', () => {
+test('sem passos falsos e boas-vindas por cerca de 3 segundos', () => {
   assert.doesNotMatch(boot, /Splash informativo/);
   assert.doesNotMatch(boot, /perfil\.nome \? 1800 : 4000/);
-  assert.match(boot, /var minimo = registrado \? 950 : 1250/);
+  assert.match(boot, /var minimo = 3000;/);
+  assert.match(boot, /restante = Math\.max\(0, minimo - \(agora - _bootInicio\)\)/);
 });
 
 test('marcos reais e barra por transform', () => {
