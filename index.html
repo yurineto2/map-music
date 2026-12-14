@@ -6425,17 +6425,31 @@ body.performance-mode.viewer-mode .main-layout { padding-top: 145px; }
   body.performance-mode.viewer-mode .main-layout { padding-top: 120px; }
 }
 body.performance-mode .chord-area { pointer-events: none; overflow: hidden; }
-/* Rolagem manual no show (anfitrião, solo e visitante): a página rola na
-   vertical arrastando sobre a cifra. Controles de edição das seções não
-   capturam o toque no show — quem comanda é a rolagem da página. */
-body.performance-mode { overflow-y: auto; touch-action: pan-y; }
-body.performance-mode .main-layout,
+/* Rolagem manual no show (anfitrião, solo e visitante): o show tem
+   contêiner de rolagem PRÓPRIO (.main-layout fixa, overflow-y:auto).
+   Depender da rolagem do documento/body não rolava no aparelho
+   (overflow-x:hidden + overscroll-behavior:none no body/html e os
+   gestos das seções disputando o toque). Com contêiner próprio,
+   arrastar o dedo para cima/baixo sobre a cifra rola sempre —
+   celular/tablet, retrato/deitado, cascata ou lado a lado.
+   A rolagem automática rola este mesmo contêiner (_showScroller). */
+body.performance-mode { overflow: hidden; }
+body.performance-mode .main-layout {
+  position: fixed; inset: 0; z-index: 1;
+  overflow-y: auto; overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
 body.performance-mode .notes-section,
 body.performance-mode .section-grid,
-body.performance-mode .song-part { touch-action: pan-y; }
+body.performance-mode .song-part,
+body.performance-mode .part-conteudo { touch-action: pan-y; }
 body.performance-mode .song-part .part-title-input { pointer-events: none; }
-body.performance-mode.viewer-mode .song-part .part-opcoes-btn,
-body.performance-mode.viewer-mode .song-part .part-acoes { pointer-events: none; }
+/* Show é só tocar: nenhuma função de edição de seção aparece, em
+   nenhuma sala/papel — sem Editar/Excluir, sem opções (⋮). */
+body.performance-mode .song-part .part-opcoes-btn,
+body.performance-mode .song-part .part-acoes { display: none !important; }
 
 /* ── LANDSCAPE MODE (celular/tablet virado) ─────────────────────────────────
    Dispara apenas em telas com altura ≤ 500px em orientação paisagem.
@@ -12127,6 +12141,26 @@ function _emModoShow() {
   var app = document.getElementById('app-body');
   return !!(app && app.classList.contains('performance-mode'));
 }
+// Quem rola no show é o contêiner próprio (.main-layout fixa); fora do
+// show, a janela. Rolagem automática, trocar de música e arrastar seção
+// perto da borda usam sempre este alvo — nunca um scroll que não existe.
+function _showScroller() {
+  if (_emModoShow()) {
+    var layout = document.querySelector('.main-layout');
+    if (layout) return layout;
+  }
+  return window;
+}
+function _showRolar(passo) {
+  var alvo = _showScroller();
+  if (alvo === window) window.scrollBy(0, passo);
+  else alvo.scrollTop += passo;
+}
+function _showRolarParaTopo() {
+  var layout = document.querySelector('.main-layout');
+  if (layout) layout.scrollTop = 0;
+  window.scrollTo(0, 0);
+}
 // Para a rolagem e zera os controles: estado real = parado (0).
 function _rolagemParar() {
   _scrollSpeedBefore = 0;
@@ -12159,7 +12193,7 @@ function _setScroll(speed) {
       var dt = Math.min(ts - _lastTime, 100); // cap em 100ms para não saltar após background
       _scrollAccum += pxPerFrame * (dt / (1000 / 60));
       var px = Math.floor(_scrollAccum);
-      if (px >= 1) { window.scrollBy(0, px); _scrollAccum -= px; }
+      if (px >= 1) { _showRolar(px); _scrollAccum -= px; }
     }
     _lastTime = ts;
     window._scrollRafId = requestAnimationFrame(_rafStep);
@@ -14145,6 +14179,8 @@ function togglePerf() {
 // a altura das cifras já na fonte do show (página com altura real p/ rolar).
 function _prepararRolagemManualShow() {
   try { _limparBodyStyles(); } catch(e) {}
+  try { _partFecharAcoes(null); _partGestoLimpar(); } catch(e) {} // nada de edição aberta no show
+  try { _showRolarParaTopo(); } catch(e) {} // show abre no topo da cifra
   try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch(e) {}
   requestAnimationFrame(function() {
     requestAnimationFrame(function() {
@@ -14248,7 +14284,7 @@ function _desativarModoShow() {
     if (app) app.classList.remove('performance-mode');
     var modeText = document.getElementById('mode-text');
     if (modeText) modeText.innerText = 'MODO SHOW';
-    try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch(e) { window.scrollTo(0, 0); }
+    try { _showRolarParaTopo(); } catch(e) {}
     try { if (!isViewer) limparShowEvento(); } catch(e) {}
     var badge = document.getElementById('perf-evento-badge');
     if (badge) badge.style.display = 'none';
@@ -14510,7 +14546,7 @@ function navegarSetlist(dir) {
   grid.innerHTML = '';
   s.parts.forEach(p => addPart(p.title, p.content));
   grid.dataset.lastParts = JSON.stringify(s.parts);
-  window.scrollTo(0, 0);
+  _showRolarParaTopo();
   if (scrollInterval) {
     const spd = parseInt(document.getElementById('scroll-speed').value) || 0;
     if (spd > 0) _setScroll(spd); // só continua se a pessoa tinha ativado
@@ -15581,50 +15617,20 @@ function _partDefinirAcoes(part, abrir) {
 }
 
 function _partAlternarAcoes(btn) {
-  if (isViewer) return;
+  if (isViewer || _emModoShow()) return;
   var part = btn.closest('.song-part');
   _partDefinirAcoes(part, !(part && part.classList.contains('acoes-abertas')));
 }
 
 function _partEditar(btn) {
-  if (isViewer) return;
+  if (isViewer || _emModoShow()) return; // show é só tocar, sem edição de seção
   var part = btn.closest('.song-part');
   if (!part) return;
   _partDefinirAcoes(part, false);
   var titulo = part.querySelector('.part-title-input');
-  var area = part.querySelector('.chord-area');
-  var noShow = document.getElementById('app-body').classList.contains('performance-mode');
-  if (!noShow) {
-    // Edição inline, do jeito que a cifra já funciona fora do show.
-    part.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    setTimeout(function() { if (titulo) { titulo.focus(); titulo.select(); } }, 250);
-    return;
-  }
-  // No show, editar num painel elegante sem sair do show (sair derrubaria o
-  // show dos visitantes da sala).
-  if (typeof _mapDialogBase !== 'function') return;
-  var ui = _mapDialogBase('Editar seção', 'Nome e acordes desta seção', '✎');
-  var inpTitulo = document.createElement('input');
-  inpTitulo.type = 'text'; inpTitulo.value = titulo ? titulo.value : '';
-  inpTitulo.setAttribute('autocorrect', 'off'); inpTitulo.setAttribute('autocapitalize', 'off');
-  inpTitulo.setAttribute('spellcheck', 'false'); inpTitulo.setAttribute('aria-label', 'Nome da seção');
-  inpTitulo.style.cssText = 'width:100%;height:48px;box-sizing:border-box;padding:0 14px;border-radius:13px;background:rgba(255,255,255,.055);border:1px solid rgba(255,90,100,.4);color:#fff;font-family:inherit;font-size:14px;font-weight:800;text-transform:uppercase;outline:none;';
-  var inpArea = document.createElement('textarea');
-  inpArea.value = area ? area.value : '';
-  inpArea.setAttribute('autocorrect', 'off'); inpArea.setAttribute('autocapitalize', 'off');
-  inpArea.setAttribute('spellcheck', 'false'); inpArea.setAttribute('aria-label', 'Acordes da seção');
-  inpArea.style.cssText = 'width:100%;min-height:150px;box-sizing:border-box;margin-top:12px;padding:14px;border-radius:13px;background:rgba(255,255,255,.055);border:1px solid rgba(255,255,255,.12);color:#fff;font-family:Monaco,monospace;font-size:16px;font-weight:700;line-height:1.45;outline:none;resize:vertical;';
-  ui.box.append(inpTitulo, inpArea);
-  var fechar = function() { ui.overlay.remove(); };
-  _mapDialogBotoes(ui.box, fechar, function() {
-    if (titulo) titulo.value = inpTitulo.value;
-    if (area) { area.value = inpArea.value; area.style.height = 'auto'; area.style.height = area.scrollHeight + 'px'; }
-    fechar();
-    _partesPersistir();
-    showToast('Seção atualizada!', 'success');
-  }, 'Salvar', false);
-  ui.overlay.addEventListener('click', function(e) { if (e.target === ui.overlay) fechar(); });
-  setTimeout(function() { inpTitulo.focus(); inpTitulo.select(); }, 60);
+  // Edição inline fora do show, do jeito que a cifra já funciona.
+  part.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  setTimeout(function() { if (titulo) { titulo.focus(); titulo.select(); } }, 250);
 }
 
 var _partUndoTimer = null;
@@ -15653,7 +15659,7 @@ function _partMostrarDesfazer(nome, restaurar) {
 }
 
 async function _partExcluir(btn) {
-  if (isViewer) return;
+  if (isViewer || _emModoShow()) return;
   var part = btn.closest('.song-part');
   if (!part) return;
   var nome = ((part.querySelector('.part-title-input') || {}).value || 'PARTE').trim() || 'PARTE';
@@ -15740,7 +15746,7 @@ function _partArrastarIniciar(g) {
     var margem = 72, passo = 0;
     if (_partGesto.y < margem) passo = -14;
     else if (_partGesto.y > window.innerHeight - margem) passo = 14;
-    if (passo) { window.scrollBy(0, passo); _partArrastarMover(_partGesto); }
+    if (passo) { _showRolar(passo); _partArrastarMover(_partGesto); }
   }, 16);
 }
 
@@ -15788,7 +15794,10 @@ function _partArrastarTerminar(g, cancelar) {
 
 document.addEventListener('pointerdown', function(e) {
   var grid = document.getElementById('notes-grid');
-  if (!grid || isViewer || _partGesto) return;
+  // No Modo Show não há gesto de seção: swipe não abre Editar/Excluir e
+  // segurar não arrasta/reordena — o gesto vertical só rola a cifra.
+  // Edição/gestos continuam fora do show para anfitrião/solo.
+  if (!grid || isViewer || _partGesto || _emModoShow()) return;
   var part = e.target.closest ? e.target.closest('#notes-grid .song-part') : null;
   if (!part) { _partFecharAcoes(null); return; }
   var _sobreBotao = !!e.target.closest('.part-acao-btn, .part-opcoes-btn'); // swipe pode começar neles; toque continua clicando
@@ -22399,6 +22408,7 @@ function aplicarEstado(estado) {
     _atualizarProximaShow(_proximaNome, estado.nextSongBpm || null);
     // Música nova respeita a escolha do visitante: parado continua parado,
     // ativado por ele continua na velocidade dele. O anfitrião não religa.
+    if (isViewer && _musicaMudou && estado.perfMode) _showRolarParaTopo(); // música nova começa no topo também no visitante
     var _visitanteNoShow = estado.perfMode || document.getElementById('app-body').classList.contains('performance-mode');
     if (isViewer && _visitanteNoShow && !window._viewerSaiuDoShow && (_musicaMudou || !_nomeAnterior || _proximaAnteriorSala !== _proximaNome) && _proximaNome) {
       _mostrarAlertaProximaNome(_proximaNome, estado.nextSongBpm || null, estado.currentSongName + '>' + _proximaNome);

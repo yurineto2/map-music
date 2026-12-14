@@ -57,6 +57,7 @@ function montarVisitante() {
     addPart: () => {},
     _rolagemParar: () => {},
     _prepararRolagemManualShow: () => {},
+    _showRolarParaTopo: () => {},
     stopScroll: () => {},
     atualizarIndicador: () => {},
     atualizarSyncBar: () => {},
