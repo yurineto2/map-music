@@ -585,11 +585,15 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return (await _addDetalhado(path, data)).ok;
   }
 
-  async function _delete(path) {
+  async function _deleteDetalhado(path) {
     try {
       const r = await _ftFirestore(_url(path), { method: 'DELETE' });
-      return r.ok;
-    } catch(e) { return false; }
+      return { ok: r.ok, status: r.status };
+    } catch(e) { return { ok: false, status: 0 }; }
+  }
+
+  async function _delete(path) {
+    return (await _deleteDetalhado(path)).ok;
   }
 
 
@@ -1571,7 +1575,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const r = await _addDetalhado('chat_global', payload);
         if (!r.ok) return { ok: false, status: r.status, code: r.status === 429 ? 'COTA' : r.status === 403 ? 'SEM_PERMISSAO' : 'REDE' };
         return { ok: true, _t: payload._t, hora: payload.hora, nome, instrumento, foto: payload.foto };
-      } catch(e) { return { ok: false, code: 'REDE', status: 0 }; }
+      } catch(e) {
+        const status = (e && e.status) || 0;
+        return { ok: false, status, code: status === 429 ? 'COTA' : status === 403 ? 'SEM_PERMISSAO' : 'REDE' };
+      }
     },
     async excluirChatGlobalMsg(id) {
       try {
@@ -1580,8 +1587,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const msg = await _get('chat_global/' + id);
         // Excluir: só a própria mensagem; ADM pode excluir qualquer uma.
         if (!msg || (msg.uid !== uid && !(await _sessionEhAdmin()))) return false;
-        return await _delete('chat_global/' + id);
-      } catch(e) { return false; }
+        const r = await _deleteDetalhado('chat_global/' + id);
+        if (!r.ok) return { ok: false, status: r.status, code: r.status === 429 ? 'COTA' : r.status === 403 ? 'SEM_PERMISSAO' : 'REDE' };
+        return true;
+      } catch(e) {
+        const status = (e && e.status) || 0;
+        if (status) return { ok: false, status, code: status === 429 ? 'COTA' : status === 403 ? 'SEM_PERMISSAO' : 'REDE' };
+        return false;
+      }
     },
     async sugestoes(uid) {
       try {
@@ -7919,11 +7932,28 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
 }
 .chat-msg-link { color: #a78bfa; text-decoration: underline; overflow-wrap: anywhere; }
 .chat-global-status {
-  display: none; padding: 8px 16px; font-size: 11px; font-weight: 700;
-  color: rgba(251,191,36,0.9); background: rgba(251,191,36,0.08);
+  display: none; padding: 10px 16px; font-size: 12px; font-weight: 500;
+  line-height: 1.45; color: rgba(251,191,36,0.95);
+  background: rgba(251,191,36,0.08);
   border-bottom: 1px solid rgba(251,191,36,0.18); flex-shrink: 0;
 }
 .chat-global-status.show { display: block; }
+.chat-global-status-titulo { display: block; font-size: 13px; font-weight: 700; }
+.chat-global-status-detalhe { display: block; font-weight: 400; opacity: 0.88; }
+.chat-global-status[data-tipo="limite"] {
+  color: #fde68a; background: rgba(251,191,36,0.1);
+  border-bottom-color: rgba(251,191,36,0.28);
+}
+.chat-global-status[data-tipo="offline"],
+.chat-global-status[data-tipo="conexao"] {
+  color: #bfdbfe; background: rgba(96,165,250,0.1);
+  border-bottom-color: rgba(96,165,250,0.25);
+}
+.chat-global-status[data-tipo="permissao"] {
+  color: #fecdd3; background: rgba(251,113,133,0.1);
+  border-bottom-color: rgba(251,113,133,0.25);
+}
+.chat-global-send:disabled { opacity: 0.45; cursor: not-allowed; }
 .chat-global-input-row {
   display: flex; gap: 8px; padding: 12px 16px 20px;
   border-top: 1px solid rgba(255,255,255,0.06);
@@ -7966,6 +7996,10 @@ body.theme-light .chat-global-menu button { color: #1A1A1E; }
 body.theme-light .chat-msg-citacao-texto { color: rgba(26,26,30,0.6); }
 body.theme-light .chat-global-respondendo-texto { color: rgba(26,26,30,0.65); }
 body.theme-light .chat-global-respondendo-cancelar { border-color: rgba(0,0,0,0.14); color: rgba(26,26,30,0.6); }
+body.theme-light .chat-global-status[data-tipo="limite"] { color: #92400e; background: rgba(251,191,36,0.16); }
+body.theme-light .chat-global-status[data-tipo="offline"],
+body.theme-light .chat-global-status[data-tipo="conexao"] { color: #1e40af; background: rgba(96,165,250,0.14); }
+body.theme-light .chat-global-status[data-tipo="permissao"] { color: #9f1239; background: rgba(251,113,133,0.12); }
 .pads-footer {
   display: flex; align-items: center; gap: 12px;
   padding: 10px 20px 14px;
@@ -10063,7 +10097,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
     <div class="chat-global-input-row">
       <input class="chat-global-input" id="chat-global-input" placeholder="Mensagem para todos os músicos..." maxlength="1000" aria-label="Mensagem para todos os músicos"
         onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();enviarChatGlobal();}">
-      <button type="button" class="chat-global-send" aria-label="Enviar mensagem" onclick="enviarChatGlobal()">
+      <button type="button" class="chat-global-send" id="chat-global-send-btn" aria-label="Enviar mensagem" onclick="enviarChatGlobal()">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
       </button>
     </div>
@@ -19970,6 +20004,8 @@ var _chatGlobalCache    = [];   // últimas mensagens conhecidas (dedupe/render)
 var _chatGlobalPollGen  = 0;    // geração do loop: reiniciar invalida o antigo
 var _chatGlobalPollTimer = null;
 var _chatGlobalUltimaCompleta = 0;
+var _chatGlobalLimiteDiario = false; // 429: pausa profissional, sem apagar histórico
+var _chatGlobalLimiteAte = 0;        // quando tentar de novo (sem consultar antes)
 
 function _chatGlobalSessaoUid() {
   try {
@@ -19998,11 +20034,62 @@ function _chatGlobalSalvarLido() {
   try { localStorage.setItem(_chatGlobalChaveLido(_chatGlobalUid), String(_chatGlobalUltimoLido)); } catch(e) {}
 }
 
-function _chatGlobalStatus(texto) {
+function _chatGlobalStatus(texto, tipo, detalhe) {
   var el = document.getElementById('chat-global-status');
   if (!el) return;
-  el.textContent = texto || '';
+  el.innerHTML = '';
+  el.setAttribute('data-tipo', tipo || '');
+  if (texto) {
+    var titulo = document.createElement('span');
+    titulo.className = 'chat-global-status-titulo';
+    titulo.textContent = texto;
+    el.appendChild(titulo);
+    if (detalhe) {
+      var det = document.createElement('span');
+      det.className = 'chat-global-status-detalhe';
+      det.textContent = detalhe;
+      el.appendChild(det);
+    }
+  }
   el.classList.toggle('show', !!texto);
+}
+
+// Limite diário (429) não é defeito do chat: pausa com aviso profissional,
+// histórico já carregado continua visível, envio fica pausado sem perder o
+// texto digitado e a consulta só volta depois da espera (sem gastar cota
+// tentando sem parar). Sucesso na consulta limpa o estado sozinho.
+function _chatGlobalDefinirLimiteDiario(ativo, renovarEspera) {
+  _chatGlobalLimiteDiario = !!ativo;
+  if (ativo && renovarEspera !== false) _chatGlobalLimiteAte = Date.now() + 300000;
+  if (!ativo) _chatGlobalLimiteAte = 0;
+  var btn = document.getElementById('chat-global-send-btn');
+  if (btn) {
+    btn.disabled = !!ativo;
+    btn.setAttribute('aria-disabled', ativo ? 'true' : 'false');
+    btn.title = ativo ? 'Envio pausado até a renovação do limite diário' : '';
+  }
+  if (ativo) {
+    _chatGlobalStatus('Chat em pausa temporária', 'limite',
+      'O limite diário de mensagens foi atingido. O histórico continua visível e o serviço volta automaticamente após a renovação. Obrigado pela compreensão.');
+  } else {
+    var el = document.getElementById('chat-global-status');
+    if (el && el.getAttribute('data-tipo') === 'limite') _chatGlobalStatus('');
+  }
+}
+
+function _chatGlobalMostrarErroConsulta(status) {
+  if (status === 429) { _chatGlobalDefinirLimiteDiario(true); return; }
+  if (_chatGlobalLimiteDiario) return; // limite tem prioridade no aviso
+  if (status === 403) {
+    _chatGlobalStatus('Acesso ao chat não autorizado', 'permissao',
+      'Confira se sua conta está ativa. O histórico já carregado continua visível.');
+  } else if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    _chatGlobalStatus('Você está sem internet', 'offline',
+      'O histórico já carregado continua visível. O chat volta automaticamente quando a conexão retornar.');
+  } else {
+    _chatGlobalStatus('Conexão instável com o chat', 'conexao',
+      'O histórico já carregado continua visível. Estamos tentando reconectar automaticamente.');
+  }
 }
 
 function _chatGlobalFotoSegura(foto) {
@@ -20052,6 +20139,7 @@ function abrirChatGlobal(msgId, responderMsg) {
   _chatGlobalMarcarNotifsLidas();
   if (msgId) _chatGlobalDestaquePendente = String(msgId);
   if (responderMsg) _chatGlobalResponderPendente = responderMsg;
+  if (_chatGlobalLimiteDiario) _chatGlobalDefinirLimiteDiario(true, false);
   _chatGlobalIniciarPolling(true);
   _chatGlobalAplicarDestaquePendente();
   setTimeout(function() {
@@ -20241,6 +20329,7 @@ function _chatGlobalProcessar(msgs, uid, completa) {
     }
   }
   _chatGlobalCarregou = true;
+  if (_chatGlobalLimiteDiario) _chatGlobalDefinirLimiteDiario(false);
   _chatGlobalStatus('');
   if (_chatGlobalAberto) {
     _chatGlobalRenderMsgs(_chatGlobalCache);
@@ -20290,9 +20379,19 @@ async function _chatGlobalIniciarPolling(forcarCompleta) {
     if (gen !== _chatGlobalPollGen) return;
     if (_chatGlobalSessaoUid() !== uid) { _chatGlobalIniciarPolling(); return; }
     var intervalo = _chatGlobalAberto ? 3000 : 4000;
+    // Limite diário: pausa sem consultar (não gasta cota à toa); tenta de
+    // novo sozinho depois da espera. A carga completa pendente se preserva.
+    if (_chatGlobalLimiteDiario && Date.now() < _chatGlobalLimiteAte) {
+      _chatGlobalPollTimer = setTimeout(ciclo,
+        Math.max(1000, Math.min(_chatGlobalLimiteAte - Date.now(), 30000)));
+      return;
+    }
     // Oculto/offline: não consulta (cota protegida); volta ao ficar visível.
     if (document.visibilityState === 'hidden' ||
         (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      if (_chatGlobalAberto && navigator.onLine === false) {
+        _chatGlobalMostrarErroConsulta(0);
+      }
       _chatGlobalPollTimer = setTimeout(ciclo, 2000);
       return;
     }
@@ -20315,12 +20414,12 @@ async function _chatGlobalIniciarPolling(forcarCompleta) {
       var status = e && e.status;
       // Cota esgotada: recua direto; demais erros: backoff exponencial.
       falhas = status === 429 ? 10 : falhas + 1;
+      // Aviso profissional mesmo com o chat fechado: ao abrir, já está lá.
+      if (status === 429) _chatGlobalDefinirLimiteDiario(true);
+      else if (_chatGlobalAberto) _chatGlobalMostrarErroConsulta(status);
       if (_chatGlobalAberto) {
-        _chatGlobalStatus(
-          status === 429 ? 'Servidor no limite diário. As mensagens voltam quando a cota renovar.' :
-          status === 403 ? 'Sem permissão para ler o chat. Confira se sua conta está ativa.' :
-          'Sem conexão com o chat agora. Tentando de novo…');
-        if (!_chatGlobalCarregou) _chatGlobalRenderMsgs([]);
+        // Nunca apaga o que já estava na tela por causa de uma falha.
+        _chatGlobalRenderMsgs(_chatGlobalCache);
       }
       var recuo = Math.min(intervalo * Math.pow(2, Math.min(falhas, 7)), 300000);
       _chatGlobalPollTimer = setTimeout(ciclo, recuo);
@@ -20350,10 +20449,12 @@ function _chatGlobalRenderMsgs(msgs) {
       empty.innerHTML = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
       var t1 = document.createElement('span');
       t1.style.cssText = 'font-size:12px;font-weight:600;';
-      t1.textContent = _chatGlobalCarregou ? 'Nenhuma mensagem ainda' : 'Carregando mensagens…';
+      t1.textContent = _chatGlobalLimiteDiario ? 'Mensagens em pausa temporária' :
+        _chatGlobalCarregou ? 'Nenhuma mensagem ainda' : 'Carregando mensagens…';
       var t2 = document.createElement('span');
       t2.style.cssText = 'font-size:10px;';
-      t2.textContent = _chatGlobalCarregou ? 'Seja o primeiro a falar!' : '';
+      t2.textContent = _chatGlobalLimiteDiario ? 'Elas voltam após a renovação do limite diário.' :
+        _chatGlobalCarregou ? 'Seja o primeiro a falar!' : '';
       empty.append(t1, t2);
       container.appendChild(empty);
     }
@@ -20394,7 +20495,7 @@ function _chatGlobalRenderMsgs(msgs) {
 function _chatGlobalMotivoErro(r) {
   if (!navigator.onLine) return 'Sem internet. Sua mensagem voltou para o campo.';
   if (r && r.code === 'CONTA_NAO_ATIVA') return 'Sua conta ainda não está ativa para falar no chat.';
-  if (r && (r.code === 'COTA' || r.status === 429)) return 'Servidor no limite diário. Tente mais tarde.';
+  if (r && (r.code === 'COTA' || r.status === 429)) return 'Limite diário atingido. Sua mensagem voltou para o campo e poderá ser enviada após a renovação.';
   if (r && (r.code === 'SEM_PERMISSAO' || r.status === 403)) return 'Sem permissão para enviar. Confira se sua conta está ativa.';
   if (r && r.code === 'SEM_SESSAO') return 'Entre na sua conta para enviar.';
   return 'Não foi possível enviar. Sua mensagem voltou para o campo.';
@@ -20404,6 +20505,11 @@ async function enviarChatGlobal() {
   var input = document.getElementById('chat-global-input');
   var texto = (input ? input.value : '').trim();
   if (!texto || _chatGlobalEnviando) return;
+  if (_chatGlobalLimiteDiario) {
+    _chatGlobalDefinirLimiteDiario(true, false);
+    if (typeof showToast === 'function') showToast(_chatGlobalMotivoErro({ code: 'COTA' }), 'error');
+    return; // texto e resposta citados ficam intactos no campo
+  }
   if (Date.now() - _chatGlobalUltimoEnvio < 1200) {
     if (typeof showToast === 'function') showToast('Aguarde um instante para enviar outra mensagem.', 'error');
     return;
@@ -20447,6 +20553,8 @@ async function enviarChatGlobal() {
     if (temp) temp.remove();
     if (input && !input.value) { input.value = texto; input.focus(); }
     if (resposta && !_chatGlobalRespondendo) _chatGlobalResponder(resposta, false);
+    if (r && (r.code === 'COTA' || r.status === 429)) _chatGlobalDefinirLimiteDiario(true);
+    else if (r && (r.code === 'SEM_PERMISSAO' || r.status === 403)) _chatGlobalMostrarErroConsulta(403);
     if (typeof showToast === 'function') showToast(_chatGlobalMotivoErro(r), 'error');
   } finally {
     _chatGlobalEnviando = false;
@@ -20570,11 +20678,19 @@ async function excluirChatGlobalMsg(id, msgEl) {
   if (!(await confirmar())) return;
   try {
     var ok = await window._fb.excluirChatGlobalMsg(id);
-    if (!ok) throw new Error('delete failed');
+    if (ok !== true) throw (ok && typeof ok === 'object') ? ok : new Error('delete failed');
     if (msgEl) msgEl.remove();
     if (_chatGlobalRespondendo && _chatGlobalRespondendo.id === id) _chatGlobalCancelarResposta();
   } catch(e) {
-    if (typeof showToast === 'function') showToast('Não foi possível apagar a mensagem.', 'error');
+    if (e && (e.code === 'COTA' || e.status === 429)) {
+      _chatGlobalDefinirLimiteDiario(true);
+      if (typeof showToast === 'function') showToast('Limite diário atingido. A mensagem continua aqui e poderá ser apagada após a renovação.', 'error');
+    } else if (e && (e.code === 'SEM_PERMISSAO' || e.status === 403)) {
+      _chatGlobalMostrarErroConsulta(403);
+      if (typeof showToast === 'function') showToast('Sem permissão para apagar esta mensagem.', 'error');
+    } else if (typeof showToast === 'function') {
+      showToast('Não foi possível apagar a mensagem.', 'error');
+    }
   }
 }
 
