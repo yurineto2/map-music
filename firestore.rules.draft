@@ -557,31 +557,24 @@ service cloud.firestore {
         && int(request.resource.data._t) > 1700000000000
         && int(request.resource.data._t) < 4102444800000
         && request.resource.data.keys().hasOnly([
-          'uid','nome','instrumento','foto','texto','hora','_t'
-        ]);
+          'uid','nome','instrumento','foto','texto','hora','_t','resposta'
+        ])
+        && (!('resposta' in request.resource.data)
+          || (request.resource.data.resposta is map
+            && request.resource.data.resposta.keys().hasOnly(['id','uid','nome','texto'])
+            && request.resource.data.resposta.id is string
+            && request.resource.data.resposta.id.size() > 0
+            && request.resource.data.resposta.id.size() <= 128
+            && !request.resource.data.resposta.id.matches('.*/.*')
+            && request.resource.data.resposta.uid is string
+            && request.resource.data.resposta.uid.size() <= 128
+            && request.resource.data.resposta.nome is string
+            && request.resource.data.resposta.nome.size() <= 80
+            && request.resource.data.resposta.texto is string
+            && request.resource.data.resposta.texto.size() > 0
+            && request.resource.data.resposta.texto.size() <= 280));
       allow update: if false;
-      allow delete: if admin() || (activeAccount() && resource.data.uid == request.auth.uid);
-    }
-
-    match /chat_global/{msgId} {
-      allow get, list: if activeAccount();
-      allow create: if activeAccount()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.texto is string
-        && request.resource.data.texto.size() > 0
-        && request.resource.data.texto.size() <= 1000
-        && request.resource.data.nome is string
-        && request.resource.data.nome.size() <= 80
-        && request.resource.data.instrumento is string
-        && request.resource.data.instrumento.size() <= 60
-        && request.resource.data.foto is string
-        && request.resource.data.foto.size() <= 100000
-        && request.resource.data.hora is string
-        && request.resource.data.hora.size() <= 12
-        && request.resource.data.keys().hasOnly([
-          'uid','nome','instrumento','foto','texto','hora','_t'
-        ]);
-      allow update: if false;
+      // Excluir: só a própria mensagem; ADM pode excluir qualquer uma.
       allow delete: if admin() || (activeAccount() && resource.data.uid == request.auth.uid);
     }
 

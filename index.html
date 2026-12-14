@@ -1515,6 +1515,18 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           hora: new Date(_t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
           _t: String(_t)
         };
+        // Citação da resposta: só os campos exibidos, truncados e validados.
+        const resp = msg.resposta;
+        if (resp && typeof resp === 'object' &&
+            typeof resp.id === 'string' && resp.id && resp.id.length <= 128 && resp.id.indexOf('/') === -1 &&
+            typeof resp.texto === 'string' && resp.texto.trim()) {
+          payload.resposta = {
+            id: resp.id,
+            uid: String(resp.uid || '').slice(0, 128),
+            nome: String(resp.nome || 'Músico').slice(0, 80),
+            texto: resp.texto.trim().slice(0, 280)
+          };
+        }
         const r = await _addDetalhado('chat_global', payload);
         if (!r.ok) return { ok: false, status: r.status, code: r.status === 429 ? 'COTA' : r.status === 403 ? 'SEM_PERMISSAO' : 'REDE' };
         return { ok: true, _t: payload._t, hora: payload.hora, nome, instrumento, foto: payload.foto };
@@ -1525,6 +1537,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const uid = _authSession && _authSession.uid;
         if (!uid || typeof id !== 'string' || !id || id.indexOf('/') !== -1) return false;
         const msg = await _get('chat_global/' + id);
+        // Excluir: só a própria mensagem; ADM pode excluir qualquer uma.
         if (!msg || (msg.uid !== uid && !(await _sessionEhAdmin()))) return false;
         return await _delete('chat_global/' + id);
       } catch(e) { return false; }
@@ -7804,15 +7817,61 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
   border-color: rgba(138,92,246,0.3);
   border-radius: 12px 12px 4px 12px;
 }
-.chat-msg-del {
-  background: rgba(248,113,113,0.08); border: 1px solid rgba(248,113,113,0.25);
-  color: rgba(248,113,113,0.85); cursor: pointer; padding: 0; line-height: 1;
-  width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
-  display: inline-flex; align-items: center; justify-content: center;
-  touch-action: manipulation; transition: 0.15s;
+.chat-msg-texto { cursor: pointer; -webkit-touch-callout: none; }
+.chat-msg-texto:focus-visible { outline: 2px solid rgba(138,92,246,0.7); outline-offset: 2px; }
+.chat-global-msg.selecionada .chat-msg-texto { outline: 2px solid rgba(138,92,246,0.75); outline-offset: 2px; }
+.chat-global-msg.destacada .chat-msg-texto { animation: chat-destaque 1.6s ease; }
+@keyframes chat-destaque {
+  0%, 60% { box-shadow: 0 0 0 3px rgba(138,92,246,0.55); }
+  100% { box-shadow: 0 0 0 0 rgba(138,92,246,0); }
 }
-.chat-msg-del:hover { color: #fca5a5; background: rgba(248,113,113,0.18); }
-.chat-msg-del:disabled { opacity: 0.4; cursor: default; }
+.chat-msg-citacao {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  background: rgba(138,92,246,0.12); border: none;
+  border-left: 3px solid rgba(138,92,246,0.75); border-radius: 8px;
+  padding: 6px 9px; margin-bottom: 6px; font-family: inherit;
+  touch-action: manipulation; box-sizing: border-box;
+}
+.chat-msg-citacao-nome { display: block; font-size: 10px; font-weight: 900; color: #a78bfa; }
+.chat-msg-citacao-texto {
+  display: block; font-size: 11px; color: rgba(255,255,255,0.6);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+.chat-global-menu-fundo { position: fixed; inset: 0; z-index: 301100; background: rgba(0,0,0,0.35); }
+.chat-global-menu {
+  position: fixed; z-index: 301101; min-width: 190px; max-width: calc(100vw - 24px);
+  background: #17172a; border: 1px solid rgba(138,92,246,0.35); border-radius: 14px;
+  box-shadow: 0 14px 44px rgba(0,0,0,0.65); padding: 6px; box-sizing: border-box;
+  animation: chat-menu-entra 0.16s ease;
+}
+@keyframes chat-menu-entra { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: scale(1); } }
+.chat-global-menu button {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px;
+  background: none; border: none; border-radius: 10px; cursor: pointer;
+  color: #fff; font-family: inherit; font-size: 14px; font-weight: 700;
+  padding: 10px 12px; text-align: left; touch-action: manipulation; box-sizing: border-box;
+}
+.chat-global-menu button:hover, .chat-global-menu button:focus-visible { background: rgba(138,92,246,0.18); outline: none; }
+.chat-global-menu button.excluir { color: #fca5a5; }
+.chat-global-menu button.excluir:hover, .chat-global-menu button.excluir:focus-visible { background: rgba(248,113,113,0.14); }
+.chat-global-respondendo {
+  display: none; align-items: center; gap: 10px; flex-shrink: 0;
+  margin: 0 16px; padding: 8px 10px 8px 12px;
+  background: rgba(138,92,246,0.12); border-left: 3px solid rgba(138,92,246,0.75);
+  border-radius: 10px;
+}
+.chat-global-respondendo.show { display: flex; }
+.chat-global-respondendo-info { flex: 1; min-width: 0; }
+.chat-global-respondendo-nome { font-size: 11px; font-weight: 900; color: #a78bfa; }
+.chat-global-respondendo-texto {
+  font-size: 12px; color: rgba(255,255,255,0.65);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chat-global-respondendo-cancelar {
+  background: none; border: 1px solid rgba(255,255,255,0.14); color: rgba(255,255,255,0.6);
+  width: 36px; height: 36px; border-radius: 50%; cursor: pointer; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center; touch-action: manipulation;
+}
 .chat-msg-link { color: #a78bfa; text-decoration: underline; overflow-wrap: anywhere; }
 .chat-global-status {
   display: none; padding: 8px 16px; font-size: 11px; font-weight: 700;
@@ -7857,6 +7916,11 @@ body.theme-light .chat-msg-texto { background: rgba(0,0,0,0.04); border-color: r
 body.theme-light .chat-global-msg.mine .chat-msg-texto { background: rgba(138,92,246,0.1); border-color: rgba(138,92,246,0.2); }
 body.theme-light .chat-global-input { background: var(--bg-secondary); border-color: rgba(0,0,0,0.1); color: #1A1A1E; }
 body.theme-light .chat-global-input-row { border-top-color: rgba(0,0,0,0.07); }
+body.theme-light .chat-global-menu { background: var(--bg-primary); border-color: rgba(138,92,246,0.3); }
+body.theme-light .chat-global-menu button { color: #1A1A1E; }
+body.theme-light .chat-msg-citacao-texto { color: rgba(26,26,30,0.6); }
+body.theme-light .chat-global-respondendo-texto { color: rgba(26,26,30,0.65); }
+body.theme-light .chat-global-respondendo-cancelar { border-color: rgba(0,0,0,0.14); color: rgba(26,26,30,0.6); }
 .pads-footer {
   display: flex; align-items: center; gap: 12px;
   padding: 10px 20px 14px;
@@ -9940,6 +10004,15 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
     </div>
     <div class="chat-global-status" id="chat-global-status" role="status" aria-live="polite"></div>
     <div class="chat-global-msgs" id="chat-global-msgs"></div>
+    <div class="chat-global-respondendo" id="chat-global-respondendo">
+      <div class="chat-global-respondendo-info">
+        <div class="chat-global-respondendo-nome" id="chat-global-respondendo-nome"></div>
+        <div class="chat-global-respondendo-texto" id="chat-global-respondendo-texto"></div>
+      </div>
+      <button type="button" class="chat-global-respondendo-cancelar" aria-label="Cancelar resposta" onclick="_chatGlobalCancelarResposta()">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
     <div class="chat-global-input-row">
       <input class="chat-global-input" id="chat-global-input" placeholder="Mensagem para todos os músicos..." maxlength="1000" aria-label="Mensagem para todos os músicos"
         onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();enviarChatGlobal();}">
@@ -19835,6 +19908,8 @@ var _chatGlobalUltimoLido = 0;
 var _chatGlobalNaoLidas = 0;
 var _chatGlobalEnviando = false;
 var _chatGlobalUltimoEnvio = 0;
+var _chatGlobalRespondendo = null;
+var _chatGlobalMenuMsgEl = null;
 var _chatGlobalEhAdmin  = false;
 var _chatGlobalCarregou = false;
 
@@ -19926,6 +20001,7 @@ function abrirChatGlobal() {
 }
 
 function fecharChatGlobal() {
+  _chatGlobalFecharMenu();
   var modal = document.getElementById('modal-chat-global');
   if (modal) modal.classList.remove('show');
   _chatGlobalAberto = false;
@@ -19935,7 +20011,9 @@ function fecharChatGlobal() {
 }
 
 document.addEventListener('keydown', function(e) {
-  if (e.key === 'Escape' && _chatGlobalAberto) fecharChatGlobal();
+  if (e.key !== 'Escape' || !_chatGlobalAberto) return;
+  if (document.querySelector('.chat-global-menu')) _chatGlobalFecharMenu(true);
+  else fecharChatGlobal();
 });
 
 async function _chatGlobalIniciarPolling() {
@@ -20078,6 +20156,7 @@ async function enviarChatGlobal() {
     return;
   }
   var perfil = _getPerfilLocal();
+  var resposta = _chatGlobalRespondendo;
   var _t = String(Date.now());
   var tempId = 'temp-' + _t + '-' + Math.random().toString(36).slice(2, 8);
   var msg = {
@@ -20089,9 +20168,11 @@ async function enviarChatGlobal() {
     hora: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
     _t: _t
   };
+  if (resposta) msg.resposta = resposta;
   _chatGlobalEnviando = true;
   _chatGlobalUltimoEnvio = Date.now();
   if (input) { input.value = ''; input.focus(); }
+  _chatGlobalCancelarResposta();
   _chatGlobalAppendMsg(Object.assign({}, msg, { id: tempId }), true, true);
   try {
     var r = await window._fb.enviarChatGlobal(msg);
@@ -20107,6 +20188,7 @@ async function enviarChatGlobal() {
     var temp = document.querySelector('[data-id="' + tempId + '"]');
     if (temp) temp.remove();
     if (input && !input.value) { input.value = texto; input.focus(); }
+    if (resposta && !_chatGlobalRespondendo) _chatGlobalResponder(resposta, false);
     if (typeof showToast === 'function') showToast(_chatGlobalMotivoErro(r), 'error');
   } finally {
     _chatGlobalEnviando = false;
@@ -20183,26 +20265,43 @@ function _chatGlobalAppendMsg(msg, isTemp, rolar) {
   horaEl.className = 'chat-msg-hora';
   horaEl.textContent = _chatGlobalHoraSegura(msg) + (isTemp ? ' ●' : '');
   meta.appendChild(horaEl);
-  if (!isTemp && id && (isMine || _chatGlobalEhAdmin)) {
-    var del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'chat-msg-del';
-    del.title = 'Apagar mensagem';
-    del.setAttribute('aria-label', 'Apagar mensagem');
-    del.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
-    del.addEventListener('click', function() { excluirChatGlobalMsg(id, del); });
-    meta.appendChild(del);
-  }
   var textoEl = document.createElement('div');
   textoEl.className = 'chat-msg-texto';
+  var resp = _chatGlobalRespostaSegura(msg.resposta);
+  if (resp) {
+    var cit = document.createElement('button');
+    cit.type = 'button';
+    cit.className = 'chat-msg-citacao';
+    cit.setAttribute('aria-label', 'Mensagem respondida de ' + resp.nome + '. Tocar para ver a original.');
+    var citNome = document.createElement('span');
+    citNome.className = 'chat-msg-citacao-nome';
+    citNome.textContent = resp.nome;
+    var citTexto = document.createElement('span');
+    citTexto.className = 'chat-msg-citacao-texto';
+    citTexto.textContent = resp.texto;
+    cit.append(citNome, citTexto);
+    cit.addEventListener('click', function(e) {
+      e.stopPropagation();
+      _chatGlobalIrParaOriginal(resp.id);
+    });
+    textoEl.appendChild(cit);
+  }
   _chatGlobalTextoComLinks(textoEl, String(msg.texto || '').slice(0, 1000));
   bubble.append(meta, textoEl);
+  if (!isTemp && id) {
+    div._chatMsg = msg;
+    textoEl.tabIndex = 0;
+    textoEl.setAttribute('aria-haspopup', 'menu');
+    textoEl.setAttribute('aria-label', 'Mensagem de ' + nome + '. Pressione e segure para responder' +
+      ((isMine || _chatGlobalEhAdmin) ? ' ou excluir.' : '.'));
+    _chatGlobalPressionarMensagem(div, textoEl);
+  }
   div.append(avatar, bubble);
   container.appendChild(div);
   if (rolar) container.scrollTop = container.scrollHeight;
 }
 
-async function excluirChatGlobalMsg(id, btnEl) {
+async function excluirChatGlobalMsg(id, msgEl) {
   if (!id || !window._fb || !window._fb.excluirChatGlobalMsg) return;
   var confirmar = (typeof _confirmarAcao === 'function')
     ? function() { return new Promise(function(res) {
@@ -20211,16 +20310,187 @@ async function excluirChatGlobalMsg(id, btnEl) {
       }); }
     : function() { return Promise.resolve(window.confirm('Apagar esta mensagem para todos?')); };
   if (!(await confirmar())) return;
-  if (btnEl) btnEl.disabled = true;
   try {
     var ok = await window._fb.excluirChatGlobalMsg(id);
     if (!ok) throw new Error('delete failed');
-    var msgEl = btnEl && btnEl.closest('.chat-global-msg');
     if (msgEl) msgEl.remove();
+    if (_chatGlobalRespondendo && _chatGlobalRespondendo.id === id) _chatGlobalCancelarResposta();
   } catch(e) {
-    if (btnEl) btnEl.disabled = false;
     if (typeof showToast === 'function') showToast('Não foi possível apagar a mensagem.', 'error');
   }
+}
+
+// Citação válida para exibir/enviar: id sem barra, nome e texto truncados.
+function _chatGlobalRespostaSegura(resp) {
+  if (!resp || typeof resp !== 'object') return null;
+  var id = String(resp.id || '');
+  var texto = String(resp.texto || '').trim();
+  if (!id || id.length > 128 || id.indexOf('/') !== -1 || !texto) return null;
+  return {
+    id: id,
+    uid: String(resp.uid || '').slice(0, 128),
+    nome: String(resp.nome || 'Músico').slice(0, 80),
+    texto: texto.slice(0, 280)
+  };
+}
+
+function _chatGlobalResponder(resp, focar) {
+  var segura = _chatGlobalRespostaSegura(resp);
+  if (!segura) return;
+  _chatGlobalRespondendo = segura;
+  var barra = document.getElementById('chat-global-respondendo');
+  var nomeEl = document.getElementById('chat-global-respondendo-nome');
+  var textoEl = document.getElementById('chat-global-respondendo-texto');
+  if (nomeEl) nomeEl.textContent = 'Respondendo a ' + segura.nome;
+  if (textoEl) textoEl.textContent = segura.texto;
+  if (barra) barra.classList.add('show');
+  if (focar !== false) {
+    var input = document.getElementById('chat-global-input');
+    if (input) input.focus();
+  }
+}
+
+function _chatGlobalCancelarResposta() {
+  _chatGlobalRespondendo = null;
+  var barra = document.getElementById('chat-global-respondendo');
+  if (barra) barra.classList.remove('show');
+}
+
+// Tocar na citação rola até a original e destaca; se já saiu da lista, avisa.
+function _chatGlobalIrParaOriginal(id) {
+  var container = document.getElementById('chat-global-msgs');
+  var alvo = container && container.querySelector('[data-id="' + id + '"]');
+  if (!alvo) {
+    if (typeof showToast === 'function') showToast('A mensagem original não está mais aqui.', 'error');
+    return;
+  }
+  alvo.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  alvo.classList.remove('destacada');
+  void alvo.offsetWidth;
+  alvo.classList.add('destacada');
+  setTimeout(function() { alvo.classList.remove('destacada'); }, 1700);
+}
+
+function _chatGlobalFecharMenu(restaurarFoco) {
+  var fundo = document.querySelector('.chat-global-menu-fundo');
+  var menu = document.querySelector('.chat-global-menu');
+  if (fundo) fundo.remove();
+  if (menu) menu.remove();
+  if (_chatGlobalMenuMsgEl) {
+    _chatGlobalMenuMsgEl.classList.remove('selecionada');
+    if (restaurarFoco) {
+      var textoEl = _chatGlobalMenuMsgEl.querySelector('.chat-msg-texto');
+      if (textoEl) textoEl.focus();
+    }
+    _chatGlobalMenuMsgEl = null;
+  }
+}
+
+// Pressionar e segurar (ou botão direito / Enter no teclado) abre as opções,
+// igual ao WhatsApp — sem menu do navegador.
+function _chatGlobalPressionarMensagem(div, textoEl) {
+  var timer = null, inicioX = 0, inicioY = 0, abriu = false;
+  function cancelar() { if (timer) { clearTimeout(timer); timer = null; } }
+  textoEl.addEventListener('pointerdown', function(e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    abriu = false;
+    inicioX = e.clientX; inicioY = e.clientY;
+    cancelar();
+    timer = setTimeout(function() {
+      timer = null; abriu = true;
+      if (navigator.vibrate) navigator.vibrate(15);
+      _chatGlobalAbrirMenu(div, textoEl);
+    }, 450);
+  });
+  textoEl.addEventListener('pointermove', function(e) {
+    if (Math.abs(e.clientX - inicioX) > 10 || Math.abs(e.clientY - inicioY) > 10) cancelar();
+  });
+  textoEl.addEventListener('pointerup', cancelar);
+  textoEl.addEventListener('pointercancel', cancelar);
+  textoEl.addEventListener('pointerleave', cancelar);
+  // Segurar não pode virar clique no link depois que o menu abriu.
+  textoEl.addEventListener('click', function(e) {
+    if (abriu) { e.preventDefault(); e.stopPropagation(); abriu = false; }
+  }, true);
+  textoEl.addEventListener('contextmenu', function(e) {
+    e.preventDefault();
+    _chatGlobalAbrirMenu(div, textoEl);
+  });
+  textoEl.addEventListener('keydown', function(e) {
+    if (e.key === 'Enter' || e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault();
+      _chatGlobalAbrirMenu(div, textoEl);
+    }
+  });
+}
+
+function _chatGlobalAbrirMenu(div, textoEl) {
+  var msg = div && div._chatMsg;
+  if (!msg || !msg.id) return;
+  _chatGlobalFecharMenu();
+  _chatGlobalMenuMsgEl = div;
+  div.classList.add('selecionada');
+  var uid = _chatGlobalSessaoUid();
+  var podeExcluir = !!uid && (msg.uid === uid || _chatGlobalEhAdmin);
+
+  var fundo = document.createElement('div');
+  fundo.className = 'chat-global-menu-fundo';
+  fundo.addEventListener('click', function() { _chatGlobalFecharMenu(true); });
+
+  var menu = document.createElement('div');
+  menu.className = 'chat-global-menu';
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', 'Opções da mensagem');
+
+  var btnResponder = document.createElement('button');
+  btnResponder.type = 'button';
+  btnResponder.setAttribute('role', 'menuitem');
+  btnResponder.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>';
+  btnResponder.appendChild(document.createTextNode('Responder'));
+  btnResponder.addEventListener('click', function() {
+    _chatGlobalFecharMenu();
+    _chatGlobalResponder({ id: msg.id, uid: msg.uid, nome: msg.nome, texto: msg.texto });
+  });
+  menu.appendChild(btnResponder);
+
+  if (podeExcluir) {
+    var btnExcluir = document.createElement('button');
+    btnExcluir.type = 'button';
+    btnExcluir.className = 'excluir';
+    btnExcluir.setAttribute('role', 'menuitem');
+    btnExcluir.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
+    btnExcluir.appendChild(document.createTextNode('Excluir'));
+    btnExcluir.addEventListener('click', function() {
+      _chatGlobalFecharMenu();
+      excluirChatGlobalMsg(String(msg.id), div);
+    });
+    menu.appendChild(btnExcluir);
+  }
+
+  menu.addEventListener('keydown', function(e) {
+    var itens = Array.prototype.slice.call(menu.querySelectorAll('button'));
+    var atual = itens.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      var proximo = e.key === 'ArrowDown'
+        ? itens[(atual + 1) % itens.length]
+        : itens[(atual - 1 + itens.length) % itens.length];
+      if (proximo) proximo.focus();
+    } else if (e.key === 'Tab') {
+      _chatGlobalFecharMenu();
+    }
+  });
+
+  document.body.append(fundo, menu);
+  // Perto da mensagem, sem sair da tela (celular e tablet).
+  var r = textoEl.getBoundingClientRect();
+  var largura = menu.offsetWidth, altura = menu.offsetHeight;
+  var esquerda = Math.max(12, Math.min(r.left, window.innerWidth - largura - 12));
+  var topo = r.bottom + 6;
+  if (topo + altura > window.innerHeight - 12) topo = Math.max(12, r.top - altura - 6);
+  menu.style.left = esquerda + 'px';
+  menu.style.top = topo + 'px';
+  btnResponder.focus();
 }
 
 function _atualizarBadgeChatGlobal() {

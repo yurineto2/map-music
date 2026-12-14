@@ -370,6 +370,26 @@ test('mensagem do chat deve identificar o autor e não pode ser alterada', async
   await assertSucceeds(deleteDoc(message));
 });
 
+test('chat: ADM exclui qualquer mensagem, comum só a própria; resposta citando é aceita e validada', async () => {
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+  const admin = dbFor('root-admin', { admin: true });
+  const baseMsg = {
+    nome: 'Alice', instrumento: 'Voz', foto: '', hora: '18:00', _t: String(Date.now())
+  };
+  await assertSucceeds(setDoc(doc(alice, 'chat_global/msg-resp'), {
+    ...baseMsg, uid: 'alice', texto: 'Amém!',
+    resposta: { id: 'msg-orig', uid: 'bob', nome: 'Bob', texto: 'Deus é fiel' }
+  }));
+  // Citação inválida (texto gigante / campo extra) é recusada.
+  await assertFails(setDoc(doc(alice, 'chat_global/msg-resp-ruim'), {
+    ...baseMsg, uid: 'alice', texto: 'x',
+    resposta: { id: 'msg-orig', uid: 'bob', nome: 'Bob', texto: 'x'.repeat(281) }
+  }));
+  await assertFails(deleteDoc(doc(bob, 'chat_global/msg-resp')));
+  await assertSucceeds(deleteDoc(doc(admin, 'chat_global/msg-resp')));
+});
+
 test('Custom Claim admin permite listar usuários; usuário comum não', async () => {
   await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'pendente' });
 
