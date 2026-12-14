@@ -362,6 +362,27 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     } catch(e) { return false; }
   }
 
+  // Carimbo de conta ativa: custom claim `ativo` assinada pelo Firebase no
+  // ID token (gravada só pelo servidor/administrador via Admin SDK — ver
+  // scripts/carimbar-contas-ativas.js). Permite entrar sem ler o perfil no
+  // Firestore, mesmo com a cota diária esgotada. Admin também conta como
+  // ativo. A decodificação no cliente é só para a interface: os dados do
+  // servidor continuam protegidos pelas regras, que validam a assinatura.
+  async function _sessionCarimbo() {
+    try {
+      const token = await _sessionObterToken();
+      const claims = _sessionClaims(token);
+      return {
+        admin: claims.admin === true,
+        ativo: claims.ativo === true || claims.admin === true,
+        emailVerificado: claims.email_verified === true,
+        email: typeof claims.email === 'string' ? claims.email : ''
+      };
+    } catch(e) {
+      return { admin: false, ativo: false, emailVerificado: false, email: '' };
+    }
+  }
+
   function _sessionEncerrar() {
     if (_authRefreshTimer) clearTimeout(_authRefreshTimer);
     _authRefreshTimer = null;
@@ -781,6 +802,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     sessaoRenovar: _sessionRenovar,
     sessaoEncerrar: _sessionEncerrar,
     sessaoEhAdmin: _sessionEhAdmin,
+    sessaoCarimbo: _sessionCarimbo,
 
 
     // Publica somente campos de exibição; dados privados nunca entram aqui.
@@ -2676,6 +2698,11 @@ function _registrarAcessoConfirmado(uid, status, admin) {
       // Servidor disse outra coisa (pendente/bloqueado/banido): a graça cai.
       var atual = _lsGet(_ACESSO_CACHE_KEY, null);
       if (atual && atual.uid === uid) localStorage.removeItem(_ACESSO_CACHE_KEY);
+      try {
+        if (sessionStorage.getItem('map_acesso_provisorio_v1') === uid) {
+          sessionStorage.removeItem('map_acesso_provisorio_v1');
+        }
+      } catch(e2) {}
     }
   } catch(e) {}
 }
@@ -2827,6 +2854,79 @@ function _entrarOfflineSePermitido(uid, erro) {
   return true;
 }
 
+// ── Carimbo de conta ativa + entrada provisória por cota ───────────────────
+// Aparelho novo / usuário deslogado: a graça offline não existe ainda e a
+// leitura do perfil pode falhar com a cota diária esgotada (429). Duas saídas
+// seguras, nesta ordem:
+// 1) Carimbo `ativo`/`admin` no token (assinado pelo Firebase, gravado só
+//    pelo administrador): entra sem ler o perfil; o perfil baixa depois, na
+//    reconfirmação em segundo plano.
+// 2) Sem carimbo, só com cota esgotada (429) e e-mail confirmado: entrada
+//    provisória somente-local. Não grava graça nem status ativo, não libera
+//    dado nenhum do servidor (as regras continuam valendo) e reconfirma em
+//    30 min; se o servidor disser pendente/bloqueado, bloqueia na hora.
+//    Falha de rede comum NÃO usa a provisória — sem prova de ativação, a
+//    primeira entrada continua exigindo o servidor.
+var _PROVISORIO_KEY = 'map_acesso_provisorio_v1';
+
+async function _carimboSessao() {
+  try {
+    if (window._fb && typeof window._fb.sessaoCarimbo === 'function') {
+      return await window._fb.sessaoCarimbo();
+    }
+  } catch(e) {}
+  return { admin: false, ativo: false, emailVerificado: false, email: '' };
+}
+
+function _perfilLocalMinimo(uid, email, status) {
+  var atual = _lsGet('map_perfil_v1', {});
+  if (atual && atual.uid === uid && atual.nome) {
+    if (status === 'ativo') { atual.status = 'ativo'; _lsSet('map_perfil_v1', atual); }
+    return atual;
+  }
+  var nome = String(email || '').split('@')[0] || 'Músico';
+  var minimo = { uid: uid, email: email || '', nome: nome, nomeUsuario: nome, status: status };
+  _lsSet('map_perfil_v1', minimo);
+  return minimo;
+}
+
+function _abrirAppSemOnboarding() {
+  document.body.classList.remove('auth-pending');
+  var ov = document.getElementById('onboarding-overlay');
+  if (ov) { ov.classList.add('done'); setTimeout(function() { ov.remove(); }, 650); }
+  _mostrarApp();
+}
+
+// Entrada pelo carimbo: prova do servidor, registra a graça deste aparelho.
+function _entrarComCarimbo(uid, email, admin) {
+  _registrarAcessoConfirmado(uid, 'ativo', !!admin);
+  try { sessionStorage.removeItem(_PROVISORIO_KEY); } catch(e) {}
+  _perfilLocalMinimo(uid, email, 'ativo');
+  localStorage.setItem('map_uid_v1', uid);
+  _abrirAppSemOnboarding();
+  // Perfil completo baixa na reconfirmação em segundo plano.
+  _agendarReconfirmacaoAcesso(null);
+  return true;
+}
+
+// Entrada provisória somente-local por cota esgotada (429). Não registra
+// graça: no próximo boot a verificação tenta o servidor de novo.
+function _entrarProvisorioCota(uid, email, erro) {
+  if (!_ehCotaEsgotada(erro)) return false;
+  try { sessionStorage.setItem(_PROVISORIO_KEY, uid); } catch(e) {}
+  _perfilLocalMinimo(uid, email, 'provisorio');
+  localStorage.setItem('map_uid_v1', uid);
+  _abrirAppSemOnboarding();
+  _mostrarAvisoOffline(erro);
+  _agendarReconfirmacaoAcesso(erro);
+  return true;
+}
+
+function _emAcessoProvisorio(uid) {
+  try { return !!uid && sessionStorage.getItem(_PROVISORIO_KEY) === uid; }
+  catch(e) { return false; }
+}
+
 function _verificarPinNaEntrada() {
   const perfil = _lsGet('map_perfil_v1', {});
   const temPin   = !!(perfil.pin && perfil.pin.length === 4);
@@ -2878,6 +2978,12 @@ function _pinVerificar() {
       try {
         var uid = localStorage.getItem('map_uid_v1');
         if (!uid || !window._fb) throw new Error('Sessão não disponível.');
+        var carimboPin = await _carimboSessao();
+        if (carimboPin.ativo) {
+          if (screen) screen.style.display = 'none';
+          _entrarComCarimbo(uid, carimboPin.email, carimboPin.admin);
+          return;
+        }
         var perfilAtual = await window._fb.carregarPerfilPorUid(uid);
         if (!perfilAtual) throw new Error('Não foi possível confirmar o perfil no Firestore.');
         var adminPin = await window._fb.sessaoEhAdmin();
@@ -2915,6 +3021,12 @@ function _pinVerificar() {
         // Falha de rede com conta já confirmada neste aparelho: entra offline.
         if (_erroAcessoTransitorio(e) &&
             _entrarOfflineSePermitido(localStorage.getItem('map_uid_v1'), e)) return;
+        if (_ehCotaEsgotada(e)) {
+          var carimboPin2 = await _carimboSessao();
+          if (carimboPin2.emailVerificado &&
+              _entrarProvisorioCota(localStorage.getItem('map_uid_v1'),
+                carimboPin2.email, e)) return;
+        }
         _mostrarTelaFalhaAcesso(e);
         return;
       }
@@ -3334,8 +3446,15 @@ async function obFazerLogin() {
   const uid = result.uid;
   let perfil = null;
   let erroConsultaPerfil = null;
-  let ehAdminSessao = false;
-  try { ehAdminSessao = await window._fb.sessaoEhAdmin(); } catch(e) {}
+  // Carimbo de conta ativa no token: entra sem ler o perfil no Firestore,
+  // mesmo com a cota diária esgotada. O perfil baixa na reconfirmação.
+  const carimboLogin = await _carimboSessao();
+  let ehAdminSessao = !!carimboLogin.admin;
+  if (carimboLogin.ativo) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    _entrarComCarimbo(uid, email || carimboLogin.email, ehAdminSessao);
+    return;
+  }
   try { perfil = await window._fb.carregarPerfilPorUid(uid); }
   catch(e) { erroConsultaPerfil = e; console.error('Falha ao consultar perfil após login:', e); }
 
@@ -3351,6 +3470,15 @@ async function obFazerLogin() {
     var ovOffline = document.getElementById('onboarding-overlay');
     if (ovOffline) { ovOffline.classList.add('done'); setTimeout(function() { ovOffline.remove(); }, 650); }
     _entrarOfflineSePermitido(uid, erroConsultaPerfil);
+    return;
+  }
+  if (erroConsultaPerfil && _ehCotaEsgotada(erroConsultaPerfil) &&
+      carimboLogin.emailVerificado) {
+    // Sem carimbo e sem graça neste aparelho, mas a senha conferiu, o
+    // e-mail está confirmado e o servidor só recusou por cota (429):
+    // entrada provisória somente-local, sem dado do servidor.
+    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; btn.style.opacity = '1'; }
+    _entrarProvisorioCota(uid, email || carimboLogin.email, erroConsultaPerfil);
     return;
   }
   if (erroConsultaPerfil) {
@@ -3784,8 +3912,18 @@ document.addEventListener('DOMContentLoaded', async function() {
             _encerrarSessaoDefinitiva('Sua sessão não é mais válida. Entre novamente.');
             return;
           }
+          var carimboBoot = await _carimboSessao();
+          if (carimboBoot.ativo) {
+            _entrarComCarimbo(uid2, perfil.email || carimboBoot.email, carimboBoot.admin);
+            setTimeout(function() {
+              if (typeof atualizarBadge === 'function') atualizarBadge();
+              if (typeof renderNotifPanel === 'function') renderNotifPanel();
+              _verificarPinNaEntrada();
+            }, 300);
+            return;
+          }
           var pf2 = await window._fb.carregarPerfilPorUid(uid2);
-          var adminBoot = await window._fb.sessaoEhAdmin();
+          var adminBoot = !!carimboBoot.admin;
           if (!pf2 && !adminBoot) {
             // Servidor respondeu: o perfil não existe mais (conta excluída).
             _encerrarSessaoDefinitiva('Esta conta não está mais disponível. Entre com outra conta.');
@@ -3822,6 +3960,16 @@ document.addEventListener('DOMContentLoaded', async function() {
               _entrarOfflineSePermitido(localStorage.getItem('map_uid_v1'), e)) {
             setTimeout(function() { _verificarPinNaEntrada(); }, 300);
             return;
+          }
+          // Cota esgotada + e-mail confirmado: provisório somente-local.
+          if (_ehCotaEsgotada(e)) {
+            var carimboBoot2 = await _carimboSessao();
+            if (carimboBoot2.emailVerificado &&
+                _entrarProvisorioCota(localStorage.getItem('map_uid_v1'),
+                  perfil.email || carimboBoot2.email, e)) {
+              setTimeout(function() { _verificarPinNaEntrada(); }, 300);
+              return;
+            }
           }
           _mostrarTelaFalhaAcesso(e);
         }
@@ -10268,15 +10416,30 @@ let perfilFotoBase64 = null; // foto atual em edição
       if (!uid) return;
       if (!window._fb) throw new Error('Serviço de autenticação indisponível.');
       var pf = await window._fb.carregarPerfilPorUid(uid);
-      var adminWatch = await window._fb.sessaoEhAdmin();
-      if (!pf && !adminWatch) {
+      var carimboWatch0 = await _carimboSessao();
+      var adminWatch = !!carimboWatch0.admin;
+      if (!pf && !carimboWatch0.ativo) {
         // Servidor respondeu: perfil excluído. Encerra sem loop de retry.
         _encerrarSessaoDefinitiva('Esta conta não está mais disponível. Entre com outra conta.');
         return;
       }
-      var st = adminWatch ? 'ativo' : _statusAcessoEfetivo(pf);
+      // Servidor respondeu: o status do perfil manda, mesmo com carimbo
+      // antigo no token (conta bloqueada depois do carimbo é barrada aqui).
+      // Sem perfil, só o carimbo sustenta o acesso.
+      var st = pf ? (adminWatch ? 'ativo' : _statusAcessoEfetivo(pf)) : 'ativo';
       _registrarAcessoConfirmado(uid, st, adminWatch);
       if (st === 'ativo') {
+        try { sessionStorage.removeItem('map_acesso_provisorio_v1'); } catch(e) {}
+        // Completa o perfil local de quem entrou pelo carimbo/provisório.
+        if (pf && pf.nome) {
+          var pLocalWatch = _lsGet('map_perfil_v1', {});
+          if (!pLocalWatch.nome || pLocalWatch.status === 'provisorio') {
+            _lsSet('map_perfil_v1', Object.assign({}, pf, {
+              uid: uid, status: 'ativo', pin: pf.pin || pLocalWatch.pin || ''
+            }));
+            if (typeof atualizarPreviewPerfil === 'function') atualizarPreviewPerfil();
+          }
+        }
         _ocultarAvisoOffline();
         var falhaAberta = document.getElementById('mm-acesso-falha-overlay');
         if (falhaAberta) { falhaAberta.remove(); _mostrarApp(); }
@@ -10304,8 +10467,11 @@ let perfilFotoBase64 = null; // foto atual em edição
         _encerrarSessaoDefinitiva('Sua sessão não é mais válida. Entre novamente.');
         return;
       }
+      var uidWatch = localStorage.getItem('map_uid_v1');
+      var carimboWatch = _erroAcessoTransitorio(e) ? await _carimboSessao() : null;
       if (_erroAcessoTransitorio(e) &&
-          _acessoOfflineValido(localStorage.getItem('map_uid_v1'))) {
+          (_acessoOfflineValido(uidWatch) || _emAcessoProvisorio(uidWatch) ||
+           (carimboWatch && carimboWatch.ativo))) {
         // Sem rede, mas conta já confirmada neste aparelho: segue no app
         // com aviso discreto e reconfirma em segundo plano. Nunca trava
         // quem já está tocando por causa de uma falha de rede.
