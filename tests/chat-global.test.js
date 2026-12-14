@@ -61,7 +61,7 @@ test('chat: modal acessível, confirmação ao excluir, erro visível', () => {
   assert.match(bloco, /Apagar mensagem\?/);
   assert.doesNotMatch(html, /chat-msg-del/);
   assert.doesNotMatch(html, /chat-global-online/);
-  assert.match(bloco, /Servidor no limite diário/);
+  assert.match(bloco, /Chat em pausa temporária/);
 });
 
 test('chat: regras preparadas exigem conta ativa e validam _t/hora/foto', () => {
@@ -144,4 +144,35 @@ test('chat: letras magrinhas estilo WhatsApp, bolhas compactas', () => {
   assert.match(html, /\.chat-msg-avatar \{\s*width: 30px; height: 30px; border-radius: 50%;/);
   assert.match(html, /\.chat-msg-citacao-nome \{ display: block; font-size: 11px; font-weight: 600;/);
   assert.doesNotMatch(html, /\.chat-msg-texto \{[^}]*font-weight: (700|800|900)/s);
+});
+
+test('chat: limite diário profissional, histórico preservado, pausa e retomada', () => {
+  // Aviso tranquilo e profissional, sem parecer erro quebrado.
+  assert.match(bloco, /_chatGlobalStatus\('Chat em pausa temporária', 'limite',/);
+  assert.match(bloco, /O limite diário de mensagens foi atingido\. O histórico continua visível e o serviço volta automaticamente após a renovação\. Obrigado pela compreensão\./);
+  assert.match(html, /\.chat-global-status\[data-tipo="limite"\]/);
+  // 429 na consulta, no envio e ao excluir cai no mesmo estado de pausa.
+  assert.match(bloco, /if \(status === 429\) _chatGlobalDefinirLimiteDiario\(true\);/);
+  assert.match(bloco, /\(r\.code === 'COTA' \|\| r\.status === 429\)\) _chatGlobalDefinirLimiteDiario\(true\);/);
+  assert.match(bloco, /\(e\.code === 'COTA' \|\| e\.status === 429\)\) \{\s*\n\s*_chatGlobalDefinirLimiteDiario\(true\);/);
+  assert.match(html, /code: status === 429 \? 'COTA'/);
+  // Pausa sem consultar (não gasta cota) e tenta de novo sozinho.
+  assert.match(bloco, /_chatGlobalLimiteDiario && Date\.now\(\) < _chatGlobalLimiteAte/);
+  assert.match(bloco, /_chatGlobalLimiteAte = Date\.now\(\) \+ 300000;/);
+  // Abrir o chat / tentar enviar não renova a espera.
+  assert.match(bloco, /_chatGlobalDefinirLimiteDiario\(true, false\);/);
+  // Sucesso limpa o estado e reabilita o envio.
+  assert.match(bloco, /if \(_chatGlobalLimiteDiario\) _chatGlobalDefinirLimiteDiario\(false\);/);
+  assert.match(bloco, /btn\.disabled = !!ativo;/);
+  assert.match(html, /id="chat-global-send-btn"/);
+  // Falha nunca apaga o histórico já exibido.
+  assert.match(bloco, /_chatGlobalRenderMsgs\(_chatGlobalCache\);/);
+  assert.doesNotMatch(bloco, /if \(!_chatGlobalCarregou\) _chatGlobalRenderMsgs\(\[\]\);\s*\n\s*\}\s*\n\s*var recuo/);
+  // Envio pausado preserva texto digitado e citação.
+  assert.match(bloco, /texto e resposta citados ficam intactos no campo/);
+  assert.match(bloco, /Limite diário atingido\. Sua mensagem voltou para o campo/);
+  // Offline e permissão têm avisos próprios, diferentes do limite.
+  assert.match(bloco, /_chatGlobalStatus\('Você está sem internet', 'offline',/);
+  assert.match(bloco, /_chatGlobalStatus\('Acesso ao chat não autorizado', 'permissao',/);
+  assert.match(bloco, /_chatGlobalStatus\('Conexão instável com o chat', 'conexao',/);
 });
