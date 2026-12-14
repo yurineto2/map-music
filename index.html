@@ -1413,7 +1413,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     ouvirNotificacoes(uid, callback) {
       if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
-      return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 20000);
+      // 5s: convite de sala precisa aparecer quase na hora. Em segundo plano
+      // o _pollQuery pausa sem consultar, então a cota fica protegida.
+      return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 5000);
     },
     async marcarNotificacaoLida(uid, id) {
       try {
@@ -12751,10 +12753,20 @@ function _redeMostrarConviteRecebido(codigo, hostUid, hostNome) {
   if (banner) banner.style.display = 'block';
 }
 function redeAceitarConviteNotificacao(codigo, hostUid, hostNome) {
-  if (typeof abrirModalSala === 'function') abrirModalSala();
-  _redeMostrarTela('tab-rede-entrar');
-  _redeMostrarConviteRecebido(codigo, hostUid, hostNome);
+  // Aceitar direto pela notificação: conecta sem abrir o painel de sala;
+  // ao conectar, cai na tela principal já como visitante.
   if (typeof fecharNotifPanel === 'function') fecharNotifPanel();
+  _redeMostrarConviteRecebido(codigo, hostUid, hostNome);
+  var banner = document.getElementById('rede-convite-banner');
+  if (banner) banner.style.display = 'none';
+  showToast('Conectando com ' + (hostNome || 'anfitrião') + '... (mesmo Wi-Fi)');
+  redeAceitarConviteSimples();
+}
+function redeRecusarConviteNotificacao(codigo, hostUid, hostNome) {
+  if (typeof fecharNotifPanel === 'function') fecharNotifPanel();
+  _redeMostrarConviteRecebido(codigo, hostUid, hostNome);
+  redeRecusarConviteSimples();
+  showToast('Convite recusado.');
 }
 async function redeAceitarConviteSimples() {
   var convite = _redeConviteRecebido;
@@ -12765,6 +12777,7 @@ async function redeAceitarConviteSimples() {
     var sinal = await window._fb.redeObterSinal(convite.codigo, uid);
     if (!sinal || !sinal.oferta || sinal.status === 'recusado') {
       _redeStatus('rede-entrar-status', 'Este convite expirou ou foi recusado. Peça um convite novo ou digite o código curto.');
+      showToast('Este convite expirou. Peça um convite novo ao anfitrião.');
       return;
     }
     if (Number(sinal.expiraEm || 0) && Number(sinal.expiraEm) < Date.now()) {
@@ -12787,6 +12800,7 @@ async function redeAceitarConviteSimples() {
     _redeAgendarPollGuest(4000);
   } catch (e) {
     _redeStatus('rede-entrar-status', e && e.status === 403 ? _redeErroSimples('permissao') : 'Não foi possível aceitar o convite. Tente o código curto ou a reserva por QR.');
+    showToast('Não foi possível aceitar o convite. Confira o mesmo Wi-Fi e tente de novo.');
   }
 }
 async function redeRecusarConviteSimples() {
@@ -13103,7 +13117,12 @@ function _redeLigarCanalViewer(dc) {
       if (_redeGuestTimer) { clearTimeout(_redeGuestTimer); _redeGuestTimer = null; }
     }
     _redeStatus('rede-entrar-status', 'Conectado à sala de ' + (_redeHostNome || 'anfitrião') + ' via rede. Pode fechar esta janela.');
-    showToast('Sala via rede — modo visualização');
+    try {
+      var _msSala = document.getElementById('modal-sala');
+      if (_msSala && _msSala.classList.contains('show') && typeof fecharModal === 'function') fecharModal();
+    } catch(e) {}
+    try { if (typeof fecharNotifPanel === 'function') fecharNotifPanel(); } catch(e) {}
+    showToast('Conectado à sala de ' + (_redeHostNome || 'anfitrião') + ' — modo visualização');
     _redeViewerInstavel = false;
     var _blocoRec = document.getElementById('rede-reconectar-bloco');
     if (_blocoRec) _blocoRec.style.display = 'none';
@@ -20545,8 +20564,16 @@ window.addEventListener('firebase-ready', function() {
       nome: perfil.nome,
       instrumento: perfil.instrumento || null
     });
-    // Escuta solicitações recebidas em tempo real
-    _iniciarListenerSolicitacoes();
+  }
+  // Escuta solicitações e convites mesmo sem nome no perfil local:
+  // depender do nome fazia a notificação de convite nunca aparecer.
+  _iniciarListenerSolicitacoes();
+  if (!window._listenerSolicitacoesRetry) {
+    window._listenerSolicitacoesRetry = true;
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState === 'visible') _iniciarListenerSolicitacoes();
+    });
+    window.addEventListener('online', function() { _iniciarListenerSolicitacoes(); });
   }
   _iniciarListenerCadastrosPendentesAdmin();
 });
@@ -20629,17 +20656,32 @@ function _iniciarListenerSolicitacoes() {
     notifs.forEach(function(n) {
       if (!n.id) return;
       const jaExiste = notificacoes.some(x => x.id === n.id);
+      if (jaExiste && n.tipo === 'convite_rede' && /^\d{4}$/.test(String(n.codigo || ''))) {
+        window._convitesBannerMostrados = window._convitesBannerMostrados || {};
+        if (!window._convitesBannerMostrados[n.id] && typeof _redeMostrarConviteRecebido === 'function') {
+          window._convitesBannerMostrados[n.id] = true;
+          _redeMostrarConviteRecebido(n.codigo, n.de || '', n.deNome || 'Anfitrião');
+        }
+        try { _fb.marcarNotificacaoLida(uid, n.id).catch(function(){}); } catch(e) {}
+        return;
+      }
       if (!jaExiste) {
         var acaoNotif = null;
         if (n.tipo === 'convite_rede' && /^\d{4}$/.test(String(n.codigo || ''))) {
+          var _deLimpo = String(n.de || '').replace(/[^A-Za-z0-9_-]/g, '');
+          var _nomeLimpo = String(n.deNome || 'Anfitrião').replace(/['\\]/g, '');
           acaoNotif = {
-            label: 'Aceitar convite',
-            fn: "redeAceitarConviteNotificacao('" + n.codigo + "','" + String(n.de || '').replace(/[^A-Za-z0-9_-]/g, '') + "','" + String(n.deNome || 'Anfitrião').replace(/['\\]/g, '') + "')"
+            label: 'Aceitar e conectar',
+            fn: "redeAceitarConviteNotificacao('" + n.codigo + "','" + _deLimpo + "','" + _nomeLimpo + "')",
+            action2: {
+              label: 'Recusar',
+              fn: "redeRecusarConviteNotificacao('" + n.codigo + "','" + _deLimpo + "','" + _nomeLimpo + "')"
+            }
           };
           if (typeof _redeMostrarConviteRecebido === 'function') {
             _redeMostrarConviteRecebido(n.codigo, n.de || '', n.deNome || 'Anfitrião');
           }
-          showToast((n.deNome || 'Anfitrião') + ' convidou você para a sala via rede ' + n.codigo + '. Toque na notificação para aceitar.');
+          showToast((n.deNome || 'Anfitrião') + ' convidou você para a sala via rede ' + n.codigo + '. Toque em Aceitar e conectar na notificação.');
         } else if (n.tipo === 'convite_sala' /* convite antigo: código detecta a sala Wi-Fi */ && /^\d{4}$/.test(String(n.codigo || ''))) {
           acaoNotif = {
             label: 'Entrar na sala',
@@ -21187,12 +21229,14 @@ function salvarNotifs() {
 function adicionarNotif(tipo, titulo, desc, id, action, destino) {
   const agora = Date.now();
   // Evita duplicados pelo mesmo id
-  if (id && notificacoes.find(n => n.id === id)) return;
-  // Evita duplicados por titulo+desc iguais nos ultimos 10 minutos
-  const duplicado = notificacoes.find(n =>
+  if (id && notificacoes.find(n => n.id === id)) return false;
+  // Evita duplicados por titulo+desc iguais nos ultimos 10 minutos —
+  // exceto convites/ações: convidar de novo com o mesmo texto é um
+  // convite novo e precisa aparecer.
+  const duplicado = !action && notificacoes.find(n =>
     n.titulo === titulo && n.desc === desc && (agora - (n.ts || 0)) < 10 * 60 * 1000
   );
-  if (duplicado) return;
+  if (duplicado) return false;
   const notif = {
     id: id || ('n_' + agora + '_' + Math.random().toString(36).slice(2,6)),
     tipo,
@@ -21202,6 +21246,7 @@ function adicionarNotif(tipo, titulo, desc, id, action, destino) {
     lida: false
   };
   if (action) notif.action = action;
+  if (action && action.action2) notif.action2 = action.action2;
   if (destino) notif.destino = destino;
   else if (action) notif.destino = { tipo: 'acao' };
   notificacoes.unshift(notif);
@@ -21210,6 +21255,7 @@ function adicionarNotif(tipo, titulo, desc, id, action, destino) {
   renderNotifPanel();
   atualizarBadge();
   if (navigator.vibrate) navigator.vibrate(60);
+  return true;
 }
 
 // Limpeza periodica de notificacoes expiradas (a cada minuto)
@@ -21327,7 +21373,12 @@ function renderNotifPanel() {
   list.innerHTML = notificacoes.map(n => {
     var actionBtn = '';
     if (n.action && n.action.label && n.action.fn) {
-      actionBtn = '<button onclick="event.stopPropagation();' + escapeHtml(n.action.fn) + '" style="margin-top:8px;padding:6px 14px;border-radius:8px;background:rgba(138,92,246,0.15);border:1px solid rgba(138,92,246,0.3);color:#a78bfa;font-size:11px;font-weight:800;font-family:inherit;cursor:pointer;display:block;">' + escapeHtml(n.action.label) + '</button>';
+      actionBtn = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">'
+        + '<button onclick="event.stopPropagation();' + escapeHtml(n.action.fn) + '" style="min-height:40px;padding:8px 16px;border-radius:10px;background:rgba(10,158,110,0.2);border:1px solid rgba(10,158,110,0.45);color:#2ee6a8;font-size:12px;font-weight:900;font-family:inherit;cursor:pointer;touch-action:manipulation;">' + escapeHtml(n.action.label) + '</button>'
+        + (n.action2 && n.action2.label && n.action2.fn
+          ? '<button onclick="event.stopPropagation();' + escapeHtml(n.action2.fn) + '" style="min-height:40px;padding:8px 16px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.18);color:rgba(255,255,255,0.75);font-size:12px;font-weight:900;font-family:inherit;cursor:pointer;touch-action:manipulation;">' + escapeHtml(n.action2.label) + '</button>'
+          : '')
+        + '</div>';
     }
     var clicavel = !!(n.destino || n.action);
     return '<div class="notif-item ' + (n.lida ? '' : 'unread') + (clicavel ? ' notif-item-clicavel' : '') + '"'
