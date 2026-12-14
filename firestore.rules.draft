@@ -63,6 +63,18 @@ service cloud.firestore {
           && request.resource.data[field] <= maxValue);
     }
 
+
+    // Nome de usuário não muda: quem já tem um mantém o mesmo (nem o
+    // ADM troca). Só documento legado ainda sem nomeUsuario pode
+    // defini-lo uma única vez; o nome de exibição (nome) segue livre.
+    function nomeUsuarioImutavel() {
+      return !('nomeUsuario' in resource.data)
+        || resource.data.nomeUsuario == null
+        || resource.data.nomeUsuario == ''
+        || ('nomeUsuario' in request.resource.data
+          && request.resource.data.nomeUsuario == resource.data.nomeUsuario);
+    }
+
     function validPublicProfile(uid) {
       return request.resource.data.uid == uid
         && request.resource.data.keys().hasOnly([
@@ -159,8 +171,9 @@ service cloud.firestore {
           ]);
 
       allow update: if
-        (admin() && adminMayChangeAccountStatus()) ||
+        (admin() && adminMayChangeAccountStatus() && nomeUsuarioImutavel()) ||
         (owner(uid)
+          && nomeUsuarioImutavel()
           && request.resource.data.uid == resource.data.uid
           && request.resource.data.status == resource.data.status
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -215,6 +228,7 @@ service cloud.firestore {
       // They still cannot read/browse social data or use protected features until active.
       allow create: if owner(uid) && validPublicProfile(uid);
       allow update: if owner(uid)
+        && nomeUsuarioImutavel()
         && request.resource.data.uid == resource.data.uid
         && validPublicProfile(uid);
       allow delete: if admin() || owner(uid);
