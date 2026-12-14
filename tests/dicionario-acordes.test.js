@@ -1,0 +1,149 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+
+function carregar() {
+  const ini = html.indexOf('<script id="map-chord-dictionary-script">');
+  const fim = html.indexOf('</script>', ini);
+  assert.ok(ini > 0 && fim > ini, 'script do dicionário encontrado');
+  let src = html.slice(html.indexOf('>', ini) + 1, fim);
+  src = src.replace(/\}\)\(\);\s*$/,
+    'window.__d={findVoicings,svg,Q,set(r,q,m,b){root=r;quality=q;mode=m;bassRoot=b;},getMode:()=>mode};\n})();');
+  const els = {};
+  const el = (id) => els[id] || (els[id] = {
+    id, innerHTML: '', textContent: '', hidden: true,
+    classList: {
+      _s: new Set(),
+      add(c) { this._s.add(c); },
+      remove(c) { this._s.delete(c); },
+      toggle(c, f) { if (f) this._s.add(c); else this._s.delete(c); },
+      contains(c) { return this._s.has(c); },
+    },
+    setAttribute() {}, addEventListener() {},
+  });
+  const ctx = {
+    console,
+    document: { getElementById: el, addEventListener() {} },
+    _lockScroll() {}, _unlockScroll() {},
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  return { ctx, d: ctx.__d, el };
+}
+
+function conferirDigitacao(v, rotulo) {
+  const notes = v.notes.filter((n) => n.fret > 0);
+  const dedos = new Set(notes.map((n) => n.finger));
+  assert.ok(dedos.size <= 4, `${rotulo}: ${dedos.size} dedos`);
+  for (const n of notes) {
+    assert.ok(n.finger >= 1 && n.finger <= 4, `${rotulo}: dedo ${n.finger} na casa ${n.fret}`);
+    for (const m of notes) {
+      if (n.finger === m.finger) {
+        assert.equal(n.fret, m.fret, `${rotulo}: mesmo dedo em casas diferentes`);
+      }
+      if (n.fret < m.fret) {
+        assert.ok(n.finger <= m.finger, `${rotulo}: dedo fora da ordem das casas`);
+      }
+    }
+  }
+  const grupos = {};
+  notes.forEach((n) => { (grupos[n.finger] = grupos[n.finger] || []).push(n); });
+  for (const membros of Object.values(grupos)) {
+    if (membros.length < 2) continue;
+    const min = Math.min(...membros.map((n) => n.string));
+    const max = Math.max(...membros.map((n) => n.string));
+    for (const n of v.notes) {
+      if (n.string > min && n.string < max) {
+        assert.ok(n.fret >= membros[0].fret,
+          `${rotulo}: pestana abafaria corda do meio`);
+      }
+    }
+  }
+}
+
+test('varredura completa: nenhuma posição com mais de 4 dedos', () => {
+  const { d } = carregar();
+  let combinacoes = 0;
+  let posicoes = 0;
+  for (const mode of ['acordes', 'triades', 'outros']) {
+    for (const q of Object.keys(d.Q)) {
+      if (!(d.Q[q].m === mode || (d.Q[q].m === 'both' && mode !== 'outros'))) continue;
+      for (let r = 0; r < 12; r++) {
+        const baixos = [null, ...d.Q[q].v.map((x) => (r + x) % 12)];
+        for (const b of baixos) {
+          combinacoes++;
+          d.set(r, q, mode, b);
+          const galeria = d.findVoicings();
+          if (b === null) {
+            assert.ok(galeria.length > 0, `sem posição: raiz ${r} ${q} ${mode}`);
+          }
+          for (const v of galeria) {
+            posicoes++;
+            conferirDigitacao(v, `raiz ${r} ${q} ${mode} baixo ${b}`);
+            const pcs = new Set(v.notes.map((n) => n.pc));
+            for (const x of d.Q[q].v) {
+              // extensões opcionais podem ser omitidas em voicing simplificado
+              if (x === 7) continue; // quinta omitida é voicing padrão (ex.: C7 aberto)
+              if ([14, 17].includes(x) && d.Q[q].v.length > 6) continue;
+              assert.ok(pcs.has((r + x) % 12), `nota da formação ausente: ${r} ${q}`);
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.ok(combinacoes > 2900, `combinações varridas: ${combinacoes}`);
+  assert.ok(posicoes > 30000, `posições conferidas: ${posicoes}`);
+});
+
+test('dicionário abre em ACORDES e não lembra tríades entre aberturas', () => {
+  const { ctx, d, el } = carregar();
+  assert.equal(d.getMode(), 'acordes', 'estado inicial');
+  assert.ok(html.includes('class="chdict-pill active" id="chdict-mode-chords"'),
+    'botão ACORDES ativo no HTML');
+  ctx.mapSetChordMode('triades');
+  assert.equal(d.getMode(), 'triades');
+  ctx.abrirDicionarioAcordes();
+  assert.equal(d.getMode(), 'acordes', 'reabrir volta para acordes');
+  assert.ok(el('chdict-mode-chords').classList.contains('active'));
+  assert.ok(!el('chdict-mode-triads').classList.contains('active'));
+  ctx.mapSetChordMode('triades');
+  ctx.mapClearChordExtensions();
+  assert.equal(d.getMode(), 'acordes', 'limpar volta para acordes');
+  // menor puro é acorde, não só tríade
+  ctx.mapChordSearch('Am');
+  assert.equal(d.getMode(), 'acordes');
+});
+
+test('formas conhecidas primeiro, com digitação de mão de verdade', () => {
+  const { d } = carregar();
+  d.set(0, 'major', 'acordes', null);
+  const c = d.findVoicings()[0];
+  assert.ok(c.curated, 'Dó aberto curado primeiro');
+  assert.deepEqual([...c.notes.map((n) => n.fret)], [3, 2, 0, 1, 0]);
+  d.set(5, 'major', 'acordes', null);
+  const f = d.findVoicings()[0];
+  assert.deepEqual([...f.notes.map((n) => n.finger)], [1, 3, 4, 2, 1, 1], 'Fá com pestana: 4 dedos');
+  d.set(9, 'minor', 'acordes', null);
+  const am = d.findVoicings()[0];
+  assert.ok(am.curated, 'Lá menor aberto curado primeiro');
+  // tríade menor transposta não tem dedo 0 nem dedo repetido em casa diferente
+  d.set(0, 'minor', 'triades', null);
+  for (const v of d.findVoicings()) conferirDigitacao(v, 'tríade de Dó menor');
+});
+
+test('pestana desenhada também em posição calculada', () => {
+  const { d } = carregar();
+  d.set(0, 'major', 'acordes', null);
+  const calculada = d.findVoicings().find((v) => !v.curated &&
+    new Set(v.notes.filter((n) => n.finger).map((n) => n.finger)).size <
+    v.notes.filter((n) => n.finger).length);
+  assert.ok(calculada, 'existe calculada com dedo repetido (pestana)');
+  assert.ok(d.svg(calculada).includes('stroke-width="8"'),
+    'linha verde da pestana no SVG da calculada');
+});
