@@ -6,7 +6,7 @@
  * reserva offline e nunca prende o usuário numa versão antiga.
  * Dados e APIs do Firebase não passam por aqui (só GET da mesma origem).
  */
-const CACHE_NAME = 'map-music-shell-v4';
+const CACHE_NAME = 'map-music-shell-v5';
 const RUNTIME_CACHE = 'map-music-runtime-v1';
 // Rede lenta (igreja/palco) não pode prender a abertura: passado o prazo,
 // serve o shell em cache e atualiza em segundo plano.
@@ -135,6 +135,12 @@ self.addEventListener('notificationclick', (event) => {
     for (const client of windows) {
       if (client.url.startsWith(self.location.origin) && 'focus' in client) {
         await client.focus();
+        // Chat: avisa a página aberta para abrir na mensagem, sem recarregar.
+        const params = new URL(target).searchParams;
+        if (params.get('destino') === 'chat' && 'postMessage' in client) {
+          client.postMessage({ type: 'ABRIR_CHAT', msgId: params.get('msg') || '' });
+          return;
+        }
         if ('navigate' in client) await client.navigate(target);
         return;
       }

@@ -97,3 +97,37 @@ test('chat: regras um bloco só, resposta validada, excluir dono ou ADM', () => 
     assert.doesNotMatch(chat, /allow get, list: if signedIn\(\);/);
   }
 });
+
+test('chat: notificação conectada ao responder (sino, destaque, sem duplicar/própria)', () => {
+  // Resposta citando você gera notificação individual com destino chat+responder.
+  assert.match(bloco, /resp && resp\.uid === uid/);
+  assert.match(bloco, /adicionarNotif\('chat_resposta', nome \+ ' respondeu você'/);
+  assert.match(bloco, /tipo: 'chat', msgId: String\(m\.id\),\s*\n\s*responder:/);
+  // Mensagem nova de outro gera aviso; própria nunca (m.uid !== uid).
+  assert.match(bloco, /return m && m\.id && m\.uid !== uid &&/);
+  assert.match(bloco, /adicionarNotif\('chat', titulo/);
+  // Sem duplicar: ids notificados persistidos por conta.
+  assert.match(bloco, /map_chat_global_notificadas_v1_' \+ uid/);
+  assert.match(bloco, /jaNotificadas\.indexOf\(String\(m\.id\)\) === -1/);
+  // Chat aberto não notifica; abrir marca avisos do chat como lidos.
+  assert.match(bloco, /if \(_chatGlobalAberto \|\| typeof adicionarNotif !== 'function'\) return;/);
+  assert.match(bloco, /_chatGlobalMarcarNotifsLidas\(\);/);
+  // Toque na notificação (sino, sistema ou URL) abre chat na mensagem destacada.
+  assert.match(html, /d\.tipo === 'chat' && typeof abrirChatGlobal === 'function'/);
+  assert.match(html, /abrirChatGlobal\(d\.msgId \|\| '', d\.responder \|\| null\)/);
+  assert.match(html, /_dest === 'chat' && typeof abrirChatGlobal === 'function'\) abrirChatGlobal\(_destMsg\)/);
+  assert.match(bloco, /_chatGlobalDestaquePendente/);
+  assert.match(bloco, /_chatGlobalResponder\(resp, true\)/);
+  assert.match(bloco, /dados\.type === 'ABRIR_CHAT'/);
+  const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
+  assert.match(sw, /postMessage\(\{ type: 'ABRIR_CHAT'/);
+  assert.match(bloco, /destino=chat&msg=/);
+});
+
+test('chat: letras magrinhas estilo WhatsApp, bolhas compactas', () => {
+  assert.match(html, /\.chat-msg-texto \{[^}]*padding: 6px 9px; font-size: 14px; font-weight: 400;[^}]*line-height: 1\.35;/s);
+  assert.match(html, /\.chat-msg-nome \{\s*font-size: 12px; font-weight: 600;/);
+  assert.match(html, /\.chat-msg-avatar \{\s*width: 30px; height: 30px; border-radius: 50%;/);
+  assert.match(html, /\.chat-msg-citacao-nome \{ display: block; font-size: 11px; font-weight: 600;/);
+  assert.doesNotMatch(html, /\.chat-msg-texto \{[^}]*font-weight: (700|800|900)/s);
+});
