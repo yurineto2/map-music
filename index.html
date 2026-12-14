@@ -3915,7 +3915,6 @@ document.addEventListener('DOMContentLoaded', async function() {
           _aplicarTituloFonte(_tituloFonte);
         }
         if (typeof _tituloFontSincLabel === 'function') _tituloFontSincLabel();
-        if (typeof _aplicarLayoutSecoes === 'function') _aplicarLayoutSecoes();
       } catch(e) {}
       if (typeof _verificarSetlistPublico === 'function') _verificarSetlistPublico();
       if (typeof _verificarMusicaPublica === 'function') _verificarMusicaPublica();
@@ -6274,7 +6273,6 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
   .side-panel { order: 2; max-height: 300px !important; margin-bottom: 0; }
   .metronome-card { order: 1; position: relative !important; top: 0 !important; }
   aside { height: fit-content !important; }
-  .section-grid { grid-template-columns: 1fr 1fr; }
   /* Sync bar tablet: padding alinhado com o header, fonte um pouco maior */
   .sync-bar { padding: 9px 20px; font-size: 12px; }
   .sync-code { font-size: 16px; letter-spacing: 5px; }
@@ -6326,7 +6324,6 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
   aside { height: fit-content !important; align-self: start; position: relative !important; top: 0 !important; }
   .notes-section { height: fit-content !important; align-self: start; }
   body { min-height: fit-content !important; }
-  .section-grid { grid-template-columns: 1fr; }
 
   /* Toolbar */
   .toolbar-central { gap: 8px; margin-bottom: 14px; }
@@ -6409,7 +6406,7 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
   .mm-loadbar{animation:loadBar 1.8s ease-in-out infinite!important;}
   .mm-spinner{animation:spinAdm 0.7s linear infinite!important;}
 }
-.section-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 15px; }
+.section-grid { display: grid; gap: 15px; } /* colunas: só layout-secoes-cascata/grade */
 .song-part {
   --part-pad: 15px;
   background: var(--bg-secondary); border-radius: var(--radius-lg);
@@ -9712,6 +9709,16 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 </style>
 </head>
 <body id="app-body" class="auth-pending" style="background:#06060c;margin:0;padding:0;">
+<script>
+// Layout das seções antes da primeira pintura: sem isto o app abria na
+// grade antiga (lado a lado) e só depois do splash, em tempo ocioso,
+// voltava para a cascata salva — o piscar relatado na abertura.
+try {
+  document.body.classList.add(
+    localStorage.getItem('map_layout_secoes_v1') === 'cascata'
+      ? 'layout-secoes-cascata' : 'layout-secoes-grade');
+} catch(e) { document.body.classList.add('layout-secoes-grade'); }
+</script>
 
 
 
@@ -16498,7 +16505,7 @@ function transposeAll(dir) {
 // ─── LAYOUT DAS SEÇÕES (aba principal e Modo Show, mesma preferência):
 // grade = lado a lado (2 colunas) ou cascata (1 coluna, preenche o espaço) ──
 var _LAYOUT_SECOES_KEY = 'map_layout_secoes_v1';
-var _layoutSecoes = localStorage.getItem(_LAYOUT_SECOES_KEY) || 'grade'; // 'grade' | 'cascata'
+var _layoutSecoes = (localStorage.getItem(_LAYOUT_SECOES_KEY) === 'cascata') ? 'cascata' : 'grade';
 
 function _aplicarLayoutSecoes() {
   document.body.classList.toggle('layout-secoes-cascata', _layoutSecoes === 'cascata');
@@ -16527,11 +16534,9 @@ function definirLayoutSecoes(layout) {
   _aplicarLayoutSecoes();
 }
 
-function alternarLayoutSecoes() {
-  _layoutSecoes = (_layoutSecoes === 'cascata') ? 'grade' : 'cascata';
-  localStorage.setItem(_LAYOUT_SECOES_KEY, _layoutSecoes);
-  _aplicarLayoutSecoes();
-}
+// Sincroniza classe e segmentados já na carga (a classe inicial vem do
+// script logo após o <body>, antes da primeira pintura — sem piscar).
+_aplicarLayoutSecoes();
 
 // Girar o aparelho / redimensionar a janela muda largura e escala da fonte:
 // recalcula a altura das cifras para nada ficar cortado ou sobrando.
