@@ -9,7 +9,7 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 
 test('app shell offline: cache versionado, timeout de rede lenta e limpeza', () => {
-  assert.match(sw, /map-music-shell-v4/);
+  assert.match(sw, /map-music-shell-v5/);
   assert.match(sw, /NETWORK_TIMEOUT_MS = 3500/);
   assert.match(sw, /icon-maskable-512\.png/);
   assert.match(sw, /map-music-runtime-/);
