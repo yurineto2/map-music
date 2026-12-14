@@ -1046,13 +1046,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     _set, _get, _query, _add, _delete, _pollQuery,
 
-    async admCriarLinkSeguro(codigo, expTs) {
-      if (!(await _sessionEhAdmin())) return null;
-      // Temporarily disabled: this artifact has no verifier/consumer for ?lseg=.
-      // Do not create apparently valid links that cannot be securely redeemed.
-      return null;
-    },
-
     async carregarPerfilPorUid(uid) {
       if (!uid || uid === 'admin_local' || uid === 'admin') return null;
       // Exibição vem do perfil público para qualquer pessoa, inclusive o
@@ -1903,6 +1896,26 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return [];
       }
     },
+    async admListarUsuariosPagina(limite, pageToken) {
+      if (!(await _sessionEhAdmin())) return { usuarios: [], nextPageToken: null };
+      var url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
+        + '/databases/(default)/documents/usuarios?pageSize=' + (limite || 200)
+        + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '')
+        + '&key=' + _API_KEY;
+      var r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
+      if (!r.ok) {
+        var erro = new Error('USER_LIST_HTTP_' + r.status);
+        erro.status = r.status;
+        throw erro;
+      }
+      var data = await r.json();
+      return {
+        usuarios: (data.documents || []).map(function(doc) {
+          return Object.assign({ uid: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
+        }),
+        nextPageToken: data.nextPageToken || null
+      };
+    },
     async admGerarChave(uid) {
       if (!(await _sessionEhAdmin())) throw new Error('Sessão administrativa não confirmada.');
       if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
@@ -2000,28 +2013,81 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (!(await _sessionEhAdmin())) return false;
         if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
             uid === 'admin_local' || uid === 'admin' || uid === 'local' || uid === _authSession.uid) return false;
-        // O painel não pode ativar diretamente uma conta pendente.
-        // A restauração só é permitida para conta antes ativada e agora bloqueada.
-        if (['ativo', 'bloqueado', 'banido'].indexOf(status) === -1) return false;
+        if (['ativo', 'pendente', 'bloqueado', 'banido'].indexOf(status) === -1) return false;
         const perfil = await _get('usuarios/' + uid);
-        if (!perfil || perfil.status === 'banido') return false;
-        if (status === 'ativo' &&
-            (perfil.status !== 'bloqueado' ||
-             typeof perfil.chaveResgatadaId !== 'string' ||
-             !/^[a-f0-9]{64}$/.test(perfil.chaveResgatadaId))) return false;
-        return await _set('usuarios/' + uid, { status: status, statusEm: Date.now() }, true);
+        if (!perfil) return false;
+        const atual = typeof perfil.status === 'string' ? perfil.status : 'pendente';
+        const resgatou = typeof perfil.chaveResgatadaId === 'string' &&
+          /^[a-f0-9]{64}$/.test(perfil.chaveResgatadaId);
+        // Transições seguras: pendente nunca vira ativo pela mão do ADM
+        // (só resgatando a chave); bloquear é só para quem já tinha acesso;
+        // desbloquear/desbanir restaura ativo se já resgatou, senão volta
+        // a pendente — ninguém fica preso em bloqueado/banido sem saída.
+        const permitido =
+          (status === 'bloqueado' && atual === 'ativo') ||
+          (status === 'banido' && ['pendente', 'ativo', 'bloqueado'].indexOf(atual) !== -1) ||
+          (status === 'ativo' && (atual === 'bloqueado' || atual === 'banido') && resgatou) ||
+          (status === 'pendente' && (atual === 'bloqueado' || atual === 'banido') && !resgatou);
+        if (!permitido) return false;
+        const agora = Date.now();
+        return await _set('usuarios/' + uid, { status: status, statusEm: agora, atualizadoEm: agora }, true);
       } catch(e) { return false; }
     },
-    // No plano Spark não existe backend confiável para excluir a conta Auth de terceiros.
-    // A exclusão administrativa deve ser processada pelo CLI local documentado no repositório.
-    async admRemoverConta(uid) {
-      if (!(await _sessionEhAdmin())) return false;
+    // Revoga a chave ainda não resgatada: apaga o documento da chave e
+    // limpa a referência no perfil no mesmo commit. A chave entregue
+    // deixa de funcionar na hora; gerar outra continua possível.
+    async admRevogarChave(uid) {
+      if (!(await _sessionEhAdmin())) throw new Error('Sessão administrativa não confirmada.');
       if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
-          uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) return false;
-      if (typeof showToast === 'function') {
-        showToast('No plano gratuito, a exclusão administrativa precisa ser processada pelo administrador fora do aplicativo.');
+          uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) {
+        throw new Error('Conta de destino inválida.');
       }
-      return false;
+      const perfil = await _get('usuarios/' + uid);
+      if (!perfil || perfil.status !== 'pendente' ||
+          typeof perfil.chaveAtivacaoId !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(perfil.chaveAtivacaoId)) {
+        throw new Error('Esta conta não tem uma chave aguardando resgate.');
+      }
+      const agora = Date.now();
+      const baseName = 'projects/' + _PROJECT + '/databases/(default)/documents';
+      const writes = [
+        { delete: baseName + '/chaves_ativacao/' + perfil.chaveAtivacaoId },
+        {
+          update: { name: baseName + '/usuarios/' + uid, fields: _toFirestore({
+            chaveAtivacaoId: null, chaveRevogadaEm: agora, atualizadoEm: agora
+          }) },
+          updateMask: { fieldPaths: ['chaveAtivacaoId', 'chaveRevogadaEm', 'atualizadoEm'] }
+        }
+      ];
+      const response = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writes: writes })
+      });
+      if (!response.ok) {
+        throw new Error('Não foi possível revogar a chave (Firestore ' + response.status + ').');
+      }
+      return { ok: true };
+    },
+    // Registro de ações administrativas (coleção admin_acoes, só ADM
+    // lê/cria nas regras preparadas; ninguém edita nem apaga).
+    async admRegistrarAcao(acao, alvoUid, alvoNome, detalhe) {
+      try {
+        if (!(await _sessionEhAdmin())) return false;
+        const id = Date.now() + '_' + Math.random().toString(36).slice(2, 9);
+        return await _set('admin_acoes/' + id, {
+          acao: String(acao || '').slice(0, 40),
+          alvoUid: String(alvoUid || '').slice(0, 128),
+          alvoNome: String(alvoNome || '').slice(0, 80),
+          detalhe: String(detalhe || '').slice(0, 200),
+          adminUid: _authSession.uid,
+          criadoEm: Date.now()
+        }, true, 0, true, true);
+      } catch(e) { return false; }
+    },
+    async admListarAcoes(limite) {
+      if (!(await _sessionEhAdmin())) return [];
+      return await _query('admin_acoes', [], 'criadoEm', limite || 30, true);
     },
     async removerMeuPerfil(uid) {
       try {
@@ -2039,16 +2105,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         msg: 'A exclusão pelo aplicativo está temporariamente indisponível no plano gratuito. Solicite ao administrador o processamento seguro da exclusão.'
       };
     },
-    async admBuscarPorEmail(email) {
-      try {
-        var todos = await this.listarTodosUsuarios(500);
-        if (!todos || !todos.length) return null;
-        var emailLower = (email || '').toLowerCase().trim();
-        return todos.find(function(u) {
-          return (u.email || '').toLowerCase().trim() === emailLower;
-        }) || null;
-      } catch(e) { return null; }
-    }
   };
 
   // Aviso único se aberto como ficheiro local
@@ -3710,17 +3766,6 @@ window._setPerfil = function(dados) {
 window._invalidarCachePerfil = function() { window._perfilCache = null; };
 
 document.addEventListener('DOMContentLoaded', async function() {
-
-  // ── Link seguro de acesso — verificar antes de qualquer render ───────────────
-  (function() {
-    var params = new URLSearchParams(window.location.search);
-    if (params.get('lseg')) {
-      // Limpa URL para não vazar token no histórico
-      window.history.replaceState({}, '', window.location.href.split('?')[0]);
-      // Guarda token em sessionStorage para uso após Firebase carregar
-      sessionStorage.setItem('_lseg_token', params.get('lseg'));
-    }
-  })();
 
   // ── Detectar contexto sem rede (about:srcdoc, file:, blob:) ──────────────────
   var proto = window.location.protocol;
@@ -6217,7 +6262,6 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
     width: 100%;
   }
   .app-logo { flex: 1 1 auto; min-width: 0; width: auto; }
-  #admin-tabs { display: none !important; }
   .header-actions {
     display: flex !important;
     flex: 0 0 auto;
@@ -6305,7 +6349,7 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
 .metro-comp-btn.metro-comp-ativo{background:rgba(10,158,110,0.18)!important;border-color:rgba(10,158,110,0.55)!important;color:#0A9E6E!important;}
 .metro-sub-btn{padding:10px 4px;border-radius:10px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.04);color:rgba(255,255,255,0.5);font-size:11px;font-weight:800;cursor:pointer;touch-action:manipulation;display:flex;flex-direction:column;align-items:center;gap:4px;}
 .metro-sub-btn.metro-sub-ativo{background:rgba(10,158,110,0.18)!important;border-color:rgba(10,158,110,0.55)!important;color:#0A9E6E!important;}
-.metro-accel-step-btn{width:28px;height:28px;border-radius:8px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.04);color:rgba(255,255,255,0.6);font-size:14px;font-weight:700;cursor:pointer;touch-action:manipulation;}
+.metro-accel-step-btn{width:44px;height:44px;min-width:44px;border-radius:8px;border:1px solid rgba(255,255,255,0.1);background:rgba(255,255,255,0.04);color:rgba(255,255,255,0.6);font-size:14px;font-weight:700;cursor:pointer;touch-action:manipulation;}
 .metro-sound-opt{display:flex;align-items:center;gap:10px;padding:12px 14px;font-size:12px;font-weight:700;color:rgba(255,255,255,0.6);cursor:pointer;border-bottom:1px solid rgba(255,255,255,0.05);}
 .metro-sound-opt:last-child{border-bottom:none;}
 .metro-sound-opt:hover{background:rgba(10,158,110,0.1);color:#fff;}
@@ -10239,11 +10283,6 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
       </div>
 
     </div>
-    <!-- Mantido oculto para compatibilidade com a navegação administrativa antiga. -->
-    <div id="admin-tabs" style="display:none !important;" aria-hidden="true">
-      <button id="admin-tab-app" style="display:none;"></button>
-      <button id="admin-tab-painel" style="display:none;"></button>
-    </div>
     <div class="header-actions" style="display:flex; align-items:center; gap:12px;">
       <span id="mm-conexao-selo" role="status" aria-live="polite"></span>
       <button id="mm-fullscreen-toggle" type="button" aria-label="Ativar tela cheia" title="Tela cheia">
@@ -11365,10 +11404,6 @@ let perfilFotoBase64 = null; // foto atual em edição
     } finally {
       _checarStatusEmAndamento = false; // libera guard em qualquer caso
     }
-  }
-  // Verificar link seguro se houver token pendente
-  if (sessionStorage.getItem('_lseg_token')) {
-    _verificarLinkSeguro().catch(function(){});
   }
   window._reconfirmarAcesso = _checarStatus;
   // Primeira verificação após 3s (app já carregado)
@@ -26176,12 +26211,100 @@ function _audioAplicarChain() {
 // ═══════════════════════════════════════════════════════════════════
 var _admCache    = [];
 var _admSelected = null;
+var _admLastLoad = 0;
+var _admNextPageToken = null;
+var _admCarregando = false;
+var _admEnviandoComunicado = false;
+var _ADM_PAGINA = 200;
+
+function _admStatusEfetivo(u) {
+  return u && typeof u.status === 'string' && u.status ? u.status : 'pendente';
+}
+function _admNome(u) {
+  return String((u && (u.nome || u.nomeUsuario)) || 'Sem nome');
+}
+function _admFotoSegura(u) {
+  var foto = u && typeof u.foto === 'string' ? u.foto.trim() : '';
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(foto) && foto.length <= 700000) return foto;
+  if (/^https:\/\/[^\s"'<>]+$/i.test(foto) && foto.length <= 2048) return foto;
+  return '';
+}
+function _admIdFormatado(u) {
+  var pid = String((u && u.profileId) || '').replace(/\D/g, '').slice(0, 8);
+  return pid.length === 8 ? pid.slice(0, 4) + ' ' + pid.slice(4) : '';
+}
+function _admData(ts) {
+  var n = Number(ts);
+  if (!n || !isFinite(n)) return '';
+  var d = new Date(n);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString('pt-BR');
+}
+function _admChaveEstado(u) {
+  if (!u) return '—';
+  if (typeof u.chaveResgatadaId === 'string' && /^[a-f0-9]{64}$/.test(u.chaveResgatadaId)) return 'Resgatada (acesso permanente)';
+  if (typeof u.chaveAtivacaoId === 'string' && u.chaveAtivacaoId) return 'Gerada, aguardando resgate';
+  if (u.chaveRevogadaEm) return 'Revogada em ' + _admData(u.chaveRevogadaEm);
+  return 'Nenhuma gerada';
+}
+function _admRegistrar(acao, u, detalhe) {
+  try {
+    if (window._fb && window._fb.admRegistrarAcao) {
+      window._fb.admRegistrarAcao(acao, u && u.uid, u ? _admNome(u) : '', detalhe || '');
+    }
+  } catch(e) {}
+}
+function _admErroTexto(err) {
+  var st = err && err.status;
+  if (st === 429) return 'Limite diário do servidor atingido. Tente novamente após a renovação.';
+  if (st === 403 || st === 401) return 'Sem permissão. Confira a sessão ADM e as regras publicadas.';
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'Você está sem internet.';
+  return 'Falha de conexão com o servidor. Tente novamente.';
+}
+async function admCopiarId() {
+  var u = _admSelected;
+  var id = _admIdFormatado(u);
+  if (!id) { showToast('Esta conta ainda não tem ID público.'); return; }
+  try {
+    await navigator.clipboard.writeText(id.replace(' ', ''));
+    showToast('ID copiado: ' + id, 'success');
+  } catch(e) { showToast('ID: ' + id); }
+}
+function _admPublicoComunicado() {
+  var sel = document.getElementById('adm-msg-publico');
+  var publico = sel ? sel.value : 'ativos';
+  return _admCache.filter(function(u) {
+    var st = _admStatusEfetivo(u);
+    if (publico === 'pendentes') return st === 'pendente';
+    if (publico === 'todos') return st !== 'banido';
+    return st === 'ativo';
+  });
+}
+function admAtualizarDestinoComunicado() {
+  var dest = document.getElementById('adm-msg-destino');
+  if (!dest) return;
+  var sel = document.getElementById('adm-msg-publico');
+  var rotulos = { ativos: 'usuários ativos', pendentes: 'usuários pendentes', todos: 'usuários (exceto banidos)' };
+  var n = _admPublicoComunicado().length;
+  dest.textContent = _admCache.length
+    ? n + ' ' + (rotulos[sel ? sel.value : 'ativos'] || 'usuários') + (_admNextPageToken ? ' carregados (há mais páginas)' : '')
+    : 'Carregue os usuários primeiro';
+}
 
 async function admInicializar() {
-  var tabs = document.getElementById('admin-tabs');
-  if (tabs) tabs.style.display = 'none';
   var menuAdmin = document.getElementById('menu-item-admin');
   if (menuAdmin) menuAdmin.style.display = 'none';
+  if (!document._admEscapeReady) {
+    document._admEscapeReady = true;
+    document.addEventListener('keydown', function(e) {
+      if (e.key !== 'Escape') return;
+      var msg = document.getElementById('_admMsgOverlay');
+      if (msg) { _admMsgFechar(); return; }
+      var acao = document.getElementById('modal-adm-acao');
+      if (acao && acao.style.display === 'flex') { admFecharAcao(); return; }
+      var painel = document.getElementById('admin-painel');
+      if (painel && painel.style.display === 'flex') adminMostrarAba('app');
+    });
+  }
   if (!(await _adminAutorizado())) {
     var painel = document.getElementById('admin-painel');
     if (painel) painel.style.display = 'none';
@@ -26212,169 +26335,66 @@ function admNavSel(id) {
   });
   var lista = document.getElementById('adm-user-list');
   if (lista) lista.style.paddingBottom = subs.indexOf(id) >= 0 ? '250px' : '80px';
-  if (id === 'msg') {
-    var total = Array.isArray(_admCache) ? _admCache.filter(function(u){ return !u.status || u.status === 'ativo'; }).length : 0;
-    var dest = document.getElementById('adm-msg-destino');
-    if (dest) dest.textContent = total ? total + ' usuários ativos' : 'Carregue os usuários primeiro';
-  }
+  if (id === 'msg') admAtualizarDestinoComunicado();
 }
-function admTabSel(id) { admNavSel(id); }
-
-// ── Mensagem global inline ────────────────────────────────────────────────────
+// ── Comunicado inline ─────────────────────────────────────────────────────────
 async function admEnviarMsgInline() {
+  if (_admEnviandoComunicado) return;
   if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
-  try {
-  var titulo = (document.getElementById('adm-msg-titulo') || {}).value || '';
-  var texto  = ((document.getElementById('adm-msg-texto') || {}).value || '').trim();
+  var tituloEl = document.getElementById('adm-msg-titulo');
+  var textoEl = document.getElementById('adm-msg-texto');
+  var btn = document.getElementById('adm-msg-enviar-btn');
+  var titulo = tituloEl ? tituloEl.value : '';
+  var texto  = textoEl ? textoEl.value.trim() : '';
   if (!texto) { showToast('Digite uma mensagem.'); return; }
   if (!window._fb) { showToast('Firebase indisponível.'); return; }
-  var alvo = Array.isArray(_admCache) ? _admCache.filter(function(u){ return !u.status || u.status === 'ativo'; }) : [];
-  if (!alvo.length) { showToast('Nenhum usuário ativo encontrado.'); return; }
-  if (!(await _modalConfirmar('Enviar comunicado?','O comunicado será enviado para ' + alvo.length + ' usuários ativos. Esta ação não pode ser desfeita.','Enviar',true))) return;
+  var alvo = _admPublicoComunicado();
+  if (!alvo.length) { showToast('Nenhum usuário nesse público. Carregue os usuários primeiro.'); return; }
+  var sel = document.getElementById('adm-msg-publico');
+  var rotulos = { ativos: 'usuários ativos', pendentes: 'usuários pendentes', todos: 'usuários (exceto banidos)' };
+  var rotulo = rotulos[sel ? sel.value : 'ativos'] || 'usuários';
+  if (!(await _modalConfirmar('Enviar comunicado?','O comunicado será enviado para ' + alvo.length + ' ' + rotulo + '. Esta ação não pode ser desfeita.','Enviar',true))) return;
 
+  _admEnviandoComunicado = true;
+  if (btn) { btn.disabled = true; btn.textContent = 'Enviando…'; }
   var prog  = document.getElementById('adm-msg-prog');
   var doneEl= document.getElementById('adm-msg-done');
   var totEl = document.getElementById('adm-msg-total-span');
   var barEl = document.getElementById('adm-msg-bar');
-  if (prog)  { prog.style.display = 'block'; }
+  if (prog) prog.style.display = 'block';
   if (totEl) totEl.textContent = alvo.length;
+  if (doneEl) doneEl.textContent = '0';
+  if (barEl) barEl.style.width = '0%';
 
-  var dados = { tipo:'admin_msg', titulo: titulo.trim() || 'Mensagem do Administrador', desc:texto, icone:'msg', origem:'admin_global', ts:Date.now() };
-  var enviados = 0, erros = 0;
-
-  for (var i = 0; i < alvo.length; i += 5) {
-    var lote = alvo.slice(i, i + 5);
-    var res  = await Promise.all(lote.map(function(u){
-      return window._fb.enviarNotifParaUsuario(u.uid, dados).then(function(ok){ return !!ok; }).catch(function(){ return false; });
-    }));
-    res.forEach(function(ok){ if (!ok) erros++; });
-    enviados += lote.length;
-    if (doneEl) doneEl.textContent = enviados;
-    if (barEl)  barEl.style.width  = Math.round((enviados / alvo.length) * 100) + '%';
-  }
-
-  if (prog) prog.style.display = 'none';
-  document.getElementById('adm-msg-titulo').value = '';
-  document.getElementById('adm-msg-texto').value = '';
-  document.getElementById('adm-msg-counter').textContent = '0/300';
-  showToast(erros === 0 ? 'Enviada para ' + enviados + ' usuários!' : 'Enviada para ' + (enviados-erros) + '/' + enviados + ' (' + erros + ' erros)');
-
-  } catch(e) {
-    showToast('Erro ao enviar mensagem. Tente novamente.');
-  }
-}
-
-// ── Link seguro inline ────────────────────────────────────────────────────────
-function admSelVal2(v) {
-  _admNavVal2 = v;
-  ['1h','6h','24h','7d'].forEach(function(x) {
-    var b = document.getElementById('adlv-' + x);
-    if (!b) return;
-    var ativo = (x === v);
-    b.style.background = ativo ? 'rgba(251,191,36,0.12)' : 'rgba(255,255,255,0.03)';
-    b.style.borderColor= ativo ? 'rgba(251,191,36,0.3)'  : 'rgba(255,255,255,0.07)';
-    b.style.color      = ativo ? '#fbbf24'                : 'rgba(255,255,255,0.3)';
-  });
-}
-
-function admGerarCodigoAleatorio2() {
-  var chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  var cod   = '';
-  for (var i=0;i<8;i++) cod += chars[Math.floor(Math.random()*chars.length)];
-  var inp = document.getElementById('adm-link-codigo');
-  if (inp) inp.value = cod;
-}
-
-async function admGerarLinkInline() {
-  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
-  var inp = document.getElementById('adm-link-codigo');
-  var codigo = (inp ? inp.value.trim() : '');
-  if (codigo.length < 3) { showToast('Mínimo 3 caracteres no código.'); return; }
-  if (!window._fb || !window._fb.admCriarLinkSeguro) { showToast('Firebase indisponível.'); return; }
-
-  var btn = document.getElementById('adm-link-gerar-btn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Gerando…'; }
-
+  var dados = { tipo:'admin_msg', titulo: titulo.trim() || 'Mensagem do Administrador', desc:texto, icone:'msg', origem:'admin', ts:Date.now() };
+  var tentados = 0, enviados = 0, erros = 0;
   try {
-    var valMs = { '1h':3600000, '6h':21600000, '24h':86400000, '7d':604800000 };
-    var expTs = Date.now() + (valMs[_admNavVal2] || 3600000);
-    var link  = await window._fb.admCriarLinkSeguro(codigo, expTs);
-    if (!link) {
-      showToast('Links seguros estão temporariamente indisponíveis enquanto o fluxo de validação é implementado.', 'error');
-      if (btn) { btn.textContent = 'Gerar Link'; btn.disabled = false; }
-      return;
+    for (var i = 0; i < alvo.length; i += 5) {
+      var lote = alvo.slice(i, i + 5);
+      var res  = await Promise.all(lote.map(function(u){
+        return window._fb.enviarNotifParaUsuario(u.uid, dados).then(function(ok){ return !!ok; }).catch(function(){ return false; });
+      }));
+      res.forEach(function(ok){ if (ok) enviados++; else erros++; });
+      tentados += lote.length;
+      if (doneEl) doneEl.textContent = tentados;
+      if (barEl)  barEl.style.width  = Math.round((tentados / alvo.length) * 100) + '%';
     }
-
-    var res = document.getElementById('adm-link-resultado');
-    var box = document.getElementById('adm-link-box');
-    if (box) box.textContent = link;
-    if (res) res.style.display = 'block';
-    window._admLinkGerado = link;
-    if (btn) { btn.textContent = 'Gerar Novo'; btn.disabled = false; }
-  } catch(e) {
-    showToast('Erro ao gerar link.');
-    if (btn) { btn.textContent = 'Gerar Link'; btn.disabled = false; }
+  } finally {
+    _admEnviandoComunicado = false;
+    if (btn) { btn.disabled = false; btn.textContent = 'Enviar comunicado'; }
+    if (prog) prog.style.display = 'none';
   }
-}
-
-function admCopiarLink2() {
-  var link = window._admLinkGerado || (document.getElementById('adm-link-box') || {}).textContent || '';
-  if (!link) return;
-  navigator.clipboard ? navigator.clipboard.writeText(link).then(function(){ showToast('Link copiado!'); }).catch(function(){ showToast(link); }) : showToast(link);
-}
-
-function admNovoLink2() {
-  var res = document.getElementById('adm-link-resultado');
-  if (res) res.style.display = 'none';
-  var inp = document.getElementById('adm-link-codigo');
-  if (inp) inp.value = '';
-  var btn = document.getElementById('adm-link-gerar-btn');
-  if (btn) { btn.disabled = false; btn.textContent = 'Gerar Link'; }
-}
-
-// ── Liberar email inline ──────────────────────────────────────────────────────
-var _admLibUID = null;
-
-async function admLibBuscarInline() {
-  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
-  var inp = document.getElementById('adm-lib-email');
-  var email = (inp ? inp.value.trim() : '');
-  var res   = document.getElementById('adm-lib-resultado');
-  var btn   = document.getElementById('adm-lib-remover-btn');
-  _admLibUID = null;
-  if (btn) btn.style.display = 'none';
-  if (!email) { if (res) res.textContent = 'Digite um e-mail.'; return; }
-  if (!window._fb) { if (res) res.textContent = 'Firebase indisponível.'; return; }
-  if (res) res.textContent = 'Buscando…';
-  try {
-    var u = await window._fb.admBuscarPorEmail(email);
-    if (!u) { if (res) res.textContent = 'Nenhum usuário encontrado com esse e-mail.'; return; }
-    _admLibUID = u.uid;
-    var _xss = function(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); };
-    if (res) res.innerHTML = '<span style="color:#fff;font-weight:700;">' + _xss(u.nome || u.nomeUsuario || 'Sem nome') + '</span> &nbsp;<span style="color:rgba(255,255,255,0.35);">@' + _xss(u.nomeUsuario || '—') + '</span>';
-    if (btn) btn.style.display = 'block';
-  } catch(e) { if (res) res.textContent = 'Erro na busca.'; }
-}
-
-async function admLibRemoverInline() {
-  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
-  if (!_admLibUID) return;
-  var res = document.getElementById('adm-lib-resultado');
-  if (!window._fb) return;
-  if (res) res.textContent = 'Removendo…';
-  try {
-    var ok = await window._fb.admRemoverConta(_admLibUID);
-    if (ok) {
-      _admCache = _admCache.filter(function(x){ return x.uid !== _admLibUID; });
-      admAtualizarStats(); admBuscar();
-      if (res) res.textContent = 'Conta e dados da autenticação removidos com sucesso.';
-      var inp = document.getElementById('adm-lib-email');
-      if (inp) inp.value = '';
-      var btn = document.getElementById('adm-lib-remover-btn');
-      if (btn) btn.style.display = 'none';
-      _admLibUID = null;
-    } else { if (res) res.textContent = 'Não foi possível concluir a exclusão no servidor. A operação pode estar pendente; verifique o status antes de tentar novamente.'; }
-  } catch(e) { if (res) res.textContent = 'Erro: ' + e.message; }
+  _admRegistrar('comunicado', null, enviados + '/' + alvo.length + ' para ' + rotulo);
+  if (erros === 0) {
+    if (tituloEl) tituloEl.value = '';
+    if (textoEl) textoEl.value = '';
+    var counter = document.getElementById('adm-msg-counter');
+    if (counter) counter.textContent = '0/300';
+    showToast('Comunicado enviado para ' + enviados + ' usuários!', 'success');
+  } else {
+    // Texto preservado para tentar de novo sem redigitar.
+    showToast('Enviado para ' + enviados + '/' + alvo.length + ' (' + erros + ' erros). O texto foi mantido.', 'error');
+  }
 }
 
 async function adminMostrarAba(aba) {
@@ -26382,22 +26402,148 @@ async function adminMostrarAba(aba) {
   if (aba === 'painel') {
     if (!(await _adminAutorizado())) {
       if (painel) painel.style.display = 'none';
-      var tabs = document.getElementById('admin-tabs');
-      if (tabs) tabs.style.display = 'none';
       showToast('Acesso administrativo não autorizado.', 'error');
       return false;
     }
     if (painel) painel.style.display = 'flex';
-    admTabSel('usuarios');
+    admNavSel('usuarios');
     var agora = Date.now();
     if (!_admCache.length || !_admLastLoad || (agora - _admLastLoad) > 60000) {
-      _admLastLoad = agora;
       admCarregar();
     }
     return true;
   }
   if (painel) painel.style.display = 'none';
   return true;
+}
+
+// ── Manutenção: diagnóstico, exportação, chat, cache e registro ──────────────
+async function admDiagnostico() {
+  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
+  var linhas = [
+    'Claim ADM no token: confirmada',
+    'UID da sessão: ' + (window._fb && window._fb.sessaoUid ? window._fb.sessaoUid() : '—'),
+    'Internet: ' + (navigator.onLine === false ? 'offline' : 'online'),
+    'Usuários carregados: ' + _admCache.length + (_admNextPageToken ? ' (há mais páginas)' : ''),
+    'Última carga: ' + (_admLastLoad ? new Date(_admLastLoad).toLocaleTimeString('pt-BR') : 'nunca nesta sessão'),
+    'Pendentes carregados: ' + _admCache.filter(function(u){ return _admStatusEfetivo(u) === 'pendente'; }).length
+  ];
+  var overlay = document.createElement('div');
+  overlay.style.cssText = _overlayBg();
+  overlay.style.zIndex = '100000002';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', 'Diagnóstico do administrador');
+  var box = document.createElement('div');
+  box.style.cssText = _boxBg('padding:22px 18px;width:100%;max-width:420px;display:flex;flex-direction:column;gap:12px;');
+  var titulo = document.createElement('div');
+  titulo.textContent = 'Diagnóstico do ADM';
+  titulo.style.cssText = 'font-size:16px;font-weight:900;color:#fff;';
+  var corpo = document.createElement('div');
+  corpo.style.cssText = 'font-size:12px;line-height:1.8;color:rgba(255,255,255,.72);overflow-wrap:anywhere;';
+  linhas.forEach(function(l) {
+    var div = document.createElement('div');
+    div.textContent = l;
+    corpo.appendChild(div);
+  });
+  var fechar = document.createElement('button');
+  fechar.type = 'button';
+  fechar.textContent = 'Fechar';
+  fechar.style.cssText = 'min-height:44px;padding:12px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);color:#fff;font-weight:800;cursor:pointer;';
+  fechar.onclick = function(){ overlay.remove(); };
+  overlay.addEventListener('click', function(e){ if (e.target === overlay) overlay.remove(); });
+  box.appendChild(titulo); box.appendChild(corpo); box.appendChild(fechar);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  fechar.focus();
+}
+
+async function admExportarLista() {
+  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
+  if (!_admCache.length) { showToast('Carregue os usuários primeiro.'); return; }
+  var esc = function(v){ return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
+  var linhas = [['Nome','Instrumento','Status','ID','Cadastro','Chave'].join(';')];
+  _admCache.forEach(function(u) {
+    linhas.push([esc(_admNome(u)), esc(u.instrumento || ''), esc(_admStatusEfetivo(u)),
+      esc(_admIdFormatado(u)), esc(_admData(u.criadoEm)), esc(_admChaveEstado(u))].join(';'));
+  });
+  var blob = new Blob(['\ufeff' + linhas.join('\n')], { type: 'text/csv;charset=utf-8' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = 'map-music-usuarios.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+  _admRegistrar('exportar_lista', null, _admCache.length + ' usuários');
+  showToast('Lista exportada com ' + _admCache.length + ' usuários (sem e-mails).', 'success');
+}
+
+async function admAbrirChatModeracao() {
+  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
+  adminMostrarAba('app');
+  if (typeof abrirChatGlobal === 'function') abrirChatGlobal();
+  showToast('Chat Global: pressione uma mensagem para excluir como ADM.');
+}
+
+async function admLimparCachePainel() {
+  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
+  _admCache = [];
+  _admSelected = null;
+  _admNextPageToken = null;
+  _admLastLoad = 0;
+  admAtualizarStats();
+  admAtualizarDestinoComunicado();
+  showToast('Cache do painel limpo. Recarregando usuários…');
+  await admCarregar();
+}
+
+async function admVerRegistroAcoes() {
+  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
+  var overlay = document.createElement('div');
+  overlay.style.cssText = _overlayBg();
+  overlay.style.zIndex = '100000002';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', 'Registro de ações administrativas');
+  var box = document.createElement('div');
+  box.style.cssText = _boxBg('padding:22px 18px;width:100%;max-width:460px;max-height:86dvh;display:flex;flex-direction:column;gap:12px;');
+  var titulo = document.createElement('div');
+  titulo.textContent = 'Registro de ações';
+  titulo.style.cssText = 'font-size:16px;font-weight:900;color:#fff;';
+  var corpo = document.createElement('div');
+  corpo.style.cssText = 'font-size:12px;line-height:1.6;color:rgba(255,255,255,.72);overflow-y:auto;';
+  corpo.textContent = 'Carregando…';
+  var fechar = document.createElement('button');
+  fechar.type = 'button';
+  fechar.textContent = 'Fechar';
+  fechar.style.cssText = 'min-height:44px;padding:12px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);color:#fff;font-weight:800;cursor:pointer;';
+  fechar.onclick = function(){ overlay.remove(); };
+  overlay.addEventListener('click', function(e){ if (e.target === overlay) overlay.remove(); });
+  box.appendChild(titulo); box.appendChild(corpo); box.appendChild(fechar);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  fechar.focus();
+  try {
+    var acoes = await window._fb.admListarAcoes(30);
+    corpo.textContent = '';
+    if (!acoes.length) {
+      corpo.textContent = 'Nenhuma ação registrada ainda. Se as regras novas ainda não foram republicadas, o registro começa a valer depois da republicação.';
+      return;
+    }
+    acoes.forEach(function(a) {
+      var div = document.createElement('div');
+      div.style.cssText = 'padding:8px 0;border-bottom:1px solid rgba(255,255,255,.07);';
+      var quando = a.criadoEm ? new Date(a.criadoEm).toLocaleString('pt-BR') : '';
+      div.textContent = quando + ' · ' + (a.acao || 'ação') +
+        (a.alvoNome ? ' · ' + a.alvoNome : '') + (a.detalhe ? ' · ' + a.detalhe : '');
+      corpo.appendChild(div);
+    });
+  } catch(e) {
+    corpo.textContent = 'Não foi possível ler o registro. ' + _admErroTexto(e) +
+      ' Se as regras novas ainda não foram republicadas, republique para o registro valer no servidor.';
+  }
 }
 
 async function admMigrarNomesLegados() {
@@ -26415,6 +26561,7 @@ async function admMigrarNomesLegados() {
   try {
     var resultado = await window._fb.migrarNomesUsuariosLegados(200);
     if (resultado && resultado.ok) {
+      _admRegistrar('proteger_nomes', null, resultado.criados + ' novos');
       showToast('Proteção concluída: ' + resultado.criados + ' novos, ' + resultado.existentes + ' já protegidos; ' + resultado.ignorados + ' ignorados.', 'success');
     } else {
       var mensagens = {
@@ -26433,11 +26580,12 @@ async function admMigrarNomesLegados() {
   } catch(e) {
     showToast('Falha ao proteger os nomes. Nenhuma alteração de perfil foi feita.', 'error');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'Proteger nomes'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Proteger nomes cadastrados'; }
   }
 }
 
 async function admCarregar() {
+  if (_admCarregando) return;
   if (!(await _adminAutorizado())) {
     var painelNegado = document.getElementById('admin-painel');
     if (painelNegado) painelNegado.style.display = 'none';
@@ -26445,71 +26593,116 @@ async function admCarregar() {
   }
   var list = document.getElementById('adm-user-list');
   var btn  = document.getElementById('adm-reload-btn');
-  if (list) list.innerHTML =
-    '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 20px;gap:12px;">'
-  + '<div style="width:28px;height:28px;border:3px solid rgba(10,158,110,0.2);border-top-color:#0A9E6E;border-radius:50%;animation:spinAdm 0.7s linear infinite;" class="mm-spinner"></div>'
-  + '<div style="color:rgba(255,255,255,0.25);font-size:12px;">Buscando usuários...</div>'
-  + '</div>';
+  if (list && !_admCache.length) {
+    list.textContent = '';
+    var carregando = document.createElement('div');
+    carregando.style.cssText = 'text-align:center;padding:60px 20px;color:rgba(255,255,255,0.35);font-size:13px;';
+    carregando.textContent = 'Buscando usuários…';
+    list.appendChild(carregando);
+  }
   if (btn) { btn.disabled = true; btn.style.opacity = '0.4'; }
-  if (!window._fb || !window._fb.listarTodosUsuarios) {
-    if (list) list.innerHTML = '<div style="text-align:center;padding:60px 20px;color:#ff5555;font-size:12px;">Firebase indisponível</div>';
+  if (!window._fb || !window._fb.admListarUsuariosPagina) {
+    if (list) list.textContent = 'Firebase indisponível';
     if (btn) { btn.disabled = false; btn.style.opacity = ''; }
     return;
   }
-  var t0 = Date.now();
+  _admCarregando = true;
   try {
-    var users = await window._fb.listarTodosUsuarios(200);
-    var elapsed = Date.now() - t0;
-    _admCache = Array.isArray(users) ? users.map(function(u) {
-      if (u && _statusAcessoEfetivo(u) === 'pendente' && (u.status || 'ativo') === 'ativo') {
-        return Object.assign({}, u, { status: 'pendente' });
-      }
-      return u;
-    }) : [];
+    var pagina = await window._fb.admListarUsuariosPagina(_ADM_PAGINA, null);
+    _admCache = (pagina.usuarios || []).map(function(u) {
+      return Object.assign({}, u, { status: _admStatusEfetivo(u) });
+    });
+    _admNextPageToken = pagina.nextPageToken || null;
+    _admLastLoad = Date.now();
     admAtualizarStats();
-    if (!_admCache.length) {
-      if (list) list.innerHTML = '<div style="text-align:center;padding:60px 20px;color:rgba(255,255,255,0.2);font-size:13px;">Nenhum usuário cadastrado</div>';
-    } else {
-      admBuscar(); // reaplica busca/filtro ativos, em vez de mostrar todos de novo
-    }
-    if (typeof showToast === 'function' && elapsed > 2000) showToast(_admCache.length + ' usuários em ' + (elapsed/1000).toFixed(1) + 's');
-    if (_admCache.length >= 200 && typeof showToast === 'function') showToast('Mostrando os 200 mais recentes — pode haver mais usuários. Use a busca para achar alguém específico.');
+    admAtualizarDestinoComunicado();
+    admBuscar();
+    if (_admNextPageToken) showToast('Mostrando os primeiros ' + _admCache.length + ' usuários. Use “Carregar mais” para continuar.');
   } catch(err) {
-    var emsg = (err && err.message) || String(err);
-    if (list) list.innerHTML = '<div style="text-align:center;padding:40px 20px;display:flex;flex-direction:column;gap:8px;">'
-      + '<div style="color:#ff5555;font-size:12px;">Erro ao carregar</div>'
-      + '<div style="color:rgba(255,255,255,0.2);font-size:10px;">' + emsg + '</div>'
-      + '<button onclick="admCarregar()" style="margin-top:8px;padding:10px 20px;border-radius:10px;background:rgba(10,158,110,0.1);border:1px solid rgba(10,158,110,0.25);color:#0A9E6E;font-size:11px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;">Tentar novamente</button>'
-      + '</div>';
+    if (list) {
+      list.textContent = '';
+      var box = document.createElement('div');
+      box.style.cssText = 'text-align:center;padding:40px 20px;display:flex;flex-direction:column;gap:10px;align-items:center;';
+      var titulo = document.createElement('div');
+      titulo.style.cssText = 'color:#ff858d;font-size:14px;font-weight:800;';
+      titulo.textContent = 'Erro ao carregar usuários';
+      var detalhe = document.createElement('div');
+      detalhe.style.cssText = 'color:rgba(255,255,255,0.45);font-size:12px;line-height:1.5;';
+      detalhe.textContent = _admErroTexto(err);
+      var tentar = document.createElement('button');
+      tentar.type = 'button';
+      tentar.textContent = 'Tentar novamente';
+      tentar.style.cssText = 'min-height:44px;padding:10px 20px;border-radius:10px;background:rgba(10,158,110,0.1);border:1px solid rgba(10,158,110,0.25);color:#0A9E6E;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;';
+      tentar.onclick = function(){ admCarregar(); };
+      box.appendChild(titulo); box.appendChild(detalhe); box.appendChild(tentar);
+      list.appendChild(box);
+    }
   } finally {
+    _admCarregando = false;
     if (btn) { btn.disabled = false; btn.style.opacity = ''; }
+  }
+}
+
+async function admCarregarMais() {
+  if (_admCarregando || !_admNextPageToken) return;
+  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
+  _admCarregando = true;
+  try {
+    var pagina = await window._fb.admListarUsuariosPagina(_ADM_PAGINA, _admNextPageToken);
+    var vistos = {};
+    _admCache.forEach(function(u){ vistos[u.uid] = true; });
+    (pagina.usuarios || []).forEach(function(u) {
+      if (!vistos[u.uid]) _admCache.push(Object.assign({}, u, { status: _admStatusEfetivo(u) }));
+    });
+    _admNextPageToken = pagina.nextPageToken || null;
+    _admLastLoad = Date.now();
+    admAtualizarStats();
+    admAtualizarDestinoComunicado();
+    admBuscar();
+    showToast(_admCache.length + ' usuários carregados' + (_admNextPageToken ? ' — ainda há mais.' : ' — lista completa.'), 'success');
+  } catch(err) {
+    showToast('Não foi possível carregar mais. ' + _admErroTexto(err), 'error');
+  } finally {
+    _admCarregando = false;
   }
 }
 
 function admBuscar() {
   var termo  = (document.getElementById('adm-search') ? document.getElementById('adm-search').value : '').toLowerCase().trim();
+  var termoDigitos = termo.replace(/\D/g, '');
   var filtro = document.getElementById('adm-filtro') ? document.getElementById('adm-filtro').value : 'todos';
+  var ordenar = document.getElementById('adm-ordenar') ? document.getElementById('adm-ordenar').value : 'pendentes';
   var lista  = _admCache.filter(function(u) {
     if (termo) {
-      var haystack = [(u.nome||''), (u.nomeUsuario||''), (u.email||''), (u.instrumento||'')].join(' ').toLowerCase();
-      if (!haystack.includes(termo)) return false;
+      var haystack = [_admNome(u), (u.instrumento || ''), _admIdFormatado(u)].join(' ').toLowerCase();
+      var idDigitos = String(u.profileId || '').replace(/\D/g, '');
+      if (!haystack.includes(termo) && !(termoDigitos && idDigitos.includes(termoDigitos))) return false;
     }
-    if (filtro === 'ativos')     return !u.status || u.status === 'ativo';
-    if (filtro === 'pendentes')  return _statusAcessoEfetivo(u) === 'pendente';
-    if (filtro === 'bloqueados') return u.status === 'bloqueado';
-    if (filtro === 'banidos')    return u.status === 'banido';
+    var st = _admStatusEfetivo(u);
+    if (filtro === 'ativos')     return st === 'ativo';
+    if (filtro === 'pendentes')  return st === 'pendente';
+    if (filtro === 'bloqueados') return st === 'bloqueado';
+    if (filtro === 'banidos')    return st === 'banido';
     return true;
+  });
+  var peso = { pendente: 0, bloqueado: 1, banido: 2, ativo: 3 };
+  lista.sort(function(a, b) {
+    if (ordenar === 'nome') return _admNome(a).localeCompare(_admNome(b), 'pt-BR');
+    if (ordenar === 'recentes') return (Number(b.criadoEm) || 0) - (Number(a.criadoEm) || 0);
+    var pa = peso[_admStatusEfetivo(a)], pb = peso[_admStatusEfetivo(b)];
+    if (pa !== pb) return pa - pb;
+    return _admNome(a).localeCompare(_admNome(b), 'pt-BR');
   });
   admRenderizar(lista);
 }
 
 function admAtualizarStats() {
   var total = _admCache.length;
-  var pendentes = _admCache.filter(function(u){ return u.status === 'pendente'; }).length;
-  var ativos = _admCache.filter(function(u){ return !u.status || u.status === 'ativo'; }).length;
-  var restritos = _admCache.filter(function(u){ return u.status === 'bloqueado' || u.status === 'banido'; }).length;
+  var pendentes = _admCache.filter(function(u){ return _admStatusEfetivo(u) === 'pendente'; }).length;
+  var ativos = _admCache.filter(function(u){ return _admStatusEfetivo(u) === 'ativo'; }).length;
+  var restritos = _admCache.filter(function(u){ var st = _admStatusEfetivo(u); return st === 'bloqueado' || st === 'banido'; }).length;
   var el = function(id){ return document.getElementById(id); };
-  if (el('adm-stat-total')) el('adm-stat-total').textContent = total >= 200 ? '200+' : total;
+  if (el('adm-stat-total')) el('adm-stat-total').textContent = _admNextPageToken ? total + '+' : total;
   if (el('adm-stat-ativos')) el('adm-stat-ativos').textContent = ativos;
   if (el('adm-stat-pendentes')) el('adm-stat-pendentes').textContent = pendentes;
   if (el('adm-stat-restritos')) el('adm-stat-restritos').textContent = restritos;
@@ -26518,84 +26711,181 @@ function admAtualizarStats() {
 function admRenderizar(lista) {
   var list = document.getElementById('adm-user-list');
   if (!list) return;
-  if (!lista || !lista.length) {
-    list.innerHTML = '<div style="text-align:center;padding:60px 20px;color:rgba(255,255,255,0.18);font-size:13px;">Nenhum resultado</div>';
-    return;
-  }
-
   list.classList.add('adm-user-list-cards');
-  list.innerHTML = '';
-
-  lista.forEach(function(u) {
-    var status = u.status || 'ativo';
-    var nome = String(u.nome || u.nomeUsuario || 'Sem nome');
-    var inicial = nome.charAt(0).toUpperCase();
-    var dataCad = u.criadoEm ? new Date(u.criadoEm).toLocaleDateString('pt-BR') : '';
-    var scfg = {
-      ativo:     { bg:'rgba(10,158,110,0.12)', color:'#0A9E6E', label:'ATIVO' },
-      pendente:  { bg:'rgba(251,191,36,0.12)', color:'#fbbf24', label:'PENDENTE' },
-      bloqueado: { bg:'rgba(255,170,0,0.12)', color:'#ffaa00', label:'BLOQUEADO' },
-      banido:    { bg:'rgba(255,60,60,0.12)', color:'#ff4444', label:'BANIDO' }
-    };
-    var sc = scfg[status] || scfg.ativo;
+  list.textContent = '';
+  if (!lista || !lista.length) {
+    var vazio = document.createElement('div');
+    vazio.style.cssText = 'text-align:center;padding:60px 20px;color:rgba(255,255,255,0.35);font-size:13px;line-height:1.6;';
+    vazio.textContent = _admCache.length
+      ? 'Nenhum resultado para essa busca/filtro nos usuários carregados.'
+      : 'Nenhum usuário carregado ainda.';
+    list.appendChild(vazio);
+  }
+  var scfg = {
+    ativo:     { bg:'rgba(10,158,110,0.12)', color:'#0A9E6E', label:'ATIVO' },
+    pendente:  { bg:'rgba(251,191,36,0.12)', color:'#fbbf24', label:'PENDENTE' },
+    bloqueado: { bg:'rgba(255,170,0,0.12)', color:'#ffaa00', label:'BLOQUEADO' },
+    banido:    { bg:'rgba(255,60,60,0.12)', color:'#ff4444', label:'BANIDO' }
+  };
+  (lista || []).forEach(function(u) {
+    var status = _admStatusEfetivo(u);
+    var nome = _admNome(u);
+    var sc = scfg[status] || scfg.pendente;
     var card = document.createElement('button');
     card.type = 'button';
     card.className = 'adm-user-card';
     card.setAttribute('aria-label', 'Abrir ações de ' + nome);
     card.addEventListener('click', function(){ admAbrirAcao(u); });
 
-    var safe = function(v) {
-      return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-    };
+    var avatar = document.createElement('span');
+    avatar.className = 'adm-user-avatar';
+    var foto = _admFotoSegura(u);
+    if (foto) {
+      var img = document.createElement('img');
+      img.src = foto;
+      img.alt = '';
+      img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;';
+      img.onerror = function(){ avatar.textContent = nome.charAt(0).toUpperCase(); };
+      avatar.appendChild(img);
+    } else {
+      avatar.textContent = nome.charAt(0).toUpperCase();
+    }
 
-    card.innerHTML =
-      '<span class="adm-user-avatar">' + safe(inicial) + '</span>'
-    + '<span class="adm-user-info">'
-    +   '<span class="adm-user-name">' + safe(nome) + '</span>'
-    +   '<span class="adm-user-line">' + safe(nome) + (u.instrumento ? ' · ' + safe(u.instrumento) : '') + '</span>'
-    +   '<span class="adm-user-line adm-user-nome-cadastro">' + safe(nome) + (dataCad ? ' · Cadastro: ' + safe(dataCad) : '') + '</span>'
-    + '</span>'
-    + '<span class="adm-user-side">'
-    +   '<span class="adm-user-status" style="background:' + sc.bg + ';color:' + sc.color + ';">' + sc.label + '</span>'
-    +   '<svg class="adm-user-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>'
-    + '</span>';
+    var info = document.createElement('span');
+    info.className = 'adm-user-info';
+    var nomeEl = document.createElement('span');
+    nomeEl.className = 'adm-user-name';
+    nomeEl.textContent = nome;
+    var linha = document.createElement('span');
+    linha.className = 'adm-user-line';
+    var partes = [];
+    if (u.instrumento) partes.push('Instrumento: ' + u.instrumento);
+    var idFmt = _admIdFormatado(u);
+    if (idFmt) partes.push('ID ' + idFmt);
+    linha.textContent = partes.join(' · ') || 'Instrumento não informado';
+    var linha2 = document.createElement('span');
+    linha2.className = 'adm-user-line adm-user-nome-cadastro';
+    var cadastro = _admData(u.criadoEm);
+    linha2.textContent = cadastro ? 'Cadastro: ' + cadastro : 'Cadastro sem data registrada';
+    info.appendChild(nomeEl); info.appendChild(linha); info.appendChild(linha2);
 
+    var side = document.createElement('span');
+    side.className = 'adm-user-side';
+    var badge = document.createElement('span');
+    badge.className = 'adm-user-status';
+    badge.style.background = sc.bg;
+    badge.style.color = sc.color;
+    badge.textContent = sc.label;
+    side.appendChild(badge);
+
+    card.appendChild(avatar); card.appendChild(info); card.appendChild(side);
     list.appendChild(card);
   });
+  if (_admNextPageToken) {
+    var mais = document.createElement('button');
+    mais.type = 'button';
+    mais.textContent = 'Carregar mais usuários';
+    mais.style.cssText = 'min-height:48px;width:100%;padding:12px;border-radius:12px;background:rgba(10,158,110,0.10);border:1px solid rgba(10,158,110,0.3);color:#0A9E6E;font-size:13px;font-weight:900;cursor:pointer;font-family:inherit;';
+    mais.onclick = function(){ admCarregarMais(); };
+    list.appendChild(mais);
+  }
 }
 function admAbrirAcao(u) {
   _admSelected = u;
-  var status = u.status || 'ativo';
+  var status = _admStatusEfetivo(u);
   var el = function(id){ return document.getElementById(id); };
-  var nomeAdm = u.nome || u.nomeUsuario || 'Sem nome';
-  if (el('adm-acao-avatar')) el('adm-acao-avatar').textContent = nomeAdm.charAt(0).toUpperCase();
-  if (el('adm-acao-nome'))   el('adm-acao-nome').textContent   = nomeAdm;
-  if (el('adm-acao-sub'))    el('adm-acao-sub').textContent    = nomeAdm + (u.instrumento ? ' · ' + u.instrumento : '');
+  var nomeAdm = _admNome(u);
+  var avatar = el('adm-acao-avatar');
+  if (avatar) {
+    avatar.textContent = '';
+    var foto = _admFotoSegura(u);
+    if (foto) {
+      var img = document.createElement('img');
+      img.src = foto;
+      img.alt = '';
+      img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;';
+      img.onerror = function(){ avatar.textContent = nomeAdm.charAt(0).toUpperCase(); };
+      avatar.appendChild(img);
+    } else {
+      avatar.textContent = nomeAdm.charAt(0).toUpperCase();
+    }
+  }
+  if (el('adm-acao-nome')) el('adm-acao-nome').textContent = nomeAdm;
+  if (el('adm-acao-sub')) {
+    el('adm-acao-sub').textContent = (u.instrumento ? 'Instrumento: ' + u.instrumento : 'Instrumento não informado');
+  }
   var scfg = {
     ativo:     { bg:'rgba(10,158,110,0.15)',  color:'#0A9E6E', label:'Ativo'     },
     pendente:  { bg:'rgba(251,191,36,0.15)',  color:'#fbbf24', label:'Pendente'  },
     bloqueado: { bg:'rgba(255,170,0,0.15)',   color:'#ffaa00', label:'Bloqueado' },
     banido:    { bg:'rgba(255,60,60,0.15)',   color:'#ff4444', label:'Banido'    }
   };
-  var sc = scfg[status] || scfg.ativo;
+  var sc = scfg[status] || scfg.pendente;
   var badge = el('adm-acao-badge');
-  if (badge) { badge.textContent = sc.label; badge.style.cssText = 'font-size:9px;font-weight:900;padding:4px 10px;border-radius:12px;letter-spacing:0.5px;flex-shrink:0;background:'+sc.bg+';color:'+sc.color+';'; }
+  if (badge) { badge.textContent = sc.label; badge.style.cssText = 'font-size:10px;font-weight:900;padding:5px 10px;border-radius:12px;letter-spacing:0.5px;flex-shrink:0;background:'+sc.bg+';color:'+sc.color+';'; }
 
+  var detalhe = el('adm-acao-detalhe');
+  if (detalhe) {
+    detalhe.textContent = '';
+    var linhas = [
+      ['ID', _admIdFormatado(u) || 'não registrado'],
+      ['Cadastro', _admData(u.criadoEm) || 'sem data registrada'],
+      ['Status desde', _admData(u.statusEm) || '—'],
+      ['Chave', _admChaveEstado(u)]
+    ];
+    linhas.forEach(function(par) {
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;gap:14px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:12px;';
+      var k = document.createElement('span');
+      k.style.cssText = 'color:rgba(255,255,255,.42);font-weight:700;';
+      k.textContent = par[0];
+      var v = document.createElement('span');
+      v.style.cssText = 'color:rgba(255,255,255,.88);text-align:right;overflow-wrap:anywhere;';
+      v.textContent = par[1];
+      row.appendChild(k); row.appendChild(v);
+      detalhe.appendChild(row);
+    });
+    var copiar = document.createElement('button');
+    copiar.type = 'button';
+    copiar.textContent = 'Copiar ID';
+    copiar.style.cssText = 'min-height:44px;width:100%;margin-top:10px;padding:10px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.12);color:#fff;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;';
+    copiar.onclick = function(){ admCopiarId(); };
+    detalhe.appendChild(copiar);
+  }
+
+  var souEu = !!(window._fb && window._fb.sessaoUid && window._fb.sessaoUid() === u.uid);
   var isPendente = status === 'pendente';
   var isBloqueado = status === 'bloqueado';
   var isBanido = status === 'banido';
-  if (el('adm-btn-liberar')) el('adm-btn-liberar').style.display = isPendente ? 'flex' : 'none';
+  var temChave = typeof u.chaveAtivacaoId === 'string' && !!u.chaveAtivacaoId;
+  if (el('adm-btn-liberar')) el('adm-btn-liberar').style.display = (!souEu && isPendente) ? 'flex' : 'none';
+  if (el('adm-btn-revogar-chave')) el('adm-btn-revogar-chave').style.display = (!souEu && isPendente && temChave) ? 'flex' : 'none';
   if (el('adm-btn-bloquear')) {
-    el('adm-btn-bloquear').style.display = isBanido ? 'none' : 'flex';
+    // Bloquear só quem tinha acesso; desbloquear também liberta o
+    // legado pendente que ficou bloqueado.
+    el('adm-btn-bloquear').style.display = (!souEu && (status === 'ativo' || isBloqueado)) ? 'flex' : 'none';
     var tituloBloqueio = el('adm-btn-bloquear-titulo');
     var subtituloBloqueio = el('adm-btn-bloquear-sub');
     if (tituloBloqueio) tituloBloqueio.textContent = isBloqueado ? 'Desbloquear usuário' : 'Bloquear usuário';
     if (subtituloBloqueio) subtituloBloqueio.textContent = isBloqueado
-      ? 'Restaura o acesso permanente já concedido'
+      ? 'Restaura o acesso já concedido, sem nova chave'
       : 'Bloqueia o acesso até o administrador desbloquear';
   }
-  if (el('adm-btn-renovar')) el('adm-btn-renovar').style.display = 'none';
-  if (el('adm-btn-desbloquear')) el('adm-btn-desbloquear').style.display = 'none';
+  if (el('adm-btn-banir')) {
+    el('adm-btn-banir').style.display = souEu ? 'none' : 'flex';
+    var tituloBanir = el('adm-btn-banir-titulo');
+    var subtituloBanir = el('adm-btn-banir-sub');
+    if (tituloBanir) tituloBanir.textContent = isBanido ? 'Desbanir usuário' : 'Banir usuário';
+    if (subtituloBanir) subtituloBanir.textContent = isBanido
+      ? 'Restaura a conta ao estado anterior ao banimento'
+      : 'Banimento exige confirmação forte digitando BANIR';
+  }
+  if (el('adm-btn-mensagem')) el('adm-btn-mensagem').style.display = souEu ? 'none' : 'flex';
+  var nota = el('adm-acao-nota');
+  if (nota) {
+    nota.style.display = souEu ? 'block' : 'none';
+    nota.textContent = 'Esta é a sua conta administrativa atual. Ações destrutivas sobre ela ficam desativadas.';
+  }
   var m = el('modal-adm-acao');
   if (m) m.style.display = 'flex';
 }
@@ -26649,20 +26939,25 @@ function admAbrirMensagem() {
   + '</div>'
   + '<div style="margin-bottom:10px;">'
   +   '<div style="font-size:9px;font-weight:800;letter-spacing:1.5px;color:rgba(255,255,255,0.25);text-transform:uppercase;margin-bottom:6px;">Título (opcional)</div>'
-  +   '<input id="_admMsgTitulo" placeholder="Ex: Aviso importante, Bem-vindo..." maxlength="60" style="width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.09);border-radius:11px;color:#fff;font-size:13px;padding:10px 14px;outline:none;box-sizing:border-box;font-family:inherit;" />'
+  +   '<input id="_admMsgTitulo" placeholder="Ex: Aviso importante, Bem-vindo..." maxlength="60" style="width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.09);border-radius:11px;color:#fff;font-size:16px;padding:12px 14px;min-height:44px;outline:none;box-sizing:border-box;font-family:inherit;" />'
   + '</div>'
   + '<div style="margin-bottom:16px;">'
   +   '<div style="font-size:9px;font-weight:800;letter-spacing:1.5px;color:rgba(255,255,255,0.25);text-transform:uppercase;margin-bottom:6px;">Mensagem</div>'
-  +   '<textarea id="_admMsgTexto" placeholder="Digite a mensagem aqui..." maxlength="300" rows="4" style="width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.09);border-radius:11px;color:#fff;font-size:13px;padding:10px 14px;outline:none;box-sizing:border-box;resize:none;font-family:inherit;line-height:1.5;"></textarea>'
+  +   '<textarea id="_admMsgTexto" placeholder="Digite a mensagem aqui..." maxlength="300" rows="4" style="width:100%;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.09);border-radius:11px;color:#fff;font-size:16px;padding:12px 14px;min-height:44px;outline:none;box-sizing:border-box;resize:none;font-family:inherit;line-height:1.5;"></textarea>'
   +   '<div id="_admMsgCounter" style="text-align:right;font-size:10px;color:rgba(255,255,255,0.2);margin-top:4px;">0/300</div>'
   + '</div>'
   + '<div style="display:flex;gap:10px;">'
   +   '<button onclick="_admMsgFechar()" style="flex:1;padding:13px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>'
-  +   '<button id="_admMsgEnviar" data-uid="' + u.uid + '" onclick="admEnviarMensagem(this.dataset.uid)" style="flex:2;padding:13px;border-radius:12px;background:rgba(100,149,237,0.2);border:1.5px solid rgba(100,149,237,0.4);color:cornflowerblue;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Enviar</button>'
+  +   '<button id="_admMsgEnviar" onclick="admEnviarMensagem(this.dataset.uid)" style="flex:2;padding:13px;border-radius:12px;background:rgba(100,149,237,0.2);border:1.5px solid rgba(100,149,237,0.4);color:cornflowerblue;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Enviar</button>'
   + '</div>';
 
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', 'Mensagem para ' + nome);
   overlay.appendChild(box);
   document.body.appendChild(overlay);
+  var enviarBtn = document.getElementById('_admMsgEnviar');
+  if (enviarBtn) enviarBtn.dataset.uid = u.uid;
 
   var textarea = document.getElementById('_admMsgTexto');
   var counter  = document.getElementById('_admMsgCounter');
@@ -26674,13 +26969,13 @@ function admAbrirMensagem() {
 }
 
 async function admEnviarMensagem(uid) {
+  if (!(await _adminAutorizado())) { showToast('Acesso administrativo não autorizado.', 'error'); return; }
   var titulo = ((document.getElementById('_admMsgTitulo') || {}).value || '').trim();
   var texto  = ((document.getElementById('_admMsgTexto')  || {}).value || '').trim();
   var btn    = document.getElementById('_admMsgEnviar');
-
   if (!texto) { showToast('Digite uma mensagem.'); return; }
+  if (btn && btn.disabled) return;
   if (btn) { btn.disabled = true; btn.textContent = 'Enviando...'; }
-
   try {
     var ok = await window._fb.enviarNotifParaUsuario(uid, {
       tipo:   'admin_msg',
@@ -26690,11 +26985,14 @@ async function admEnviarMensagem(uid) {
       origem: 'admin',
       ts:     Date.now()
     });
+    if (!ok) throw new Error('O servidor não confirmou o envio.');
+    _admRegistrar('mensagem_individual', _admSelected, titulo || 'Mensagem do Administrador');
     _admMsgFechar();
-    if (typeof admFecharAcao === 'function') admFecharAcao();
-    showToast(ok ? 'Mensagem enviada!' : 'Erro ao enviar. Verifique o Firebase.');
+    admFecharAcao();
+    showToast('Mensagem enviada!', 'success');
   } catch(e) {
-    showToast('Erro: ' + (e.message || 'desconhecido'));
+    // Mantém o texto digitado para tentar de novo.
+    showToast('Erro ao enviar. ' + _admErroTexto(e), 'error');
     if (btn) { btn.disabled = false; btn.textContent = 'Enviar'; }
   }
 }
@@ -26755,6 +27053,7 @@ function admAbrirGerarChave() {
         }
       };
       u.chaveAtivacaoId = 'gerada';
+      _admRegistrar('gerar_chave', u, '');
       showToast('Chave criada. Copie e envie ao usuário.', 'success');
     } catch(e) {
       erro.textContent = e && e.message ? e.message : 'Falha ao gerar a chave.';
@@ -26767,178 +27066,116 @@ function admAbrirGerarChave() {
 function admAcao(tipo) {
   var u = _admSelected;
   if (!u || !u.uid) return;
-  if (tipo === 'liberar') {
-    admAbrirGerarChave();
-    return;
-  }
-  if (tipo === 'alternar-bloqueio') {
-    tipo = u.status === 'bloqueado' ? 'desbloquear' : 'bloquear';
-  }
-  if (['bloquear', 'desbloquear'].indexOf(tipo) === -1) {
+  if (tipo === 'liberar') { admAbrirGerarChave(); return; }
+  var status = _admStatusEfetivo(u);
+  if (tipo === 'alternar-bloqueio') tipo = status === 'bloqueado' ? 'desbloquear' : 'bloquear';
+  if (tipo === 'alternar-banimento') tipo = status === 'banido' ? 'desbanir' : 'banir';
+  if (['bloquear', 'desbloquear', 'banir', 'desbanir', 'revogar-chave'].indexOf(tipo) === -1) {
     showToast('Ação administrativa indisponível.', 'error');
     return;
   }
-  if (tipo === 'desbloquear' && u.status !== 'bloqueado') {
-    showToast('Somente uma conta bloqueada pode ser desbloqueada.', 'error');
-    return;
-  }
-  var nomeU = '@' + (u.nomeUsuario || u.nome || 'usuario');
+  var resgatou = typeof u.chaveResgatadaId === 'string' && /^[a-f0-9]{64}$/.test(u.chaveResgatadaId);
+  var nomeU = _admNome(u);
   var cfg = {
-    bloquear: { titulo: 'Bloquear usuário', msg: 'Bloquear ' + nomeU + '? O acesso ficará impedido até o administrador desbloquear.', cor: '#ffaa00' },
-    desbloquear: { titulo: 'Desbloquear usuário', msg: 'Restaurar o acesso permanente de ' + nomeU + '? Nenhuma nova chave será criada.', cor: '#0A9E6E' }
+    bloquear: { titulo: 'Bloquear usuário', msg: 'Bloquear ' + nomeU + '? O acesso ficará impedido até o administrador desbloquear.', cor: '#ffaa00', novoStatus: 'bloqueado', registro: 'bloquear' },
+    desbloquear: { titulo: 'Desbloquear usuário', msg: resgatou
+      ? 'Restaurar o acesso permanente de ' + nomeU + '? Nenhuma nova chave será criada.'
+      : 'Desbloquear ' + nomeU + '? A conta volta a pendente e precisará resgatar uma chave.', cor: '#0A9E6E', novoStatus: resgatou ? 'ativo' : 'pendente', registro: 'desbloquear' },
+    banir: { titulo: 'Banir usuário', msg: 'Banir ' + nomeU + '? A conta perde o acesso e só o administrador pode desbanir. Para confirmar, digite BANIR.', cor: '#ff4444', novoStatus: 'banido', registro: 'banir', forte: 'BANIR' },
+    desbanir: { titulo: 'Desbanir usuário', msg: resgatou
+      ? 'Desbanir ' + nomeU + ' e restaurar o acesso permanente?'
+      : 'Desbanir ' + nomeU + '? A conta volta a pendente e precisará resgatar uma chave.', cor: '#0A9E6E', novoStatus: resgatou ? 'ativo' : 'pendente', registro: 'desbanir' },
+    'revogar-chave': { titulo: 'Revogar chave', msg: 'Revogar a chave de ' + nomeU + '? A chave entregue deixa de funcionar na hora. Você poderá gerar outra depois.', cor: '#ffaa00', registro: 'revogar_chave' }
   };
   var c = cfg[tipo];
   var overlay = document.createElement('div');
   overlay.style.cssText = _overlayBg();
   overlay.style.zIndex = '100000001';
-  overlay.innerHTML =
-    '<div style="' + _boxBg('padding:24px 20px;width:100%;max-width:320px;display:flex;flex-direction:column;gap:14px;') + '">'
-    + '<div style="font-size:15px;font-weight:900;color:#fff;">' + c.titulo + '</div>'
-    + '<div style="font-size:13px;color:rgba(255,255,255,0.5);line-height:1.5;">' + c.msg + '</div>'
-    + '<div style="display:flex;gap:10px;margin-top:4px;">'
-    + '<button id="_adm-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;">Cancelar</button>'
-    + '<button id="_adm-confirm" style="flex:2;padding:12px;border-radius:12px;background:' + c.cor + ';border:none;color:#fff;font-size:12px;font-weight:900;">Confirmar</button>'
-    + '</div></div>';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', c.titulo);
+  var box = document.createElement('div');
+  box.style.cssText = _boxBg('padding:24px 20px;width:100%;max-width:340px;display:flex;flex-direction:column;gap:14px;');
+  var titulo = document.createElement('div');
+  titulo.style.cssText = 'font-size:16px;font-weight:900;color:#fff;';
+  titulo.textContent = c.titulo;
+  var msg = document.createElement('div');
+  msg.style.cssText = 'font-size:13px;color:rgba(255,255,255,0.62);line-height:1.55;';
+  msg.textContent = c.msg;
+  box.appendChild(titulo); box.appendChild(msg);
+  var inputForte = null;
+  if (c.forte) {
+    inputForte = document.createElement('input');
+    inputForte.type = 'text';
+    inputForte.placeholder = 'Digite ' + c.forte;
+    inputForte.setAttribute('aria-label', 'Digite ' + c.forte + ' para confirmar');
+    inputForte.autocomplete = 'off';
+    inputForte.style.cssText = 'width:100%;box-sizing:border-box;min-height:48px;background:rgba(255,255,255,.05);border:1px solid rgba(255,68,68,.4);border-radius:11px;color:#fff;font-size:16px;padding:12px 14px;outline:none;font-family:inherit;text-transform:uppercase;';
+    box.appendChild(inputForte);
+  }
+  var botoes = document.createElement('div');
+  botoes.style.cssText = 'display:flex;gap:10px;margin-top:4px;';
+  var cancelar = document.createElement('button');
+  cancelar.type = 'button';
+  cancelar.textContent = 'Cancelar';
+  cancelar.style.cssText = 'flex:1;min-height:48px;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.55);font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;';
+  var confirmar = document.createElement('button');
+  confirmar.type = 'button';
+  confirmar.textContent = 'Confirmar';
+  confirmar.style.cssText = 'flex:2;min-height:48px;padding:12px;border-radius:12px;background:' + c.cor + ';border:none;color:#fff;font-size:13px;font-weight:900;cursor:pointer;font-family:inherit;';
+  if (c.forte) {
+    confirmar.disabled = true;
+    confirmar.style.opacity = '0.45';
+    inputForte.addEventListener('input', function() {
+      var okForte = inputForte.value.trim().toUpperCase() === c.forte;
+      confirmar.disabled = !okForte;
+      confirmar.style.opacity = okForte ? '1' : '0.45';
+    });
+  }
+  botoes.appendChild(cancelar); botoes.appendChild(confirmar);
+  box.appendChild(botoes);
+  overlay.appendChild(box);
   document.body.appendChild(overlay);
-  document.getElementById('_adm-cancel').onclick = function(){ overlay.remove(); };
-  document.getElementById('_adm-confirm').onclick = async function() {
-    var btn = this;
-    if (btn.disabled) return;
-    btn.disabled = true;
-    btn.textContent = 'Processando...';
+  overlay.addEventListener('click', function(e){ if (e.target === overlay) overlay.remove(); });
+  cancelar.onclick = function(){ overlay.remove(); };
+  confirmar.onclick = async function() {
+    if (confirmar.disabled) return;
+    confirmar.disabled = true;
+    confirmar.textContent = 'Processando...';
     try {
-      var novoStatus = tipo === 'bloquear' ? 'bloqueado' : 'ativo';
-      var ok = await window._fb.admSetStatus(u.uid, novoStatus);
-      if (!ok) throw new Error('O Firestore não autorizou a alteração. Verifique as regras e a sessão ADM.');
-      await admCarregar();
+      if (!(await _adminAutorizado())) throw new Error('Acesso administrativo não autorizado.');
+      if (tipo === 'revogar-chave') {
+        await window._fb.admRevogarChave(u.uid);
+        u.chaveAtivacaoId = null;
+        u.chaveRevogadaEm = Date.now();
+      } else {
+        var ok = await window._fb.admSetStatus(u.uid, c.novoStatus);
+        if (!ok) throw new Error('O servidor não autorizou a alteração. Verifique as regras publicadas e a sessão ADM.');
+        u.status = c.novoStatus;
+        u.statusEm = Date.now();
+      }
+      _admRegistrar(c.registro, u, '');
       overlay.remove();
       admFecharAcao();
-      showToast(tipo === 'bloquear' ? 'Usuário bloqueado.' : 'Acesso permanente restaurado. Nenhuma chave nova foi criada.', 'success');
+      admAtualizarStats();
+      admAtualizarDestinoComunicado();
+      admBuscar();
+      var sucesso = {
+        bloquear: 'Usuário bloqueado.',
+        desbloquear: resgatou ? 'Acesso permanente restaurado. Nenhuma chave nova foi criada.' : 'Conta desbloqueada e de volta a pendente.',
+        banir: 'Usuário banido.',
+        desbanir: resgatou ? 'Usuário desbanido e acesso restaurado.' : 'Usuário desbanido e de volta a pendente.',
+        'revogar-chave': 'Chave revogada. A chave antiga não funciona mais.'
+      };
+      showToast(sucesso[tipo], 'success');
     } catch(e) {
-      btn.disabled = false;
-      btn.textContent = 'Tentar novamente';
+      confirmar.disabled = false;
+      confirmar.style.opacity = '1';
+      confirmar.textContent = 'Tentar novamente';
       showToast('Falha na ação administrativa: ' + (e && e.message ? e.message : 'erro desconhecido'), 'error');
     }
   };
-}
-
-// ── Abrir modal liberar email ─────────────────────────────────────────────────
-function admAbrirLiberarEmail() {
-  var overlay = document.createElement('div');
-  overlay.id = 'modal-liberar-email';
-  overlay.style.cssText = _overlayBg().replace('100020','100025');
-  overlay.innerHTML =
-    '<div style="background:#111119;border:1px solid rgba(80,200,255,0.2);border-radius:18px;padding:24px 20px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:14px;">'
-  + '<div style="font-size:15px;font-weight:900;color:#fff;">Liberar Email para Novo Cadastro</div>'
-  + '<div style="font-size:12px;color:rgba(255,255,255,0.4);line-height:1.5;">Busca o usuário pelo email e solicita a exclusão completa da conta e dos dados associados.</div>'
-  + '<input id="_lib-email-input" type="email" inputmode="email" placeholder="email@exemplo.com" style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.05);border:1px solid rgba(80,200,255,0.3);border-radius:10px;color:#fff;font-size:13px;padding:11px 14px;outline:none;font-family:inherit;">'
-  + '<div id="_lib-resultado" style="min-height:40px;font-size:12px;color:rgba(255,255,255,0.4);"></div>'
-  + '<div style="display:flex;gap:10px;">'
-  + '<button onclick="document.getElementById(\'modal-liberar-email\').remove()" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Fechar</button>'
-  + '<button onclick="admBuscarPorEmail()" style="flex:2;padding:12px;border-radius:12px;background:rgba(80,200,255,0.15);border:1px solid rgba(80,200,255,0.3);color:#50c8ff;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Buscar</button>'
-  + '</div></div>';
-  document.body.appendChild(overlay);
-  setTimeout(function(){ var el=document.getElementById('_lib-email-input'); if(el)el.focus(); }, 100);
-}
-
-async function admBuscarPorEmail() {
-  var email = (document.getElementById('_lib-email-input')?.value || '').trim().toLowerCase();
-  var res   = document.getElementById('_lib-resultado');
-  if (!email || !res) return;
-  res.innerHTML = '<span style="color:rgba(255,255,255,0.4);">Buscando...</span>';
-
-  try {
-    // Busca no cache primeiro
-    var encontrado = _admCache.find(function(u){ return (u.email||'').toLowerCase() === email; });
-    // Se não achou no cache, busca no Firestore
-    if (!encontrado) {
-      var todos = await window._fb.admListarTodos ? await window._fb.admListarTodos() : [];
-      encontrado = todos.find(function(u){ return (u.email||'').toLowerCase() === email; });
-    }
-    if (!encontrado) {
-      res.innerHTML = '<div style="background:rgba(255,170,0,0.08);border:1px solid rgba(255,170,0,0.2);border-radius:8px;padding:10px;color:#ffaa00;font-size:12px;line-height:1.5;">'
-        + 'Email não encontrado no Firestore.<br>'
-        + 'Pode já ter sido removido. Acesse:<br>'
-        + '<b>Firebase Console → Authentication → Users</b><br>e delete manualmente.</div>';
-      return;
-    }
-    res.innerHTML =
-      '<div style="background:rgba(10,158,110,0.08);border:1px solid rgba(10,158,110,0.2);border-radius:8px;padding:10px;margin-bottom:8px;font-size:12px;">'
-    + '<b style="color:#fff;">@' + (encontrado.nomeUsuario||encontrado.nome||'usuario') + '</b>'
-    + '<div style="color:rgba(255,255,255,0.4);margin-top:3px;">Status: ' + (encontrado.status||'ativo') + '</div>'
-    + '<div style="color:rgba(255,255,255,0.4);">UID: ' + encontrado.uid + '</div>'
-    + '</div>'
-    + '<div style="width:100%;padding:12px;border-radius:10px;background:rgba(255,170,0,0.08);border:1px solid rgba(255,170,0,0.2);color:rgba(255,200,80,0.9);font-size:12px;line-height:1.5;">Exclusão indisponível pelo aplicativo no plano Spark. O administrador deve usar o CLI local documentado, após prévia e backup verificado. Nenhum dado será removido por esta tela.</div>';
-  } catch(e) {
-    res.innerHTML = '<span style="color:#ff4444;">Erro: ' + _ve(e.message||String(e)) + '</span>';
-  }
-}
-
-async function admConfirmarLiberar(uid, email) {
-  try {
-
-  var res = document.getElementById('_lib-resultado');
-  if (res) res.innerHTML = '<span style="color:rgba(255,255,255,0.4);">Removendo...</span>';
-  var ok = await window._fb.admRemoverConta(uid);
-  if (ok) {
-    _admCache = _admCache.filter(function(x){ return x.uid !== uid; });
-    admAtualizarStats(); admBuscar();
-    if (res) res.innerHTML =
-      '<div style="background:rgba(10,158,110,0.1);border:1px solid rgba(10,158,110,0.3);border-radius:8px;padding:12px;font-size:12px;line-height:1.6;">'
-    + '<b style="color:#fff;">Conta e dados removidos com sucesso!</b><br><br>'
-    + ''
-    + ''
-    + ''
-    + ''
-    + ''
-    + '</div>';
-  } else {
-    if (res) res.innerHTML = '<span style="color:#ff4444;">Nada foi excluído. No plano Spark, use o procedimento administrativo pelo CLI local após verificar o backup e confirmar o UID.</span>';
-  }
-
-  } catch(e) {
-    showToast('Erro ao liberar usuário.');
-  }
-}
-
-// ── Abrir modal liberar email ─────────────────────────────────────────────────
-async function admReativarEmail() {
-  try {
-
-  var u = _admSelected;
-  if (!u) return;
-  var email = u.email || '';
-  var nome  = '@' + (u.nomeUsuario || u.nome || 'usuario');
-
-  var overlay = document.createElement('div');
-  overlay.style.cssText = _overlayBg().replace('100020','100025');
-  overlay.innerHTML =
-    '<div style="background:#111119;border:1px solid rgba(80,200,255,0.2);border-radius:18px;padding:24px 20px;width:100%;max-width:340px;display:flex;flex-direction:column;gap:14px;">'
-  + '<div style="font-size:15px;font-weight:900;color:#fff;">Orientações para remoção de conta</div>'
-  + '<div style="font-size:13px;color:rgba(255,255,255,0.5);line-height:1.6;">'
-  + 'Conta selecionada: <b style="color:#50c8ff;">' + nome + '</b><br><br>'
-  + 'Email: <b style="color:#fff;">' + (email||'não disponível') + '</b><br><br>'
-  + 'Esta tela é apenas informativa. No plano Spark, a exclusão completa precisa ser processada pelo administrador no computador, usando o procedimento local documentado, com prévia, backup verificado e confirmação do UID.'
-  + '</div>'
-  + '<div style="background:rgba(255,170,0,0.08);border:1px solid rgba(255,170,0,0.2);border-radius:10px;padding:12px;font-size:11px;color:rgba(255,200,80,0.9);line-height:1.5;">'
-  + '<b>Nenhuma alteração será feita nesta tela.</b><br>'
-  + 'Não será removido perfil, backup nem usuário do Firebase Authentication.'
-  + '</div>'
-  + '<div style="display:flex;gap:10px;margin-top:4px;">'
-  + '<button id="_re-cancel" style="flex:1;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.4);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>'
-  + '<button id="_re-confirm" style="flex:2;padding:12px;border-radius:12px;background:#50c8ff;border:none;color:#000;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;">Entendi</button>'
-  + '</div></div>';
-  document.body.appendChild(overlay);
-
-  document.getElementById('_re-cancel').onclick = function() { overlay.remove(); };
-  document.getElementById('_re-confirm').onclick = function() {
-    overlay.remove();
-    admFecharAcao();
-  };
-
-  } catch(e) {
-    showToast('Erro ao reativar e-mail.');
-  }
+  if (inputForte) setTimeout(function(){ inputForte.focus(); }, 80);
 }
 
 // ─── EXCLUIR CONTA ────────────────────────────────────────────────────────────
@@ -27266,7 +27503,7 @@ async function _fbFazerBackupAgora(btn) {
 <div id="modal-formalizar-conta" style="display:none;position:fixed;inset:0;z-index:99999999;background:rgba(0,0,0,0.88);align-items:center;justify-content:center;padding:24px;box-sizing:border-box;" onclick="if(event.target===this)fecharFormalizarConta()">
   <div style="background:#111118;border:1px solid rgba(255,200,50,0.18);border-radius:20px;padding:28px 24px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:18px;">
     <div style="display:flex;align-items:center;gap:10px;">
-      <div style="width:36px;height:36px;border-radius:10px;background:rgba(255,200,50,0.1);border:1px solid rgba(255,200,50,0.2);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+      <div aria-label="Recarregar usuários" style="width:44px;height:44px;min-width:44px;border-radius:10px;background:rgba(255,200,50,0.1);border:1px solid rgba(255,200,50,0.2);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,200,50,0.8)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg>
       </div>
       <div>
@@ -27352,7 +27589,7 @@ async function _fbFazerBackupAgora(btn) {
 
 
 <!-- PAINEL ADMIN -->
-<div id="admin-painel" style="display:none;position:fixed;inset:0;z-index:300800;background:#09090f;flex-direction:column;overflow:hidden;">
+<div id="admin-painel" role="dialog" aria-modal="true" aria-label="Administração" style="display:none;position:fixed;inset:0;z-index:300800;background:#09090f;flex-direction:column;overflow:hidden;">
 
   <!-- Header: título + stats -->
   <div style="background:#101018;border-bottom:1px solid rgba(255,255,255,0.07);padding:14px 18px;flex-shrink:0;">
@@ -27387,18 +27624,24 @@ async function _fbFazerBackupAgora(btn) {
    <div style="max-width:640px;margin:0 auto;display:flex;gap:8px;align-items:center;">
     <div style="position:relative;flex:1;">
       <svg style="position:absolute;left:11px;top:50%;transform:translateY(-50%);pointer-events:none;" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      <input id="adm-search" type="text" placeholder="Buscar por nome..."
+      <input id="adm-search" type="text" placeholder="Buscar por nome, ID ou instrumento..." aria-label="Buscar por nome, ID ou instrumento"
         oninput="admBuscar()"
-        style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;color:#fff;font-size:12px;padding:9px 12px 9px 32px;outline:none;font-family:inherit;"
+        style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;color:#fff;font-size:16px;min-height:44px;padding:9px 12px 9px 32px;outline:none;font-family:inherit;"
         onfocus="this.style.borderColor='rgba(10,158,110,0.4)'" onblur="this.style.borderColor='rgba(255,255,255,0.08)'">
     </div>
-    <select id="adm-filtro" onchange="admBuscar()"
-      style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;color:rgba(255,255,255,0.6);font-size:11px;font-weight:700;padding:9px 10px;font-family:inherit;cursor:pointer;outline:none;flex-shrink:0;">
+    <select id="adm-filtro" onchange="admBuscar()" aria-label="Filtrar por status"
+      style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;color:rgba(255,255,255,0.6);font-size:13px;font-weight:700;min-height:44px;padding:9px 10px;font-family:inherit;cursor:pointer;outline:none;flex-shrink:0;">
       <option value="todos">Todos</option>
       <option value="pendentes">Pendentes</option>
       <option value="ativos">Ativos</option>
       <option value="bloqueados">Bloqueados</option>
       <option value="banidos">Banidos</option>
+    </select>
+    <select id="adm-ordenar" onchange="admBuscar()" aria-label="Ordenar usuários"
+      style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;color:rgba(255,255,255,0.6);font-size:13px;font-weight:700;min-height:44px;padding:9px 10px;font-family:inherit;cursor:pointer;outline:none;flex-shrink:0;">
+      <option value="pendentes">Pendentes primeiro</option>
+      <option value="nome">Nome A–Z</option>
+      <option value="recentes">Mais recentes</option>
     </select>
     <button id="adm-reload-btn" onclick="admCarregar()" style="width:36px;height:36px;border-radius:10px;background:rgba(10,158,110,0.08);border:1px solid rgba(10,158,110,0.2);color:#0A9E6E;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;touch-action:manipulation;" title="Recarregar">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
@@ -27447,12 +27690,18 @@ async function _fbFazerBackupAgora(btn) {
 
     <!-- Mensagem global -->
     <div id="adm-sub-msg" style="display:none;border-top:1px solid rgba(100,149,237,0.12);background:#0e0e1a;padding:16px max(16px, calc((100% - 640px) / 2)) 4px;animation:admSubIn 0.18s ease;">
-      <div style="font-size:9px;font-weight:900;letter-spacing:2px;color:rgba(100,149,237,0.6);text-transform:uppercase;margin-bottom:10px;">Mensagem Global</div>
+      <div style="font-size:9px;font-weight:900;letter-spacing:2px;color:rgba(100,149,237,0.6);text-transform:uppercase;margin-bottom:10px;">Comunicado</div>
+      <select id="adm-msg-publico" onchange="admAtualizarDestinoComunicado()" aria-label="Público do comunicado"
+        style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:10px;color:#fff;font-size:14px;font-weight:700;min-height:44px;padding:9px 12px;outline:none;font-family:inherit;margin-bottom:8px;cursor:pointer;">
+        <option value="ativos">Usuários ativos</option>
+        <option value="pendentes">Usuários pendentes</option>
+        <option value="todos">Todos, exceto banidos</option>
+      </select>
       <input id="adm-msg-titulo" type="text" placeholder="Título (opcional)" maxlength="60"
-        style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:10px;color:#fff;font-size:12px;padding:9px 12px;outline:none;font-family:inherit;margin-bottom:8px;"
+        style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:10px;color:#fff;font-size:16px;min-height:44px;padding:9px 12px;outline:none;font-family:inherit;margin-bottom:8px;"
         onfocus="this.style.borderColor='rgba(100,149,237,0.4)'" onblur="this.style.borderColor='rgba(255,255,255,0.07)'">
       <textarea id="adm-msg-texto" placeholder="Digite o comunicado..." maxlength="300" rows="3"
-        style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:10px;color:#fff;font-size:12px;padding:9px 12px;outline:none;font-family:inherit;resize:none;line-height:1.5;margin-bottom:4px;"
+        style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);border-radius:10px;color:#fff;font-size:16px;padding:9px 12px;outline:none;font-family:inherit;resize:none;line-height:1.5;margin-bottom:4px;"
         onfocus="this.style.borderColor='rgba(100,149,237,0.4)'" onblur="this.style.borderColor='rgba(255,255,255,0.07)'"
         oninput="document.getElementById('adm-msg-counter').textContent =this.value.length+'/300'"></textarea>
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
@@ -27465,14 +27714,22 @@ async function _fbFazerBackupAgora(btn) {
           <div id="adm-msg-bar" style="height:100%;background:cornflowerblue;width:0%;transition:width 0.3s;border-radius:3px;"></div>
         </div>
       </div>
-      <button onclick="admEnviarMsgInline()" style="width:100%;padding:11px;border-radius:10px;background:rgba(100,149,237,0.15);border:1.5px solid rgba(100,149,237,0.35);color:cornflowerblue;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;margin-bottom:12px;touch-action:manipulation;">Enviar para todos</button>
+      <button id="adm-msg-enviar-btn" onclick="admEnviarMsgInline()" style="width:100%;min-height:48px;padding:11px;border-radius:10px;background:rgba(100,149,237,0.15);border:1.5px solid rgba(100,149,237,0.35);color:cornflowerblue;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;margin-bottom:12px;touch-action:manipulation;">Enviar comunicado</button>
     </div>
 
     <!-- Manutenção administrativa: ações controladas e com confirmação. -->
     <div id="adm-sub-manutencao" style="display:none;border-top:1px solid rgba(251,191,36,0.12);background:#0e0e1a;padding:16px max(16px, calc((100% - 640px) / 2)) 14px;animation:admSubIn 0.18s ease;">
       <div style="font-size:9px;font-weight:900;letter-spacing:2px;color:rgba(251,191,36,0.7);text-transform:uppercase;margin-bottom:8px;">Manutenção de cadastros</div>
       <div style="font-size:11px;color:rgba(255,255,255,0.48);line-height:1.55;margin-bottom:12px;">Protege nomes de usuário já existentes criando reservas permanentes. A rotina verifica conflitos e interrompe a operação quando encontra inconsistências.</div>
-      <button id="adm-migrate-usernames-btn" onclick="admMigrarNomesLegados()" style="width:100%;min-height:44px;padding:11px;border-radius:10px;background:rgba(10,158,110,0.10);border:1px solid rgba(10,158,110,0.25);color:#0A9E6E;cursor:pointer;font-size:12px;font-weight:900;touch-action:manipulation;">Proteger nomes cadastrados</button>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <button id="adm-migrate-usernames-btn" onclick="admMigrarNomesLegados()" style="min-height:48px;padding:11px;border-radius:10px;background:rgba(10,158,110,0.10);border:1px solid rgba(10,158,110,0.25);color:#0A9E6E;cursor:pointer;font-size:12px;font-weight:900;touch-action:manipulation;">Proteger nomes cadastrados</button>
+        <button onclick="admDiagnostico()" style="min-height:48px;padding:11px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#fff;cursor:pointer;font-size:12px;font-weight:900;touch-action:manipulation;">Diagnóstico do ADM</button>
+        <button onclick="admExportarLista()" style="min-height:48px;padding:11px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#fff;cursor:pointer;font-size:12px;font-weight:900;touch-action:manipulation;">Exportar lista de usuários</button>
+        <button onclick="admAbrirChatModeracao()" style="min-height:48px;padding:11px;border-radius:10px;background:rgba(138,92,246,0.12);border:1px solid rgba(138,92,246,0.35);color:#c4b5fd;cursor:pointer;font-size:12px;font-weight:900;touch-action:manipulation;">Moderar Chat Global</button>
+        <button onclick="admVerRegistroAcoes()" style="min-height:48px;padding:11px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#fff;cursor:pointer;font-size:12px;font-weight:900;touch-action:manipulation;">Registro de ações</button>
+        <button onclick="admLimparCachePainel()" style="min-height:48px;padding:11px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);color:#fff;cursor:pointer;font-size:12px;font-weight:900;touch-action:manipulation;">Limpar cache do painel</button>
+      </div>
+      <div style="font-size:11px;color:rgba(255,255,255,0.42);line-height:1.55;margin-top:12px;">Excluir conta completa não é botão do aplicativo: no plano gratuito ela exige o procedimento administrativo seguro fora do app, com prévia e backup. Nenhum botão aqui finge excluir.</div>
     </div>
 
   </div><!-- fim adm-bottom-nav -->
@@ -27486,7 +27743,7 @@ async function _fbFazerBackupAgora(btn) {
 </style>
 
 <!-- MODAL AÇÃO ADMIN -->
-<div id="modal-adm-acao" style="display:none;position:fixed;inset:0;z-index:99999999;background:rgba(0,0,0,0.92);align-items:flex-end;justify-content:center;">
+<div id="modal-adm-acao" role="dialog" aria-modal="true" aria-label="Ações do usuário" style="display:none;position:fixed;inset:0;z-index:99999999;background:rgba(0,0,0,0.92);align-items:flex-end;justify-content:center;">
   <div style="background:#111119;border:1px solid rgba(255,255,255,0.08);border-radius:24px 24px 0 0;padding:24px 20px 36px;width:100%;max-width:480px;">
     <div style="display:flex;align-items:center;gap:14px;margin-bottom:18px;">
       <div id="adm-acao-avatar" style="width:50px;height:50px;border-radius:50%;background:linear-gradient(135deg,#1a2f1a,#223322);border:2px solid rgba(10,158,110,0.25);display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:900;color:#0A9E6E;flex-shrink:0;"></div>
@@ -27496,11 +27753,18 @@ async function _fbFazerBackupAgora(btn) {
       </div>
       <div id="adm-acao-badge" style="font-size:9px;font-weight:900;padding:4px 10px;border-radius:12px;letter-spacing:0.5px;flex-shrink:0;"></div>
     </div>
+    <div id="adm-acao-detalhe" style="margin-bottom:12px;"></div>
+    <div id="adm-acao-nota" style="display:none;font-size:12px;line-height:1.55;color:rgba(255,255,255,0.55);margin-bottom:12px;"></div>
     <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
       <button id="adm-btn-liberar" data-adm-action="liberar"
         style="display:none;width:100%;padding:13px;border-radius:13px;background:rgba(10,158,110,0.12);border:1.5px solid rgba(10,158,110,0.35);color:#0A9E6E;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;align-items:center;gap:10px;text-align:left;">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
         <div><div>Gerar chave de acesso</div><div style="font-size:10px;opacity:0.6;">Chave individual, válida uma única vez</div></div>
+      </button>
+
+      <button id="adm-btn-revogar-chave" data-adm-action="revogar-chave"
+        style="display:none;width:100%;padding:13px;border-radius:13px;background:rgba(255,170,0,0.08);border:1.5px solid rgba(255,170,0,0.25);color:#ffaa00;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;align-items:center;gap:10px;text-align:left;">
+        <div><div>Revogar chave</div><div style="font-size:10px;opacity:0.6;">A chave entregue deixa de funcionar na hora</div></div>
       </button>
 
       <button id="adm-btn-bloquear" data-adm-action="alternar-bloqueio"
@@ -27509,12 +27773,16 @@ async function _fbFazerBackupAgora(btn) {
       </button>
 
     </div>
+    <button id="adm-btn-banir" data-adm-action="alternar-banimento"
+      style="width:100%;padding:13px;border-radius:13px;background:rgba(255,60,60,0.08);border:1.5px solid rgba(255,60,60,0.25);color:#ff858d;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;display:flex;align-items:center;gap:10px;text-align:left;margin-bottom:8px;">
+      <div><div id="adm-btn-banir-titulo">Banir usuário</div><div id="adm-btn-banir-sub" style="font-size:10px;opacity:0.6;">Banimento exige confirmação forte</div></div>
+    </button>
     <button id="adm-btn-mensagem" data-adm-action="mensagem"
       style="width:100%;padding:13px;border-radius:13px;background:rgba(100,149,237,0.08);border:1.5px solid rgba(100,149,237,0.25);color:cornflowerblue;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;display:flex;align-items:center;gap:10px;text-align:left;margin-bottom:8px;">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
       <div><div>Enviar mensagem</div><div style="font-size:10px;opacity:0.6;">Aparece nas notificações do usuário</div></div>
     </button>
-    <button onclick="admFecharAcao()" style="width:100%;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);color:rgba(255,255,255,0.3);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>
+    <button onclick="admFecharAcao()" style="width:100%;min-height:48px;padding:12px;border-radius:12px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.07);color:rgba(255,255,255,0.3);font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;touch-action:manipulation;">Cancelar</button>
   </div>
 </div>
 
@@ -27527,9 +27795,14 @@ async function _fbFazerBackupAgora(btn) {
   if (!modal || modal.getAttribute('data-adm-events-ready') === '1') return;
   modal.setAttribute('data-adm-events-ready', '1');
   modal.style.pointerEvents = 'auto';
+  modal.addEventListener('click', function(e) {
+    if (e.target === modal && typeof admFecharAcao === 'function') admFecharAcao();
+  });
   var actions = {
     liberar: function(){ if (typeof admAcao === 'function') admAcao('liberar'); else throw new Error('Função de chave não carregada.'); },
     'alternar-bloqueio': function(){ if (typeof admAcao === 'function') admAcao('alternar-bloqueio'); else throw new Error('Função de bloqueio não carregada.'); },
+    'alternar-banimento': function(){ if (typeof admAcao === 'function') admAcao('alternar-banimento'); else throw new Error('Função de banimento não carregada.'); },
+    'revogar-chave': function(){ if (typeof admAcao === 'function') admAcao('revogar-chave'); else throw new Error('Função de revogar chave não carregada.'); },
     mensagem: function(){ if (typeof admAbrirMensagem === 'function') admAbrirMensagem(); else throw new Error('Função de mensagem não carregada.'); }
   };
   Object.keys(actions).forEach(function(key) {
@@ -27602,27 +27875,17 @@ async function _fbFazerBackupAgora(btn) {
     font-size:10px !important;font-weight:500 !important;
     margin-top:3px;
   }
-  #modal-adm-acao #adm-btn-liberar,
-  #modal-adm-acao #adm-btn-desbloquear {
+  #modal-adm-acao #adm-btn-liberar {
     background:linear-gradient(110deg,rgba(16,185,129,.16),rgba(16,185,129,.07)) !important;
     border:1px solid rgba(52,211,153,.34) !important;color:#6ee7b7 !important;
-  }
-  #modal-adm-acao #adm-btn-renovar {
-    background:linear-gradient(110deg,rgba(99,102,241,.2),rgba(59,130,246,.08)) !important;
-    border:1px solid rgba(129,140,248,.38) !important;color:#c4b5fd !important;
   }
   #modal-adm-acao #adm-btn-bloquear {
     background:linear-gradient(110deg,rgba(245,158,11,.13),rgba(245,158,11,.045)) !important;
     border:1px solid rgba(251,191,36,.3) !important;color:#fcd34d !important;
   }
-  #modal-adm-acao #adm-btn-banir,
-  #modal-adm-acao #adm-btn-remover {
+  #modal-adm-acao #adm-btn-banir {
     background:linear-gradient(110deg,rgba(239,68,68,.13),rgba(239,68,68,.045)) !important;
     border:1px solid rgba(248,113,113,.28) !important;color:#fca5a5 !important;
-  }
-  #modal-adm-acao #adm-btn-reativar-email {
-    background:linear-gradient(110deg,rgba(14,165,233,.14),rgba(14,165,233,.045)) !important;
-    border:1px solid rgba(56,189,248,.3) !important;color:#7dd3fc !important;
   }
   #modal-adm-acao #adm-btn-mensagem {
     background:linear-gradient(110deg,rgba(59,130,246,.16),rgba(59,130,246,.05)) !important;

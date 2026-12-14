@@ -169,6 +169,39 @@ service cloud.firestore {
         && getAfter(activationKeyPath(keyId)).data.usada == true;
     }
 
+
+    // O ADM só altera campos administrativos, nunca o Nome fixo nem
+    // ativa pendente na mão: ativo só volta de bloqueado/banido para
+    // quem já resgatou a chave; sem resgate, volta a pendente.
+    function adminMayChangeAccountStatus() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let atual = ('status' in resource.data) && resource.data.status is string
+        ? resource.data.status : 'pendente';
+      let resgatou = ('chaveResgatadaId' in resource.data)
+        && resource.data.chaveResgatadaId is string
+        && resource.data.chaveResgatadaId.matches('^[a-f0-9]{64}$');
+      return changed.hasOnly(['status','statusEm','chaveAtivacaoId','chaveRevogadaEm','atualizadoEm'])
+        && (!('statusEm' in request.resource.data)
+          || request.resource.data.statusEm is number)
+        && (!('chaveRevogadaEm' in request.resource.data)
+          || request.resource.data.chaveRevogadaEm is number)
+        && (!('atualizadoEm' in request.resource.data)
+          || request.resource.data.atualizadoEm is number)
+        && (!changed.hasAny(['chaveAtivacaoId'])
+          || (atual == 'pendente'
+            && (request.resource.data.chaveAtivacaoId == null
+              || (request.resource.data.chaveAtivacaoId is string
+                && request.resource.data.chaveAtivacaoId.matches('^[a-f0-9]{64}$')))))
+        && (!changed.hasAny(['status'])
+          || (atual == 'ativo' && request.resource.data.status == 'bloqueado')
+          || (atual in ['pendente','ativo','bloqueado']
+            && request.resource.data.status == 'banido')
+          || (atual in ['bloqueado','banido']
+            && request.resource.data.status == 'ativo' && resgatou)
+          || (atual in ['bloqueado','banido']
+            && request.resource.data.status == 'pendente' && !resgatou));
+    }
+
     // Username registry: public direct-document lookup only (no collection listing).
     // A name is immutable once reserved; only its authenticated owner can create it.
     match /nomes_usuarios/{nomeId} {
@@ -202,7 +235,7 @@ service cloud.firestore {
             'bannerPosX','bannerPosY','bannerZoom'
           ]));
 
-      allow update: if (admin() && nomeFixoImutavel()) ||
+      allow update: if (admin() && adminMayChangeAccountStatus() && nomeFixoImutavel()) ||
         (owner(uid)
           && nomeFixoImutavel()
           && request.resource.data.uid == resource.data.uid
@@ -255,6 +288,27 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.status == 'ativo'
         && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.chaveResgatadaId == keyId);
       allow delete: if admin();
+    }
+
+    // Registro de ações administrativas: só o ADM cria e lê; ninguém
+    // edita nem apaga, para a trilha não ser adulterada pelo cliente.
+    match /admin_acoes/{acaoId} {
+      allow get, list: if admin();
+      allow create: if admin()
+        && request.resource.data.keys().hasOnly([
+          'acao','alvoUid','alvoNome','detalhe','adminUid','criadoEm'
+        ])
+        && request.resource.data.acao is string
+        && request.resource.data.acao.size() <= 40
+        && request.resource.data.alvoUid is string
+        && request.resource.data.alvoUid.size() <= 128
+        && request.resource.data.alvoNome is string
+        && request.resource.data.alvoNome.size() <= 80
+        && request.resource.data.detalhe is string
+        && request.resource.data.detalhe.size() <= 200
+        && request.resource.data.adminUid == request.auth.uid
+        && request.resource.data.criadoEm is number;
+      allow update, delete: if false;
     }
 
     // Searchable display-only profile. Never store email, status, PIN, or links here.
