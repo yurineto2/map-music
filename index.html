@@ -9360,6 +9360,13 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
 #mapa-nota-popup .chdict-voicing{padding:12px 10px;margin-top:10px}
 #mapa-nota-popup .chdict-fretboard{max-width:230px;margin:6px auto}
 #mapa-nota-popup .chdict-gallery-btn{min-height:44px;min-width:44px}
+.mapa-nota-modos{display:flex;gap:6px;margin-top:10px;background:rgba(127,150,170,.14);border:1px solid rgba(127,150,170,.25);border-radius:999px;padding:4px}
+.mapa-nota-modo{flex:1;min-height:44px;border:0;border-radius:999px;background:transparent;color:inherit;font:900 11px/1 inherit;letter-spacing:1.2px;cursor:pointer;touch-action:manipulation}
+.mapa-nota-modo.active{background:#0a9e6e;color:#04130d}
+.mapa-nota-modo:disabled{opacity:.35;cursor:default}
+.chdict-dedos{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 2px}
+.chdict-dedos span{font-size:9px;font-weight:900;letter-spacing:.6px;padding:4px 8px;border-radius:999px;background:rgba(53,212,154,.14);border:1px solid rgba(53,212,154,.4);color:#65e6b7}
+body.theme-light .chdict-dedos span{color:#067a55}
 .mapa-nota-dica{font-size:9px;text-align:center;color:rgba(220,230,242,.5);margin-top:9px}
 body.theme-light #mapa-nota-popup{background:rgba(255,255,255,.98);color:#1a1a1e;border-color:rgba(10,158,110,.35)}
 body.theme-light .mapa-nota-x{background:rgba(0,0,0,.05);border-color:rgba(0,0,0,.12)}
@@ -10656,7 +10663,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 <div class="chdict-section-label">NOTA FUNDAMENTAL</div><div class="chdict-roots" id="chdict-roots"></div>
 <div class="chdict-section-label">TIPO / QUALIDADE</div><div class="chdict-qualities" id="chdict-qualities"></div><div id="chdict-result"></div>
 <div class="chdict-foot">Afinação padrão de seis cordas: E · A · D · G · B · E.</div></div></div>
-<div id="mapa-nota-popup" role="dialog" aria-modal="false" aria-label="Mapa da nota" aria-hidden="true"><div class="mapa-nota-head"><div><div class="mapa-nota-nome" id="mapa-nota-nome"></div><div class="mapa-nota-kicker">FORMATO NA GUITARRA</div></div><button type="button" class="mapa-nota-x" aria-label="Fechar mapa da nota" onclick="fecharMapaNota()">×</button></div><div id="mapa-nota-result"></div><div class="mapa-nota-dica">Arraste para o lado para passar as posições</div></div>
+<div id="mapa-nota-popup" role="dialog" aria-modal="false" aria-label="Mapa da nota" aria-hidden="true"><div class="mapa-nota-head"><div><div class="mapa-nota-nome" id="mapa-nota-nome"></div><div class="mapa-nota-kicker" id="mapa-nota-kicker">ACORDE · FORMATO NA GUITARRA</div></div><button type="button" class="mapa-nota-x" aria-label="Fechar mapa da nota" onclick="fecharMapaNota()">×</button></div><div class="mapa-nota-modos" role="group" aria-label="Acorde ou tríade"><button type="button" class="mapa-nota-modo active" id="mapa-modo-acorde" onclick="mapaNotaModo('acordes')">ACORDE</button><button type="button" class="mapa-nota-modo" id="mapa-modo-triade" onclick="mapaNotaModo('triades')">TRÍADE · 3 NOTAS</button></div><div id="mapa-nota-result"></div><div class="mapa-nota-dica">Arraste para o lado para passar as posições</div></div>
 <!-- BIBLIOTECA -->
 <div class="biblioteca-overlay" id="biblioteca-overlay">
   <div class="biblioteca-header">
@@ -27755,7 +27762,7 @@ function getTriadShapes(){
  }).filter(Boolean);
 }
 function getOpenShapes(){
- if(!list().includes(quality))return [];
+ if(mode==='triades'||!list().includes(quality))return [];
  return OPEN_SHAPES.filter(function(s){return s.root===root&&s.q===quality;}).map(function(s){
   var notes=[],lowest=null;
   s.f.forEach(function(fr,k){if(fr===null)return;var midi=T[k]+fr,pc=midi%12,item={string:k,fret:fr,midi:midi,pc:pc,finger:s.d[k]||0};notes.push(item);if(!lowest||midi<lowest.midi)lowest=item;});
@@ -27804,7 +27811,7 @@ function findVoicings(){
  var required=ns.slice(),optional=[7,17,14];
  while(required.length>6){var removed=false;for(var oi=0;oi<optional.length&&!removed;oi++){var idx=required.findIndex(function(x){return x.interval===optional[oi];});if(idx>=0){required.splice(idx,1);removed=true;}}if(!removed)break;}
  if(required.length>6)return [];
- var minStrings=mode==='triades'?3:Math.max(2,Math.min(4,required.length)),maxStrings=mode==='triades'?3:Math.min(6,required.length+2),unique=[];
+ var minStrings=mode==='triades'?3:(mode==='acordes'?Math.max(4,Math.min(4,required.length)):Math.max(2,Math.min(4,required.length))),maxStrings=mode==='triades'?3:Math.min(6,required.length+2),unique=[];
  for(var region=0;region<6;region++){
   var regionStart=region===0?0:region*4+1,regionEnd=region===0?4:Math.min(24,regionStart+3),found=[];
   for(var count=minStrings;count<=maxStrings;count++){
@@ -27888,7 +27895,11 @@ function digitacaoValida(v){
   if(members.length<2)return true;
   var min=Math.min.apply(null,members.map(function(n){return n.string;}));
   var max=Math.max.apply(null,members.map(function(n){return n.string;}));
-  return !v.notes.some(function(n){return n.string>min&&n.string<max&&n.fret<members[0].fret;});
+  for(var s2=min+1;s2<max;s2++){
+   var mid=v.notes.find(function(n){return n.string===s2;});
+   if(!mid||mid.fret<members[0].fret||(mid.fret===members[0].fret&&mid.finger!==members[0].finger))return false;
+  }
+  return true;
  });
 }
 var digitacaoCache={};
@@ -27919,7 +27930,12 @@ function digitarPosicao(v){
   if(same.length){
    var strings=same.map(function(m){return m.string;}).concat(n.string);
    var min=Math.min.apply(null,strings),max=Math.max.apply(null,strings);
-   if(v.notes.some(function(m){return m.string>min&&m.string<max&&m.fret<n.fret;}))return false;
+   for(var s3=min+1;s3<max;s3++){
+    var mid2=v.notes.find(function(m){return m.string===s3;});
+    if(!mid2||mid2.fret<n.fret)return false;
+    var midIdx=notes.indexOf(mid2);
+    if(mid2.fret===n.fret&&midIdx>=0&&assign[midIdx]!==undefined&&assign[midIdx]!==f)return false;
+   }
   }
   return true;
  }
@@ -27968,21 +27984,25 @@ function svg(v){
  Object.keys(groups).forEach(function(key){var members=groups[key];if(members.length<2)return;barres.push({finger:members[0].finger,fret:members[0].fret,min:Math.min.apply(null,members.map(function(n){return n.string;})),max:Math.max.apply(null,members.map(function(n){return n.string;}))});});
  for(var i=0;i<6;i++){var x=left+i*dx;p.push('<line x1="'+x+'" y1="'+top+'" x2="'+x+'" y2="'+bottom+'" stroke="rgba(170,190,210,.62)" stroke-width="'+(i===0?2:1.2)+'"/>');}
  for(var j=0;j<5;j++){var y=top+j*dy;p.push('<line x1="'+left+'" y1="'+y+'" x2="'+right+'" y2="'+y+'" stroke="rgba(170,190,210,.55)" stroke-width="'+(j===0&&base===1?3:1.2)+'"/>');}
- barres.forEach(function(b){var yy=top+(b.fret-base+.5)*dy;if(yy<top||yy>bottom)return;p.push('<line x1="'+(left+b.min*dx)+'" y1="'+yy+'" x2="'+(left+b.max*dx)+'" y2="'+yy+'" stroke="#35d49a" stroke-width="8" stroke-linecap="round" opacity=".95"/>');});
- for(var k=0;k<6;k++){var xx=left+k*dx,h=v.notes.find(function(x){return x.string===k;});if(!h){p.push('<text x="'+xx+'" y="19" text-anchor="middle" fill="#e77" font-size="13" font-weight="800">×</text>');continue;}if(h.fret===0){p.push('<circle cx="'+xx+'" cy="19" r="6" fill="none" stroke="#35d49a" stroke-width="2"/>');}else{var yy=top+(h.fret-base+.5)*dy;if(yy<top||yy>bottom)continue;var tone=noteData().find(function(x){return x.pc===h.pc;}),intervalLabels={0:'R',2:'9',3:'♭3',4:'3',5:'11',6:'♭5',7:'5',8:'♯5',9:'13',10:'♭7',11:'7',13:'♭9',14:'9',15:'♯9',17:'11',18:'♯11',20:'♭13',21:'13'},tag=(!tone&&bassRoot===h.pc)?'B':(tone?(intervalLabels[tone.interval]||'nota'):'?');p.push('<circle cx="'+xx+'" cy="'+yy+'" r="12" fill="#0a9e6e" stroke="#7af0c2" stroke-width="1.4"/>');p.push('<text x="'+xx+'" y="'+(yy+3.5)+'" text-anchor="middle" fill="#04130d" font-size="9" font-weight="900">'+tag+'</text>');var isBarre=barres.some(function(b){return b.finger===h.finger&&b.fret===h.fret;});if(h.finger&&!isBarre)p.push('<text x="'+xx+'" y="'+(yy+22)+'" text-anchor="middle" fill="currentColor" font-size="9" font-weight="900">'+h.finger+'</text>');}}
+ barres.forEach(function(b){var yy=top+(b.fret-base+.5)*dy;if(yy<top||yy>bottom)return;var x1=left+b.min*dx,x2=left+b.max*dx;p.push('<line class="chdict-pestana" x1="'+x1+'" y1="'+yy+'" x2="'+x2+'" y2="'+yy+'" stroke="#0a9e6e" stroke-width="22" stroke-linecap="round"/>');p.push('<g class="chdict-dedo"><circle cx="'+(x1-13)+'" cy="'+(yy-13)+'" r="8" fill="#04130d" stroke="#7af0c2" stroke-width="1.4"/><text x="'+(x1-13)+'" y="'+(yy-9.5)+'" text-anchor="middle" fill="#7af0c2" font-size="9" font-weight="900">'+b.finger+'</text></g>');});
+ for(var k=0;k<6;k++){var xx=left+k*dx,h=v.notes.find(function(x){return x.string===k;});if(!h){p.push('<text x="'+xx+'" y="19" text-anchor="middle" fill="#e77" font-size="13" font-weight="800">×</text>');continue;}if(h.fret===0){p.push('<circle cx="'+xx+'" cy="19" r="6" fill="none" stroke="#35d49a" stroke-width="2"/>');}else{var yy=top+(h.fret-base+.5)*dy;if(yy<top||yy>bottom)continue;var tone=noteData().find(function(x){return x.pc===h.pc;}),intervalLabels={0:'R',2:'9',3:'♭3',4:'3',5:'11',6:'♭5',7:'5',8:'♯5',9:'13',10:'♭7',11:'7',13:'♭9',14:'9',15:'♯9',17:'11',18:'♯11',20:'♭13',21:'13'},tag=(!tone&&bassRoot===h.pc)?'B':(tone?(intervalLabels[tone.interval]||'nota'):'?');var isBarre=barres.some(function(b){return b.finger===h.finger&&b.fret===h.fret;});if(isBarre){p.push('<text x="'+xx+'" y="'+(yy+3.5)+'" text-anchor="middle" fill="#04130d" font-size="9" font-weight="900">'+tag+'</text>');}else{p.push('<circle class="chdict-nota" cx="'+xx+'" cy="'+yy+'" r="12" fill="#0a9e6e" stroke="#7af0c2" stroke-width="1.4"/>');p.push('<text x="'+xx+'" y="'+(yy+3.5)+'" text-anchor="middle" fill="#04130d" font-size="9" font-weight="900">'+tag+'</text>');if(h.finger)p.push('<g class="chdict-dedo"><circle cx="'+(xx+13)+'" cy="'+(yy-13)+'" r="8" fill="#04130d" stroke="#7af0c2" stroke-width="1.4"/><text x="'+(xx+13)+'" y="'+(yy-9.5)+'" text-anchor="middle" fill="#7af0c2" font-size="9" font-weight="900">'+h.finger+'</text></g>');}}}
  var fretMarker='<g class="chdict-fret-marker"><rect x="-24" y="'+(top+dy/2-11)+'" width="23" height="22" rx="7" fill="rgba(10,158,110,.16)" stroke="#35d49a" stroke-width="1.3"/><text x="-12.5" y="'+(top+dy/2+3.5)+'" text-anchor="middle" fill="#65e6b7" font-family="inherit" font-size="10" font-weight="900" letter-spacing=".1">'+base+'</text><path d="M0 '+(top+dy/2)+' H27 M22 '+(top+dy/2-4)+' L27 '+(top+dy/2)+' L22 '+(top+dy/2+4)+'" fill="none" stroke="#35d49a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></g>';
  return '<svg class="chdict-fretboard" viewBox="-27 0 287 230" role="img" aria-label="Diagrama de acorde; número da casa à esquerda, com seta apontando para a primeira casa exibida">'+fretMarker+p.join('')+'<text x="'+left+'" y="216" text-anchor="middle" fill="currentColor" opacity=".55" font-size="10">6ª corda</text><text x="'+right+'" y="216" text-anchor="middle" fill="currentColor" opacity=".55" font-size="10">1ª corda</text></svg>';
 }
 var mapaNotaAberto=false;
 function renderGallery(){
  var popup=mapaNotaAberto?document.getElementById('mapa-nota-result'):null;
- var e=popup||document.getElementById('chdict-result');if(!e)return;var q=Q[quality],name=pcName(root)+q.suffix+(bassRoot!==null?'/'+pcName(bassRoot):''),ns=noteData(),v=gallery[galleryIndex],head='<div class="chdict-result-head"><div><div class="chdict-section-label" style="margin:0 0 5px">ACORDE · '+'AFINAÇÃO PADRÃO'+'</div><div class="chdict-chord-name">'+name+'</div></div><div class="chdict-formula">Fórmula: '+q.f+'<br>Notas: '+ns.map(function(x){return pcName(x.pc);}).join(' · ')+(bassRoot!==null?'<br>Baixo: '+pcName(bassRoot):'')+(ns.length>6?'<br>Voicing simplificado: quinta ou extensões opcionais podem ser omitidas':'')+'</div></div><div class="chdict-notes">'+ns.map(function(x){return '<span class="chdict-note">'+pcName(x.pc)+'</span>';}).join('')+'</div>';
+ var e=popup||document.getElementById('chdict-result');if(!e)return;var q=Q[quality],name=pcName(root)+q.suffix+(bassRoot!==null?'/'+pcName(bassRoot):''),ns=noteData(),v=gallery[galleryIndex],head='<div class="chdict-result-head"><div><div class="chdict-section-label" style="margin:0 0 5px">'+(mode==='triades'?'TRÍADE · 3 NOTAS':mode==='outros'?'OUTRO · AFINAÇÃO PADRÃO':'ACORDE · AFINAÇÃO PADRÃO')+'</div><div class="chdict-chord-name">'+name+'</div></div><div class="chdict-formula">Fórmula: '+q.f+'<br>Notas: '+ns.map(function(x){return pcName(x.pc);}).join(' · ')+(bassRoot!==null?'<br>Baixo: '+pcName(bassRoot):'')+(ns.length>6?'<br>Voicing simplificado: quinta ou extensões opcionais podem ser omitidas':'')+'</div></div><div class="chdict-notes">'+ns.map(function(x){return '<span class="chdict-note">'+pcName(x.pc)+'</span>';}).join('')+'</div>';
  if(!v){e.innerHTML=(popup?'':head)+'<div class="chdict-empty">Não foi encontrada uma posição completa e compacta para este acorde nesta afinação.</div>';return;}
  var invNames=['Estado fundamental','1ª inversão','2ª inversão','3ª inversão'];
  var title=(bassRoot!==null&&v.inv<0?'Baixo diferente da tríade · '+pcName(bassRoot):(invNames[v.inv]||'Baixo específico'));
  var sub='Casa inicial: '+v.base+' · '+v.strings+' cordas';if(bassRoot!==null)sub+=' · baixo exigido no grave';
- var legend='<div class="chdict-finger-legend"><span>1 · Indicador</span><span>2 · Médio</span><span>3 · Anelar</span><span>4 · Mínimo</span></div><div class="chdict-explain">Os números indicam a digitação: 1 indicador, 2 médio, 3 anelar e 4 mínimo. Toda posição usa no máximo 4 dedos; ajuste a digitação conforme o conforto da mão. Linha verde = pestana; R = fundamental; 3 = terça; 5 = quinta; ♭7/7 = sétima; 9/11/13 = extensões. × = não tocar; círculo aberto = corda solta.</div>';
- var cartao='<article class="chdict-voicing"><div class="chdict-voicing-title">'+title+'</div><div class="chdict-voicing-sub">'+sub+' · Posição '+(galleryIndex+1)+' de '+gallery.length+'</div>'+svg(v)+(popup?'':legend)+'<div class="chdict-gallery-controls"><button type="button" class="chdict-gallery-btn" aria-label="Posição anterior" onclick="mapChordGalleryMove(-1)" '+(galleryIndex===0?'disabled':'')+'>‹ Anterior</button><span class="chdict-gallery-count">'+(galleryIndex+1)+' / '+gallery.length+'</span><button type="button" class="chdict-gallery-btn" aria-label="Próxima posição" onclick="mapChordGalleryMove(1)" '+(galleryIndex===gallery.length-1?'disabled':'')+'>Próxima ›</button></div></article>';
+ var dedosUsados=[...new Set(v.notes.filter(function(n){return n.fret>0;}).map(function(n){return n.finger;}))].sort();
+ var pestanas=[...new Set(v.notes.filter(function(n,i,arr){return n.fret>0&&arr.some(function(m,j){return j!==i&&m.finger===n.finger&&m.fret===n.fret;});}).map(function(n){return n.finger;}))].sort();
+ var familia=mode==='triades'?'TRÍADE · 3 NOTAS':mode==='outros'?'OUTRO':'ACORDE';
+ var chips='<div class="chdict-dedos"><span>'+familia+'</span><span>USA '+dedosUsados.length+(dedosUsados.length===1?' DEDO':' DEDOS')+': '+dedosUsados.join(' · ')+'</span>'+(pestanas.length?'<span>BARRA VERDE = 1 DEDO EM PESTANA ('+pestanas.join(' · ')+')</span>':'')+'</div>';
+ var legend='<div class="chdict-finger-legend"><span>1 · Indicador</span><span>2 · Médio</span><span>3 · Anelar</span><span>4 · Mínimo</span></div><div class="chdict-explain">Os números indicam a digitação: 1 indicador, 2 médio, 3 anelar e 4 mínimo. Toda posição usa no máximo 4 dedos; ajuste a digitação conforme o conforto da mão. Barra verde = um dedo só em pestana; selo escuro com número = dedo; R = fundamental; 3 = terça; 5 = quinta; ♭7/7 = sétima; 9/11/13 = extensões. × = não tocar; círculo aberto = corda solta.</div>';
+ var cartao='<article class="chdict-voicing"><div class="chdict-voicing-title">'+title+'</div><div class="chdict-voicing-sub">'+sub+' · Posição '+(galleryIndex+1)+' de '+gallery.length+'</div>'+chips+svg(v)+(popup?'<div class="chdict-explain">Número no selo escuro = dedo (1 indicador · 2 médio · 3 anelar · 4 mínimo). Barra verde é um dedo só em pestana, mesmo cobrindo várias cordas.</div>':legend)+'<div class="chdict-gallery-controls"><button type="button" class="chdict-gallery-btn" aria-label="Posição anterior" onclick="mapChordGalleryMove(-1)" '+(galleryIndex===0?'disabled':'')+'>‹ Anterior</button><span class="chdict-gallery-count">'+(galleryIndex+1)+' / '+gallery.length+'</span><button type="button" class="chdict-gallery-btn" aria-label="Próxima posição" onclick="mapChordGalleryMove(1)" '+(galleryIndex===gallery.length-1?'disabled':'')+'>Próxima ›</button></div></article>';
  e.innerHTML=popup?cartao:head+'<div class="chdict-section-label">POSIÇÕES CALCULADAS · ATÉ A 24ª CASA</div><div class="chdict-voicings">'+cartao+'</div>';
 }
 function renderResult(){gallery=findVoicings();galleryIndex=0;renderGallery();}
@@ -27999,8 +28019,35 @@ window.abrirDicionarioAcordes=function(){var e=document.getElementById('chord-di
 window.fecharDicionarioAcordes=function(){var e=document.getElementById('chord-dictionary-overlay');if(!e)return;e.classList.remove('show');e.setAttribute('aria-hidden','true');_unlockScroll();};
 /* Abazinha pequena: só o formato da nota sobre a tela atual, sem ir
    para a aba do Dicionário. O xizinho fecha só esta telinha. */
-window.abrirMapaNota=function(nome){var e=document.getElementById('mapa-nota-popup');if(!e||!nome)return;mapaNotaAberto=true;var n=document.getElementById('mapa-nota-nome');if(n)n.textContent=nome;e.classList.add('show');e.setAttribute('aria-hidden','false');window.mapChordSearch(nome);};
-window.fecharMapaNota=function(){var e=document.getElementById('mapa-nota-popup');if(!e)return;mapaNotaAberto=false;e.classList.remove('show');e.setAttribute('aria-hidden','true');};
+var mapaNotaOriginal=null;
+function mapaNotaSyncModos(){
+ var tri=mode==='triades';
+ var a=document.getElementById('mapa-modo-acorde'),t=document.getElementById('mapa-modo-triade'),k=document.getElementById('mapa-nota-kicker');
+ if(a){a.classList.toggle('active',!tri);a.disabled=!!(mapaNotaOriginal&&Q[mapaNotaOriginal.quality].m==='triades');}
+ if(t)t.classList.toggle('active',tri);
+ if(k)k.textContent=tri?'TRÍADE · 3 NOTAS':'ACORDE · FORMATO NA GUITARRA';
+}
+function qualidadeTriade(q){
+ if(['minor','minor7','mMaj7','minor6','madd9','minor9','minor11','minor13','mMaj9','minor7add11'].includes(q))return 'minor';
+ if(['diminished','m7b5','dim7'].includes(q))return 'diminished';
+ if(['augmented','aug7','sevenSharp5','sevenb9Sharp5','sevenSharp9Sharp5'].includes(q))return 'augmented';
+ if(q==='sus2'||q==='sevenSus2')return 'sus2';
+ if(q==='sus4'||q==='sevenSus'||q==='nineSus')return 'sus4';
+ return 'major';
+}
+window.mapaNotaModo=function(m){
+ if(!mapaNotaOriginal||(m!=='acordes'&&m!=='triades'))return;
+ root=mapaNotaOriginal.root;
+ if(m==='triades'){quality=qualidadeTriade(mapaNotaOriginal.quality);bassRoot=null;mode='triades';}
+ else{
+  if(Q[mapaNotaOriginal.quality].m==='triades')return;
+  quality=mapaNotaOriginal.quality;bassRoot=mapaNotaOriginal.bassRoot;
+  mode=Q[quality].m==='outros'?'outros':'acordes';
+ }
+ syncModePills();mapaNotaSyncModos();renderResult();
+};
+window.abrirMapaNota=function(nome){var e=document.getElementById('mapa-nota-popup');if(!e||!nome)return;mapaNotaAberto=true;var n=document.getElementById('mapa-nota-nome');if(n)n.textContent=nome;e.classList.add('show');e.setAttribute('aria-hidden','false');window.mapChordSearch(nome);mapaNotaOriginal={root:root,quality:quality,bassRoot:bassRoot};mapaNotaSyncModos();};
+window.fecharMapaNota=function(){var e=document.getElementById('mapa-nota-popup');if(!e)return;mapaNotaAberto=false;e.classList.remove('show');e.setAttribute('aria-hidden','true');if(mapaNotaOriginal){root=mapaNotaOriginal.root;quality=mapaNotaOriginal.quality;bassRoot=mapaNotaOriginal.bassRoot;mode=Q[quality].m==='triades'?'triades':Q[quality].m==='outros'?'outros':'acordes';syncModePills();}};
 document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;var p=document.getElementById('mapa-nota-popup');if(p&&p.classList.contains('show')){fecharMapaNota();return;}var el=document.getElementById('chord-dictionary-overlay');if(el&&el.classList.contains('show'))fecharDicionarioAcordes();});
 /* Arrastar para o lado passa as posições, na abazinha e no dicionário */
 function _mapaSwipe(el){if(!el)return;var touchX=null;el.addEventListener('touchstart',function(e){if(e.touches&&e.touches.length===1)touchX=e.touches[0].clientX;},{passive:true});el.addEventListener('touchend',function(e){if(touchX===null||!e.changedTouches||!e.changedTouches.length)return;var dx=e.changedTouches[0].clientX-touchX;touchX=null;if(Math.abs(dx)>55)window.mapChordGalleryMove(dx<0?1:-1);},{passive:true});}
