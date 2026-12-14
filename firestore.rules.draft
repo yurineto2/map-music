@@ -180,11 +180,17 @@ service cloud.firestore {
       let resgatou = ('chaveResgatadaId' in resource.data)
         && resource.data.chaveResgatadaId is string
         && resource.data.chaveResgatadaId.matches('^[a-f0-9]{64}$');
-      return changed.hasOnly(['status','statusEm','chaveAtivacaoId','chaveRevogadaEm','atualizadoEm'])
+      let tinhaAcesso = resgatou
+        || (('acessoRevogadoEm' in resource.data)
+          && resource.data.acessoRevogadoEm is number);
+      return changed.hasOnly(['status','statusEm','chaveAtivacaoId','chaveRevogadaEm','acessoRevogadoEm','atualizadoEm'])
         && (!('statusEm' in request.resource.data)
           || request.resource.data.statusEm is number)
         && (!('chaveRevogadaEm' in request.resource.data)
           || request.resource.data.chaveRevogadaEm is number)
+        && (!('acessoRevogadoEm' in request.resource.data)
+          || request.resource.data.acessoRevogadoEm == null
+          || request.resource.data.acessoRevogadoEm is number)
         && (!('atualizadoEm' in request.resource.data)
           || request.resource.data.atualizadoEm is number)
         && (!changed.hasAny(['chaveAtivacaoId'])
@@ -197,9 +203,9 @@ service cloud.firestore {
           || (atual in ['pendente','ativo','bloqueado']
             && request.resource.data.status == 'banido')
           || (atual in ['bloqueado','banido']
-            && request.resource.data.status == 'ativo' && resgatou)
+            && request.resource.data.status == 'ativo' && tinhaAcesso)
           || (atual in ['bloqueado','banido']
-            && request.resource.data.status == 'pendente' && !resgatou));
+            && request.resource.data.status == 'pendente' && !tinhaAcesso));
     }
 
     // Contas privadas. O usuário só muda de pendente para ativo ao consumir

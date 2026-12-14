@@ -18,7 +18,7 @@ test('estatísticas REST usam somente os quatro campos autorizados pelas regras'
 
 test('presença e perfil público normalizam nome, instrumento e profileId', () => {
   assert.match(source, /const nomeSeguro = String\(nome \|\| ''\)\.trim\(\)\.slice\(0, 80\)/);
-  assert.match(source, /const instrumentoSeguro = String\(instrumento \|\| ''\)\.trim\(\)\.slice\(0, 60\)/);
+  assert.match(source, /const instrumentoSeguro = window\._instrumentoNome\(instrumento\);/);
   assert.match(source, /const idSeguro = String\(profileId\)\.slice\(0, 8\)/);
 });
 
@@ -64,7 +64,7 @@ test('login e cadastro aguardam a gravação da sessão persistente', () => {
   assert.match(source, /async loginComEmail\(email, senha\)/);
 });
 
-test('acesso permanente ignora campos legados de expiração e exige status explícito', () => {
+test('acesso ativado ignora campos legados de expiração e exige status explícito', () => {
   assert.match(source, /function _statusAcessoEfetivo\(perfil\)/);
   assert.match(source, /return perfil && typeof perfil\.status === 'string' \? perfil\.status : 'pendente'/);
   assert.doesNotMatch(source, /function _acessoExpirado\(perfil\)/);
@@ -105,7 +105,7 @@ test('painel administrativo oferece banimento seguro e nenhuma remoção falsa',
   assert.match(source, /Enviar mensagem individualmente|adm-btn-mensagem/);
 });
 
-test('painel administrativo gera chave individual e restaura acesso permanente sem emitir outra chave', () => {
+test('painel administrativo gera chave individual e restaura acesso revogado sem emitir outra chave', () => {
   assert.match(source, /admGerarChave\(u\.uid\)/);
   assert.match(source, /status === 'bloqueado' \? 'desbloquear' : 'bloquear'/);
   assert.match(source, /Nenhuma nova chave será criada/);
@@ -121,7 +121,7 @@ test('método administrativo não ativa pendentes e restaura bloqueado/banido co
   assert.match(method, /\['ativo', 'pendente', 'bloqueado', 'banido'\]/);
   assert.match(method, /status === 'bloqueado' && atual === 'ativo'/);
   assert.match(method, /perfil\.chaveResgatadaId/);
-  assert.match(method, /status === 'pendente' && \(atual === 'bloqueado' \|\| atual === 'banido'\) && !resgatou/);
+  assert.match(method, /status === 'pendente' && \(atual === 'bloqueado' \|\| atual === 'banido'\) && !tinhaAcesso/);
 });
 
 

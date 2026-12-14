@@ -31,8 +31,8 @@ test('admin: transições de status seguras, banido e pendente bloqueado têm sa
   assert.match(method, /status === 'bloqueado' && atual === 'ativo'/);
   // Banir de pendente/ativo/bloqueado; desbanir/desbloquear restaura.
   assert.match(method, /status === 'banido' && \['pendente', 'ativo', 'bloqueado'\]/);
-  assert.match(method, /status === 'ativo' && \(atual === 'bloqueado' \|\| atual === 'banido'\) && resgatou/);
-  assert.match(method, /status === 'pendente' && \(atual === 'bloqueado' \|\| atual === 'banido'\) && !resgatou/);
+  assert.match(method, /status === 'ativo' && \(atual === 'bloqueado' \|\| atual === 'banido'\) && tinhaAcesso/);
+  assert.match(method, /status === 'pendente' && \(atual === 'bloqueado' \|\| atual === 'banido'\) && !tinhaAcesso/);
   // Nunca ativa pendente na mão nem mexe na própria conta.
   assert.doesNotMatch(method, /atual === 'pendente' && status === 'ativo'|status === 'ativo' && atual === 'pendente'/);
   assert.match(method, /uid === _authSession\.uid/);
@@ -55,7 +55,7 @@ test('admin: gerar e revogar chave, detalhe com foto/ID/copiar/estado da chave',
   // Cartão sem nome repetido e sem e-mail.
   const render = html.slice(html.indexOf('function admRenderizar'), html.indexOf('function admAbrirAcao'));
   assert.doesNotMatch(render, /u\.email/);
-  assert.match(render, /Instrumento: ' \+ u\.instrumento/);
+  assert.match(render, /Instrumento: ' \+ _instrumentoNome\(u\.instrumento\)/);
   assert.match(render, /'ID ' \+ idFmt/);
 });
 
@@ -129,6 +129,31 @@ test('admin: regras preparadas restringem ADM e protegem o registro', () => {
     // Transições espelham o cliente.
     assert.match(r, /atual == 'ativo' && request\.resource\.data\.status == 'bloqueado'/);
     assert.match(r, /request\.resource\.data\.status == 'banido'/);
-    assert.match(r, /request\.resource\.data\.status == 'pendente' && !resgatou/);
+    assert.match(r, /request\.resource\.data\.status == 'pendente' && !tinhaAcesso/);
+    assert.match(r, /acessoRevogadoEm/);
   }
+});
+
+test('admin: chave pendente revoga; acesso ativado revoga e restaura sem chave nova', () => {
+  // Chave ainda não resgatada: botão e confirmação próprios.
+  assert.match(html, /id="adm-btn-revogar-chave" data-adm-action="revogar-chave"/);
+  assert.match(html, /'revogar-chave': \{ titulo: 'Revogar chave'/);
+  assert.match(html, /A chave entregue deixa de funcionar na hora\. Você poderá gerar outra depois\./);
+  // Acesso já ativado: sem texto de permanente, com Revogar/Restaurar acesso.
+  assert.doesNotMatch(html, /acesso permanente|Controle administrativo permanente/);
+  assert.match(html, /'Revogar acesso'/);
+  assert.match(html, /'Restaurar acesso'/);
+  assert.match(html, /Resgatada — acesso ativo/);
+  assert.match(html, /Resgatada — acesso revogado pelo administrador/);
+  assert.match(html, /registro: 'revogar_acesso'/);
+  assert.match(html, /registro: resgatou \? 'restaurar_acesso' : 'desbloquear'/);
+  assert.match(html, /Acesso revogado\./);
+  assert.match(html, /Acesso restaurado\. Nenhuma chave nova foi criada\./);
+  // Restaurar não exige chave nova, nem em conta antiga sem registro da chave.
+  const start = html.indexOf('async admSetStatus(uid, status)');
+  const method = html.slice(start, html.indexOf('async admRevogarChave(uid)', start));
+  assert.match(method, /const tinhaAcesso = resgatou \|\| typeof perfil\.acessoRevogadoEm === 'number';/);
+  assert.match(method, /acessoRevogadoEm: status === 'bloqueado' \? agora : null/);
+  // Tela de quem teve o acesso revogado explica e aponta o caminho de volta.
+  assert.match(html, /Seu acesso foi revogado pelo administrador\. Fale com ele para restaurar o acesso\./);
 });

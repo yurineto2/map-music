@@ -51,7 +51,7 @@ test('Nome fixo: administrador mostra nome em vez de e-mail', () => {
   assert.doesNotMatch(render, /u\.email|E-mail não informado|adm-user-email/);
   const acao = html.slice(html.indexOf('function admAbrirAcao'), html.indexOf('function admFecharAcao'));
   assert.match(acao, /var nomeAdm = _admNome\(u\);/);
-  assert.match(acao, /'Instrumento: ' \+ u\.instrumento/);
+  assert.match(acao, /'Instrumento: ' \+ _instrumentoNome\(u\.instrumento\)/);
   assert.doesNotMatch(render + acao, /'@' \+/);
   assert.doesNotMatch(acao, /u\.email/);
   // Cadastro pendente também identifica pelo nome, nunca pelo e-mail.
