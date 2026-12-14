@@ -19904,7 +19904,6 @@ function _tunerSetLeds(cents) {
 // ── Fim Afinador ──────────────────────────────────────────────────────────────
 
 var _chatGlobalAberto   = false;
-var _chatGlobalStop     = null;
 var _CHAT_GLOBAL_COL    = 'chat_global';
 var _chatGlobalUid      = null;
 var _chatGlobalUltimoLido = 0;
@@ -19917,6 +19916,11 @@ var _chatGlobalEhAdmin  = false;
 var _chatGlobalCarregou = false;
 var _chatGlobalDestaquePendente = null;
 var _chatGlobalResponderPendente = null;
+var _chatGlobalCursor   = 0;    // maior _t já visto (consulta só do que é novo)
+var _chatGlobalCache    = [];   // últimas mensagens conhecidas (dedupe/render)
+var _chatGlobalPollGen  = 0;    // geração do loop: reiniciar invalida o antigo
+var _chatGlobalPollTimer = null;
+var _chatGlobalUltimaCompleta = 0;
 
 function _chatGlobalSessaoUid() {
   try {
@@ -19999,7 +20003,7 @@ function abrirChatGlobal(msgId, responderMsg) {
   _chatGlobalMarcarNotifsLidas();
   if (msgId) _chatGlobalDestaquePendente = String(msgId);
   if (responderMsg) _chatGlobalResponderPendente = responderMsg;
-  _chatGlobalIniciarPolling();
+  _chatGlobalIniciarPolling(true);
   _chatGlobalAplicarDestaquePendente();
   setTimeout(function() {
     var input = document.getElementById('chat-global-input');
@@ -20015,7 +20019,7 @@ function fecharChatGlobal() {
   if (modal) modal.classList.remove('show');
   _chatGlobalAberto = false;
   _chatGlobalSalvarLido();
-  // Fechado, o polling continua econômico só para o badge de não lidas.
+  // Fechado, o polling rápido e enxuto mantém badge/sino em poucos segundos.
   _chatGlobalIniciarPolling();
 }
 
@@ -20143,10 +20147,73 @@ function _chatGlobalAplicarDestaquePendente() {
   }
 }
 
-async function _chatGlobalIniciarPolling() {
-  if (_chatGlobalStop) { _chatGlobalStop(); _chatGlobalStop = null; }
-  if (!window._fb || !window._fb._pollQuery) return;
+// Polling adaptativo rápido sem estourar a cota:
+// - Aberto: a cada 3s. Fechado (app visível): a cada 4s, para a
+//   notificação/badge aparecer em poucos segundos (antes: 60s fechado).
+// - A consulta é enxuta: depois da carga inicial (50 mais recentes),
+//   busca só mensagens com _t >= cursor (a última já vista entra para
+//   não perder mensagem no mesmo milissegundo; dedupe por id). Sem
+//   mensagem nova, o Firestore cobra o mínimo de 1 leitura por consulta
+//   — bem menos que reler 50 mensagens a cada ciclo, como antes.
+// - Oculto/offline: pausa sem consultar. Erro: backoff exponencial;
+//   cota (429): recua 5 min. Ao detectar, badge/sino atualizam na hora.
+function _chatGlobalPararPolling() {
+  _chatGlobalPollGen++;
+  if (_chatGlobalPollTimer) { clearTimeout(_chatGlobalPollTimer); _chatGlobalPollTimer = null; }
+}
+
+function _chatGlobalProcessar(msgs, uid, completa) {
+  var conhecidos = {};
+  _chatGlobalCache.forEach(function(m) { if (m && m.id) conhecidos[String(m.id)] = true; });
+  var lista = (msgs || []).slice().sort(function(a, b) {
+    return _chatGlobalT(a) - _chatGlobalT(b);
+  });
+  var novas = lista.filter(function(m) { return m && m.id && !conhecidos[String(m.id)]; });
+  lista.forEach(function(m) {
+    _chatGlobalCursor = Math.max(_chatGlobalCursor, _chatGlobalT(m));
+  });
+  if (completa) {
+    // Carga completa reflete exclusões e define o badge do zero.
+    _chatGlobalCache = lista.slice(-50);
+    _chatGlobalUltimaCompleta = Date.now();
+    if (!_chatGlobalAberto) {
+      _chatGlobalNaoLidas = lista.filter(function(m) {
+        return m.uid !== uid && _chatGlobalT(m) > _chatGlobalUltimoLido;
+      }).length;
+    }
+  } else if (novas.length) {
+    _chatGlobalCache = _chatGlobalCache.concat(novas).sort(function(a, b) {
+      return _chatGlobalT(a) - _chatGlobalT(b);
+    }).slice(-50);
+    if (!_chatGlobalAberto) {
+      _chatGlobalNaoLidas += novas.filter(function(m) {
+        return m.uid !== uid && _chatGlobalT(m) > _chatGlobalUltimoLido;
+      }).length;
+    }
+  }
+  _chatGlobalCarregou = true;
+  _chatGlobalStatus('');
+  if (_chatGlobalAberto) {
+    _chatGlobalRenderMsgs(_chatGlobalCache);
+    _chatGlobalCache.forEach(function(m) {
+      _chatGlobalUltimoLido = Math.max(_chatGlobalUltimoLido, _chatGlobalT(m));
+    });
+    _chatGlobalNaoLidas = 0;
+    _chatGlobalSalvarLido();
+    _chatGlobalAplicarDestaquePendente();
+  } else if (novas.length) {
+    // Sino/badge imediatos ao detectar; própria nunca, sem duplicar.
+    _chatGlobalNotificarNovas(novas, uid);
+  }
+  _atualizarBadgeChatGlobal();
+}
+
+async function _chatGlobalIniciarPolling(forcarCompleta) {
+  _chatGlobalPararPolling();
+  var gen = _chatGlobalPollGen;
+  if (!window._fb || !window._fb._query) return;
   var uid = await _chatGlobalPodeUsar();
+  if (gen !== _chatGlobalPollGen) return;
   if (!uid) {
     _chatGlobalUid = null;
     _chatGlobalNaoLidas = 0;
@@ -20161,49 +20228,62 @@ async function _chatGlobalIniciarPolling() {
     _chatGlobalUid = uid;
     _chatGlobalUltimoLido = _chatGlobalCarregarLido(uid);
     _chatGlobalCarregou = false;
+    _chatGlobalCursor = 0;
+    _chatGlobalCache = [];
+    _chatGlobalUltimaCompleta = 0;
     var container = document.getElementById('chat-global-msgs');
     if (container) container.innerHTML = '';
   }
-  // Aberto: 8s. Fechado: 60s só para o badge. Oculto/offline: _pollQuery
-  // pausa sem consultar. Consulta ordenada: as 50 mais recentes de verdade.
-  var intervalo = _chatGlobalAberto ? 8000 : 60000;
-  _chatGlobalStop = window._fb._pollQuery(
-    _CHAT_GLOBAL_COL, [], function(msgs) {
-      if (_chatGlobalSessaoUid() !== uid) return;
-      _chatGlobalCarregou = true;
-      _chatGlobalStatus('');
-      var lista = (msgs || []).slice().sort(function(a, b) {
-        return _chatGlobalT(a) - _chatGlobalT(b);
-      });
+  var completaPendente = !!forcarCompleta || !_chatGlobalCarregou;
+  var falhas = 0;
+
+  async function ciclo() {
+    if (gen !== _chatGlobalPollGen) return;
+    if (_chatGlobalSessaoUid() !== uid) { _chatGlobalIniciarPolling(); return; }
+    var intervalo = _chatGlobalAberto ? 3000 : 4000;
+    // Oculto/offline: não consulta (cota protegida); volta ao ficar visível.
+    if (document.visibilityState === 'hidden' ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      _chatGlobalPollTimer = setTimeout(ciclo, 2000);
+      return;
+    }
+    // Com o chat aberto, uma carga completa por minuto reflete exclusões
+    // feitas por outra pessoa/ADM sem reler tudo a cada ciclo.
+    var completa = completaPendente ||
+      (_chatGlobalAberto && Date.now() - _chatGlobalUltimaCompleta >= 60000);
+    completaPendente = false;
+    var inicio = Date.now();
+    try {
+      var msgs = await window._fb._query(
+        _CHAT_GLOBAL_COL,
+        completa ? [] : [['_t', '>=', String(_chatGlobalCursor)]],
+        '_t', 50, true);
+      if (gen !== _chatGlobalPollGen) return;
+      falhas = 0;
+      _chatGlobalProcessar(msgs, uid, completa);
+    } catch(e) {
+      if (gen !== _chatGlobalPollGen) return;
+      var status = e && e.status;
+      // Cota esgotada: recua direto; demais erros: backoff exponencial.
+      falhas = status === 429 ? 10 : falhas + 1;
       if (_chatGlobalAberto) {
-        _chatGlobalRenderMsgs(lista);
-        lista.forEach(function(m) {
-          _chatGlobalUltimoLido = Math.max(_chatGlobalUltimoLido, _chatGlobalT(m));
-        });
-        _chatGlobalNaoLidas = 0;
-        _chatGlobalSalvarLido();
-      } else {
-        // Não lidas: só dos outros, depois do último lido desta conta.
-        _chatGlobalNaoLidas = lista.filter(function(m) {
-          return m.uid !== uid && _chatGlobalT(m) > _chatGlobalUltimoLido;
-        }).length;
-        _chatGlobalNotificarNovas(lista, uid);
-      }
-      if (_chatGlobalAberto) _chatGlobalAplicarDestaquePendente();
-      _atualizarBadgeChatGlobal();
-    }, intervalo, 50, {
-      orderField: '_t',
-      onError: function(e) {
-        if (!_chatGlobalAberto) return;
-        var status = e && e.status;
         _chatGlobalStatus(
           status === 429 ? 'Servidor no limite diário. As mensagens voltam quando a cota renovar.' :
           status === 403 ? 'Sem permissão para ler o chat. Confira se sua conta está ativa.' :
           'Sem conexão com o chat agora. Tentando de novo…');
         if (!_chatGlobalCarregou) _chatGlobalRenderMsgs([]);
       }
+      var recuo = Math.min(intervalo * Math.pow(2, Math.min(falhas, 7)), 300000);
+      _chatGlobalPollTimer = setTimeout(ciclo, recuo);
+      return;
     }
-  );
+    if (gen !== _chatGlobalPollGen) return;
+    // Agenda a partir do início do ciclo: a latência da rede não soma
+    // ao intervalo, então a detecção fica dentro de poucos segundos.
+    var espera = Math.max(0, intervalo - (Date.now() - inicio));
+    _chatGlobalPollTimer = setTimeout(ciclo, espera);
+  }
+  ciclo();
 }
 
 function _chatGlobalRenderMsgs(msgs) {

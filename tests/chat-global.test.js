@@ -17,12 +17,26 @@ test('chat: renderização sem XSS (DOM/texto, foto e hora validadas, sem onclic
   assert.match(bloco, /a\.rel = 'noopener noreferrer'/);
 });
 
-test('chat: consulta ordenada e polling econômico por estado', () => {
-  assert.match(bloco, /orderField: '_t'/);
-  assert.match(bloco, /_chatGlobalAberto \? 8000 : 60000/);
-  assert.match(html, /navigator\.onLine === false/);
+test('chat: notificação rápida (poucos segundos) com consulta enxuta por cursor', () => {
+  // Aberto 3s, fechado 4s: detecção em poucos segundos, não 15-60s.
+  assert.match(bloco, /var intervalo = _chatGlobalAberto \? 3000 : 4000;/);
+  assert.doesNotMatch(bloco, /8000 : 60000/);
+  // Depois da carga inicial, só busca o que é novo (_t >= cursor),
+  // ordenado por _t; sem novidade, custo mínimo de 1 leitura/consulta.
+  assert.match(bloco, /completa \? \[\] : \[\['_t', '>=', String\(_chatGlobalCursor\)\]\]/);
+  assert.match(bloco, /'_t', 50, true/);
+  // Dedupe por id: a última mensagem (mesmo milissegundo) não duplica
+  // badge nem notificação.
+  assert.match(bloco, /var novas = lista\.filter\(function\(m\) \{ return m && m\.id && !conhecidos\[String\(m\.id\)\]; \}\);/);
+  assert.match(bloco, /_chatGlobalNotificarNovas\(novas, uid\);/);
+  // Pausa oculto/offline sem consultar; erro com backoff, 429 recua 5 min.
+  assert.match(bloco, /document\.visibilityState === 'hidden'/);
+  assert.match(bloco, /navigator\.onLine === false/);
+  assert.match(bloco, /falhas = status === 429 \? 10 : falhas \+ 1;/);
+  assert.match(bloco, /Math\.min\(intervalo \* Math\.pow\(2, Math\.min\(falhas, 7\)\), 300000\)/);
+  // Latência da rede não soma ao intervalo.
+  assert.match(bloco, /var espera = Math\.max\(0, intervalo - \(Date\.now\(\) - inicio\)\);/);
   assert.match(bloco, /_chatGlobalPodeUsar/);
-  assert.doesNotMatch(bloco, /15000, 30/);
 });
 
 test('chat: badge por conta, sem contar a própria mensagem', () => {
