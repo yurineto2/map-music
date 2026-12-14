@@ -473,6 +473,22 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     }
   }
 
+  // Documento que pode ainda não existir, em coleção cuja regra de leitura
+  // depende do conteúdo (solicitacoes, participantes): documento ausente
+  // responde 403, não 404, porque a regra não tem resource para avaliar.
+  // Tratar 403/404 como "não existe" aqui é seguro nos caminhos em que o ID
+  // já amarra o próprio usuário (ex.: solicitacoes/{meuUid}_{paraUid}):
+  // se existisse, ele seria participante e a leitura passaria. A escrita
+  // seguinte continua validada pelas regras.
+  async function _getOpcional(path) {
+    try {
+      return await _get(path);
+    } catch(e) {
+      if (e && (e.status === 403 || e.status === 404)) return null;
+      throw e;
+    }
+  }
+
   // _getComRetry: diferencia "nao existe" (404) de "erro de rede" (lança erro)
   async function _getComRetry(path, maxT) {
     maxT = maxT || 3;
@@ -505,7 +521,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     var eNet = new Error('network'); eNet.status = 0; throw eNet;
   }
 
-  async function _set(path, data, merge, retries, createOnly) {
+  async function _set(path, data, merge, retries, createOnly, silencioso) {
     retries = retries === undefined ? 2 : retries;
     const fields = _toFirestore(data);
     const suffix = (merge ? '&updateMask.fieldPaths=' + Object.keys(fields).join('&updateMask.fieldPaths=') : '')
@@ -523,7 +539,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         // 403 = regras bloqueiam, não adianta tentar novamente
         if (code === 403 || code === 401) {
           if (window._DEBUG) console.error('Firebase 403: operação negada pelas regras atuais do Firestore. Revise a regra específica sem ampliar permissões globalmente.');
-          if (typeof showToast === 'function') showToast('Firestore bloqueado (403). Verifique as Regras no Firebase Console.');
+          if (!silencioso && typeof showToast === 'function') showToast('Firestore bloqueado (403). Verifique as Regras no Firebase Console.');
           return false;
         }
         if (attempt < retries) await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
@@ -1227,42 +1243,91 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     },
 
     async enviarSolicitacao(deUid, deNome, deInst, paraUid, paraNome, paraInst) {
+      // Retorno tipado para a tela explicar o motivo sem culpar o usuário:
+      // { ok:true } ou { ok:false, code:'ja_pendente'|'ja_amigos'|
+      // 'recebida_pendente'|'permissao'|'cota'|'rede'|'invalido' }
       try {
         const uid = _authSession && _authSession.uid;
         if (!uid || deUid !== uid || !paraUid || paraUid === uid ||
-            typeof paraUid !== 'string' || paraUid.indexOf('/') !== -1) return false;
+            typeof paraUid !== 'string' || paraUid.indexOf('/') !== -1) {
+          return { ok: false, code: 'invalido' };
+        }
         const id = uid + '_' + paraUid;
-        const existente = await _get('solicitacoes/' + id);
-        if (existente && existente.status === 'pendente') return false;
-        if (existente && existente.status === 'aceito') return false;
-        return await _set('solicitacoes/' + id, {
+        const idInverso = paraUid + '_' + uid;
+        // Documento ausente responde 403 nesta coleção (ver _getOpcional):
+        // era isso que impedia a PRIMEIRA solicitação entre duas pessoas.
+        const [existente, inversa] = await Promise.all([
+          _getOpcional('solicitacoes/' + id),
+          _getOpcional('solicitacoes/' + idInverso)
+        ]);
+        if (existente && existente.status === 'aceito') return { ok: false, code: 'ja_amigos' };
+        if (inversa && inversa.status === 'aceito') return { ok: false, code: 'ja_amigos' };
+        if (existente && existente.status === 'pendente') return { ok: false, code: 'ja_pendente' };
+        if (inversa && inversa.status === 'pendente') return { ok: false, code: 'recebida_pendente' };
+        const dados = {
           de: uid, deNome: String(deNome || '').slice(0, 80), deInst: String(deInst || '').slice(0, 60),
           para: paraUid, paraNome: String(paraNome || '').slice(0, 80), paraInst: String(paraInst || '').slice(0, 60),
           status: 'pendente'
-        }, true);
-      } catch(e) { return false; }
+        };
+        if (existente && existente.status === 'recusado') {
+          // Reenvio: apaga e cria limpo. Documentos antigos podem ter campos
+          // extras que as regras atuais recusam na atualização (hasOnly).
+          const removido = await _delete('solicitacoes/' + id);
+          if (!removido) return { ok: false, code: 'permissao' };
+          const criado = await _set('solicitacoes/' + id, dados, false, 2, true, true);
+          return criado ? { ok: true } : { ok: false, code: 'permissao' };
+        }
+        const criado = await _set('solicitacoes/' + id, dados, false, 2, true, true);
+        return criado ? { ok: true } : { ok: false, code: 'permissao' };
+      } catch(e) {
+        if (e && e.status === 429) return { ok: false, code: 'cota' };
+        if (e && (e.status === 401 || e.status === 403)) return { ok: false, code: 'permissao' };
+        return { ok: false, code: 'rede' };
+      }
     },
     async aceitarSolicitacao(solId) {
       try {
         const uid = _authSession && _authSession.uid;
-        if (!uid || typeof solId !== 'string' || !solId.endsWith('_' + uid)) return false;
-        const atual = await _get('solicitacoes/' + solId);
-        if (!atual || atual.para !== uid || atual.status !== 'pendente') return false;
-        return await _set('solicitacoes/' + solId, { status: 'aceito' }, true);
-      } catch(e) { return false; }
+        if (!uid || typeof solId !== 'string' || !solId.endsWith('_' + uid)) {
+          return { ok: false, code: 'invalido' };
+        }
+        const atual = await _getOpcional('solicitacoes/' + solId);
+        if (!atual || atual.para !== uid) return { ok: false, code: 'nao_encontrada' };
+        if (atual.status === 'aceito') return { ok: true };
+        if (atual.status !== 'pendente') return { ok: false, code: 'ja_decidida' };
+        const ok = await _set('solicitacoes/' + solId, { status: 'aceito' }, true, 2, false, true);
+        return ok ? { ok: true } : { ok: false, code: 'permissao' };
+      } catch(e) {
+        if (e && e.status === 429) return { ok: false, code: 'cota' };
+        return { ok: false, code: 'rede' };
+      }
     },
     async recusarSolicitacao(solId) {
       try {
         const uid = _authSession && _authSession.uid;
-        if (!uid || typeof solId !== 'string' || !solId.endsWith('_' + uid)) return false;
-        const atual = await _get('solicitacoes/' + solId);
-        if (!atual || atual.para !== uid || atual.status !== 'pendente') return false;
-        return await _set('solicitacoes/' + solId, { status: 'recusado' }, true);
-      } catch(e) { return false; }
+        if (!uid || typeof solId !== 'string' || !solId.endsWith('_' + uid)) {
+          return { ok: false, code: 'invalido' };
+        }
+        const atual = await _getOpcional('solicitacoes/' + solId);
+        if (!atual || atual.para !== uid) return { ok: false, code: 'nao_encontrada' };
+        if (atual.status === 'recusado') return { ok: true };
+        if (atual.status !== 'pendente') return { ok: false, code: 'ja_decidida' };
+        const ok = await _set('solicitacoes/' + solId, { status: 'recusado' }, true, 2, false, true);
+        return ok ? { ok: true } : { ok: false, code: 'permissao' };
+      } catch(e) {
+        if (e && e.status === 429) return { ok: false, code: 'cota' };
+        return { ok: false, code: 'rede' };
+      }
     },
     ouvirSolicitacoes(uid, callback) {
-      if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
+      if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return null;
       return _pollQuery('solicitacoes', [['para','==',uid],['status','==','pendente']], callback, 60000);
+    },
+    async listarSolicitacoesEnviadas(uid) {
+      try {
+        if (!_authSession || uid !== _authSession.uid) return [];
+        return await _query('solicitacoes', [['de','==',uid],['status','==','pendente']], null, 50);
+      } catch(e) { return []; }
     },
     async listarAmigos(uid) {
       const _ADMIN = ['admin_local', 'admin'];
@@ -1311,11 +1376,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (!uid || meuUid !== uid || !amigoUid || amigoUid === uid ||
             typeof amigoUid !== 'string' || amigoUid.indexOf('/') !== -1) return false;
         const ids = [uid + '_' + amigoUid, amigoUid + '_' + uid];
+        // Amizade é derivada da solicitação aceita; apagar os dois sentidos
+        // encerra a amizade. (A coleção antiga 'amigos' não é mais usada.)
         const resultados = await Promise.all(ids.map(id => _delete('solicitacoes/' + id)));
-        await Promise.allSettled([
-          _delete('amigos/' + uid + '_' + amigoUid),
-          _delete('amigos/' + amigoUid + '_' + uid)
-        ]);
         return resultados.some(Boolean);
       } catch(e) { return false; }
     },
@@ -1347,7 +1410,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           payload.origem = 'admin';
           payload.ts = Date.now();
         }
-        return await _set('notificacoes/' + paraUid + '_' + id, payload, true);
+        return await _set('notificacoes/' + paraUid + '_' + id, payload, true, 2, false, true);
       } catch(e) { return false; }
     },
 
@@ -1786,18 +1849,28 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return await _setServerTimestamp('salas/' + codigo, { hostUid: uid }, 'hostUltimoSinal');
       } catch(e) { return false; }
     },
-    async renovarPresencaSala(codigo, viewerUid) {
+    async renovarPresencaSala(codigo, viewerUid, viewerNome) {
       try {
         const uid = _authSession && _authSession.uid;
         if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
         const path = 'salas/' + codigo + '/participantes/' + uid;
-        const atual = await _getComRetry(path, 2);
-        if (!atual.encontrado || !atual.data || atual.data.uid !== uid) return false;
+        // Sinal expirado (>5 min) ou documento ausente responde 403 na
+        // leitura: recria a própria presença em vez de ficar invisível.
+        const atual = await _getOpcional(path);
+        if (atual && atual.uid === uid) {
+          const ok = await _setServerTimestamp(path, {
+            uid: atual.uid,
+            nome: String(atual.nome || viewerNome || 'Músico').slice(0, 80),
+            entrouEm: Number(atual.entrouEm) || Date.now()
+          }, 'ultimoSinal');
+          if (ok) return true;
+        }
+        await _delete(path);
         return await _setServerTimestamp(path, {
-          uid: atual.data.uid,
-          nome: String(atual.data.nome || 'Músico').slice(0, 80),
-          entrouEm: Number(atual.data.entrouEm) || Date.now()
-        }, 'ultimoSinal');
+          uid,
+          nome: String(viewerNome || (atual && atual.nome) || 'Músico').slice(0, 80),
+          entrouEm: Date.now()
+        }, 'ultimoSinal', true);
       } catch(e) { return false; }
     },
     async entrarSalaFb(codigo, viewerUid, viewerNome) {
@@ -1812,7 +1885,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
         const participantePath = 'salas/' + codigo + '/participantes/' + uid;
         const nomeParticipante = String(viewerNome || 'Músico').slice(0, 80);
-        const atual = await _getComRetry(participantePath, 2);
+        // Primeira entrada: o documento do participante ainda não existe e
+        // a leitura responde 403 (regra depende do conteúdo). Tratar como
+        // ausente e criar — era isso que barraria o primeiro visitante.
+        const atualData = await _getOpcional(participantePath);
+        const atual = { encontrado: !!atualData, data: atualData };
         let ok = false;
         if (atual.encontrado && atual.data && atual.data.uid === uid) {
           // Mantém os campos obrigatórios e altera somente o timestamp do sinal.
@@ -1834,6 +1911,18 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
             nome: nomeParticipante,
             entrouEm: Date.now()
           }, 'ultimoSinal', true);
+          if (!ok) {
+            // Registro próprio expirado que a leitura não mostrou: remove
+            // só o próprio e tenta criar uma vez mais.
+            const removido = await _delete(participantePath);
+            if (removido) {
+              ok = await _setServerTimestamp(participantePath, {
+                uid,
+                nome: nomeParticipante,
+                entrouEm: Date.now()
+              }, 'ultimoSinal', true);
+            }
+          }
         }
         if (!ok) return { erro: 'permissao' };
 
@@ -14050,6 +14139,19 @@ async function diagnosticarSala() {
   setTimeout(entrarNaSala, 600);
 }
 
+// Convite recebido por notificação: entra direto, sem redigitar o código.
+async function entrarSalaPorConviteFirebase(codigo) {
+  if (!/^\d{4}$/.test(String(codigo || ''))) return;
+  definirTransporteSala('firebase');
+  abrirModalSala();
+  mostrarTabsSala('entrar');
+  ['d0', 'd1', 'd2', 'd3'].forEach(function(id, i) {
+    var campo = document.getElementById(id);
+    if (campo) campo.value = String(codigo).charAt(i);
+  });
+  await entrarNaSala();
+}
+
 // ── VIEWER: Entrar na Sala ───────────────────────────────────────────────────
 async function entrarNaSala() {
   if (navigator.onLine === false) {
@@ -14100,7 +14202,8 @@ async function entrarNaSala() {
       }
     }
     let msg;
-    if (tipo === 'nao_encontrada' || tipo === 'permissao') msg = 'Sala ' + code + ' não encontrada. Confira os 4 dígitos e se o anfitrião está com a sala aberta.';
+    if (tipo === 'nao_encontrada') msg = 'Sala ' + code + ' não encontrada. Confira os 4 dígitos e se o anfitrião está com a sala aberta.';
+    else if (tipo === 'permissao') msg = 'Não foi possível entrar na sala ' + code + '. Para sala via Firebase, vocês precisam já ser amigos aceitos e o anfitrião precisa estar com a sala aberta.';
     else if (tipo === 'encerrada')  msg = 'Esta sala foi encerrada pelo host.';
     else                            msg = 'Erro de rede. Verifique sua internet e tente novamente.';
     setConnStatus(msg, 'error');
@@ -14182,7 +14285,7 @@ async function entrarNaSala() {
   _salaViewerTimer = setInterval(function() {
     if (!isViewer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; return; }
     if (document.visibilityState === 'visible' && navigator.onLine && window._fb) {
-      window._fb.renovarPresencaSala(code, _getSalaUid()).catch(function(){});
+      window._fb.renovarPresencaSala(code, _getSalaUid(), (_getPerfilLocal() || {}).nome || 'Músico').catch(function(){});
     }
   }, 60000); // cota: sinal expira em 5 min nas regras; 60s basta
 
@@ -21148,11 +21251,19 @@ function _registarConexaoGuest(conn) {
 
 let _amigoTab = 'amigos';
 let _solicitacoesListener = null;
+let _notificacoesListener = null;
+let _amigosListenerUid = null;
 let _solicitacoesPendentes = []; // cache em tempo real
 let _amigosCache = [];
 
 // UID local — gerado uma vez e salvo no perfil
 function _getUid() {
+  // A sessão autenticada manda: perfil/localStorage podem guardar UID de
+  // outra conta no mesmo aparelho e quebrar amigos/sala silenciosamente.
+  try {
+    var _sessaoUid = window._fb && typeof window._fb.sessaoUid === 'function' ? window._fb.sessaoUid() : null;
+    if (_sessaoUid) return _sessaoUid;
+  } catch(e) {}
   // Lê UID do perfil se existir
   let perfil = {};
   try { perfil = _lsGet('map_perfil_v1', {}); } catch(e) {}
@@ -21252,8 +21363,13 @@ async function admAbrirCadastrosPendentes() {
 }
 
 function _iniciarListenerSolicitacoes() {
-  if (_solicitacoesListener) return;
   const uid = _getUid();
+  const sessaoUid = window._fb && typeof window._fb.sessaoUid === 'function' ? window._fb.sessaoUid() : null;
+  if (!uid || !sessaoUid || uid !== sessaoUid) return; // tenta de novo ao abrir Amigos
+  if (_solicitacoesListener && _amigosListenerUid === uid) return;
+  if (_solicitacoesListener) { try { _solicitacoesListener(); } catch(e) {} _solicitacoesListener = null; }
+  if (_notificacoesListener) { try { _notificacoesListener(); } catch(e) {} _notificacoesListener = null; }
+  _amigosListenerUid = uid;
   _solicitacoesListener = window._fb.ouvirSolicitacoes(uid, function(sols) {
     _solicitacoesPendentes = sols;
     _atualizarBadgesAmigos();
@@ -21270,9 +21386,10 @@ function _iniciarListenerSolicitacoes() {
       }
     });
   });
+  if (!_solicitacoesListener) { _amigosListenerUid = null; return; }
 
-  // Listener de notificações do ADM (a cada 2s)
-  window._fb.ouvirNotificacoes(uid, function(notifs) {
+  // Listener de notificações (convites de sala e avisos do admin)
+  _notificacoesListener = window._fb.ouvirNotificacoes(uid, function(notifs) {
     notifs.forEach(function(n) {
       if (!n.id) return;
       const jaExiste = notificacoes.some(x => x.id === n.id);
@@ -21287,6 +21404,12 @@ function _iniciarListenerSolicitacoes() {
             _redeMostrarConviteRecebido(n.codigo, n.de || '', n.deNome || 'Anfitrião');
           }
           showToast((n.deNome || 'Anfitrião') + ' convidou você para a sala via rede ' + n.codigo + '. Toque na notificação para aceitar.');
+        } else if (n.tipo === 'convite_sala' && /^\d{4}$/.test(String(n.codigo || ''))) {
+          acaoNotif = {
+            label: 'Entrar na sala',
+            fn: "entrarSalaPorConviteFirebase('" + n.codigo + "')"
+          };
+          showToast((n.deNome || 'Anfitrião') + ' convidou você para a sala ' + n.codigo + '. Toque na notificação para entrar.');
         }
         adicionarNotif(n.tipo || 'event', n.titulo || 'Mensagem do Administrador', n.desc || '', n.id, acaoNotif);
         // Marca como lida no Firebase
@@ -21294,6 +21417,15 @@ function _iniciarListenerSolicitacoes() {
       }
     });
   });
+}
+
+async function _atualizarSolEnviadas() {
+  // "Enviada" precisa sobreviver a fechar/abrir o app: vem do servidor.
+  try {
+    if (!_isFbReady() || !window._fb.listarSolicitacoesEnviadas) return;
+    const enviadas = await window._fb.listarSolicitacoesEnviadas(_getUid());
+    window._solEnviadas = (enviadas || []).map(function(s) { return { para: s.para }; });
+  } catch(e) {}
 }
 
 function _atualizarBadgesAmigos() {
@@ -21331,9 +21463,9 @@ async function abrirModalAmigos() {
     var _btnAmigos = document.getElementById('menu-item-amigos');
     if (_btnAmigos) _btnAmigos.setAttribute('aria-expanded', 'true');
     _atualizarBannerSala();
+    if (_fbReady) _iniciarListenerSolicitacoes();
+    await _atualizarSolEnviadas();
     await _renderAmigos();
-    // Inicia listener se ainda não iniciado
-    if (_fbReady && !_solicitacoesListener) _iniciarListenerSolicitacoes();
   } catch(e) {
     console.error('[Amigos] Falha ao abrir painel:', e);
     showToast('Erro ao carregar amigos.');
@@ -21477,23 +21609,43 @@ async function buscarAmigosInput(val) {
 
 async function enviarSolicitacaoFb(paraUid, paraNome, paraInst) {
   try {
-
-  if (!_isFbReady()) { showToast('Firebase indisponível. Verifique a conexão.'); return; }
-  const perfil = _getPerfilLocal();
-  const uid = _getUid();
-  const ok = await window._fb.enviarSolicitacao(uid, perfil.nome || 'Músico', perfil.instrumento || null, paraUid, paraNome, paraInst);
-  if (ok) {
-    // Guarda localmente quais enviei
-    window._solEnviadas = window._solEnviadas || [];
-    window._solEnviadas.push({ para: paraUid });
-    showToast('Solicitação enviada para ' + paraNome + '!');
-    buscarAmigosInput(document.getElementById('amigos-add-input').value);
-  } else {
-    showToast('Erro ao enviar solicitação');
-  }
-
+    if (!_isFbReady()) { showToast('Amigos precisam de internet. Confira a conexão e tente de novo.'); return; }
+    const perfil = _getPerfilLocal();
+    const uid = _getUid();
+    const resultado = await window._fb.enviarSolicitacao(uid, perfil.nome || 'Músico', perfil.instrumento || null, paraUid, paraNome, paraInst);
+    const nome = _ve(paraNome) || 'essa pessoa';
+    if (resultado && resultado.ok) {
+      window._solEnviadas = window._solEnviadas || [];
+      if (!window._solEnviadas.some(function(x) { return x.para === paraUid; })) {
+        window._solEnviadas.push({ para: paraUid });
+      }
+      showToast('Solicitação enviada para ' + nome + '!');
+      _renderAmigos();
+      return;
+    }
+    const code = resultado && resultado.code;
+    if (code === 'ja_pendente') {
+      window._solEnviadas = window._solEnviadas || [];
+      if (!window._solEnviadas.some(function(x) { return x.para === paraUid; })) {
+        window._solEnviadas.push({ para: paraUid });
+      }
+      showToast('Você já enviou uma solicitação para ' + nome + '. Aguarde a resposta.');
+      _renderAmigos();
+    } else if (code === 'ja_amigos') {
+      showToast('Você e ' + nome + ' já são amigos.');
+      _renderAmigos();
+    } else if (code === 'recebida_pendente') {
+      showToast(nome + ' já te enviou uma solicitação. Aceite na aba Pendentes.');
+      amigoTab('pendentes');
+    } else if (code === 'cota') {
+      showToast('Servidor no limite diário. Tente novamente amanhã de manhã.', 'error');
+    } else if (code === 'permissao' || code === 'invalido') {
+      showToast('Não foi possível enviar agora. Confira se você entrou na sua conta e tente de novo.', 'error');
+    } else {
+      showToast('Sem conexão para enviar a solicitação. Tente novamente.', 'error');
+    }
   } catch(e) {
-    showToast('Erro ao enviar solicitação. Tente novamente.');
+    showToast('Não foi possível enviar a solicitação. Tente novamente.', 'error');
   }
 }
 
@@ -21501,8 +21653,8 @@ async function enviarSolicitacaoFb(paraUid, paraNome, paraInst) {
 async function aceitarSolicitacaoFb(solId, deNome) {
   if (!_isFbReady()) return;
   try {
-    const ok = await window._fb.aceitarSolicitacao(solId);
-    if (ok) {
+    const resultado = await window._fb.aceitarSolicitacao(solId);
+    if (resultado && resultado.ok) {
       showToast((_ve(deNome) || 'Usuário') + ' é agora seu amigo!');
       adicionarNotif('event', (_ve(deNome) || 'Usuário') + ' é agora seu amigo!', 'Pode convidar para salas.', 'acc_' + solId);
       _solicitacoesPendentes = _solicitacoesPendentes.filter(s => s.id !== solId);
@@ -21510,7 +21662,9 @@ async function aceitarSolicitacaoFb(solId, deNome) {
       _amigosCache = (await window._fb.listarAmigos(_getUid())).filter(function(a){ return a.uid !== 'admin_local' && a.uid !== 'admin'; });
       amigoTab('amigos');
     } else {
-      showToast('Erro ao aceitar solicitação. Tente novamente.', 'error');
+      showToast(resultado && resultado.code === 'cota'
+        ? 'Servidor no limite diário. Tente novamente amanhã de manhã.'
+        : 'Não foi possível aceitar agora. Confira a conexão e tente de novo.', 'error');
     }
   } catch(e) { showToast('Erro ao aceitar solicitação.', 'error'); }
 }
@@ -21518,8 +21672,13 @@ async function aceitarSolicitacaoFb(solId, deNome) {
 async function recusarSolicitacaoFb(solId, deNome) {
   if (!_isFbReady()) return;
   try {
-    const ok = await window._fb.recusarSolicitacao(solId);
-    if (!ok) { showToast('Erro ao recusar solicitação. Tente novamente.', 'error'); return; }
+    const resultado = await window._fb.recusarSolicitacao(solId);
+    if (!resultado || !resultado.ok) {
+      showToast(resultado && resultado.code === 'cota'
+        ? 'Servidor no limite diário. Tente novamente amanhã de manhã.'
+        : 'Não foi possível recusar agora. Confira a conexão e tente de novo.', 'error');
+      return;
+    }
     _solicitacoesPendentes = _solicitacoesPendentes.filter(s => s.id !== solId);
     _atualizarBadgesAmigos();
     showToast('Solicitação de ' + (_ve(deNome) || 'usuário') + ' recusada');
