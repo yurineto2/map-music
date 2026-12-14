@@ -20,8 +20,12 @@ test('admin: pendentes por consulta filtrada com limite, a cada 3 min', () => {
 });
 
 test('chat, status, presença e backup economizam cota', () => {
-  assert.match(html, /_chatGlobalAberto \? 8000 : 60000/); // chat: aberto 8s, fechado 60s p/ badge
-  assert.match(html, /orderField: '_t'/); // consulta ordenada, 50 recentes
+  // Chat rápido sem reler tudo: aberto 3s / fechado 4s, mas a consulta
+  // incremental por cursor (_t >= último visto) custa o mínimo de
+  // 1 leitura quando não há mensagem nova — menos cota que os antigos
+  // 50 documentos a cada 8s/60s.
+  assert.match(html, /var intervalo = _chatGlobalAberto \? 3000 : 4000;/);
+  assert.match(html, /\[\['_t', '>=', String\(_chatGlobalCursor\)\]\]/);
   assert.match(html, /if \(document\.visibilityState === 'hidden'\) return; \/\/ cota/);
   assert.match(html, /_fbMarcarOnline\(true\); \/\/ heartbeat/);
   assert.match(html, /map_backup_hash_v1/);
