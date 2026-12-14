@@ -1,0 +1,57 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+
+test('repertório desceu e não cobre o topo da primeira seção', () => {
+  assert.match(html, /#perf-repertorio-btn \{\s+display:none; position:fixed; top:calc\(122px/);
+  assert.match(html, /#perf-repertorio-btn \{ right:12px; top:calc\(116px/);
+  assert.doesNotMatch(html, /#perf-repertorio-btn \{[^}]*top:calc\((84|78)px/);
+});
+
+test('seções sem setinhas nem xzinho; opções discretas são o caminho acessível', () => {
+  assert.doesNotMatch(html, /_partMover|Mover para cima|Mover para baixo/);
+  assert.doesNotMatch(html, /closest\('\\.song-part'\)\.remove\(\); broadcastEstado/);
+  assert.match(html, /class="part-opcoes-btn" onclick="_partAlternarAcoes\(this\)"[^>]*aria-label="Opções da seção" aria-expanded="false"/);
+  assert.match(html, /id="part-gestos-dica">Puxe uma seção para a esquerda para editar ou excluir · segure e arraste para reordenar/);
+});
+
+test('puxar para a esquerda revela Editar e Excluir', () => {
+  assert.match(html, /\.song-part\.acoes-abertas \.part-conteudo \{ transform: translateX\(-148px\); \}/);
+  assert.match(html, /class="part-acao-btn part-acao-editar"[^>]*onclick="_partEditar\(this\)"/);
+  assert.match(html, /class="part-acao-btn part-acao-excluir"[^>]*onclick="_partExcluir\(this\)"/);
+  // swipe só com horizontal dominante; vertical continua rolagem da página
+  assert.match(html, /Math\.abs\(dx\) > 12 && Math\.abs\(dx\) > Math\.abs\(dy\) \* 1\.4/);
+  assert.match(html, /Math\.abs\(dy\) > 12 && Math\.abs\(dy\) >= Math\.abs\(dx\)[\s\S]{0,80}_partGestoLimpar\(\)/);
+  assert.match(html, /\.part-conteudo \{[^}]*touch-action: pan-y;/);
+});
+
+test('segurar e arrastar reordena com placeholder e feedback', () => {
+  assert.match(html, /g\.timer = setTimeout\(function\(\) \{[\s\S]*?_partArrastarIniciar\(g\);[\s\S]*?\}, 450\);/);
+  assert.match(html, /placeholder\.className = 'part-placeholder'/);
+  assert.match(html, /\.song-part\.arrastando-secao \{/);
+  assert.match(html, /navigator\.vibrate\(18\)/);
+  assert.match(html, /Seção movida para a posição /);
+});
+
+test('excluir pede confirmação e oferece desfazer; editar não sai do show', () => {
+  assert.match(html, /_modalConfirmar\('Excluir seção\?'/);
+  assert.match(html, /_partMostrarDesfazer\(nome, function\(\) \{/);
+  assert.match(html, /btn\.textContent = 'Desfazer'/);
+  assert.match(html, /function _partEditar\(btn\) \{[\s\S]*?performance-mode[\s\S]*?_mapDialogBase\('Editar seção'/);
+});
+
+test('ordem persiste na biblioteca/offline e sincroniza a sala; visitante não edita', () => {
+  assert.match(html, /function _partesPersistir\(\) \{[\s\S]*?songs\[currentSongIndex\]\.parts = _partesDaTela\(\);[\s\S]*?updateStorage\(\);[\s\S]*?broadcastEstado\(\);/);
+  assert.match(html, /if \(!grid \|\| isViewer \|\| _partGesto\) return;/);
+  assert.match(html, /body\.viewer-mode \.part-opcoes-btn, body\.viewer-mode \.part-acoes \{ display: none !important; \}/);
+});
+
+test('cursor de texto só em campo editável; tocar fora encerra a edição', () => {
+  assert.match(html, /body, body \*:not\(input\):not\(textarea\):not\(\[contenteditable="true"\]\) \{\s+cursor: default;\s+caret-color: transparent;\s+-webkit-user-select: none;\s+user-select: none;\s+\}/);
+  assert.match(html, /textarea:not\(\[readonly\]\), \[contenteditable="true"\] \{\s+cursor: text;\s+caret-color: auto;\s+\}/);
+  assert.match(html, /body\.performance-mode \.chord-area, body\.performance-mode \.part-title-input,[\s\S]*?cursor: default;/);
+  assert.match(html, /Apertar fora de um campo editável encerra a edição[\s\S]*?ativo\.blur\(\);/);
+});
