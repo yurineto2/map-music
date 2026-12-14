@@ -177,16 +177,17 @@ test('toque na sugestão insere a nota sem fechar; clique duplicado não repete'
   ctx.onChordInput(ta);
   timers.shift()();
   assert.ok(popup.classes.has('visible'), 'popup abriu com Am F G');
-  assert.match(grid.innerHTML, /onpointerdown="inserirAcorde\('C', event\)"/);
+  assert.match(grid.innerHTML, /onpointerdown="_harmonicToqueInicio\('C', event\)"/);
   // foco indo para o botão da sugestão não fecha nem apaga a seção ativa
   const botao = { closest: (sel) => (sel === '#harmonic-popup' ? {} : null),
     classList: { contains: () => false } };
   estado.ouvintes.focusin.forEach((fn) => fn({ target: botao }));
   assert.ok(popup.classes.has('visible'), 'focusin no popup não fecha');
-  // toque (pointerdown) na tônica C insere na escrita
+  // toque curto na tônica C insere na escrita
   let preveniu = false;
-  ctx.inserirAcorde('C', { type: 'pointerdown',
+  ctx._harmonicToqueInicio('C', { type: 'pointerdown',
     preventDefault() { preveniu = true; }, stopPropagation() {} });
+  ctx._harmonicToqueFim('C', { type: 'pointerup', preventDefault() {}, stopPropagation() {} });
   assert.equal(preveniu, true, 'pointerdown mantém foco/teclado');
   assert.equal(ta.value, 'Am F G C ');
   assert.equal(estado.dirty, 1, 'Salvar acende');
@@ -197,8 +198,33 @@ test('toque na sugestão insere a nota sem fechar; clique duplicado não repete'
   // sugestões atualizam após inserir
   while (timers.length) timers.shift()();
   assert.ok(popup.classes.has('visible'), 'popup atualizado continua aberto');
-  // inversão pelo toque também insere
-  ctx.inserirAcorde('Am/C', { type: 'pointerdown', preventDefault() {}, stopPropagation() {} });
+  // inversão pelo toque curto também insere
+  ctx._harmonicToqueInicio('Am/C', { type: 'pointerdown', preventDefault() {}, stopPropagation() {} });
+  ctx._harmonicToqueFim('Am/C', { type: 'pointerup', preventDefault() {}, stopPropagation() {} });
   assert.equal(ta.value, 'Am F G C Am/C ');
   assert.equal(estado.dirty, 2);
+});
+
+test('segurar na sugestão abre o mapa da nota sem inserir; mapa solo no dicionário', () => {
+  const { ctx, timers, estado } = carregar();
+  const ta = textarea(ctx, estado, 'Am F G ', 7);
+  ctx.onChordInput(ta);
+  timers.shift()();
+  let mapa = null;
+  ctx.window.abrirMapaAcordeDicionario = (nome) => { mapa = nome; };
+  ctx._harmonicToqueInicio('C', { type: 'pointerdown', preventDefault() {}, stopPropagation() {} });
+  timers.shift()(); // ~450ms segurando
+  assert.equal(mapa, 'C', 'mapa daquela nota abriu');
+  ctx._harmonicToqueFim('C', { type: 'pointerup', preventDefault() {}, stopPropagation() {} });
+  assert.equal(ta.value, 'Am F G ', 'segurar não insere');
+  // nota sob o cursor na cifra
+  ta.value = 'Am F G C/E'; ta.selectionStart = ta.selectionEnd = 9;
+  assert.equal(ctx._acordeNoCursor(ta), 'C/E');
+  ta.selectionStart = ta.selectionEnd = 1;
+  assert.equal(ctx._acordeNoCursor(ta), 'Am');
+  // dicionário solo: só aquela nota, fechar explícito, arrastar posições
+  assert.match(html, /abrirMapaAcordeDicionario/);
+  assert.match(html, /mapa-solo \.chdict-search/);
+  assert.match(html, /Mapa do acorde — /);
+  assert.match(html, /mapChordGalleryMove\(dx<0\?1:-1\)/);
 });

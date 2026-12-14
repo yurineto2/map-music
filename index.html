@@ -9350,6 +9350,7 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
 }
 @media(max-width:560px){.chdict-pill,.chdict-close,.chdict-quality-trigger{min-height:44px}.chdict-content{padding:14px 14px 30px}.chdict-header{padding-left:14px;padding-right:14px}.chdict-voicings{max-width:100%}.chdict-voicing{padding:16px 12px}.chdict-result-head{align-items:flex-start;flex-direction:column}.chdict-formula{text-align:left}.chdict-switches{gap:9px}.chdict-pill{padding:10px 12px}}
 
+#chord-dictionary-overlay.mapa-solo .chdict-intro,#chord-dictionary-overlay.mapa-solo .chdict-switches,#chord-dictionary-overlay.mapa-solo .chdict-search,#chord-dictionary-overlay.mapa-solo .chdict-solo-esconder{display:none}
 .chdict-pill:focus-visible,.chdict-close:focus-visible,.chdict-quality-trigger:focus-visible,.chdict-quality-option:focus-visible,.chdict-gallery-btn:focus-visible,.chdict-search input:focus-visible{outline:2px solid #35d49a;outline-offset:3px}
 </style>
 </head>
@@ -10638,8 +10639,8 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
 
 <div class="chdict-switches chdict-mode-switches" aria-label="Família de estruturas"><button type="button" class="chdict-pill" id="chdict-mode-chords" onclick="mapSetChordMode('acordes')">ACORDES</button><button type="button" class="chdict-pill active" id="chdict-mode-triads" onclick="mapSetChordMode('triades')">TRÍADES</button><button type="button" class="chdict-pill" id="chdict-mode-other" onclick="mapSetChordMode('outros')">OUTROS</button></div>
 <div class="chdict-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="chdict-search-input" type="search" placeholder="Buscar acorde (C, F#m, Bb7, C/A, D/F#)..." autocomplete="off" oninput="mapChordSearch(this.value)"></div>
-<div class="chdict-section-label">NOTA FUNDAMENTAL</div><div class="chdict-roots" id="chdict-roots"></div>
-<div class="chdict-section-label">TIPO / QUALIDADE</div><div class="chdict-qualities" id="chdict-qualities"></div><div id="chdict-result"></div>
+<div class="chdict-section-label chdict-solo-esconder">NOTA FUNDAMENTAL</div><div class="chdict-roots chdict-solo-esconder" id="chdict-roots"></div>
+<div class="chdict-section-label chdict-solo-esconder">TIPO / QUALIDADE</div><div class="chdict-qualities chdict-solo-esconder" id="chdict-qualities"></div><div id="chdict-result"></div>
 <div class="chdict-foot">Afinação padrão de seis cordas: E · A · D · G · B · E.</div></div></div>
 <!-- BIBLIOTECA -->
 <div class="biblioteca-overlay" id="biblioteca-overlay">
@@ -15216,7 +15217,8 @@ let harmonicDebounce = null;
 let harmonicGeracao = 0;          // invalida debounce de seção/foco antigos
 let activeTextarea = null;
 let harmonicSilencio = null;      // { ta, musica } — X fechou: não reabrir aqui
-let _harmonicUltimoToque = null;  // { acorde, em } — evita clique duplicado após pointerdown
+let _harmonicUltimoToque = null;  // { acorde, em } — evita clique duplicado após toque
+let _harmonicSegurando = null;    // { acorde, timer, abriuMapa } — segurar abre o mapa
 
 function normalizarAcorde(acorde) {
   return String(acorde || '')
@@ -15413,7 +15415,8 @@ function mostrarHarmonic(textarea, acordes) {
     return '<button type="button" class="hp-chord' +
       (c.provavel ? ' provavel' : '') + (usado ? ' usado' : '') + '"' +
       ' aria-label="Inserir acorde ' + c.nome + ', grau ' + c.grau + '"' +
-      ' onpointerdown="inserirAcorde(\'' + c.nome + '\', event)"' +
+      ' onpointerdown="_harmonicToqueInicio(\'' + c.nome + '\', event)"' +
+      ' onpointerup="_harmonicToqueFim(\'' + c.nome + '\', event)" onpointercancel="_harmonicToqueCancelar()"' +
       ' onclick="inserirAcorde(\'' + c.nome + '\', event)">' +
       '<span class="hp-chord-name">' + c.nome + '</span>' +
       '<span class="hp-chord-degree">' + c.grau + '</span></button>';
@@ -15424,7 +15427,8 @@ function mostrarHarmonic(textarea, acordes) {
     gridInv.innerHTML = gerarInversoes(tonalidade.tonica, tonalidade.menor).map(c =>
       '<button type="button" class="hp-chord"' +
       ' aria-label="Inserir inversão ' + c.nome + ', grau ' + c.grau + '"' +
-      ' onpointerdown="inserirAcorde(\'' + c.nome + '\', event)"' +
+      ' onpointerdown="_harmonicToqueInicio(\'' + c.nome + '\', event)"' +
+      ' onpointerup="_harmonicToqueFim(\'' + c.nome + '\', event)" onpointercancel="_harmonicToqueCancelar()"' +
       ' onclick="inserirAcorde(\'' + c.nome + '\', event)">' +
       '<span class="hp-chord-name">' + c.nome + '</span>' +
       '<span class="hp-chord-degree">' + c.grau + '</span></button>').join('');
@@ -15448,6 +15452,44 @@ function fecharHarmonic(manual) {
   activeTextarea = null;
 }
 
+// Mapa da guitarra daquela nota (dicionário, só ela, arrastar p/ posições)
+function abrirMapaAcorde(nome) {
+  if (window.abrirMapaAcordeDicionario) window.abrirMapaAcordeDicionario(nome);
+}
+function _acordeNoCursor(ta) {
+  if (!ta || ta.selectionStart == null) return null;
+  const val = ta.value || '';
+  let ini = ta.selectionStart, fim = ta.selectionStart;
+  while (ini > 0 && !/[\s|]/.test(val[ini - 1])) ini--;
+  while (fim < val.length && !/[\s|]/.test(val[fim])) fim++;
+  const token = val.substring(ini, fim).replace(/^[([{]+|[)\]}.,;:]+$/g, '');
+  return /^[A-G][#b]?/.test(token) ? token : null;
+}
+// Toque curto na sugestão insere; segurar (~450ms) abre o mapa sem inserir.
+function _harmonicToqueInicio(acorde, e) {
+  if (e) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); }
+  _harmonicToqueCancelar();
+  const toque = _harmonicSegurando = { acorde: acorde, abriuMapa: false, timer: null };
+  toque.timer = setTimeout(() => {
+    if (_harmonicSegurando !== toque) return;
+    toque.abriuMapa = true;
+    abrirMapaAcorde(acorde);
+  }, 450);
+}
+function _harmonicToqueFim(acorde, e) {
+  const toque = _harmonicSegurando;
+  _harmonicToqueCancelar();
+  if (toque && toque.abriuMapa) {
+    if (e) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); }
+    return;
+  }
+  inserirAcorde(acorde, e);
+}
+function _harmonicToqueCancelar() {
+  if (_harmonicSegurando && _harmonicSegurando.timer) clearTimeout(_harmonicSegurando.timer);
+  _harmonicSegurando = null;
+}
+
 // Insere o acorde sem partir acorde existente, respeitando a seleção,
 // e marca a alteração para salvar/sincronizar.
 function inserirAcorde(acorde, e) {
@@ -15458,7 +15500,7 @@ function inserirAcorde(acorde, e) {
   if (e && e.type === 'click' && _harmonicUltimoToque &&
       _harmonicUltimoToque.acorde === acorde &&
       Date.now() - _harmonicUltimoToque.em < 700) return;
-  if (e && e.type === 'pointerdown') {
+  if (e && (e.type === 'pointerdown' || e.type === 'pointerup')) {
     _harmonicUltimoToque = { acorde: acorde, em: Date.now() };
   }
   if (!activeTextarea) return;
@@ -15981,6 +16023,36 @@ function _partGestoFim(e, cancelar) {
   _partGestoLimpar();
 }
 document.addEventListener('pointerup', function(e) { _partGestoFim(e, false); }, true);
+// Segurar numa nota da cifra (sem mover) abre o mapa da guitarra dela.
+// Mover continua sendo rolagem/arrastar seção; no show, só rola ou mapa.
+var _cifraSegurando = null;
+document.addEventListener('pointerdown', function(e) {
+  var ta = e.target && e.target.classList && e.target.classList.contains('chord-area') ? e.target : null;
+  if (!ta || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  var seg = _cifraSegurando = { ta: ta, id: e.pointerId, x: e.clientX, y: e.clientY, timer: null };
+  seg.timer = setTimeout(function() {
+    if (_cifraSegurando !== seg) return;
+    _cifraSegurando = null;
+    var nome = _acordeNoCursor(ta);
+    if (!nome) return;
+    if (_partGesto && _partGesto.arrastando) { _partArrastarTerminar(_partGesto, true); _partGestoLimpar(); }
+    abrirMapaAcorde(nome);
+  }, 600);
+}, true);
+document.addEventListener('pointermove', function(e) {
+  var seg = _cifraSegurando;
+  if (seg && e.pointerId === seg.id &&
+      Math.hypot(e.clientX - seg.x, e.clientY - seg.y) > 12) {
+    clearTimeout(seg.timer); _cifraSegurando = null;
+  }
+}, true);
+['pointerup', 'pointercancel'].forEach(function(tipo) {
+  document.addEventListener(tipo, function(e) {
+    if (_cifraSegurando && e.pointerId === _cifraSegurando.id) {
+      clearTimeout(_cifraSegurando.timer); _cifraSegurando = null;
+    }
+  }, true);
+});
 document.addEventListener('pointercancel', function(e) { _partGestoFim(e, true); }, true);
 // Durante o arrasto (e só nele), impede a rolagem nativa: sem isto o
 // navegador rouba o puxar em linha reta para cima/baixo como rolagem e
@@ -27816,7 +27888,8 @@ window.mapClearChordExtensions=function(){quality='major';mode='triades';bassRoo
 
 window.mapChordSearch=function(value){var raw=String(value||'').trim().replace(/\s+/g,'').replace(/♯/g,'#').replace(/♭/g,'b');if(!raw)return;var isMajSixNine=/maj6\/9$/i.test(raw),isSixNine=!isMajSixNine&&/6\/9$/.test(raw);if(isMajSixNine)raw=raw.replace(/maj6\/9$/i,'maj6-9');else if(isSixNine)raw=raw.replace(/6\/9$/,'6-9');var parts=raw.split('/');if(parts.length>2)return;var m=parts[0].match(/^([A-Ga-g])([#b]?)(.*)$/);if(!m)return;var aliases={Db:'C#',Eb:'D#',Gb:'F#',Ab:'G#',Bb:'A#',Cb:'B',Fb:'E','E#':'F','B#':'C'},r=m[1].toUpperCase()+m[2];r=aliases[r]||r;var ri=N.indexOf(r);if(ri<0)return;var bass=null;if(parts.length===2){var bm=parts[1].match(/^([A-Ga-g])([#b]?)$/);if(!bm)return;var br=bm[1].toUpperCase()+bm[2];br=aliases[br]||br;bass=N.indexOf(br);if(bass<0)return;}var suf=(isMajSixNine?'maj6/9':(isSixNine?'6/9':m[3])).toLowerCase(),map={'':'major',m:'minor',min:'minor',dim:'diminished','°':'diminished',aug:'augmented','+':'augmented',sus2:'sus2',sus4:'sus4','5':'power','7':'seven',maj7:'maj7',m7:'minor7',min7:'minor7',mmaj7:'mMaj7',m7b5:'m7b5','ø':'m7b5',dim7:'dim7',aug7:'aug7','6':'six',m6:'minor6',add9:'add9',madd9:'madd9','9':'nine',maj9:'maj9',m9:'minor9','11':'eleven','13':'thirteen','7sus4':'sevenSus','7b9':'sevenb9','7#9':'sevenSharp9','7b5':'sevenb5','7#5':'sevenSharp5','6/9':'sixNine',m11:'minor11',maj11:'maj11',maj13:'maj13',m13:'minor13','9sus4':'nineSus','7#11':'sevenSharp11','7b13':'sevenb13','7b9#5':'sevenb9Sharp5','7#9#5':'sevenSharp9Sharp5',add11:'add11',m7add11:'minor7add11',mmaj9:'mMaj9','maj6/9':'majSixNine','7sus2':'sevenSus2','m7(11)':'minor7add11','7m':'maj7','7m(2)':'maj7add2','7m(9)':'maj9','7m(11)':'maj11','7m(13)':'maj13','m7(9)':'minor9','m7(13)':'minor13','7(9)':'nine','7(11)':'eleven','7(13)':'thirteen','maj7(9)':'maj9','maj7(11)':'maj11','maj7(13)':'maj13','6(9)':'sixNine','maj6(9)':'majSixNine','m7(b5)':'m7b5','7(b9)':'sevenb9','7(#9)':'sevenSharp9','7(b5)':'sevenb5','7(#5)':'sevenSharp5','7(#11)':'sevenSharp11','7(b13)':'sevenb13'};if(!map[suf])return;root=ri;quality=map[suf];bassRoot=bass;mode=Q[quality].m==='triades'?'triades':(Q[quality].m==='outros'?'outros':'acordes');var t=document.getElementById('chdict-mode-triads'),a=document.getElementById('chdict-mode-chords'),o=document.getElementById('chdict-mode-other');if(t)t.classList.toggle('active',mode==='triades');if(a)a.classList.toggle('active',mode==='acordes');if(o)o.classList.toggle('active',mode==='outros');renderRoots();renderQualities();renderResult();};
 window.abrirDicionarioAcordes=function(){var e=document.getElementById('chord-dictionary-overlay');if(!e)return;_lockScroll();e.classList.add('show');e.setAttribute('aria-hidden','false');renderRoots();renderQualities();renderResult();};
-window.fecharDicionarioAcordes=function(){var e=document.getElementById('chord-dictionary-overlay');if(!e)return;e.classList.remove('show');e.setAttribute('aria-hidden','true');_unlockScroll();};
+window.fecharDicionarioAcordes=function(){var e=document.getElementById('chord-dictionary-overlay');if(!e)return;e.classList.remove('show');e.classList.remove('mapa-solo');var t=e.querySelector('.chdict-title');if(t)t.textContent='Dicionário de Acordes';e.setAttribute('aria-hidden','true');_unlockScroll();};
+window.abrirMapaAcordeDicionario=function(nome){var e=document.getElementById('chord-dictionary-overlay');if(!e||!nome)return;window.abrirDicionarioAcordes();e.classList.add('mapa-solo');var t=e.querySelector('.chdict-title');if(t)t.textContent='Mapa do acorde — '+nome;var inp=document.getElementById('chdict-search-input');if(inp)inp.value=nome;window.mapChordSearch(nome);};
 document.addEventListener('keydown',function(e){if(e.key==='Escape'){var el=document.getElementById('chord-dictionary-overlay');if(el&&el.classList.contains('show'))fecharDicionarioAcordes();}});
 var touchX=null,content=document.getElementById('chord-dictionary-overlay');if(content){content.addEventListener('touchstart',function(e){if(e.touches&&e.touches.length===1)touchX=e.touches[0].clientX;},{passive:true});content.addEventListener('touchend',function(e){if(touchX===null||!e.changedTouches||!e.changedTouches.length)return;var dx=e.changedTouches[0].clientX-touchX;touchX=null;if(Math.abs(dx)>55)window.mapChordGalleryMove(dx<0?1:-1);},{passive:true});}
 })();
