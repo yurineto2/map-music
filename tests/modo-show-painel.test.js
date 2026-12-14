@@ -30,7 +30,7 @@ test('rolagem, letra e layout segmentado preservam handlers e preferências', ()
   assert.match(html, /id="layout-seg-cascata"[^>]*onclick="definirLayoutSecoes\('cascata'\)"/);
   assert.match(html, /id="layout-seg-grade"[^>]*onclick="definirLayoutSecoes\('grade'\)"/);
   assert.match(html, /_LAYOUT_SECOES_KEY = 'map_layout_secoes_v1'/);
-  assert.match(html, /function alternarLayoutSecoes\(\)/);
+  assert.doesNotMatch(html, /function alternarLayoutSecoes/); // função morta removida
 });
 
 test('lado a lado força 2 colunas no Modo Show, inclusive no celular', () => {
