@@ -21,7 +21,7 @@ test('SALA vermelho dentro do Modo Show, verde fora', () => {
 test('botões do show em cantos sem sobreposição', () => {
   // topo direito: fonte (20) e repertório abaixo dela (84)
   assert.match(html, /#perf-font-ctrl \{\s+display: none;\s+position: fixed; top: calc\(20px/);
-  assert.match(html, /#perf-repertorio-btn \{\s+display:none; position:fixed; top:calc\(84px/);
+  assert.match(html, /#perf-repertorio-btn \{\s+display:none; position:fixed; top:calc\(122px/);
   // inferior esquerdo: Avisos 24, SALA anfitrião 96
   assert.match(html, /body\.performance-mode #sala-fab\.anfitriao\{bottom:calc\(96px/);
   // inferior direito: SAIR alinhado com Salvar (--acoes-bottom), painel 90 acima

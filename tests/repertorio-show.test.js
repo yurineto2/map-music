@@ -5,7 +5,7 @@ const html = fs.readFileSync(__dirname + '/../index.html', 'utf8');
 
 test('botão flutuante de repertório abaixo do controle de fonte, só no show', () => {
   assert.match(html, /id="perf-repertorio-btn"[^>]*onclick="toggleRepertorioShow\(\)"/);
-  assert.match(html, /#perf-repertorio-btn \{\s+display:none; position:fixed; top:calc\(84px/);
+  assert.match(html, /#perf-repertorio-btn \{\s+display:none; position:fixed; top:calc\(122px/);
   assert.match(html, /body\.performance-mode #perf-repertorio-btn \{ display:flex; \}/);
   // painel grande com fechar explícito e toque fora fecha
   assert.match(html, /id="perf-repertorio-overlay" onclick="if\(event\.target===this\)fecharRepertorioShow\(\)"/);
