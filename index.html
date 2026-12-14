@@ -15387,6 +15387,9 @@ function gerarInversoes(tonica, menor) {
 }
 
 function _harmonicPosicionar() {
+  // Abazinha aberta: harmônico fica congelado como estava (fechar restaura)
+  const mapa = document.getElementById('mapa-nota-popup');
+  if (mapa && mapa.classList.contains('show')) return;
   const popup = document.getElementById('harmonic-popup');
   if (!popup || !activeTextarea || !popup.classList.contains('visible')) return;
   if (!activeTextarea.isConnected) { fecharHarmonic(); return; }
@@ -15474,9 +15477,86 @@ function fecharHarmonic(manual) {
   activeTextarea = null;
 }
 
-// Abazinha pequena com o formato da nota, sobre a tela atual
-function abrirMapaAcorde(nome) {
-  if (window.abrirMapaNota) window.abrirMapaNota(nome);
+// Abazinha pequena com o formato da nota, sobre a tela atual.
+// Ao fechar, volta EXATAMENTE para a ação anterior: mesma seção em
+// edição, foco/teclado, cursor/seleção, rolagem e popup harmônico.
+let _restaurandoEstadoEdicao = false;
+function _estadoEdicaoCapturar() {
+  const el = document.activeElement;
+  const editavel = !!(el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' ||
+    el.isContentEditable) && !el.readOnly && !el.disabled);
+  const popup = document.getElementById('harmonic-popup');
+  const layout = document.querySelector ? document.querySelector('.main-layout') : null;
+  return {
+    el: editavel ? el : null,
+    ini: editavel && el.selectionStart != null ? el.selectionStart : null,
+    fim: editavel && el.selectionEnd != null ? el.selectionEnd : null,
+    dir: editavel ? (el.selectionDirection || null) : null,
+    valor: editavel ? el.value : null,
+    elScrollTop: editavel ? (el.scrollTop || 0) : 0,
+    elScrollLeft: editavel ? (el.scrollLeft || 0) : 0,
+    winX: window.scrollX || 0,
+    winY: window.scrollY || 0,
+    layout: layout,
+    layoutTop: layout ? (layout.scrollTop || 0) : 0,
+    layoutLeft: layout ? (layout.scrollLeft || 0) : 0,
+    harmonicVisivel: !!(popup && popup.classList.contains('visible')),
+    harmonicTa: activeTextarea,
+    show: typeof _emModoShow === 'function' ? _emModoShow() : false
+  };
+}
+function _estadoEdicaoRestaurar(estado) {
+  if (!estado) return;
+  _restaurandoEstadoEdicao = true;
+  try {
+    // No show (ou visitante) não há edição: restaura só a rolagem,
+    // sem focar a cifra nem abrir teclado.
+    const podeEditar = !estado.show && !isViewer &&
+      !(typeof _emModoShow === 'function' && _emModoShow());
+    if (podeEditar && estado.harmonicVisivel && estado.harmonicTa &&
+        estado.harmonicTa.isConnected) {
+      activeTextarea = estado.harmonicTa;
+      const popup = document.getElementById('harmonic-popup');
+      if (popup) popup.classList.add('visible');
+    }
+    if (podeEditar && estado.el && estado.el.isConnected) {
+      try { estado.el.focus({ preventScroll: true }); }
+      catch (e) { estado.el.focus(); }
+      // Cursor/seleção de volta só se o texto não mudou (nunca mexe nele)
+      if (estado.ini != null && estado.el.value === estado.valor &&
+          estado.el.setSelectionRange) {
+        try { estado.el.setSelectionRange(estado.ini, estado.fim, estado.dir || undefined); }
+        catch (e) {
+          try { estado.el.setSelectionRange(estado.ini, estado.fim); } catch (e2) {}
+        }
+      }
+      estado.el.scrollTop = estado.elScrollTop;
+      estado.el.scrollLeft = estado.elScrollLeft;
+    }
+    const aplicarScroll = () => {
+      if (estado.layout && estado.layout.isConnected) {
+        estado.layout.scrollTop = estado.layoutTop;
+        estado.layout.scrollLeft = estado.layoutLeft;
+      }
+      if (window.scrollTo) window.scrollTo(estado.winX, estado.winY);
+      if (podeEditar && estado.harmonicVisivel) _harmonicPosicionar();
+    };
+    aplicarScroll();
+    // Teclado reabrindo pode deslocar a página um instante depois:
+    // reaplica rolagem/posição no frame seguinte.
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(aplicarScroll);
+    }
+  } finally {
+    _restaurandoEstadoEdicao = false;
+  }
+}
+window._estadoEdicaoCapturar = _estadoEdicaoCapturar;
+window._estadoEdicaoRestaurar = _estadoEdicaoRestaurar;
+function abrirMapaAcorde(nome, estado) {
+  if (window.abrirMapaNota) {
+    window.abrirMapaNota(nome, estado || _estadoEdicaoCapturar());
+  }
 }
 function _acordeNoCursor(ta) {
   if (!ta || ta.selectionStart == null) return null;
@@ -15491,11 +15571,11 @@ function _acordeNoCursor(ta) {
 function _harmonicToqueInicio(acorde, e) {
   if (e) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); }
   _harmonicToqueCancelar();
-  const toque = _harmonicSegurando = { acorde: acorde, abriuMapa: false, timer: null };
+  const toque = _harmonicSegurando = { acorde: acorde, abriuMapa: false, timer: null, estado: _estadoEdicaoCapturar() };
   toque.timer = setTimeout(() => {
     if (_harmonicSegurando !== toque) return;
     toque.abriuMapa = true;
-    abrirMapaAcorde(acorde);
+    abrirMapaAcorde(acorde, toque.estado);
   }, 450);
 }
 function _harmonicToqueFim(acorde, e) {
@@ -15552,6 +15632,7 @@ function inserirAcorde(acorde, e) {
 document.addEventListener('click', e => {
   const popup = document.getElementById('harmonic-popup');
   if (!popup || !popup.classList.contains('visible')) return;
+  if (e.target.closest && e.target.closest('#mapa-nota-popup')) return;
   if (!popup.contains(e.target) && !e.target.classList.contains('chord-area')) {
     fecharHarmonic();
   }
@@ -15568,7 +15649,8 @@ if (window.visualViewport) {
 document.addEventListener('focusin', e => {
   // Foco dentro do popup (sugestão/X) não fecha nem apaga a seção ativa:
   // fechar só no X ou tocando fora de verdade.
-  if (e.target.closest && e.target.closest('#harmonic-popup')) return;
+  if (_restaurandoEstadoEdicao) return;
+  if (e.target.closest && (e.target.closest('#harmonic-popup') || e.target.closest('#mapa-nota-popup'))) return;
   if (!e.target.classList || !e.target.classList.contains('chord-area')) {
     fecharHarmonic();
     return;
@@ -15862,7 +15944,7 @@ document.addEventListener('pointerdown', function(e) {
   var editavel = ativo.tagName === 'TEXTAREA' || ativo.isContentEditable ||
     (ativo.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|range|file)$/.test(ativo.type || 'text'));
   if (!editavel) return;
-  if (e.target.closest && e.target.closest('#harmonic-popup')) return;
+  if (e.target.closest && (e.target.closest('#harmonic-popup') || e.target.closest('#mapa-nota-popup'))) return;
   var rotulo = e.target.closest ? e.target.closest('label') : null;
   if (rotulo && ((ativo.id && rotulo.htmlFor === ativo.id) || rotulo.contains(ativo))) return;
   ativo.blur();
@@ -16051,14 +16133,14 @@ var _cifraSegurando = null;
 document.addEventListener('pointerdown', function(e) {
   var ta = e.target && e.target.classList && e.target.classList.contains('chord-area') ? e.target : null;
   if (!ta || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  var seg = _cifraSegurando = { ta: ta, id: e.pointerId, x: e.clientX, y: e.clientY, timer: null };
+  var seg = _cifraSegurando = { ta: ta, id: e.pointerId, x: e.clientX, y: e.clientY, timer: null, estado: (typeof _estadoEdicaoCapturar === 'function' ? _estadoEdicaoCapturar() : null) };
   seg.timer = setTimeout(function() {
     if (_cifraSegurando !== seg) return;
     _cifraSegurando = null;
     var nome = _acordeNoCursor(ta);
     if (!nome) return;
     if (_partGesto && _partGesto.arrastando) { _partArrastarTerminar(_partGesto, true); _partGestoLimpar(); }
-    abrirMapaAcorde(nome);
+    abrirMapaAcorde(nome, seg.estado);
   }, 600);
 }, true);
 document.addEventListener('pointermove', function(e) {
@@ -28015,11 +28097,11 @@ window.mapSetChordMode=function(m){if(m!=='triades'&&m!=='acordes'&&m!=='outros'
 window.mapClearChordExtensions=function(){quality='major';mode='acordes';bassRoot=null;syncModePills();renderQualities();renderResult();};
 
 window.mapChordSearch=function(value){var raw=String(value||'').trim().replace(/\s+/g,'').replace(/♯/g,'#').replace(/♭/g,'b');if(!raw)return;var isMajSixNine=/maj6\/9$/i.test(raw),isSixNine=!isMajSixNine&&/6\/9$/.test(raw);if(isMajSixNine)raw=raw.replace(/maj6\/9$/i,'maj6-9');else if(isSixNine)raw=raw.replace(/6\/9$/,'6-9');var parts=raw.split('/');if(parts.length>2)return;var m=parts[0].match(/^([A-Ga-g])([#b]?)(.*)$/);if(!m)return;var aliases={Db:'C#',Eb:'D#',Gb:'F#',Ab:'G#',Bb:'A#',Cb:'B',Fb:'E','E#':'F','B#':'C'},r=m[1].toUpperCase()+m[2];r=aliases[r]||r;var ri=N.indexOf(r);if(ri<0)return;var bass=null;if(parts.length===2){var bm=parts[1].match(/^([A-Ga-g])([#b]?)$/);if(!bm)return;var br=bm[1].toUpperCase()+bm[2];br=aliases[br]||br;bass=N.indexOf(br);if(bass<0)return;}var suf=(isMajSixNine?'maj6/9':(isSixNine?'6/9':m[3])).toLowerCase(),map={'':'major',m:'minor',min:'minor',dim:'diminished','°':'diminished',aug:'augmented','+':'augmented',sus2:'sus2',sus4:'sus4','5':'power','7':'seven',maj7:'maj7',m7:'minor7',min7:'minor7',mmaj7:'mMaj7',m7b5:'m7b5','ø':'m7b5',dim7:'dim7',aug7:'aug7','6':'six',m6:'minor6',add9:'add9',madd9:'madd9','9':'nine',maj9:'maj9',m9:'minor9','11':'eleven','13':'thirteen','7sus4':'sevenSus','7b9':'sevenb9','7#9':'sevenSharp9','7b5':'sevenb5','7#5':'sevenSharp5','6/9':'sixNine',m11:'minor11',maj11:'maj11',maj13:'maj13',m13:'minor13','9sus4':'nineSus','7#11':'sevenSharp11','7b13':'sevenb13','7b9#5':'sevenb9Sharp5','7#9#5':'sevenSharp9Sharp5',add11:'add11',m7add11:'minor7add11',mmaj9:'mMaj9','maj6/9':'majSixNine','7sus2':'sevenSus2','m7(11)':'minor7add11','7m':'maj7','7m(2)':'maj7add2','7m(9)':'maj9','7m(11)':'maj11','7m(13)':'maj13','m7(9)':'minor9','m7(13)':'minor13','7(9)':'nine','7(11)':'eleven','7(13)':'thirteen','maj7(9)':'maj9','maj7(11)':'maj11','maj7(13)':'maj13','6(9)':'sixNine','maj6(9)':'majSixNine','m7(b5)':'m7b5','7(b9)':'sevenb9','7(#9)':'sevenSharp9','7(b5)':'sevenb5','7(#5)':'sevenSharp5','7(#11)':'sevenSharp11','7(b13)':'sevenb13'};if(!map[suf])return;root=ri;quality=map[suf];bassRoot=bass;mode=Q[quality].m==='triades'?'triades':(Q[quality].m==='outros'?'outros':'acordes');syncModePills();renderRoots();renderQualities();renderResult();};
-window.abrirDicionarioAcordes=function(){var e=document.getElementById('chord-dictionary-overlay');if(!e)return;if(window.fecharMapaNota)window.fecharMapaNota();mode='acordes';bassRoot=null;if(!list().includes(quality))quality='major';syncModePills();_lockScroll();e.classList.add('show');e.setAttribute('aria-hidden','false');renderRoots();renderQualities();renderResult();};
+window.abrirDicionarioAcordes=function(){var e=document.getElementById('chord-dictionary-overlay');if(!e)return;if(window.fecharMapaNota)window.fecharMapaNota(true);mode='acordes';bassRoot=null;if(!list().includes(quality))quality='major';syncModePills();_lockScroll();e.classList.add('show');e.setAttribute('aria-hidden','false');renderRoots();renderQualities();renderResult();};
 window.fecharDicionarioAcordes=function(){var e=document.getElementById('chord-dictionary-overlay');if(!e)return;e.classList.remove('show');e.setAttribute('aria-hidden','true');_unlockScroll();};
 /* Abazinha pequena: só o formato da nota sobre a tela atual, sem ir
    para a aba do Dicionário. O xizinho fecha só esta telinha. */
-var mapaNotaOriginal=null;
+var mapaNotaOriginal=null;var mapaNotaEstado=null;
 function mapaNotaSyncModos(){
  var tri=mode==='triades';
  var a=document.getElementById('mapa-modo-acorde'),t=document.getElementById('mapa-modo-triade'),k=document.getElementById('mapa-nota-kicker');
@@ -28046,8 +28128,8 @@ window.mapaNotaModo=function(m){
  }
  syncModePills();mapaNotaSyncModos();renderResult();
 };
-window.abrirMapaNota=function(nome){var e=document.getElementById('mapa-nota-popup');if(!e||!nome)return;mapaNotaAberto=true;var n=document.getElementById('mapa-nota-nome');if(n)n.textContent=nome;e.classList.add('show');e.setAttribute('aria-hidden','false');window.mapChordSearch(nome);mapaNotaOriginal={root:root,quality:quality,bassRoot:bassRoot};mapaNotaSyncModos();};
-window.fecharMapaNota=function(){var e=document.getElementById('mapa-nota-popup');if(!e)return;mapaNotaAberto=false;e.classList.remove('show');e.setAttribute('aria-hidden','true');if(mapaNotaOriginal){root=mapaNotaOriginal.root;quality=mapaNotaOriginal.quality;bassRoot=mapaNotaOriginal.bassRoot;mode=Q[quality].m==='triades'?'triades':Q[quality].m==='outros'?'outros':'acordes';syncModePills();}};
+window.abrirMapaNota=function(nome,estado){var e=document.getElementById('mapa-nota-popup');if(!e||!nome)return;if(!mapaNotaAberto)mapaNotaEstado=estado||(window._estadoEdicaoCapturar?window._estadoEdicaoCapturar():null);mapaNotaAberto=true;var n=document.getElementById('mapa-nota-nome');if(n)n.textContent=nome;e.classList.add('show');e.setAttribute('aria-hidden','false');window.mapChordSearch(nome);mapaNotaOriginal={root:root,quality:quality,bassRoot:bassRoot};mapaNotaSyncModos();};
+window.fecharMapaNota=function(semRestaurar){var e=document.getElementById('mapa-nota-popup');if(!e)return;var estavaAberto=mapaNotaAberto;mapaNotaAberto=false;e.classList.remove('show');e.setAttribute('aria-hidden','true');if(mapaNotaOriginal){root=mapaNotaOriginal.root;quality=mapaNotaOriginal.quality;bassRoot=mapaNotaOriginal.bassRoot;mode=Q[quality].m==='triades'?'triades':Q[quality].m==='outros'?'outros':'acordes';syncModePills();}var estado=mapaNotaEstado;mapaNotaEstado=null;if(estavaAberto&&!semRestaurar&&estado&&window._estadoEdicaoRestaurar)window._estadoEdicaoRestaurar(estado);};
 document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;var p=document.getElementById('mapa-nota-popup');if(p&&p.classList.contains('show')){fecharMapaNota();return;}var el=document.getElementById('chord-dictionary-overlay');if(el&&el.classList.contains('show'))fecharDicionarioAcordes();});
 /* Arrastar para o lado passa as posições, na abazinha e no dicionário */
 function _mapaSwipe(el){if(!el)return;var touchX=null;el.addEventListener('touchstart',function(e){if(e.touches&&e.touches.length===1)touchX=e.touches[0].clientX;},{passive:true});el.addEventListener('touchend',function(e){if(touchX===null||!e.changedTouches||!e.changedTouches.length)return;var dx=e.changedTouches[0].clientX-touchX;touchX=null;if(Math.abs(dx)>55)window.mapChordGalleryMove(dx<0?1:-1);},{passive:true});}

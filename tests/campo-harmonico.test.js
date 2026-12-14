@@ -235,3 +235,52 @@ test('segurar na sugestão abre a abazinha do mapa sem inserir nem trocar de tel
   assert.doesNotMatch(abrir.slice(0, 400), /abrirDicionarioAcordes|_lockScroll/,
     'abrir o mapa não troca de tela nem trava a rolagem');
 });
+
+test('fechar a abazinha restaura edição: seção, foco, cursor, harmônico e rolagem', () => {
+  const { ctx, timers, popup, estado } = carregar();
+  const ta = textarea(ctx, estado, 'Am F G ', 7);
+  ta.tagName = 'TEXTAREA'; ta.isConnected = true;
+  ctx.onChordInput(ta);
+  timers.shift()();
+  assert.ok(popup.classes.has('visible'), 'harmônico aberto editando');
+  // segurar a sugestão F captura o estado antes de abrir a abazinha
+  let mapa = null;
+  ctx.window.abrirMapaNota = (nome, est) => { mapa = { nome, est }; };
+  ctx._harmonicToqueInicio('F', { type: 'pointerdown', preventDefault() {}, stopPropagation() {} });
+  timers.shift()(); // ~450ms segurando
+  assert.equal(mapa.nome, 'F');
+  assert.equal(mapa.est.el, ta, 'seção em edição capturada');
+  assert.equal(mapa.est.ini, 7, 'cursor capturado');
+  assert.equal(mapa.est.harmonicVisivel, true, 'harmônico capturado');
+  // efeitos colaterais de abrir/fechar: blur, cursor perdido, harmônico fechado
+  ctx.document.activeElement = null;
+  ta.selectionStart = ta.selectionEnd = 0;
+  ctx.fecharHarmonic();
+  assert.ok(!popup.classes.has('visible'));
+  // fechar a abazinha restaura exatamente a ação anterior, sem mexer no texto
+  ctx.window._estadoEdicaoRestaurar(mapa.est);
+  assert.equal(ctx.document.activeElement, ta, 'foco/teclado de volta na seção');
+  assert.equal(ta.selectionStart, 7, 'cursor de volta');
+  assert.equal(ta.selectionEnd, 7);
+  assert.equal(ta.value, 'Am F G ', 'texto intacto');
+  assert.ok(popup.classes.has('visible'), 'popup harmônico de volta');
+  // tocar dentro da abazinha (X/botões) não fecha o harmônico nem dá blur
+  const xizinho = { closest: (sel) => (sel.includes('#mapa-nota-popup') ? {} : null),
+    classList: { contains: () => false } };
+  estado.ouvintes.focusin.forEach((fn) => fn({ target: xizinho }));
+  estado.ouvintes.click.forEach((fn) => fn({ target: xizinho }));
+  assert.ok(popup.classes.has('visible'), 'abazinha não derruba o harmônico');
+  // no show não há edição: restaurar não foca nem abre teclado
+  const estadoShow = { ...mapa.est, show: true };
+  ctx.document.activeElement = null;
+  ctx.fecharHarmonic();
+  ctx.window._estadoEdicaoRestaurar(estadoShow);
+  assert.equal(ctx.document.activeElement, null, 'show só restaura rolagem');
+  assert.ok(!popup.classes.has('visible'), 'show sem popup harmônico');
+  // fiação real: fechar restaura, abrir o dicionário não, nota escrita captura antes do blur
+  assert.match(html, /window\.fecharMapaNota=function\(semRestaurar\)/);
+  assert.match(html, /window\._estadoEdicaoRestaurar\(estado\)/);
+  assert.match(html, /window\.fecharMapaNota\(true\);mode='acordes'/);
+  assert.match(html, /estado: \(typeof _estadoEdicaoCapturar === 'function' \? _estadoEdicaoCapturar\(\) : null\)/);
+  assert.match(html, /abrirMapaAcorde\(nome, seg\.estado\)/);
+});
