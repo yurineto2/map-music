@@ -30,7 +30,7 @@ test('letra e títulos preservam handlers, valores e preferências', () => {
   assert.match(html, /_TITULO_FONTE_KEY = 'map_fonte_titulo_v1'/);
 });
 
-test('painel some no Modo Show e no viewer, como os controles antigos', () => {
+test('painel some no Modo Show; no viewer fica para fonte pessoal e salvar cifra', () => {
   assert.match(html, /body\.performance-mode #cifra-config-wrap,/);
-  assert.match(html, /body\.viewer-mode #cifra-config-wrap \{ display: none; \}/);
+  assert.ok(!html.includes('body.viewer-mode #cifra-config-wrap { display: none; }'));
 });

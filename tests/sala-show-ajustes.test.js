@@ -19,13 +19,13 @@ test('Avisos maior, tocável e frases legíveis em vermelho', () => {
 test('celular mostra música atual; próxima na notificação de 10s nos dois papéis', () => {
   assert.ok(html.includes('.perf-next{display:none !important}'));
   assert.match(html, /\.perf-song-name\{max-width:none;min-width:0;font-size:14px\}/);
-  const timers = html.match(/alerta\.classList\.remove\('show'\); \}, 10000\)/g) || [];
-  assert.strictEqual(timers.length, 1, 'visitante 10s');
-  assert.match(html, /_alertaProximaTimer = setTimeout\(function\(\) \{\s+alerta\.classList\.remove\('show'\);\s+\}, 10000\)/);
+  // Alerta único compartilhado anfitrião/visitante, ~10s
+  assert.match(html, /function _mostrarAlertaProximaNome\(nome, bpmProx, chave\)/);
+  assert.match(html, /\}, 10000\); \/\/ notificação da próxima música por ~10 segundos/);
 });
 
 test('visitante salva cifra da sala na própria biblioteca sem duplicar', () => {
-  assert.strictEqual((html.match(/salvar-cifra-sala-btn/g) || []).length, 2, 'show + configurações da cifra');
+  assert.strictEqual((html.match(/class="salvar-cifra-sala-btn"/g) || []).length, 2, 'show + configurações da cifra');
   assert.match(html, /el\.style\.display = isViewer \? '' : 'none'/);
   assert.match(html, /function salvarCifraDaSala\(\) \{\s+if \(!isViewer\) return;/);
   assert.ok(html.includes('já está na sua biblioteca'));
