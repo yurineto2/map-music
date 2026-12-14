@@ -1362,10 +1362,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
             uid: a.uid,
             nome: (p && p.nome) ? p.nome : (a.nome || '—'),
             inst: (p && p.instrumento) ? p.instrumento : (a.inst || ''),
+            nomeUsuario: p ? (p.nomeUsuario || '') : '',
+            profileId: p ? (p.profileId || '') : '',
             foto: (p && p.foto) ? p.foto : null,
-            fotoOffX: p ? (p.fotoOffX || 0) : 0,
-            fotoOffY: p ? (p.fotoOffY || 0) : 0,
-            fotoZoom: p ? (p.fotoZoom || 1) : 1,
+            fotoPosX: p && p.fotoPosX !== undefined ? p.fotoPosX : 50,
+            fotoPosY: p && p.fotoPosY !== undefined ? p.fotoPosY : 50,
+            bannerFoto: p ? (p.bannerFoto || p.bannerUrl || p.banner || '') : '',
+            bannerPosX: p && p.bannerPosX !== undefined ? p.bannerPosX : 50,
+            bannerPosY: p && p.bannerPosY !== undefined ? p.bannerPosY : 50,
           };
         });
       } catch(e) { return []; }
@@ -3534,6 +3538,19 @@ function _pinVerificar() {
     if (typeof ativarWakeLock === 'function') ativarWakeLock();
     // Rotear para o ambiente correto baseado no instrumento
     _rotearAmbiente();
+    // Clique em notificação que abre o app (?destino=pendentes|amigos|calendario)
+    try {
+      var _dest = new URLSearchParams(window.location.search).get('destino');
+      if (_dest && !window._destinoNotifFeito) {
+        window._destinoNotifFeito = true;
+        window.history.replaceState({}, '', window.location.href.split('?')[0]);
+        setTimeout(function() {
+          if (_dest === 'pendentes' && typeof abrirAmigosPendentes === 'function') abrirAmigosPendentes('');
+          else if (_dest === 'amigos' && typeof abrirModalAmigos === 'function') { abrirModalAmigos(); }
+          else if (_dest === 'calendario' && typeof abrirCalendario === 'function') abrirCalendario();
+        }, 600);
+      }
+    } catch(e) {}
   }
 
   function _rotearAmbiente() {
@@ -7093,9 +7110,16 @@ body.theme-light .rede-scan-titulo { color:#14201a; }
 }
 .amigo-item {
   display: flex; align-items: center; gap: 14px;
-  padding: 12px 24px;
-  transition: background 0.15s; position: relative;
+  padding: 12px 16px; margin: 6px 12px; border-radius: 16px;
+  border: 1px solid rgba(255,255,255,0.06);
+  background: linear-gradient(135deg, rgba(13,41,24,0.55), rgba(10,16,12,0.55));
+  background-size: cover; background-position: center;
+  transition: background 0.15s; position: relative; overflow: hidden;
 }
+.amigo-item .amigo-nome, .amigo-item .amigo-inst { text-shadow: 0 1px 6px rgba(0,0,0,0.85); }
+.amigo-avatar img { width:100%; height:100%; object-fit:cover; display:block; }
+.amigo-destaque { outline: 2px solid rgba(46,230,168,0.85); outline-offset: -2px; }
+.notif-item-clicavel { cursor: pointer; }
 .amigo-item:hover { background: rgba(255,255,255,0.02); }
 .amigo-avatar {
   width: 44px; height: 44px; border-radius: 12px;
@@ -21378,10 +21402,12 @@ function _iniciarListenerSolicitacoes() {
       const notifId = 'sol_' + s.id;
       const notifs = _lsGet('map_notifs_v1', []);
       if (!notifs.some(n => n.id === notifId)) {
-        adicionarNotif('event',
+        adicionarNotif('solicitacao_amizade',
           s.deNome + ' quer ser seu amigo!',
-          'Instrumento: ' + (s.deInst || 'não informado'),
-          notifId
+          'Instrumento: ' + (s.deInst || 'não informado') + '. Toque para ver a solicitação.',
+          notifId,
+          { label: 'Ver solicitação', fn: "abrirAmigosPendentes('" + String(s.de || '').replace(/[^A-Za-z0-9_-]/g, '') + "')" },
+          { tipo: 'pendentes', uid: s.de || '' }
         );
       }
     });
@@ -21411,7 +21437,7 @@ function _iniciarListenerSolicitacoes() {
           };
           showToast((n.deNome || 'Anfitrião') + ' convidou você para a sala ' + n.codigo + '. Toque na notificação para entrar.');
         }
-        adicionarNotif(n.tipo || 'event', n.titulo || 'Mensagem do Administrador', n.desc || '', n.id, acaoNotif);
+        adicionarNotif(n.tipo || 'event', n.titulo || 'Mensagem do Administrador', n.desc || '', n.id, acaoNotif, acaoNotif ? { tipo: 'acao' } : null);
         // Marca como lida no Firebase
         try { _fb.marcarNotificacaoLida(uid, n.id).catch(function(){}); } catch(e) {}
       }
@@ -21520,6 +21546,38 @@ function _atualizarBannerSala() {
   }
 }
 
+// Foto/banner do card de amigo: mesma fonte do perfil (perfis_publicos).
+function _imgSeguraAmigo(v) {
+  var u = String(v || '').trim();
+  if (/^data:image\//i.test(u) || /^https:\/\//i.test(u)) return u.replace(/["'()\\\s]/g, '');
+  return '';
+}
+function _amigoVisual(u, nome) {
+  u = u || {};
+  var foto = _imgSeguraAmigo(u.foto || u.fotoUrl || u.fotoPerfil);
+  var banner = _imgSeguraAmigo(u.bannerFoto || u.bannerUrl || u.banner);
+  var inicial = ((nome || u.nome || '?').charAt(0) || '?').toUpperCase();
+  var px = u.fotoPosX !== undefined ? +u.fotoPosX : 50;
+  var py = u.fotoPosY !== undefined ? +u.fotoPosY : 50;
+  var avatar = foto
+    ? '<img src="' + foto + '" alt="" onerror="this.remove()" style="object-position:' + (isFinite(px)?px:50) + '% ' + (isFinite(py)?py:50) + '%;">'
+    : _ve(inicial);
+  var bx = u.bannerPosX !== undefined ? +u.bannerPosX : 50;
+  var by = u.bannerPosY !== undefined ? +u.bannerPosY : 50;
+  var estilo = banner
+    ? ' style="background-image:linear-gradient(90deg, rgba(6,12,9,0.88), rgba(6,12,9,0.55)), url(' + banner + ');background-position:center, ' + (isFinite(bx)?bx:50) + '% ' + (isFinite(by)?by:50) + '%;"'
+    : '';
+  return { avatar: avatar, estilo: estilo };
+}
+async function _perfisPublicosDe(uids) {
+  var mapa = {};
+  if (!window._fb || typeof window._fb.carregarPerfilPorUid !== 'function') return mapa;
+  await Promise.all((uids || []).map(async function(uid) {
+    try { var p = await window._fb.carregarPerfilPorUid(uid); if (p) mapa[uid] = p; } catch(e) {}
+  }));
+  return mapa;
+}
+
 // ── Buscar usuários ──────────────────────────────────────────────────────────
 let _buscaTimer = null;
 async function buscarAmigosInput(val) {
@@ -21591,8 +21649,9 @@ async function buscarAmigosInput(val) {
         btn = `<button class="amigo-btn amigo-btn-aceitar" onclick="enviarSolicitacaoFb('${u.uid}','${(u.nome||'').replace(/'/g,"\'")}','${u.instrumento||''}')">+ Adicionar</button>`;
       }
 
-      return `<div class="amigo-item">
-        <div class="amigo-avatar" data-uid="${u.uid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">${inicial}</div>
+      const _vis = _amigoVisual(u, u.nome);
+      return `<div class="amigo-item" data-amigo-uid="${u.uid}"${_vis.estilo}>
+        <div class="amigo-avatar" data-uid="${u.uid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">${_vis.avatar}</div>
         <div class="amigo-info" data-uid="${u.uid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">
           <div class="amigo-nome">${u.nome || '—'}</div>
           <div class="amigo-inst">${u.instrumento || 'Instrumento não definido'}${pidFormatted ? ' · <span style="color:rgba(10,158,110,0.6);font-family:monospace;font-weight:700;">'+pidFormatted+'</span>' : ''}</div>
@@ -21656,7 +21715,7 @@ async function aceitarSolicitacaoFb(solId, deNome) {
     const resultado = await window._fb.aceitarSolicitacao(solId);
     if (resultado && resultado.ok) {
       showToast((_ve(deNome) || 'Usuário') + ' é agora seu amigo!');
-      adicionarNotif('event', (_ve(deNome) || 'Usuário') + ' é agora seu amigo!', 'Pode convidar para salas.', 'acc_' + solId);
+      adicionarNotif('amizade_aceita', (_ve(deNome) || 'Usuário') + ' é agora seu amigo!', 'Pode convidar para salas. Toque para ver amigos.', 'acc_' + solId, null, { tipo: 'amigos' });
       _solicitacoesPendentes = _solicitacoesPendentes.filter(s => s.id !== solId);
       _atualizarBadgesAmigos();
       _amigosCache = (await window._fb.listarAmigos(_getUid())).filter(function(a){ return a.uid !== 'admin_local' && a.uid !== 'admin'; });
@@ -21795,8 +21854,9 @@ async function _renderAmigos() {
               ? '<span style="font-size:10px;color:rgba(255,255,255,0.3);font-weight:700;">Enviada</span>'
               : '<button class="amigo-btn amigo-btn-aceitar" data-uid="' + _ve(_uid2) + '" data-nome="' + _ve(_nm2) + '" data-inst="' + _ve(_inst2) + '" onclick="enviarSolicitacaoFb(this.dataset.uid,this.dataset.nome,this.dataset.inst)">+ Adicionar</button>';
           var _es2 = function(v){ return (v||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); };
-          return '<div class="amigo-item">'
-            + '<div class="amigo-avatar">' + inicial + '</div>'
+          var _visS = _amigoVisual(u, u.nome);
+          return '<div class="amigo-item" data-amigo-uid="' + _ve(u.uid || '') + '"' + _visS.estilo + '>'
+            + '<div class="amigo-avatar">' + _visS.avatar + '</div>'
             + '<div class="amigo-info">'
             +   '<div class="amigo-nome">' + _es2(u.nome || '—') + '</div>'
             +   '<div class="amigo-inst">' + _es2(u.instrumento || 'Instrumento nao definido') + (pidFmt ? ' <span style="color:rgba(10,158,110,0.5);font-family:monospace;font-weight:700;font-size:10px;">· ' + pidFmt + '</span>' : '') + '</div>'
@@ -21813,18 +21873,25 @@ async function _renderAmigos() {
       lista.innerHTML = '<div class="amigos-empty"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg><p>Nenhuma solicitação pendente</p></div>';
       return;
     }
-    lista.innerHTML = sols.map(s => `
-      <div class="amigo-item">
-        <div class="amigo-avatar">${(s.deNome||'?').charAt(0).toUpperCase()}</div>
+    lista.innerHTML = '<div class="amigos-empty"><p style="opacity:0.4;">Carregando...</p></div>';
+    const _perfisPend = await _perfisPublicosDe(sols.map(s => s.de));
+    if (_amigoTab !== 'pendentes') return;
+    lista.innerHTML = sols.map(s => { const _p = _perfisPend[s.de] || {}; const _visP = _amigoVisual(_p, _p.nome || s.deNome); const _pidP = _p.profileId || ''; const _pidFmtP = _pidP.length >= 7 ? _pidP.slice(0,4)+' '+_pidP.slice(4,8) : _pidP; return `
+      <div class="amigo-item" data-amigo-uid="${s.de}"${_visP.estilo}>
+        <div class="amigo-avatar" data-uid="${s.de}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">${_visP.avatar}</div>
         <div class="amigo-info">
-          <div class="amigo-nome">${s.deNome || '—'}</div>
-          <div class="amigo-inst">${s.deInst || 'Instrumento não definido'}</div>
-        </div>
-        <div class="amigo-actions">
-          <button class="amigo-btn amigo-btn-aceitar" onclick="aceitarSolicitacaoFb('${s.id}','${(s.deNome||'').replace(/'/g,"\'")}')">Aceitar</button>
-          <button class="amigo-btn amigo-btn-recusar" onclick="recusarSolicitacaoFb('${s.id}','${(s.deNome||'').replace(/'/g,"\'")}')">Recusar</button>
-        </div>
-      </div>`).join('');
+          <div class="amigo-nome">${_ve(_p.nome || s.deNome || '—')}</div>
+          <div class="amigo-inst">${_ve(_p.instrumento || s.deInst || 'Instrumento não definido')}${_pidFmtP ? ' · <span style="color:rgba(10,158,110,0.7);font-family:monospace;font-weight:700;">'+_pidFmtP+'</span>' : ''}</div>
+        </div>`; }).join('');
+    // botões aceitar/recusar entram abaixo via segunda passagem
+    lista.querySelectorAll('.amigo-item').forEach(function(el, i) {
+      var s = sols[i]; if (!s) return;
+      var acoes = document.createElement('div'); acoes.className = 'amigo-actions';
+      acoes.innerHTML = '<button class="amigo-btn amigo-btn-aceitar">Aceitar</button><button class="amigo-btn amigo-btn-recusar">Recusar</button>';
+      acoes.children[0].onclick = function(){ aceitarSolicitacaoFb(s.id, s.deNome || ''); };
+      acoes.children[1].onclick = function(){ recusarSolicitacaoFb(s.id, s.deNome || ''); };
+      el.appendChild(acoes);
+    });
     return;
   }
 
@@ -21858,8 +21925,9 @@ async function _renderAmigos() {
         const btn = jaEnviou
           ? '<span style="font-size:10px;color:rgba(255,255,255,0.3);font-weight:700;">Enviada</span>'
           : `<button class="amigo-btn amigo-btn-aceitar" onclick="enviarSolicitacaoFb('${u.uid}','${(u.nome||'').replace(/'/g,"\'")}','${u.instrumento||''}')">+ Adicionar</button>`;
-        return `<div class="amigo-item">
-          <div class="amigo-avatar">${inicial}</div>
+        const _visA = _amigoVisual(u, u.nome);
+        return `<div class="amigo-item" data-amigo-uid="${u.uid}"${_visA.estilo}>
+          <div class="amigo-avatar">${_visA.avatar}</div>
           <div class="amigo-info">
             <div class="amigo-nome">${u.nome||'—'}</div>
             <div class="amigo-inst">${u.instrumento||'Instrumento não definido'}</div>
@@ -21881,9 +21949,8 @@ async function _renderAmigos() {
   lista.innerHTML = _amigosCache.map(a => {
     const inicial = (a.nome||'?').charAt(0).toUpperCase();
     const isOnline = amigosUidsOnline.includes(a.uid);
-    const avatarContent = a.foto
-      ? `<img src="${a.foto}" style="width:100%;height:100%;object-fit:cover;object-position:${(a.fotoOffX||0)*-1}px ${(a.fotoOffY||0)*-1}px;transform:scale(${a.fotoZoom||1});transform-origin:center;" />`
-      : inicial;
+    const _visF = _amigoVisual(a, a.nome);
+    const avatarContent = _visF.avatar;
     const btnConvidar = (isHost && myRoomCode)
       ? `<button class="amigo-btn amigo-btn-convidar" onclick="convidarAmigo('${(a.nome||'').replace(/'/g,"\'")}','${(a.uid||'').replace(/'/g,"\'")}')">Convidar</button>`
       : '';
@@ -21891,14 +21958,14 @@ async function _renderAmigos() {
     const _aNome = _ve(a.nome||'').replace(/"/g,'&quot;');
     const btnRemover = '<button class="amigo-btn amigo-btn-remover" data-uid="' + _aUid + '" data-nome="' + _aNome + '" onclick="removerAmigo(this.dataset.uid,this.dataset.nome)" title="Remover amigo" style="background:rgba(255,60,60,0.07);border-color:rgba(255,60,60,0.18);color:rgba(255,80,80,0.7);"><svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><line x1=\"18\" y1=\"6\" x2=\"6\" y2=\"18\"/><line x1=\"6\" y1=\"6\" x2=\"18\" y2=\"18\"/></svg></button>';
     const btnVerPerfil = '<button class="amigo-btn" data-uid="' + _aUid + '" onclick="verPerfilUsuario(this.dataset.uid)" style="background:rgba(255,255,255,0.04);border-color:rgba(255,255,255,0.1);color:rgba(255,255,255,0.5);font-size:10px;">Ver</button>';
-    return `<div class="amigo-item">
+    return `<div class="amigo-item" data-amigo-uid="${_aUid}"${_visF.estilo}>
       <div class="amigo-avatar" data-uid="${_aUid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;overflow:hidden;">${avatarContent}</div>
       <div class="amigo-info" data-uid="${_aUid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">
         <div style="display:flex;align-items:center;gap:7px;">
           <div class="amigo-nome">${a.nome||'—'}</div>
           <div class="${isOnline ? 'amigo-online-dot' : 'amigo-offline-dot'}" title="${isOnline ? 'Online agora' : 'Offline'}"></div>
         </div>
-        <div class="amigo-inst">${a.inst||'Instrumento nao definido'}</div>
+        <div class="amigo-inst">${a.inst||'Instrumento nao definido'}${a.profileId && a.profileId.length >= 7 ? ' · <span style="color:rgba(10,158,110,0.7);font-family:monospace;font-weight:700;">' + a.profileId.slice(0,4)+' '+a.profileId.slice(4,8) + '</span>' : ''}</div>
       </div>
       <div class="amigo-actions">${btnVerPerfil}${btnConvidar}${btnRemover}</div>
     </div>`;
@@ -21924,7 +21991,7 @@ function salvarNotifs() {
   _lsSet('map_notifs_v1', notificacoes);
 }
 
-function adicionarNotif(tipo, titulo, desc, id, action) {
+function adicionarNotif(tipo, titulo, desc, id, action, destino) {
   const agora = Date.now();
   // Evita duplicados pelo mesmo id
   if (id && notificacoes.find(n => n.id === id)) return;
@@ -21942,6 +22009,8 @@ function adicionarNotif(tipo, titulo, desc, id, action) {
     lida: false
   };
   if (action) notif.action = action;
+  if (destino) notif.destino = destino;
+  else if (action) notif.destino = { tipo: 'acao' };
   notificacoes.unshift(notif);
   if (notificacoes.length > 30) notificacoes = notificacoes.slice(0, 30);
   salvarNotifs();
@@ -22021,6 +22090,33 @@ function limparNotificacoes() {
   atualizarBadge();
 }
 
+async function abrirAmigosPendentes(uidDestaque) {
+  fecharNotifPanel();
+  await abrirModalAmigos();
+  amigoTab('pendentes');
+  if (uidDestaque) setTimeout(function() {
+    var el = document.querySelector('[data-amigo-uid="' + uidDestaque + '"]');
+    if (el) { el.classList.add('amigo-destaque'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  }, 450);
+}
+async function abrirDestinoNotif(id) {
+  var n = notificacoes.find(function(x) { return x.id === id; });
+  if (!n) return;
+  n.lida = true; salvarNotifs(); atualizarBadge();
+  var d = n.destino || (n.action ? { tipo: 'acao' } : null);
+  // Notificações antigas de solicitação (sem destino gravado) ainda levam a Pendentes.
+  if (!d && String(n.id || '').indexOf('sol_') === 0) d = { tipo: 'pendentes', uid: '' };
+  if (!d && String(n.id || '').indexOf('acc_') === 0) d = { tipo: 'amigos' };
+  if (!d) return;
+  if (d.tipo === 'pendentes') { await abrirAmigosPendentes(d.uid || ''); return; }
+  fecharNotifPanel();
+  if (d.tipo === 'amigos') { await abrirModalAmigos(); amigoTab('amigos'); return; }
+  if (d.tipo === 'calendario' && typeof abrirCalendario === 'function') { abrirCalendario(); return; }
+  if (d.tipo === 'acao' && n.action && n.action.fn) {
+    // Ação gravada pelo próprio app (convite/admin): executa o destino dela.
+    try { new Function(n.action.fn)(); } catch(e) {}
+  }
+}
 function renderNotifPanel() {
   const list = document.getElementById('notif-list');
   if (!list) return;
@@ -22032,14 +22128,17 @@ function renderNotifPanel() {
     event:     '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
     update:    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
     alert:     '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+    solicitacao_amizade: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>',
     admin_msg: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
   };
   list.innerHTML = notificacoes.map(n => {
     var actionBtn = '';
     if (n.action && n.action.label && n.action.fn) {
-      actionBtn = '<button onclick="' + escapeHtml(n.action.fn) + '" style="margin-top:8px;padding:6px 14px;border-radius:8px;background:rgba(138,92,246,0.15);border:1px solid rgba(138,92,246,0.3);color:#a78bfa;font-size:11px;font-weight:800;font-family:inherit;cursor:pointer;display:block;">' + escapeHtml(n.action.label) + '</button>';
+      actionBtn = '<button onclick="event.stopPropagation();' + escapeHtml(n.action.fn) + '" style="margin-top:8px;padding:6px 14px;border-radius:8px;background:rgba(138,92,246,0.15);border:1px solid rgba(138,92,246,0.3);color:#a78bfa;font-size:11px;font-weight:800;font-family:inherit;cursor:pointer;display:block;">' + escapeHtml(n.action.label) + '</button>';
     }
-    return '<div class="notif-item ' + (n.lida ? '' : 'unread') + '">'
+    var clicavel = !!(n.destino || n.action);
+    return '<div class="notif-item ' + (n.lida ? '' : 'unread') + (clicavel ? ' notif-item-clicavel' : '') + '"'
+      + (clicavel ? ' role="button" tabindex="0" onclick="abrirDestinoNotif(\'' + escapeHtml(String(n.id || '')) + '\')"' : '') + '>'
       + '<div class="notif-icon ' + n.tipo + '">' + (icons[n.tipo] || icons.alert) + '</div>'
       + '<div class="notif-body">'
       +   '<div class="notif-title">' + escapeHtml(n.titulo) + '</div>'
@@ -22078,19 +22177,19 @@ function verificarEventosProximos() {
     if (diffDias === 0) {
       adicionarNotif('alert', 'HOJE — ' + ev.nome,
         'Você tem um evento hoje! Verifique o setlist.',
-        'ev_hoje_' + ev.id);
+        'ev_hoje_' + ev.id, null, { tipo: 'calendario' });
     } else if (diffDias === 1) {
       adicionarNotif('event', 'Amanhã — ' + ev.nome,
         'Falta 1 dia. Revê a setlist e afina os instrumentos.',
-        'ev_ama_' + ev.id);
+        'ev_ama_' + ev.id, null, { tipo: 'calendario' });
     } else if (diffDias === 7) {
       adicionarNotif('event', 'Em 1 semana — ' + ev.nome,
         'Faltam 7 dias para o evento. Hora de ensaiar!',
-        'ev_sem_' + ev.id);
+        'ev_sem_' + ev.id, null, { tipo: 'calendario' });
     } else if (diffDias === 3) {
       adicionarNotif('event', 'Em 3 dias — ' + ev.nome,
         'Faltam apenas 3 dias. Confirma os músicos da sala.',
-        'ev_3d_' + ev.id);
+        'ev_3d_' + ev.id, null, { tipo: 'calendario' });
     }
   });
 }
