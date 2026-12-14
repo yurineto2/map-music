@@ -810,15 +810,29 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     sessaoCarimbo: _sessionCarimbo,
 
 
-    // Nome de usuário não muda: quem já tem um mantém o mesmo para
-    // sempre. A tentativa de trocar é ignorada aqui (o nome existente
-    // é forçado) e recusada nas regras do Firestore. Só quem ainda não
-    // tem nome de usuário (legado) pode defini-lo uma única vez.
-    // O nome de exibição (nome / banda) continua editável.
-    _protegerNomeUsuario(existente, destino) {
-      const atual = existente && typeof existente.nomeUsuario === 'string'
+    // O valor do campo Nome é o nome de usuário e não muda: quem já
+    // tem um mantém o mesmo para sempre, nos campos nome e
+    // nomeUsuario (nunca derivado do e-mail). A tentativa de trocar
+    // é ignorada aqui e recusada nas regras do Firestore. Legado só
+    // com nomeUsuario define nome igual a ele; legado sem nenhum
+    // define os dois iguais uma única vez.
+    _protegerNomeFixo(existente, destino) {
+      const registrado = existente && typeof existente.nomeUsuario === 'string'
         ? existente.nomeUsuario.trim() : '';
-      if (atual) destino.nomeUsuario = existente.nomeUsuario;
+      const legado = existente && typeof existente.nome === 'string'
+        ? existente.nome.trim() : '';
+      const fixo = legado || registrado;
+      if (fixo) {
+        destino.nome = fixo;
+        destino.nomeUsuario = fixo;
+        return destino;
+      }
+      const novo = (typeof destino.nomeUsuario === 'string' && destino.nomeUsuario.trim())
+        || (typeof destino.nome === 'string' && destino.nome.trim()) || '';
+      if (novo) {
+        destino.nome = novo;
+        destino.nomeUsuario = novo;
+      }
       return destino;
     },
 
@@ -830,11 +844,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       campos.forEach(function(k) {
         if (Object.prototype.hasOwnProperty.call(dados || {}, k)) publico[k] = dados[k];
       });
-      if (publico.nomeUsuario !== undefined) {
+      if (publico.nome !== undefined || publico.nomeUsuario !== undefined) {
         let existente;
         try { existente = await _get('perfis_publicos/' + uid); }
         catch(e) { return false; }
-        this._protegerNomeUsuario(existente, publico);
+        this._protegerNomeFixo(existente, publico);
         publico.nomeLower = String(publico.nomeUsuario || '').trim().toLowerCase();
       }
       return await _set('perfis_publicos/' + uid, publico, true);
@@ -849,9 +863,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           if (Object.prototype.hasOwnProperty.call(dados, k)) privado[k] = dados[k];
         });
         const existente = await _get('usuarios/' + uid);
-        if (privado.nomeUsuario !== undefined) {
-          this._protegerNomeUsuario(existente, privado);
+        if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
+          this._protegerNomeFixo(existente, privado);
           privado.nomeLower = String(privado.nomeUsuario || '').trim().toLowerCase();
+          dados = { ...dados, nome: privado.nome, nomeUsuario: privado.nomeUsuario };
         }
         if (!existente) privado.status = 'pendente';
         const salvo = await _set('usuarios/' + uid, privado, true);
@@ -1188,19 +1203,19 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           // Status não é editável pelo cliente. Somente a criação inicial recebe pendente;
           // ativação/bloqueio posterior exige Custom Claim admin nas regras do Firestore.
           const existente = await _get('usuarios/' + uid);
-          if (privado.nomeUsuario !== undefined) this._protegerNomeUsuario(existente, privado);
+          if (privado.nome !== undefined || privado.nomeUsuario !== undefined) this._protegerNomeFixo(existente, privado);
           if (!existente) privado.status = 'pendente';
         } else {
-          // Nem o ADM troca o nome de usuário de quem já tem um.
+          // Nem o ADM troca o Nome de quem já tem um cadastrado.
           privado = { ...dados, uid };
-          if (privado.nomeUsuario !== undefined) {
-            this._protegerNomeUsuario(await _get('usuarios/' + uid), privado);
+          if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
+            this._protegerNomeFixo(await _get('usuarios/' + uid), privado);
           }
         }
-        if (privado.nomeUsuario !== undefined) {
+        if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
           privado.nomeLower = String(privado.nomeUsuario || '').trim().toLowerCase();
-          // O perfil público recebe o nome já protegido, nunca o tentado.
-          dados = { ...dados, nomeUsuario: privado.nomeUsuario };
+          // O perfil público recebe o Nome já protegido, nunca o tentado.
+          dados = { ...dados, nome: privado.nome, nomeUsuario: privado.nomeUsuario };
         }
         const salvo = await _set('usuarios/' + uid, privado, true);
         if (salvo !== true) return false;
@@ -2132,7 +2147,7 @@ var _i18nTextos = {
     createEvent:'Criar Evento',
     tabEvents:'Eventos', tabSongs:'Músicas', editSong:'Editar Música', songName:'Nome', artist:'Artista', tags:'Tags', customTag:'Tag personalizada...', add:'Adicionar', newEvent:'Novo Evento', editEventTitle:'Editar Evento', eventNameExample:'Nome do evento (ex: Show de Natal)', addToEvent:'Adicionar ao Evento', startShow:'Iniciar Show', edit:'Editar', shareSetlist:'Compartilhar setlist', exportPdf:'Exportar PDF', noSongs:'Nenhuma música salva', noSongsHint:'Salve sua primeira música', noEvents:'Nenhum evento', noEventsHint:'Crie eventos para organizar repertórios', noResults:'Nenhum resultado', emptyEvent:'Evento vazio', addSongsHint:'Toque em + para adicionar músicas', alreadyAdded:'Já adicionada', saveSong:'Salvar Música', saveChanges:'Salvar Alteração', saveSongTitle:'Salvar música', songPlaceholder:'Nome da música...', artistPlaceholder:'Nome do artista...', eventSearch:'Buscar na lista...', options:'Opções', viewSetlist:'Ver setlist', remove:'Remover', delete:'Excluir', favorite:'Favoritar', playShow:'Tocar no Show', removeFromEvent:'Remover do Evento', duplicate:'Duplicar', cancel:'Cancelar', save:'Salvar', eventCreated:'Evento criado!', eventUpdated:'Evento atualizado!', songSaved:'Música salva!', changesSaved:'Alterações salvas!', deleteSongTitle:'Excluir música?', deleteEventTitle:'Excluir evento?', deletingPermanent:'será removido permanentemente.', eventCountSong:'músicas', noDate:'Sem data', open:'Abrir', share:'Compartilhar',
     calTitle:'Calendário', calNew:'Novo', calUpcoming:'PRÓXIMOS EVENTOS', calNoUpcoming:'Nenhum evento próximo', calEventName:'NOME DO EVENTO', calType:'TIPO', calDate:'DATA', calTime:'HORA', calPlace:'LOCAL', calNotes:'ANOTAÇÕES', calNotify:'NOTIFICAR', calOptional:'(opcional)', calSaveEvent:'Salvar Evento', calDelete:'Excluir', calCancel:'Cancelar', calMonthNames:['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'], calWeekdays:['DOM','SEG','TER','QUA','QUI','SEX','SÁB'], calToday:'HOJE', calTomorrow:'AMANHÃ', calIn:'EM', calTypeShow:'Show', calTypeCulto:'Culto', calTypeRehearsal:'Ensaio', calTypeClass:'Aula', calTypeLeisure:'Lazer', calTypeHealth:'Academia', calTypePersonal:'Pessoal', calTypeOther:'Outro', calReminderDay:'No dia (8h)', calReminder1:'1 dia antes', calReminder7:'1 semana antes', calNamePlaceholder:'Ex: Culto dominical, Ensaio da banda...', calPlacePlaceholder:'Ex: Igreja Central, Studio X...', calNotesPlaceholder:'Repertório, avisos, lembretes...', calTypeEdit:'Editar Evento', calTypeNew:'Novo Evento', calEnterName:'Digite o nome do evento', calChooseDate:'Escolha a data', calSaved:'Evento salvo!', calDeleted:'Evento excluído', setlistTitle:'Setlist', setlistCopy:'Copiar', setlistShare:'Compartilhar', setlistShareHint:'Compartilhe o link ou copie o texto acima', setlistNoSongs:'Evento sem músicas para compartilhar.', setlistShareError:'Erro ao compartilhar setlist.',
-    calStartsAt:'Começa às', calAt:'Às', calRememberEvent:'Lembre-se do evento!', calInSevenDays:'Em 7 dias:', calTodayPrefix:'Hoje:', calTomorrowPrefix:'Amanhã:', menuProfile:'Meu Perfil', menuLibrary:'Biblioteca', menuChat:'Chat Global', menuCalendar:'Calendário', menuPads:'Pads', menuStats:'Estatísticas', menuImport:'Importar Cifra', menuClear:'Limpar Seção', close:'Fechar', events:'Eventos', songs:'Músicas', searchSong:'Buscar música...', searchList:'Buscar na lista...', recent:'Recentes', mostPlayed:'Mais tocadas', emptyResults:'Nenhum resultado', emptyLibrary:'Biblioteca vazia', saveSongsHint:'Salve músicas para vê-las aqui', friends:'Amigos', pending:'Pendentes', search:'Buscar', profile:'Perfil', profileSongs:'MÚSICAS', profileEvents:'EVENTOS', changePhoto:'Alterar foto', adjustPosition:'Ajustar posição', removePhoto:'Remover foto', nameBand:'Nome / Banda', yourNameBand:'Seu nome ou banda', socialLink:'Link / Rede Social', blockPin:'Bloquear com PIN', disabled:'Desativado', change:'Alterar', saveCloud:'Salvar conta na nuvem', localDataSafe:'Os teus dados locais ficam intactos', changePassword:'Alterar Senha', cancel:'Cancelar', saveProfile:'Salvar Perfil', showHistory:'Histórico de shows', signOutProfile:'Sair do Perfil', deleteAccount:'Excluir Conta', startShow:'Iniciar Show', editEvent:'Editar evento', shareSetlist:'Compartilhar setlist', exportPdf:'Exportar PDF'
+    calStartsAt:'Começa às', calAt:'Às', calRememberEvent:'Lembre-se do evento!', calInSevenDays:'Em 7 dias:', calTodayPrefix:'Hoje:', calTomorrowPrefix:'Amanhã:', menuProfile:'Meu Perfil', menuLibrary:'Biblioteca', menuChat:'Chat Global', menuCalendar:'Calendário', menuPads:'Pads', menuStats:'Estatísticas', menuImport:'Importar Cifra', menuClear:'Limpar Seção', close:'Fechar', events:'Eventos', songs:'Músicas', searchSong:'Buscar música...', searchList:'Buscar na lista...', recent:'Recentes', mostPlayed:'Mais tocadas', emptyResults:'Nenhum resultado', emptyLibrary:'Biblioteca vazia', saveSongsHint:'Salve músicas para vê-las aqui', friends:'Amigos', pending:'Pendentes', search:'Buscar', profile:'Perfil', profileSongs:'MÚSICAS', profileEvents:'EVENTOS', changePhoto:'Alterar foto', adjustPosition:'Ajustar posição', removePhoto:'Remover foto', nameLabel:'Nome', yourName:'Seu nome', socialLink:'Link / Rede Social', blockPin:'Bloquear com PIN', disabled:'Desativado', change:'Alterar', saveCloud:'Salvar conta na nuvem', localDataSafe:'Os teus dados locais ficam intactos', changePassword:'Alterar Senha', cancel:'Cancelar', saveProfile:'Salvar Perfil', showHistory:'Histórico de shows', signOutProfile:'Sair do Perfil', deleteAccount:'Excluir Conta', startShow:'Iniciar Show', editEvent:'Editar evento', shareSetlist:'Compartilhar setlist', exportPdf:'Exportar PDF'
   },
   en: {
     chooseLanguage:'Choose your language', loginTab:'Sign in', signupTab:'Create account',
@@ -2165,7 +2180,7 @@ var _i18nTextos = {
     createEvent:'Create Event',
     tabEvents:'Events', tabSongs:'Songs', editSong:'Edit Song', songName:'Name', artist:'Artist', tags:'Tags', customTag:'Custom tag...', add:'Add', newEvent:'New Event', editEventTitle:'Edit Event', eventNameExample:'Event name (e.g. Christmas Show)', addToEvent:'Add to Event', startShow:'Start Show', edit:'Edit', shareSetlist:'Share setlist', exportPdf:'Export PDF', noSongs:'No saved songs', noSongsHint:'Save your first song', noEvents:'No events', noEventsHint:'Create events to organize setlists', noResults:'No results', emptyEvent:'Empty event', addSongsHint:'Tap + to add songs', alreadyAdded:'Already added', saveSong:'Save Song', saveChanges:'Save Changes', saveSongTitle:'Save song', songPlaceholder:'Song name...', artistPlaceholder:'Artist name...', eventSearch:'Search list...', options:'Options', viewSetlist:'View setlist', remove:'Remove', delete:'Delete', favorite:'Add to favorites', playShow:'Play Show', removeFromEvent:'Remove from Event', duplicate:'Duplicate', cancel:'Cancel', save:'Save', eventCreated:'Event created!', eventUpdated:'Event updated!', songSaved:'Song saved!', changesSaved:'Changes saved!', deleteSongTitle:'Delete song?', deleteEventTitle:'Delete event?', deletingPermanent:'will be permanently removed.', eventCountSong:'songs', noDate:'No date', open:'Open', share:'Share',
     calTitle:'Calendar', calNew:'New', calUpcoming:'UPCOMING EVENTS', calNoUpcoming:'No upcoming events', calEventName:'EVENT NAME', calType:'TYPE', calDate:'DATE', calTime:'TIME', calPlace:'LOCATION', calNotes:'NOTES', calNotify:'REMINDERS', calOptional:'(optional)', calSaveEvent:'Save Event', calDelete:'Delete', calCancel:'Cancel', calMonthNames:['January','February','March','April','May','June','July','August','September','October','November','December'], calWeekdays:['SUN','MON','TUE','WED','THU','FRI','SAT'], calToday:'TODAY', calTomorrow:'TOMORROW', calIn:'IN', calTypeShow:'Show', calTypeCulto:'Service', calTypeRehearsal:'Rehearsal', calTypeClass:'Class', calTypeLeisure:'Leisure', calTypeHealth:'Gym', calTypePersonal:'Personal', calTypeOther:'Other', calReminderDay:'On the day (8 AM)', calReminder1:'1 day before', calReminder7:'1 week before', calNamePlaceholder:'E.g. Sunday service, band rehearsal...', calPlacePlaceholder:'E.g. Central Church, Studio X...', calNotesPlaceholder:'Setlist, notices, reminders...', calTypeEdit:'Edit Event', calTypeNew:'New Event', calEnterName:'Enter the event name', calChooseDate:'Choose a date', calSaved:'Event saved!', calDeleted:'Event deleted', setlistTitle:'Setlist', setlistCopy:'Copy', setlistShare:'Share', setlistShareHint:'Share the link or copy the text above', setlistNoSongs:'This event has no songs to share.', setlistShareError:'Error sharing setlist.',
-    calStartsAt:'Starts at', calAt:'At', calRememberEvent:'Remember the event!', calInSevenDays:'In 7 days:', calTodayPrefix:'Today:', calTomorrowPrefix:'Tomorrow:', menuProfile:'My Profile', menuLibrary:'Library', menuChat:'Global Chat', menuCalendar:'Calendar', menuPads:'Pads', menuStats:'Statistics', menuImport:'Import Chord Sheet', menuClear:'Clear Section', close:'Close', events:'Events', songs:'Songs', searchSong:'Search songs...', searchList:'Search list...', recent:'Recent', mostPlayed:'Most played', emptyResults:'No results', emptyLibrary:'Library is empty', saveSongsHint:'Save songs to see them here', friends:'Friends', pending:'Pending', search:'Search', profile:'Profile', profileSongs:'SONGS', profileEvents:'EVENTS', changePhoto:'Change photo', adjustPosition:'Adjust position', removePhoto:'Remove photo', nameBand:'Name / Band', yourNameBand:'Your name or band', socialLink:'Link / Social Network', blockPin:'Lock with PIN', disabled:'Disabled', change:'Change', saveCloud:'Save account to cloud', localDataSafe:'Your local data will remain intact', changePassword:'Change Password', cancel:'Cancel', saveProfile:'Save Profile', showHistory:'Show history', signOutProfile:'Sign out of profile', deleteAccount:'Delete Account', startShow:'Start Show', editEvent:'Edit event', shareSetlist:'Share setlist', exportPdf:'Export PDF'
+    calStartsAt:'Starts at', calAt:'At', calRememberEvent:'Remember the event!', calInSevenDays:'In 7 days:', calTodayPrefix:'Today:', calTomorrowPrefix:'Tomorrow:', menuProfile:'My Profile', menuLibrary:'Library', menuChat:'Global Chat', menuCalendar:'Calendar', menuPads:'Pads', menuStats:'Statistics', menuImport:'Import Chord Sheet', menuClear:'Clear Section', close:'Close', events:'Events', songs:'Songs', searchSong:'Search songs...', searchList:'Search list...', recent:'Recent', mostPlayed:'Most played', emptyResults:'No results', emptyLibrary:'Library is empty', saveSongsHint:'Save songs to see them here', friends:'Friends', pending:'Pending', search:'Search', profile:'Profile', profileSongs:'SONGS', profileEvents:'EVENTS', changePhoto:'Change photo', adjustPosition:'Adjust position', removePhoto:'Remove photo', nameLabel:'Name', yourName:'Your name', socialLink:'Link / Social Network', blockPin:'Lock with PIN', disabled:'Disabled', change:'Change', saveCloud:'Save account to cloud', localDataSafe:'Your local data will remain intact', changePassword:'Change Password', cancel:'Cancel', saveProfile:'Save Profile', showHistory:'Show history', signOutProfile:'Sign out of profile', deleteAccount:'Delete Account', startShow:'Start Show', editEvent:'Edit event', shareSetlist:'Share setlist', exportPdf:'Export PDF'
   },
   es: {
     chooseLanguage:'Elige tu idioma', loginTab:'Iniciar sesión', signupTab:'Crear cuenta',
@@ -2198,7 +2213,7 @@ var _i18nTextos = {
     createEvent:'Crear evento',
     tabEvents:'Eventos', tabSongs:'Canciones', editSong:'Editar canción', songName:'Nombre', artist:'Artista', tags:'Etiquetas', customTag:'Etiqueta personalizada...', add:'Añadir', newEvent:'Nuevo evento', editEventTitle:'Editar evento', eventNameExample:'Nombre del evento (p. ej. Show de Navidad)', addToEvent:'Añadir al evento', startShow:'Iniciar Show', edit:'Editar', shareSetlist:'Compartir setlist', exportPdf:'Exportar PDF', noSongs:'No hay canciones guardadas', noSongsHint:'Guarda tu primera canción', noEvents:'No hay eventos', noEventsHint:'Crea eventos para organizar repertorios', noResults:'Sin resultados', emptyEvent:'Evento vacío', addSongsHint:'Pulsa + para añadir canciones', alreadyAdded:'Ya añadida', saveSong:'Guardar canción', saveChanges:'Guardar cambios', saveSongTitle:'Guardar canción', songPlaceholder:'Nombre de la canción...', artistPlaceholder:'Nombre del artista...', eventSearch:'Buscar en la lista...', options:'Opciones', viewSetlist:'Ver setlist', remove:'Eliminar', delete:'Eliminar', favorite:'Añadir a favoritos', playShow:'Tocar en el Show', removeFromEvent:'Eliminar del evento', duplicate:'Duplicar', cancel:'Cancelar', save:'Guardar', eventCreated:'¡Evento creado!', eventUpdated:'¡Evento actualizado!', songSaved:'¡Canción guardada!', changesSaved:'¡Cambios guardados!', deleteSongTitle:'¿Eliminar canción?', deleteEventTitle:'¿Eliminar evento?', deletingPermanent:'se eliminará permanentemente.', eventCountSong:'canciones', noDate:'Sin fecha', open:'Abrir', share:'Compartir',
     calTitle:'Calendario', calNew:'Nuevo', calUpcoming:'PRÓXIMOS EVENTOS', calNoUpcoming:'No hay próximos eventos', calEventName:'NOMBRE DEL EVENTO', calType:'TIPO', calDate:'FECHA', calTime:'HORA', calPlace:'LUGAR', calNotes:'NOTAS', calNotify:'AVISAR', calOptional:'(opcional)', calSaveEvent:'Guardar evento', calDelete:'Eliminar', calCancel:'Cancelar', calMonthNames:['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'], calWeekdays:['DOM','LUN','MAR','MIÉ','JUE','VIE','SÁB'], calToday:'HOY', calTomorrow:'MAÑANA', calIn:'EN', calTypeShow:'Show', calTypeCulto:'Culto', calTypeRehearsal:'Ensayo', calTypeClass:'Clase', calTypeLeisure:'Ocio', calTypeHealth:'Gimnasio', calTypePersonal:'Personal', calTypeOther:'Otro', calReminderDay:'El mismo día (8 h)', calReminder1:'1 día antes', calReminder7:'1 semana antes', calNamePlaceholder:'Ej.: Culto dominical, ensayo de banda...', calPlacePlaceholder:'Ej.: Iglesia Central, Estudio X...', calNotesPlaceholder:'Repertorio, avisos, recordatorios...', calTypeEdit:'Editar evento', calTypeNew:'Nuevo evento', calEnterName:'Escribe el nombre del evento', calChooseDate:'Elige la fecha', calSaved:'¡Evento guardado!', calDeleted:'Evento eliminado', setlistTitle:'Setlist', setlistCopy:'Copiar', setlistShare:'Compartir', setlistShareHint:'Comparte el enlace o copia el texto de arriba', setlistNoSongs:'El evento no tiene canciones para compartir.', setlistShareError:'Error al compartir el setlist.',
-    calStartsAt:'Empieza a las', calAt:'A las', calRememberEvent:'¡Recuerda el evento!', calInSevenDays:'En 7 días:', calTodayPrefix:'Hoy:', calTomorrowPrefix:'Mañana:', menuProfile:'Mi Perfil', menuLibrary:'Biblioteca', menuChat:'Chat Global', menuCalendar:'Calendario', menuPads:'Pads', menuStats:'Estadísticas', menuImport:'Importar Cifra', menuClear:'Limpiar Sección', close:'Cerrar', events:'Eventos', songs:'Canciones', searchSong:'Buscar canciones...', searchList:'Buscar en la lista...', recent:'Recientes', mostPlayed:'Más escuchadas', emptyResults:'Sin resultados', emptyLibrary:'Biblioteca vacía', saveSongsHint:'Guarda canciones para verlas aquí', friends:'Amigos', pending:'Pendientes', search:'Buscar', profile:'Perfil', profileSongs:'CANCIONES', profileEvents:'EVENTOS', changePhoto:'Cambiar foto', adjustPosition:'Ajustar posición', removePhoto:'Eliminar foto', nameBand:'Nombre / Banda', yourNameBand:'Tu nombre o banda', socialLink:'Enlace / Red social', blockPin:'Bloquear con PIN', disabled:'Desactivado', change:'Cambiar', saveCloud:'Guardar cuenta en la nube', localDataSafe:'Tus datos locales permanecerán intactos', changePassword:'Cambiar contraseña', cancel:'Cancelar', saveProfile:'Guardar perfil', showHistory:'Historial de shows', signOutProfile:'Salir del perfil', deleteAccount:'Eliminar cuenta', startShow:'Iniciar Show', editEvent:'Editar evento', shareSetlist:'Compartir setlist', exportPdf:'Exportar PDF'
+    calStartsAt:'Empieza a las', calAt:'A las', calRememberEvent:'¡Recuerda el evento!', calInSevenDays:'En 7 días:', calTodayPrefix:'Hoy:', calTomorrowPrefix:'Mañana:', menuProfile:'Mi Perfil', menuLibrary:'Biblioteca', menuChat:'Chat Global', menuCalendar:'Calendario', menuPads:'Pads', menuStats:'Estadísticas', menuImport:'Importar Cifra', menuClear:'Limpiar Sección', close:'Cerrar', events:'Eventos', songs:'Canciones', searchSong:'Buscar canciones...', searchList:'Buscar en la lista...', recent:'Recientes', mostPlayed:'Más escuchadas', emptyResults:'Sin resultados', emptyLibrary:'Biblioteca vacía', saveSongsHint:'Guarda canciones para verlas aquí', friends:'Amigos', pending:'Pendientes', search:'Buscar', profile:'Perfil', profileSongs:'CANCIONES', profileEvents:'EVENTOS', changePhoto:'Cambiar foto', adjustPosition:'Ajustar posición', removePhoto:'Eliminar foto', nameLabel:'Nombre', yourName:'Tu nombre', socialLink:'Enlace / Red social', blockPin:'Bloquear con PIN', disabled:'Desactivado', change:'Cambiar', saveCloud:'Guardar cuenta en la nube', localDataSafe:'Tus datos locales permanecerán intactos', changePassword:'Cambiar contraseña', cancel:'Cancelar', saveProfile:'Guardar perfil', showHistory:'Historial de shows', signOutProfile:'Salir del perfil', deleteAccount:'Eliminar cuenta', startShow:'Iniciar Show', editEvent:'Editar evento', shareSetlist:'Compartir setlist', exportPdf:'Exportar PDF'
   }
 };
 
@@ -2288,7 +2303,7 @@ function _i18nAplicarInterface() {
     'perfil-label':'profile','perfil-stat-musicas-label':'profileSongs',
     'perfil-stat-eventos-label':'profileEvents','foto-alterar-label':'changePhoto',
     'foto-ajustar-label':'adjustPosition','foto-remover-label':'removePhoto',
-    'perfil-nome-label':'nameBand','perfil-link-label':'socialLink',
+    'perfil-nome-label':'nameLabel','perfil-link-label':'socialLink',
     'perfil-pin-label':'blockPin','perfil-pin-status-txt':'disabled',
     'perfil-pin-alterar-label':'change','perfil-formalizar-label':'saveCloud',
     'perfil-formalizar-hint':'localDataSafe','perfil-btn-alterar-senha':'changePassword',
@@ -2312,7 +2327,7 @@ function _i18nAplicarInterface() {
   });
   if (typeof _calAplicarIdioma === 'function') _calAplicarIdioma();
   var profileName = document.getElementById('perfil-nome-input');
-  if (profileName) profileName.placeholder = _i18n('yourNameBand');
+  if (profileName) profileName.placeholder = _i18n('yourName');
   var songNameInput = document.getElementById('editar-musica-nome');
   if (songNameInput) songNameInput.placeholder = _i18n('songName');
   var artistInput = document.getElementById('editar-musica-artista');
@@ -2843,8 +2858,9 @@ function _perfilLocalMinimo(uid, email, status) {
     if (status === 'ativo') { atual.status = 'ativo'; _lsSet('map_perfil_v1', atual); }
     return atual;
   }
-  var nome = String(email || '').split('@')[0] || 'Músico';
-  var minimo = { uid: uid, email: email || '', nome: nome, nomeUsuario: nome, status: status };
+  // Nome nunca é derivado do e-mail: sem perfil local, fica vazio
+  // até o perfil do servidor baixar (ou ser definido uma única vez).
+  var minimo = { uid: uid, email: email || '', nome: '', nomeUsuario: '', status: status };
   _lsSet('map_perfil_v1', minimo);
   return minimo;
 }
@@ -8947,7 +8963,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
     font-size: 11px !important;
     font-weight: 500 !important;
   }
-  #adm-user-list .adm-user-email {
+  #adm-user-list .adm-user-nome-cadastro {
     color: rgba(255,255,255,0.32) !important;
     font-size: 10px !important;
   }
@@ -9098,7 +9114,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
   }
   #adm-user-list .adm-user-name { color:#f0f5ff !important; }
   #adm-user-list .adm-user-line { color:#91a2bf !important; }
-  #adm-user-list .adm-user-email { color:#8294b2 !important; }
+  #adm-user-list .adm-user-nome-cadastro { color:#8294b2 !important; }
   #adm-user-list .adm-user-chevron { color:#7895c4 !important; }
   #adm-bottom-nav {
     background:rgba(10,17,31,.97) !important;
@@ -9264,7 +9280,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
   #admin-painel #adm-user-list .adm-user-line {
     color:#a3b4d0 !important;font-size:11px !important;line-height:1.45 !important;
   }
-  #admin-painel #adm-user-list .adm-user-email {
+  #admin-painel #adm-user-list .adm-user-nome-cadastro {
     color:#8093b2 !important;font-size:10px !important;
   }
   #admin-painel #adm-user-list .adm-user-side {gap:9px !important;}
@@ -9331,7 +9347,7 @@ html, body { max-width: 100%; overflow-x: hidden; }
     }
     #admin-painel #adm-user-list .adm-user-name {font-size:13px !important;}
     #admin-painel #adm-user-list .adm-user-line {font-size:10px !important;}
-    #admin-painel #adm-user-list .adm-user-email {font-size:9px !important;}
+    #admin-painel #adm-user-list .adm-user-nome-cadastro {font-size:9px !important;}
     #adm-bottom-nav button[id^="adm-tab-"] {min-height:58px !important;padding:8px 2px !important;}
     #adm-bottom-nav button[id^="adm-tab-"] span {font-size:9px !important;}
     #adm-bottom-nav [id^="adm-sub-"] {padding:13px 12px 8px !important;}
@@ -9836,9 +9852,9 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
       <!-- ID do Perfil -->
       <!-- Nome -->
       <div style="display:flex;flex-direction:column;gap:6px;">
-        <label id="perfil-nome-label" style="font-size:9px;font-weight:800;letter-spacing:2px;color:rgba(255,255,255,0.3);text-transform:uppercase;">Nome / Banda</label>
+        <label id="perfil-nome-label" style="font-size:9px;font-weight:800;letter-spacing:2px;color:rgba(255,255,255,0.3);text-transform:uppercase;">Nome</label>
         <div style="position:relative;">
-          <input id="perfil-nome-input" type="text" autocomplete="off" placeholder="Seu nome ou banda"
+          <input id="perfil-nome-input" type="text" autocomplete="off" placeholder="Seu nome"
             style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.09);border-radius:12px;color:#fff;font-size:14px;font-weight:600;padding:13px 16px 13px 44px;outline:none;width:100%;box-sizing:border-box;font-family:inherit;transition:border-color 0.2s,background 0.2s;"
             onfocus="this.style.borderColor='rgba(10,158,110,0.5)';this.style.background='rgba(10,158,110,0.04)'"
             onblur="this.style.borderColor='rgba(255,255,255,0.09)';this.style.background='rgba(255,255,255,0.04)'"
@@ -9848,12 +9864,8 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           </div>
         </div>
-        <!-- Nome de usuário: somente leitura, não pode ser alterado -->
-        <div id="perfil-usuario-wrap" style="display:none;align-items:center;gap:6px;margin-top:6px;padding-left:2px;">
-          <span style="font-size:9px;font-weight:700;color:rgba(255,255,255,0.2);letter-spacing:1px;text-transform:uppercase;">Usuário</span>
-          <span id="perfil-usuario-display" style="font-size:11px;font-weight:800;color:rgba(255,255,255,0.45);letter-spacing:0.5px;"></span>
-          <span style="font-size:9px;color:rgba(255,255,255,0.25);">(não pode ser alterado)</span>
-        </div>
+        <!-- Nome cadastrado é fixo: somente leitura depois de definido -->
+        <div id="perfil-nome-fixo-nota" style="display:none;margin-top:6px;padding-left:2px;font-size:9px;color:rgba(255,255,255,0.25);">(não pode ser alterado)</div>
         <!-- ID numérico abaixo do nome -->
         <div style="display:flex;align-items:center;gap:6px;margin-top:6px;padding-left:2px;">
           <span style="font-size:9px;font-weight:700;color:rgba(255,255,255,0.2);letter-spacing:1px;text-transform:uppercase;">ID</span>
@@ -11340,23 +11352,17 @@ function abrirModalPerfil() {
   // Sliders de fonte foram movidos para os painéis individuais — nada a sincronizar aqui
   _renderHistoricoShow();
   const perfil = _lsGet('map_perfil_v1', {});
+  // O valor do campo Nome é fixo (legado sem nome: nomeUsuario).
   const nome = perfil.nome || perfil.nomeUsuario || '';
   const inst = perfil.instrumento || null;
 
-  document.getElementById('perfil-nome-input').value = nome;
+  var nomeInput = document.getElementById('perfil-nome-input');
+  nomeInput.value = nome;
+  nomeInput.readOnly = !!nome;
+  nomeInput.setAttribute('aria-readonly', nome ? 'true' : 'false');
+  var nomeNota = document.getElementById('perfil-nome-fixo-nota');
+  if (nomeNota) nomeNota.style.display = nome ? 'block' : 'none';
   perfilFotoBase64 = perfil.foto || null;
-
-  // Nome de usuário é fixo: exibido sem campo de edição.
-  var usuarioWrap = document.getElementById('perfil-usuario-wrap');
-  var usuarioEl = document.getElementById('perfil-usuario-display');
-  if (usuarioWrap && usuarioEl) {
-    if (perfil.nomeUsuario) {
-      usuarioEl.textContent = '@' + perfil.nomeUsuario;
-      usuarioWrap.style.display = 'flex';
-    } else {
-      usuarioWrap.style.display = 'none';
-    }
-  }
 
   // Carrega link salvo
   var linkInput = document.getElementById('perfil-link-input');
@@ -11842,7 +11848,6 @@ async function confirmarFormalizarConta() {
     for (let k = 0; k < 8; k++) pid += Math.floor(Math.random() * 10);
     perfil.profileId = pid;
   }
-  if (!perfil.nome) perfil.nome = email.split('@')[0];
   if (!perfil.nomeUsuario) perfil.nomeUsuario = perfil.nome;
   _lsSet('map_perfil_v1', perfil);
   localStorage.setItem('map_uid_v1', novoUid);
@@ -22204,10 +22209,12 @@ function _getPerfilLocal() {
 window.addEventListener('firebase-ready', function() {
   _fbReady = true;
   const perfil = _getPerfilLocal();
-  if (perfil.nome) {
-    // Publica perfil no Firestore ao carregar
+  const nomeFixo = perfil.nome || perfil.nomeUsuario || '';
+  if (nomeFixo) {
+    // Publica perfil no Firestore ao carregar, com o Nome fixo.
     window._fb.salvarPerfil(_getUid(), {
-      nome: perfil.nome,
+      nome: nomeFixo,
+      nomeUsuario: nomeFixo,
       instrumento: perfil.instrumento || null
     });
   }
@@ -22241,7 +22248,7 @@ async function _iniciarListenerCadastrosPendentesAdmin() {
       if (!Array.isArray(usuarios)) return;
       usuarios.forEach(function(u) {
         if (!u || !u.uid || _statusAcessoEfetivo(u) !== 'pendente') return;
-        const nome = u.nome || u.nomeUsuario || u.email || 'Novo usuário';
+        const nome = u.nome || u.nomeUsuario || 'Novo usuário';
         adicionarNotif('alert', 'Nova conta aguardando liberação',
           nome + ' criou uma conta e aguarda aprovação.',
           'adm_cadastro_pendente_' + u.uid,
@@ -23829,8 +23836,8 @@ function atualizarPreviewPerfil() {
   if (!av) return;
   const perfil = _lsGet('map_perfil_v1', {});
   const foto = perfilFotoBase64 || perfil.foto || null;
-  const nome = (document.getElementById('perfil-nome-input') || {}).value
-               || perfil.nome || perfil.nomeUsuario || '';
+  const nome = perfil.nome || perfil.nomeUsuario
+               || (document.getElementById('perfil-nome-input') || {}).value || '';
   // Atualiza nome no hero em tempo real
   const nomeDisplay = document.getElementById('perfil-nome-display');
   if (nomeDisplay) nomeDisplay.textContent = nome;
@@ -23993,12 +24000,15 @@ async function salvarPerfil() {
   const btnSalvar = document.getElementById('perfil-btn-salvar');
   if (btnSalvar && btnSalvar.disabled) return;
   _salvarFontePartes();
+  const perfil = _lsGet('map_perfil_v1', {});
+  // Nome já cadastrado é fixo; só legado sem Nome define uma vez.
   const nomeInput = document.getElementById('perfil-nome-input');
-  const nome = (nomeInput ? nomeInput.value : '').trim();
+  const nome = (perfil.nome || perfil.nomeUsuario
+    || (nomeInput ? nomeInput.value : '')).trim();
   if (nome.length < 2) { showToast('Nome deve ter ao menos 2 caracteres'); return; }
 
-  const perfil = _lsGet('map_perfil_v1', {});
   perfil.nome = nome;
+  perfil.nomeUsuario = nome;
   var linkEl = document.getElementById('perfil-link-input');
   if (linkEl) perfil.link = linkEl.value.trim();
   if (perfilFotoBase64) perfil.foto = perfilFotoBase64;
@@ -24015,9 +24025,8 @@ async function salvarPerfil() {
         criadoEm: perfil.criadoEm || Date.now(),
         link: perfil.link || null
       };
-      // Nome de usuário não é editável: só segue o já existente, sem
-      // derivar do nome de exibição (que pode mudar livremente).
-      if (perfil.nomeUsuario) fbData.nomeUsuario = perfil.nomeUsuario;
+      // Nome fixo segue igual nos dois campos.
+      fbData.nomeUsuario = perfil.nomeUsuario;
       if (perfil.foto) fbData.foto = perfil.foto;
       fbData.bannerFoto = perfil.bannerFoto || null;
       ['fotoOffX','fotoOffY','fotoZoom','fotoPosX','fotoPosY',
@@ -26427,8 +26436,8 @@ function admRenderizar(lista) {
       '<span class="adm-user-avatar">' + safe(inicial) + '</span>'
     + '<span class="adm-user-info">'
     +   '<span class="adm-user-name">' + safe(nome) + '</span>'
-    +   '<span class="adm-user-line">@' + safe(u.nomeUsuario || '—') + (u.instrumento ? ' · ' + safe(u.instrumento) : '') + '</span>'
-    +   '<span class="adm-user-line adm-user-email">' + safe(u.email || 'E-mail não informado') + (dataCad ? ' · Cadastro: ' + safe(dataCad) : '') + '</span>'
+    +   '<span class="adm-user-line">' + safe(nome) + (u.instrumento ? ' · ' + safe(u.instrumento) : '') + '</span>'
+    +   '<span class="adm-user-line adm-user-nome-cadastro">' + safe(nome) + (dataCad ? ' · Cadastro: ' + safe(dataCad) : '') + '</span>'
     + '</span>'
     + '<span class="adm-user-side">'
     +   '<span class="adm-user-status" style="background:' + sc.bg + ';color:' + sc.color + ';">' + sc.label + '</span>'
@@ -26442,9 +26451,10 @@ function admAbrirAcao(u) {
   _admSelected = u;
   var status = u.status || 'ativo';
   var el = function(id){ return document.getElementById(id); };
-  if (el('adm-acao-avatar')) el('adm-acao-avatar').textContent = ((u.nome||'?').charAt(0)).toUpperCase();
-  if (el('adm-acao-nome'))   el('adm-acao-nome').textContent   = u.nome || 'Sem nome';
-  if (el('adm-acao-sub'))    el('adm-acao-sub').textContent    = '@' + (u.nomeUsuario||'—') + (u.email ? ' · ' + u.email : '') + (u.instrumento ? ' · ' + u.instrumento : '');
+  var nomeAdm = u.nome || u.nomeUsuario || 'Sem nome';
+  if (el('adm-acao-avatar')) el('adm-acao-avatar').textContent = nomeAdm.charAt(0).toUpperCase();
+  if (el('adm-acao-nome'))   el('adm-acao-nome').textContent   = nomeAdm;
+  if (el('adm-acao-sub'))    el('adm-acao-sub').textContent    = nomeAdm + (u.instrumento ? ' · ' + u.instrumento : '');
   var scfg = {
     ativo:     { bg:'rgba(10,158,110,0.15)',  color:'#0A9E6E', label:'Ativo'     },
     pendente:  { bg:'rgba(251,191,36,0.15)',  color:'#fbbf24', label:'Pendente'  },
@@ -27261,7 +27271,7 @@ async function _fbFazerBackupAgora(btn) {
    <div style="max-width:640px;margin:0 auto;display:flex;gap:8px;align-items:center;">
     <div style="position:relative;flex:1;">
       <svg style="position:absolute;left:11px;top:50%;transform:translateY(-50%);pointer-events:none;" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      <input id="adm-search" type="text" placeholder="Buscar por nome, @usuario ou e-mail..."
+      <input id="adm-search" type="text" placeholder="Buscar por nome..."
         oninput="admBuscar()"
         style="width:100%;box-sizing:border-box;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:10px;color:#fff;font-size:12px;padding:9px 12px 9px 32px;outline:none;font-family:inherit;"
         onfocus="this.style.borderColor='rgba(10,158,110,0.4)'" onblur="this.style.borderColor='rgba(255,255,255,0.08)'">
