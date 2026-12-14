@@ -25,8 +25,8 @@ test('fallback jsQR decodifica no aparelho e é cacheado pelo SW', () => {
 });
 
 test('câmera traseira via getUserMedia, com alternativa sem facingMode', () => {
-  assert.match(html, /getUserMedia\(\{\s*video: \{ facingMode: \{ ideal: 'environment' \} \}, audio: false\s*\}\)/);
-  assert.match(html, /getUserMedia\(\{ video: true, audio: false \}\)/);
+  assert.match(html, /facingMode: \{ ideal: 'environment' \}/);
+  assert.match(html, /\{ video: true, audio: false \}/);
   assert.match(html, /video\.setAttribute\('playsinline', ''\)/);
 });
 
@@ -58,12 +58,53 @@ test('erros da câmera viram mensagem clara em pt-BR, nunca silêncio', () => {
   vm.runInContext(html.slice(inicio, fim), ctx);
   assert.match(ctx._redeScanMensagemErro({ name: 'NotAllowedError' }), /Permissão da câmera negada/);
   assert.match(ctx._redeScanMensagemErro({ name: 'SecurityError' }), /Permissão da câmera negada/);
-  assert.match(ctx._redeScanMensagemErro({ name: 'NotFoundError' }), /Nenhuma câmera encontrada/);
+  assert.match(ctx._redeScanMensagemErro({ name: 'NotFoundError' }), /Nenhuma câmera utilizável encontrada/);
   assert.match(ctx._redeScanMensagemErro({ name: 'NotReadableError' }), /câmera está ocupada/);
   assert.match(ctx._redeScanMensagemErro(new Error('x')), /Não foi possível abrir a câmera/);
   assert.match(ctx._redeScanMensagemErro(null), /cole o código/i);
   // Todo caminho de falha avisa na tela (status + toast).
   assert.match(html, /function _redeScanAvisar\(idStatus, msg\)/);
-  assert.match(html, /Câmera não suportada neste navegador/);
+  assert.match(html, /Câmera ao vivo não suportada neste navegador/);
   assert.match(html, /Leitor de QR indisponível agora/);
+});
+
+test('tablet: câmera traseira alta resolução com alternativas e foco contínuo', () => {
+  assert.match(html, /facingMode: \{ exact: 'environment' \}, width: \{ ideal: 1920 \}/);
+  assert.match(html, /facingMode: \{ ideal: 'environment' \}, width: \{ ideal: 1280 \}/);
+  assert.match(html, /getUserMedia\(tentativas\[i\]\)/);
+  assert.match(html, /focusMode: 'continuous'/);
+  assert.match(html, /rede-scan-guia/);
+  assert.match(html, /Encaixe o QR inteiro dentro do quadrado verde/);
+});
+
+test('tablet: jsQR é reserva mesmo com BarcodeDetector e usa recorte central', () => {
+  assert.match(html, /var temJsQr = await _redeCarregarJsQr\(\);/);
+  assert.match(html, /catch \(e\) \{ detector = null; \}/);
+  assert.match(html, /ciclo % 2 \? 'centro' : 'inteiro'/);
+  assert.match(html, /function _redeScanDesenhar\(/);
+  assert.match(html, /cdnjs\.cloudflare\.com\/ajax\/libs\/jsQR\/1\.4\.0\/jsQR\.min\.js/);
+});
+
+test('foto do QR decodifica no aparelho nos dois lados do fluxo', () => {
+  assert.match(html, /onclick="redeFotoQr\('rede-resposta-codigo','rede-host-status'\)">Foto do QR/);
+  assert.match(html, /onclick="redeFotoQr\('rede-convite-recebido','rede-entrar-status'\)">Foto do QR/);
+  assert.match(html, /id="rede-scan-foto" accept="image\/\*" capture="environment"/);
+  assert.match(html, /async function redeLerFotoQr\(input\)/);
+  assert.match(html, /createImageBitmap\(arquivo, \{ imageOrientation: 'from-image' \}\)/);
+  assert.match(html, /\['inteiro', 2048\], \['centro', 2048\]/);
+  assert.match(html, /Não consegui ler o QR nesta foto/);
+});
+
+test('QR gerado maior e menos denso para câmera fraca de tablet', () => {
+  assert.match(html, /Math\.min\(340, Math\.round\(\(window\.innerWidth \|\| 360\) \* 0\.82\)\)/);
+  assert.match(html, /correctLevel: window\.QRCode\.CorrectLevel\.L/);
+  assert.match(html, /width:min\(340px,82vw\) !important/);
+  assert.match(html, /padding:16px/);
+});
+
+test('lanterna quando suportada e dica se não ler', () => {
+  assert.match(html, /id="rede-scan-lanterna"/);
+  assert.match(html, /caps\.torch/);
+  assert.match(html, /advanced: \[\{ torch: _redeScanLanterna \}\]/);
+  assert.match(html, /Ainda não leu: afaste um pouco/);
 });
