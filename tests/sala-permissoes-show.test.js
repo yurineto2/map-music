@@ -16,9 +16,9 @@ test('visitante não vê contagem, nomes nem código da sala', () => {
 
 test('botões Avisos e Sala empilhados no show, sem sobreposição', () => {
   assert.ok(html.includes('id="frases-prontas-btn" style="display:none;position:fixed;bottom:calc(24px'));
-  assert.match(html, /body\.performance-mode #sala-fab\.anfitriao\{bottom:calc\(88px/);
-  assert.match(html, /body\.performance-mode #sala-painel\.anfitriao\{bottom:calc\(144px/);
-  assert.ok(html.includes('id="frases-prontas-painel" style="display:none;position:fixed;bottom:calc(144px'));
+  assert.match(html, /body\.performance-mode #sala-fab\.anfitriao\{bottom:calc\(96px/);
+  assert.match(html, /body\.performance-mode #sala-painel\.anfitriao\{bottom:calc\(152px/);
+  assert.ok(html.includes('id="frases-prontas-painel" style="display:none;position:fixed;bottom:calc(152px'));
 });
 
 test('Avisos em vermelho elegante, sem roxo no botão', () => {
