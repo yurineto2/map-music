@@ -3537,6 +3537,10 @@ function _pinVerificar() {
     if (!document.body.style.background) document.body.style.background = '';
     // Ativa WakeLock imediatamente para todos os usuários — evita hibernação
     if (typeof ativarWakeLock === 'function') ativarWakeLock();
+    // Presença: entrar no app acende o pontinho verde para os amigos na hora,
+    // inclusive quando o login acontece depois do boot (o firebase-ready já
+    // tinha passado e a presença só ligava no heartbeat de minutos depois).
+    if (typeof _iniciarPresencaOnline === 'function') _iniciarPresencaOnline();
     // Rotear para o ambiente correto baseado no instrumento
     _rotearAmbiente();
     // Clique em notificação que abre o app (?destino=pendentes|amigos|calendario)
@@ -7148,7 +7152,6 @@ body.theme-light .rede-scan-titulo { color:#14201a; }
   font-weight: 600; margin-top: 2px;
   text-transform: capitalize; letter-spacing: 0.5px;
 }
-.amigo-id { color: rgba(46,230,168,0.78); font-family: monospace; font-weight: 800; letter-spacing: 0.5px; white-space: nowrap; }
 .mm-copiar-id-btn {
   width: 36px; height: 36px; min-width: 36px; padding: 0; margin: -8px 0 -8px 2px;
   display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
@@ -11960,6 +11963,8 @@ async function verPerfilUsuario(uid) {
   document.getElementById('pp-avatar').innerHTML = '<div style="width:100%;height:100%;background:linear-gradient(135deg,#1a2f1a,#223322);display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:900;color:#0A9E6E;">...</div>';
   document.getElementById('pp-nome').textContent = 'Carregando...';
   document.getElementById('pp-inst').textContent = '';
+  var _ppPresReset = document.getElementById('pp-presenca');
+  if (_ppPresReset) { _ppPresReset.style.display = 'none'; _ppPresReset.innerHTML = ''; }
   document.getElementById('pp-id').textContent = '';
   var _ppIdRowReset = document.getElementById('pp-id-row');
   if (_ppIdRowReset) _ppIdRowReset.style.display = 'none';
@@ -12002,7 +12007,23 @@ async function verPerfilUsuario(uid) {
 
     document.getElementById('pp-nome').textContent = nome;
     const instMap = { guitarra:'Guitarra', baixo:'Baixo', teclado:'Teclado', bateria:'Bateria', voz:'Voz', violao:'Violao', produtor:'Produtor', outro:'Outro' };
-    document.getElementById('pp-inst').textContent = u.instrumento ? (instMap[u.instrumento] || u.instrumento) : '';
+    document.getElementById('pp-inst').textContent = u.instrumento ? 'Instrumento: ' + (instMap[u.instrumento] || u.instrumento) : '';
+    // Presença no perfil: regras só deixam amigo aceito (ou o dono) ler
+    // presenca/{uid}; para quem não é amigo, não mostra nada.
+    var _ppPres = document.getElementById('pp-presenca');
+    if (_ppPres) {
+      var _ppEhAmigo = _amigosCache.some(function(a) { return a.uid === uid; });
+      var _ppSouEu = uid === (window._fb && typeof window._fb.sessaoUid === 'function' ? window._fb.sessaoUid() : null);
+      if (_ppSouEu || _ppEhAmigo) {
+        var _ppOnline = _ppSouEu;
+        if (!_ppOnline && window._fb && typeof window._fb.amigosOnline === 'function') {
+          try { _ppOnline = (await window._fb.amigosOnline([uid])).length > 0; } catch(e) {}
+        }
+        _ppPres.style.display = 'flex';
+        _ppPres.style.color = _ppOnline ? '#2ee6a8' : 'rgba(255,255,255,0.35)';
+        _ppPres.innerHTML = '<span class="' + (_ppOnline ? 'amigo-online-dot' : 'amigo-offline-dot') + '"></span>' + (_ppOnline ? 'Online agora' : 'Offline');
+      }
+    }
     const pid = String(u.profileId || '').replace(/\D/g, '').slice(0, 8);
     document.getElementById('pp-id').textContent = _formatarProfileId(pid);
     var _ppIdRow = document.getElementById('pp-id-row');
@@ -20849,28 +20870,45 @@ async function _fbAtualizarStats() {
 }
 
 // ── Presença Online ───────────────────────────────────────────────────────────
+// Pontinho verde dos amigos: acende ao entrar no app e apaga ao sair/fechar.
+// Heartbeat de 2 min (1 escrita) mantém onlineEm dentro da janela de 6 min
+// que amigosOnline() aceita, mesmo com timer atrasado no mobile.
+let _presencaTimer = null;
+let _presencaUltima = { uid: null, em: 0 };
 function _fbMarcarOnline(somentePresenca) {
   if (!_isFbReady()) return;
+  const uid = window._fb && typeof window._fb.sessaoUid === 'function' ? window._fb.sessaoUid() : null;
+  if (!uid) return; // sem sessão autenticada não há presença para marcar
+  const agora = Date.now();
+  // Entrada dispara por vários caminhos (boot, login, pageshow): uma escrita só.
+  if (_presencaUltima.uid === uid && agora - _presencaUltima.em < 10000) return;
+  _presencaUltima = { uid: uid, em: agora };
   const perfil = _getPerfilLocal();
-  if (!perfil.nome) return;
   const profileId = _getProfileId();
-  window._fb.marcarOnline(_getUid(), perfil.nome, perfil.instrumento || null, profileId, !!somentePresenca);
+  window._fb.marcarOnline(uid, perfil.nome || 'Músico', perfil.instrumento || null, profileId, !!somentePresenca);
 }
 
 function _fbMarcarOffline() {
   if (!_isFbReady()) return;
-  window._fb.marcarOffline(_getUid());
+  const uid = window._fb && typeof window._fb.sessaoUid === 'function' ? window._fb.sessaoUid() : null;
+  if (!uid) return;
+  _presencaUltima = { uid: null, em: 0 };
+  window._fb.marcarOffline(uid);
+}
+
+function _iniciarPresencaOnline() {
+  _fbMarcarOnline();
+  if (_presencaTimer) return;
+  _presencaTimer = setInterval(function() {
+    if (document.visibilityState !== 'hidden') {
+      _fbMarcarOnline(true); // heartbeat: só presença, sem regravar perfil público
+    }
+  }, 2 * 60 * 1000);
 }
 
 // Marca online ao abrir, offline ao fechar
 window.addEventListener('firebase-ready', function() {
-  _fbMarcarOnline();
-  // Heartbeat a cada 4 minutos para manter presença viva no mobile
-  setInterval(function() {
-    if (document.visibilityState !== 'hidden') {
-      _fbMarcarOnline(true); // heartbeat: só presença, sem regravar perfil público
-    }
-  }, 4 * 60 * 1000);
+  _iniciarPresencaOnline();
   // Backup inicial silencioso + verificação de nuvem mais recente
   setTimeout(async function() {
     try {
@@ -21340,13 +21378,6 @@ function _formatarProfileId(profileId) {
   return pid.length >= 7 ? pid.slice(0, 4) + ' ' + pid.slice(4, 8) : pid;
 }
 
-function _botaoCopiarIdHtml(profileId) {
-  const pid = String(profileId || '').replace(/\D/g, '').slice(0, 8);
-  if (!pid) return '';
-  return '<button type="button" class="mm-copiar-id-btn" data-profile-id="' + pid + '" onclick="copiarIdUsuario(this.dataset.profileId,event)" title="Copiar ID" aria-label="Copiar ID ' + _formatarProfileId(pid) + '">'
-    + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>'
-    + '</button>';
-}
 
 async function _copiarTexto(texto) {
   try {
@@ -21541,6 +21572,31 @@ function _atualizarBadgesAmigos() {
   }
 }
 
+let _presencaAmigosTimer = null;
+async function _atualizarPontosOnlineAmigos() {
+  try {
+    var modal = document.getElementById('modal-amigos');
+    if (!modal || !modal.classList.contains('show') || _amigoTab !== 'amigos') return;
+    if (document.visibilityState === 'hidden' || !_isFbReady() || !_amigosCache.length) return;
+    var onlines = await window._fb.amigosOnline(_amigosCache.map(function(a) { return a.uid; }));
+    var onlineUids = (onlines || []).map(function(o) { return o.uid; });
+    document.querySelectorAll('[data-presenca-uid]').forEach(function(dot) {
+      var online = onlineUids.includes(dot.getAttribute('data-presenca-uid'));
+      dot.className = online ? 'amigo-online-dot' : 'amigo-offline-dot';
+      dot.title = online ? 'Online agora' : 'Offline';
+    });
+  } catch(e) {}
+}
+function _iniciarPontosOnlineAmigos() {
+  if (_presencaAmigosTimer) return;
+  // Só com Amigos aberto: 1 leitura por amigo a cada 20s, para o pontinho
+  // acender/apagar sem fechar e reabrir a lista. Para ao fechar o modal.
+  _presencaAmigosTimer = setInterval(_atualizarPontosOnlineAmigos, 20000);
+}
+function _pararPontosOnlineAmigos() {
+  if (_presencaAmigosTimer) { clearInterval(_presencaAmigosTimer); _presencaAmigosTimer = null; }
+}
+
 async function abrirModalAmigos() {
   if (navigator.onLine === false) {
     showToast('Amigos e convites precisam de internet. Suas cifras continuam disponíveis offline.');
@@ -21562,6 +21618,7 @@ async function abrirModalAmigos() {
     var _btnAmigos = document.getElementById('menu-item-amigos');
     if (_btnAmigos) _btnAmigos.setAttribute('aria-expanded', 'true');
     _atualizarBannerSala();
+    _iniciarPontosOnlineAmigos();
     if (_fbReady) _iniciarListenerSolicitacoes();
     await _atualizarSolEnviadas();
     await _renderAmigos();
@@ -21572,6 +21629,7 @@ async function abrirModalAmigos() {
 }
 
 function fecharModalAmigos() {
+  _pararPontosOnlineAmigos();
   _unlockScroll();
   var _ma = document.getElementById('modal-amigos');
   if (!_ma) return;
@@ -21704,10 +21762,6 @@ async function buscarAmigosInput(val) {
       const inicial = (u.nome || '?').charAt(0).toUpperCase();
       const jaAmigo = amigosUids.includes(u.uid);
       const solEnviada = solEnviadasUids.includes(u.uid);
-      const _pid = u.profileId || '';
-      const pidFormatted = _pid.length >= 7
-        ? _pid.slice(0,4)+' '+_pid.slice(4,8)
-        : (_pid ? _pid : '');
 
       let btn = '';
       if (jaAmigo) {
@@ -21723,7 +21777,7 @@ async function buscarAmigosInput(val) {
         <div class="amigo-avatar" data-uid="${u.uid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">${_vis.avatar}</div>
         <div class="amigo-info" data-uid="${u.uid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">
           <div class="amigo-nome">${u.nome || '—'}</div>
-          <div class="amigo-inst">${u.instrumento || 'Instrumento não definido'}${pidFormatted ? ' · <span class="amigo-id">'+pidFormatted+'</span>' + _botaoCopiarIdHtml(_pid) : ''}</div>
+          <div class="amigo-inst">Instrumento: ${_ve(u.instrumento || 'não informado')}</div>
         </div>
         <div class="amigo-actions">${btn}</div>
       </div>`;
@@ -21912,8 +21966,6 @@ async function _renderAmigos() {
           var inicial = ((u.nome || '?').charAt(0)).toUpperCase();
           var jaEnviou = solEnviadasUids.includes(u.uid);
           var jaAmigo  = amigosUids.includes(u.uid);
-          var pid = u.profileId || '';
-          var pidFmt = pid.length >= 7 ? pid.slice(0,4) + ' ' + pid.slice(4,8) : pid;
           var _uid2 = (u.uid || '').replace(/"/g,'');
           var _nm2  = (u.nome || '').replace(/"/g,'');
           var _inst2= (u.instrumento || '').replace(/"/g,'');
@@ -21928,7 +21980,7 @@ async function _renderAmigos() {
             + '<div class="amigo-avatar">' + _visS.avatar + '</div>'
             + '<div class="amigo-info">'
             +   '<div class="amigo-nome">' + _es2(u.nome || '—') + '</div>'
-            +   '<div class="amigo-inst">' + _es2(u.instrumento || 'Instrumento nao definido') + (pidFmt ? ' · <span class="amigo-id">' + pidFmt + '</span>' + _botaoCopiarIdHtml(pid) : '') + '</div>'
+            +   '<div class="amigo-inst">Instrumento: ' + _es2(u.instrumento || 'não informado') + '</div>'
             + '</div>'
             + '<div class="amigo-actions">' + btn + '</div>'
             + '</div>';
@@ -21945,12 +21997,12 @@ async function _renderAmigos() {
     lista.innerHTML = '<div class="amigos-empty"><p style="opacity:0.4;">Carregando...</p></div>';
     const _perfisPend = await _perfisPublicosDe(sols.map(s => s.de));
     if (_amigoTab !== 'pendentes') return;
-    lista.innerHTML = sols.map(s => { const _p = _perfisPend[s.de] || {}; const _visP = _amigoVisual(_p, _p.nome || s.deNome); const _pidP = _p.profileId || ''; const _pidFmtP = _pidP.length >= 7 ? _pidP.slice(0,4)+' '+_pidP.slice(4,8) : _pidP; return `
+    lista.innerHTML = sols.map(s => { const _p = _perfisPend[s.de] || {}; const _visP = _amigoVisual(_p, _p.nome || s.deNome); return `
       <div class="amigo-item" data-amigo-uid="${s.de}"${_visP.estilo}>
         <div class="amigo-avatar" data-uid="${s.de}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">${_visP.avatar}</div>
         <div class="amigo-info">
           <div class="amigo-nome">${_ve(_p.nome || s.deNome || '—')}</div>
-          <div class="amigo-inst">${_ve(_p.instrumento || s.deInst || 'Instrumento não definido')}${_pidFmtP ? ' · <span class="amigo-id">'+_pidFmtP+'</span>' + _botaoCopiarIdHtml(_pidP) : ''}</div>
+          <div class="amigo-inst">Instrumento: ${_ve(_p.instrumento || s.deInst || 'não informado')}</div>
         </div>`; }).join('');
     // botões aceitar/recusar entram abaixo via segunda passagem
     lista.querySelectorAll('.amigo-item').forEach(function(el, i) {
@@ -21999,7 +22051,7 @@ async function _renderAmigos() {
           <div class="amigo-avatar">${_visA.avatar}</div>
           <div class="amigo-info">
             <div class="amigo-nome">${u.nome||'—'}</div>
-            <div class="amigo-inst">${u.instrumento||'Instrumento não definido'}${u.profileId ? ' · <span class="amigo-id">' + _formatarProfileId(u.profileId) + '</span>' + _botaoCopiarIdHtml(u.profileId) : ''}</div>
+            <div class="amigo-inst">Instrumento: ${_ve(u.instrumento || 'não informado')}</div>
           </div>
           <div class="amigo-actions">${btn}</div>
         </div>`;
@@ -22032,9 +22084,9 @@ async function _renderAmigos() {
       <div class="amigo-info" data-uid="${_aUid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">
         <div style="display:flex;align-items:center;gap:7px;">
           <div class="amigo-nome">${a.nome||'—'}</div>
-          <div class="${isOnline ? 'amigo-online-dot' : 'amigo-offline-dot'}" title="${isOnline ? 'Online agora' : 'Offline'}"></div>
+          <div class="${isOnline ? 'amigo-online-dot' : 'amigo-offline-dot'}" data-presenca-uid="${_aUid}" title="${isOnline ? 'Online agora' : 'Offline'}"></div>
         </div>
-        <div class="amigo-inst">${a.inst||'Instrumento nao definido'}${a.profileId ? ' · <span class="amigo-id">' + _formatarProfileId(a.profileId) + '</span>' + _botaoCopiarIdHtml(a.profileId) : ''}</div>
+        <div class="amigo-inst">Instrumento: ${_ve(a.inst || 'não informado')}</div>
       </div>
       <div class="amigo-actions">${btnVerPerfil}${btnConvidar}${btnRemover}</div>
     </div>`;
@@ -26692,6 +26744,7 @@ async function _fbFazerBackupAgora(btn) {
     <div style="padding:14px 24px 24px;display:flex;flex-direction:column;gap:6px;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;">
       <div id="pp-nome" style="font-size:20px;font-weight:900;color:#fff;"></div>
       <div id="pp-inst" style="font-size:12px;color:rgba(255,255,255,0.45);font-weight:600;"></div>
+      <div id="pp-presenca" style="display:none;align-items:center;gap:6px;font-size:11px;font-weight:800;"></div>
       <div id="pp-id-row" style="display:none;align-items:center;gap:4px;margin-top:2px;">
         <span style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.32);letter-spacing:1.5px;text-transform:uppercase;">ID</span>
         <span id="pp-id" style="font-size:12px;color:rgba(46,230,168,0.78);font-family:monospace;font-weight:800;letter-spacing:1.5px;"></span>

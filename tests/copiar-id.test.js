@@ -28,19 +28,18 @@ function carregarHelpers({ clipboard, execCopy } = {}) {
   const _getProfileId = () => '12345678';
   const fabrica = new Function(
     'navigator', 'document', 'window', 'showToast', '_getProfileId',
-    codigo + '\nreturn { _formatarProfileId, _botaoCopiarIdHtml, copiarIdUsuario, copiarProfileId };'
+    codigo + '\nreturn { _formatarProfileId, copiarIdUsuario, copiarProfileId };'
   );
   return { helpers: fabrica(navigator, document, window, showToast, _getProfileId), toasts, prompts };
 }
 
-test('botão de dois papelzinhos no perfil próprio, público e cards de amigos/busca/pendentes', () => {
+test('botão de dois papelzinhos só no perfil próprio e no perfil aberto, não nos cards', () => {
   assert.match(html, /class="mm-copiar-id-btn" onclick="copiarProfileId\(event\)"/);
   assert.match(html, /id="pp-copiar-id" class="mm-copiar-id-btn"/);
   assert.match(html, /_ppCopiar\.dataset\.profileId = pid/);
-  // definição + busca, sugestões, pendentes, sugestões sem amigos e amigos
-  assert.ok((html.match(/_botaoCopiarIdHtml\(/g) || []).length >= 6);
+  assert.doesNotMatch(html, /_botaoCopiarIdHtml/);
+  assert.doesNotMatch(html, /class="amigo-id"/);
   assert.match(html, /\.mm-copiar-id-btn \{[^}]*width: 36px; height: 36px;/s);
-  assert.match(html, /aria-label="Copiar ID '/);
 });
 
 test('tocar copia o ID exato, confirma e não abre o perfil do card', async () => {
@@ -57,8 +56,6 @@ test('tocar copia o ID exato, confirma e não abre o perfil do card', async () =
   assert.equal(copiado, '12345678');
   assert.equal(parou, true);
   assert.deepEqual(toasts, ['ID copiado: 1234 5678']);
-  assert.match(helpers._botaoCopiarIdHtml('12345678'), /data-profile-id="12345678"/);
-  assert.equal(helpers._botaoCopiarIdHtml(''), '');
 });
 
 test('sem Clipboard API usa a reserva e, se ela falhar, mostra o ID para copiar na mão', async () => {
