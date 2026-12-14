@@ -36,7 +36,7 @@ test('banner exibido com cover só no perfil e perfil público, nunca no card', 
   assert.ok((html.match(/_bannerBackgroundSize\(/g) || []).length >= 4);
   assert.doesNotMatch(html, /backgroundSize = \(u\.bannerZoom \|\| 100\) \+ '%'/);
   assert.doesNotMatch(html, /background-size:cover, cover;background-repeat:no-repeat, no-repeat/);
-  assert.match(html, /pp-banner.*backgroundSize = _bannerBackgroundSize/);
+  assert.match(html, /_ppBanner\.style\.backgroundSize = _bannerBackgroundSize/);
   // cache curto: banner novo de amigo aparece logo
   assert.match(html, /Date\.now\(\) - c\.em < 60000/);
 });
