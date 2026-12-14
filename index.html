@@ -9910,6 +9910,9 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
         </div>
       </div>
       <div class="connect-status" id="rede-entrar-status"></div>
+      <div id="rede-reconectar-bloco" style="display:none;margin-top:10px;">
+        <button class="modal-btn primary" onclick="redeReconectar()">Reconectar (escanear convite novo)</button>
+      </div>
       <button class="modal-btn secondary" style="margin-top:10px;" onclick="fecharModal()">Fechar</button>
       <button class="modal-btn secondary" style="margin-top:6px;" onclick="voltarEscolhaSala()">Voltar</button>
     </div>
@@ -12042,6 +12045,15 @@ var _redeViewerDc = null;
 var _redeHostNome = '';
 var _redePingTimer = null;
 var _redeUltimoSinal = 0;
+var _redeViewerInstavel = false;
+// Heartbeat da sala via rede: ping/pong a cada 5s; 15s sem sinal =
+// instável (avisa), 30s sem sinal = caiu (remove o fantasma da lista
+// do anfitrião e leva o visitante para a tela de reconectar). Sem o
+// pong, o anfitrião não tinha como saber que o visitante sumiu —
+// era o "conectado" fantasma relatado em 2026-12-13.
+var _REDE_PING_MS = 5000;
+var _REDE_INSTAVEL_MS = 15000;
+var _REDE_TIMEOUT_MS = 30000;
 var _redePedacos = {};      // remontagem de mensagens fragmentadas
 
 // [rede-puro-inicio] — funções puras (testáveis sem DOM)
@@ -12144,7 +12156,7 @@ function _redeSuportado() {
 function _redeTotalOnline() {
   if (isHost) {
     return 1 + Object.keys(_redePeers).filter(function(id) {
-      return _redePeers[id].estado === 'conectado';
+      return _redePeers[id].estado === 'conectado' || _redePeers[id].estado === 'instavel';
     }).length;
   }
   return window._onlineCountCache || 1;
@@ -12196,6 +12208,51 @@ function _redeNovoPc() {
 function _redeNomeLocal() {
   try { return (_getPerfilLocal() || {}).nome || 'Músico'; } catch (e) { return 'Músico'; }
 }
+function _redeWakeLock(ativar) {
+  try {
+    if (ativar) { if (typeof ativarWakeLock === 'function') ativarWakeLock(); }
+    else if (!document.body.classList.contains('performance-mode')
+             && typeof liberarWakeLock === 'function') liberarWakeLock();
+  } catch (e) {}
+}
+// Remove um músico da lista do anfitrião (queda detectada): fecha a
+// conexão morta, atualiza presença/contagem e avisa — nada de fantasma.
+function _redeRemoverPeer(id, motivo) {
+  var peer = _redePeers[id];
+  if (!peer) return;
+  var nome = peer.nome || 'Músico';
+  delete _redePeers[id];
+  try { if (peer.dc) peer.dc.close(); } catch (e) {}
+  try { if (peer.pc) peer.pc.close(); } catch (e) {}
+  window._onlineCountCache = _redeTotalOnline();
+  _redeEnviarPresenca();
+  _redeRenderConectados();
+  atualizarSyncBar('REDE');
+  _redeStatus('rede-host-status', nome + ' desconectou (' + motivo + '). Para ele voltar, gere um convite novo.');
+  showToast(nome + ' saiu da sala via rede');
+}
+function _redeMarcarInstavel(id) {
+  var peer = _redePeers[id];
+  if (!peer || peer.estado !== 'conectado') return;
+  peer.estado = 'instavel';
+  _redeRenderConectados();
+  _redeStatus('rede-host-status', 'Conexão instável com ' + (peer.nome || 'um músico') + ' — aguardando sinal…');
+}
+// Um ciclo do heartbeat do anfitrião: pinga todo mundo e cobra o pong.
+function _redeVerificarPeers() {
+  var agora = Date.now();
+  Object.keys(_redePeers).forEach(function(id) {
+    var peer = _redePeers[id];
+    if (!peer) return;
+    var silencio = agora - (peer.ultimoSinal || agora);
+    if (silencio > _REDE_TIMEOUT_MS) {
+      _redeRemoverPeer(id, peer.estado === 'conectando' ? 'não conectou' : 'sem sinal há 30s');
+      return;
+    }
+    if (peer.estado === 'conectado' && silencio > _REDE_INSTAVEL_MS) _redeMarcarInstavel(id);
+    if (!_redeEnviar(peer.dc, { tipo: 'ping' }) && peer.estado === 'conectado') _redeMarcarInstavel(id);
+  });
+}
 
 // ── UI: escolha do transporte ───────────────────────────────────────────────
 function definirTransporteSala(transporte) {
@@ -12236,12 +12293,9 @@ function criarSalaRede() {
   atualizarSyncBar('REDE');
   atualizarLetreiroDrumCam();
   _redeStatus('rede-host-status', 'Sala via rede aberta. Gere um convite para cada músico — todos no mesmo Wi-Fi.');
+  _redeWakeLock(true);
   if (_redePingTimer) clearInterval(_redePingTimer);
-  _redePingTimer = setInterval(function() {
-    Object.keys(_redePeers).forEach(function(id) {
-      _redeEnviar(_redePeers[id].dc, { tipo: 'ping' });
-    });
-  }, 15000);
+  _redePingTimer = setInterval(_redeVerificarPeers, _REDE_PING_MS);
 }
 async function redeGerarConvite() {
   if (!isHost || _salaTransporte !== 'rede') return;
@@ -12282,7 +12336,7 @@ async function redeAceitarResposta() {
     var dados = _redeDecodificarSinal(texto);
     if (dados.t !== 'resposta') throw new Error('Esse código é um convite, não uma resposta. Peça o código de resposta do músico.');
     var pendente = _redePendente;
-    _redePeers[pendente.id] = { pc: pendente.pc, dc: pendente.dc, nome: dados.nome || 'Músico', estado: 'conectando' };
+    _redePeers[pendente.id] = { pc: pendente.pc, dc: pendente.dc, nome: dados.nome || 'Músico', estado: 'conectando', ultimoSinal: Date.now() };
     _redePendente = null;
     await pendente.pc.setRemoteDescription({ type: 'answer', sdp: _redeMontarSdp(dados, 'resposta') });
     if (campo) campo.value = '';
@@ -12304,6 +12358,7 @@ function _redeLigarPeerHost(id, pc, dc) {
   dc.onopen = function() {
     var peer = _redePeers[id] || (_redePeers[id] = { pc: pc, dc: dc, nome: 'Músico', estado: 'conectando' });
     peer.estado = 'conectado';
+    peer.ultimoSinal = Date.now();
     window._onlineCountCache = _redeTotalOnline();
     _redeEnviar(dc, { tipo: 'bemvindo', hostNome: _redeNomeLocal() });
     _redeEnviarEstadoPara(dc);
@@ -12315,32 +12370,39 @@ function _redeLigarPeerHost(id, pc, dc) {
   };
   dc.onmessage = function(ev) {
     _redeReceberBruto(ev.data, function(msg) {
-      if (!msg) return;
-      if (msg.tipo === 'ola' && _redePeers[id]) {
-        _redePeers[id].nome = String(msg.nome || 'Músico').slice(0, 40);
+      var peer = _redePeers[id];
+      if (!msg || !peer) return;
+      peer.ultimoSinal = Date.now();
+      if (peer.estado === 'instavel') {
+        peer.estado = 'conectado';
+        _redeRenderConectados();
+        _redeEnviarPresenca();
+        _redeEnviarEstadoPara(dc);
+      }
+      if (msg.tipo === 'ping') _redeEnviar(dc, { tipo: 'pong' });
+      else if (msg.tipo === 'ola') {
+        peer.nome = String(msg.nome || 'Músico').slice(0, 40);
         _redeRenderConectados();
         _redeEnviarPresenca();
       }
     });
   };
-  var caiu = function() {
-    var peer = _redePeers[id];
-    if (!peer || peer.estado === 'saiu') return;
-    var nome = peer.nome || 'Músico';
-    peer.estado = 'saiu';
-    delete _redePeers[id];
-    window._onlineCountCache = _redeTotalOnline();
-    _redeEnviarPresenca();
-    _redeRenderConectados();
-    atualizarSyncBar('REDE');
-    showToast(nome + ' saiu da sala via rede');
-  };
-  dc.onclose = caiu;
+  var caiu = function(motivo) { _redeRemoverPeer(id, motivo || 'conexão encerrada'); };
+  dc.onclose = function() { caiu('canal fechado'); };
+  dc.onerror = function() { _redeMarcarInstavel(id); };
   pc.onconnectionstatechange = function() {
-    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') caiu();
-    else if (pc.connectionState === 'disconnected') {
-      _redeStatus('rede-host-status', 'Conexão instável com um músico. Se não voltar, gere um convite novo para ele.');
+    if (pc.connectionState === 'failed') caiu('falha de conexão');
+    else if (pc.connectionState === 'closed') caiu('conexão fechada');
+    else if (pc.connectionState === 'disconnected') _redeMarcarInstavel(id);
+    else if (pc.connectionState === 'connected' && _redePeers[id]) {
+      _redePeers[id].ultimoSinal = Date.now();
+      _redeEnviar(dc, { tipo: 'ping' });
     }
+  };
+  pc.oniceconnectionstatechange = function() {
+    if (pc.iceConnectionState === 'failed') caiu('falha de rede (ICE)');
+    else if (pc.iceConnectionState === 'closed') caiu('conexão fechada');
+    else if (pc.iceConnectionState === 'disconnected') _redeMarcarInstavel(id);
   };
 }
 function _redeEnviarEstadoPara(dc) {
@@ -12351,7 +12413,7 @@ function _redeEnviarEstadoPara(dc) {
 }
 function _redeEnviarPresenca() {
   var nomes = Object.keys(_redePeers)
-    .filter(function(id) { return _redePeers[id].estado === 'conectado'; })
+    .filter(function(id) { return _redePeers[id].estado === 'conectado' || _redePeers[id].estado === 'instavel'; })
     .map(function(id) { return _redePeers[id].nome || 'Músico'; });
   var msg = { tipo: 'presenca', total: 1 + nomes.length, nomes: nomes, hostNome: _redeNomeLocal() };
   Object.keys(_redePeers).forEach(function(id) { _redeEnviar(_redePeers[id].dc, msg); });
@@ -12360,12 +12422,12 @@ function _redeBroadcast(estado) {
   estado.onlineCount = _redeTotalOnline();
   estado.roomCode = 'REDE';
   Object.keys(_redePeers).forEach(function(id) {
-    if (_redePeers[id].estado === 'conectado') _redeEnviar(_redePeers[id].dc, { tipo: 'estado', estado: estado });
+    if (_redePeers[id].estado === 'conectado' || _redePeers[id].estado === 'instavel') _redeEnviar(_redePeers[id].dc, { tipo: 'estado', estado: estado });
   });
 }
 function _redeEnviarAviso(avisoObj) {
   Object.keys(_redePeers).forEach(function(id) {
-    if (_redePeers[id].estado === 'conectado') _redeEnviar(_redePeers[id].dc, { tipo: 'aviso', aviso: avisoObj });
+    if (_redePeers[id].estado === 'conectado' || _redePeers[id].estado === 'instavel') _redeEnviar(_redePeers[id].dc, { tipo: 'aviso', aviso: avisoObj });
   });
   _redeBroadcast(capturarEstado());
 }
@@ -12379,7 +12441,7 @@ function _redeRenderConectados() {
   }
   lista.innerHTML = ids.map(function(id) {
     var p = _redePeers[id];
-    var selo = p.estado === 'conectado' ? 'conectado' : 'conectando…';
+    var selo = p.estado === 'conectado' ? 'conectado' : (p.estado === 'instavel' ? 'instável — aguardando…' : 'conectando…');
     return '<div class="rede-conectado"><span class="rede-dot' + (p.estado === 'conectado' ? ' on' : '') + '"></span>'
       + '<span class="rede-nome">' + _ve(p.nome || 'Músico') + '</span>'
       + '<span class="rede-selo">' + selo + '</span></div>';
@@ -12407,11 +12469,28 @@ async function redeGerarResposta() {
     _redeViewerDc = null;
     pc.ondatachannel = function(ev) { _redeLigarCanalViewer(ev.channel); };
     pc.onconnectionstatechange = function() {
-      if (pc.connectionState === 'failed') {
-        _redeStatus('rede-entrar-status', 'Não conectou. Confira o mesmo Wi-Fi nos dois aparelhos e peça um convite novo ao anfitrião.');
-        showToast('Sala via rede: não conectou. Mesmo Wi-Fi nos dois aparelhos?');
+      if (_redeViewerPc !== pc) return; // evento de conexão antiga
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        if (isViewer && _salaTransporte === 'rede') {
+          _redeViewerCaiu('a conexão com o anfitrião falhou');
+        } else {
+          _redeStatus('rede-entrar-status', 'Não conectou. Confira o mesmo Wi-Fi nos dois aparelhos e peça um convite novo ao anfitrião.');
+          showToast('Sala via rede: não conectou. Mesmo Wi-Fi nos dois aparelhos?');
+        }
       } else if (pc.connectionState === 'disconnected' && isViewer) {
+        _redeViewerInstavel = true;
         showToast('Conexão com o anfitrião instável...');
+      } else if (pc.connectionState === 'connected' && isViewer) {
+        _redeUltimoSinal = Date.now();
+        _redeEnviar(_redeViewerDc, { tipo: 'ping' });
+      }
+    };
+    pc.oniceconnectionstatechange = function() {
+      if (_redeViewerPc !== pc) return;
+      if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
+        if (isViewer && _salaTransporte === 'rede') _redeViewerCaiu('a rede local interrompeu a conexão');
+      } else if (pc.iceConnectionState === 'disconnected' && isViewer) {
+        _redeViewerInstavel = true;
       }
     };
     await pc.setRemoteDescription({ type: 'offer', sdp: _redeMontarSdp(dados, 'convite') });
@@ -12447,18 +12526,24 @@ function _redeLigarCanalViewer(dc) {
     atualizarLetreiroDrumCam();
     _redeStatus('rede-entrar-status', 'Conectado à sala de ' + (_redeHostNome || 'anfitrião') + ' via rede. Pode fechar esta janela.');
     showToast('Sala via rede — modo visualização');
+    _redeViewerInstavel = false;
+    var _blocoRec = document.getElementById('rede-reconectar-bloco');
+    if (_blocoRec) _blocoRec.style.display = 'none';
+    _redeWakeLock(true);
     if (_redePingTimer) clearInterval(_redePingTimer);
-    _redePingTimer = setInterval(function() {
-      if (isViewer && _salaTransporte === 'rede' && Date.now() - _redeUltimoSinal > 45000) {
-        showToast('Sem sinal do anfitrião. Confira o Wi-Fi ou peça um convite novo.');
-        _redeUltimoSinal = Date.now(); // não repete o aviso em rajada
-      }
-    }, 15000);
+    _redePingTimer = setInterval(_redeViewerVerificar, _REDE_PING_MS);
   };
   dc.onmessage = function(ev) {
+    if (_redeViewerDc !== dc) return; // canal de uma conexão antiga
     _redeUltimoSinal = Date.now();
+    if (_redeViewerInstavel) {
+      _redeViewerInstavel = false;
+      showToast('Conexão com o anfitrião restabelecida');
+    }
     _redeReceberBruto(ev.data, function(msg) {
       if (!msg || !isViewer) return;
+      if (msg.tipo === 'ping') { _redeEnviar(dc, { tipo: 'pong' }); return; }
+      if (msg.tipo === 'pong') return;
       if (msg.tipo === 'estado' && msg.estado) {
         if (msg.estado.onlineCount) window._onlineCountCache = msg.estado.onlineCount;
         aplicarEstado(msg.estado);
@@ -12472,20 +12557,61 @@ function _redeLigarCanalViewer(dc) {
       } else if (msg.tipo === 'bemvindo') {
         if (msg.hostNome) _redeHostNome = msg.hostNome;
       } else if (msg.tipo === 'encerrada') {
-        _redeSairViewer(true);
-        showToast('A sala via rede foi encerrada pelo anfitrião');
+        _redeViewerCaiu('o anfitrião encerrou a sala');
       }
     });
   };
   dc.onclose = function() {
+    if (_redeViewerDc !== dc) return;
     if (isViewer && _salaTransporte === 'rede') {
-      _redeSairViewer(true);
-      showToast('Conexão com o anfitrião encerrada');
+      _redeViewerCaiu('o canal com o anfitrião fechou');
     }
   };
+  dc.onerror = function() { if (_redeViewerDc === dc) _redeViewerInstavel = true; };
+}
+// Um ciclo do heartbeat do visitante: pinga o anfitrião e cobra sinal.
+// 15s sem sinal avisa; 30s sem sinal declara a queda e abre a
+// reconexão — antes ele só avisava e resetava o relógio, ficando
+// preso numa tela morta achando que ainda estava na sala.
+function _redeViewerVerificar() {
+  if (!isViewer || _salaTransporte !== 'rede') return;
+  _redeEnviar(_redeViewerDc, { tipo: 'ping' });
+  var silencio = Date.now() - _redeUltimoSinal;
+  if (silencio > _REDE_TIMEOUT_MS) {
+    _redeViewerCaiu('sem sinal do anfitrião há 30s (Wi-Fi, tela bloqueada ou app fechado no outro aparelho)');
+  } else if (silencio > _REDE_INSTAVEL_MS && !_redeViewerInstavel) {
+    _redeViewerInstavel = true;
+    showToast('Sem sinal do anfitrião — conexão instável...');
+  }
+}
+// Queda do visitante: sai do modo visualização e abre a tela de
+// reconectar com o motivo, em vez de deixar a cifra congelada.
+function _redeViewerCaiu(motivo) {
+  if (!isViewer || _salaTransporte !== 'rede') return;
+  _redeSairViewer(true);
+  ['rede-convite-recebido', 'rede-resposta-saida'].forEach(function(id) {
+    var campo = document.getElementById(id);
+    if (campo) campo.value = '';
+  });
+  var blocoResp = document.getElementById('rede-resposta-bloco');
+  if (blocoResp) blocoResp.style.display = 'none';
+  if (typeof abrirModalSala === 'function') abrirModalSala();
+  _redeMostrarTela('tab-rede-entrar');
+  var bloco = document.getElementById('rede-reconectar-bloco');
+  if (bloco) bloco.style.display = 'block';
+  _redeStatus('rede-entrar-status', 'Você saiu da sala via rede: ' + motivo + '. Peça um convite novo ao anfitrião e reconecte abaixo (mesmo Wi-Fi).');
+  showToast('Você saiu da sala via rede');
+}
+function redeReconectar() {
+  var bloco = document.getElementById('rede-reconectar-bloco');
+  if (bloco) bloco.style.display = 'none';
+  _redeStatus('rede-entrar-status', 'Escaneie o convite novo do anfitrião ou cole o código acima.');
+  if (typeof redeEscanearQr === 'function') redeEscanearQr('rede-convite-recebido', 'rede-entrar-status');
 }
 function _redeSairViewer(restaurar) {
   if (_redePingTimer) { clearInterval(_redePingTimer); _redePingTimer = null; }
+  _redeViewerInstavel = false;
+  _redeWakeLock(false);
   try { if (_redeViewerDc) _redeViewerDc.close(); } catch (e) {}
   try { if (_redeViewerPc) _redeViewerPc.close(); } catch (e) {}
   _redeViewerDc = null;
@@ -12505,6 +12631,7 @@ function _redeSairViewer(restaurar) {
 }
 function _redeEncerrarHost() {
   if (_redePingTimer) { clearInterval(_redePingTimer); _redePingTimer = null; }
+  _redeWakeLock(false);
   Object.keys(_redePeers).forEach(function(id) {
     _redeEnviar(_redePeers[id].dc, { tipo: 'encerrada' });
     try { _redePeers[id].dc.close(); } catch (e) {}
@@ -12519,6 +12646,19 @@ function _redeEncerrarHost() {
   atualizarSyncBar();
   atualizarLetreiroDrumCam();
 }
+
+// Voltar ao app (desbloquear tela, trocar de aba, Wi-Fi voltou):
+// cobra o heartbeat na hora — se o silêncio já passou do limite,
+// declara a queda em vez de fingir que continua conectado — e
+// readquire o Wake Lock para a tela não apagar no meio da sala.
+function _redeAoVoltar() {
+  if (_salaTransporte !== 'rede' || document.visibilityState === 'hidden') return;
+  if (isHost) { _redeWakeLock(true); _redeVerificarPeers(); }
+  else if (isViewer) { _redeWakeLock(true); _redeViewerVerificar(); }
+}
+document.addEventListener('visibilitychange', _redeAoVoltar);
+window.addEventListener('pageshow', _redeAoVoltar);
+window.addEventListener('online', _redeAoVoltar);
 
 // ── Código / QR / compartilhar / escanear ───────────────────────────────────
 function redeCopiarCodigo(idCampo) {
@@ -18416,6 +18556,11 @@ document.addEventListener('DOMContentLoaded', function() {
     navigator.serviceWorker.addEventListener('controllerchange', function() {
       if (!_mmTinhaController || _mmRecarregou) return;
       if (document.body && document.body.classList.contains('performance-mode')) return;
+      // Nunca recarregar com sala ativa: o reload derruba a conexão
+      // direta da sala via rede (visitante caía "do nada" segundos
+      // depois de uma publicação). A versão nova entra na próxima
+      // abertura do app.
+      if (window._emSala) return;
       _mmRecarregou = true;
       window.location.reload();
     });
@@ -20767,7 +20912,7 @@ function liberarWakeLock() {
 // Re-ativa ao voltar ao tab ou desbloquear ecrã
 document.addEventListener('visibilitychange', function() {
   var app = document.getElementById('app-body');
-  var showAtivo = !!(app && app.classList.contains('performance-mode'));
+  var showAtivo = !!(app && app.classList.contains('performance-mode')) || !!window._emSala;
   if (!showAtivo) {
     if (_wakeLock || _noSleepVideo || _audioWakeLockCtx || _wakeLockTimer) liberarWakeLock();
     return;
@@ -20776,7 +20921,7 @@ document.addEventListener('visibilitychange', function() {
   if (!_wakeLock && 'wakeLock' in navigator && navigator.wakeLock) {
     navigator.wakeLock.request('screen').then(function(lock) {
       var atual = document.getElementById('app-body');
-      if (!atual || !atual.classList.contains('performance-mode')) {
+      if (!atual || (!atual.classList.contains('performance-mode') && !window._emSala)) {
         lock.release().catch(function() {});
         return;
       }
