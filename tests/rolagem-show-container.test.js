@@ -59,11 +59,11 @@ test('automática e arrastar seção rolam o mesmo contêiner; automática nasce
   assert.match(html, /_rolagemParar\(\); \/\/ show começa com a rolagem desativada/);
 });
 
-test('show é só tocar: sem swipe editar/excluir, sem arrastar, sem opções de seção', () => {
+test('show é só tocar: sem swipe excluir, sem arrastar, sem opções de seção', () => {
   assert.match(html, /body\.performance-mode \.song-part \.part-opcoes-btn,\nbody\.performance-mode \.song-part \.part-acoes \{ display: none !important; \}/);
   assert.match(html, /if \(!grid \|\| isViewer \|\| _partGesto \|\| _emModoShow\(\)\) return;/);
   assert.match(html, /function _partAlternarAcoes\(btn\) \{\s+if \(isViewer \|\| _emModoShow\(\)\) return;/);
-  assert.match(html, /async function _partExcluir\(btn\) \{\s+if \(isViewer \|\| _emModoShow\(\)\) return;/);
+  assert.match(html, /async function _partExcluir\(btn, direto\) \{\s+if \(isViewer \|\| _emModoShow\(\)\) return;/);
   // entrar no show fecha qualquer ação aberta
   assert.match(html, /function _prepararRolagemManualShow\(\) \{[\s\S]*?_partFecharAcoes\(null\); _partGestoLimpar\(\);/);
 });
