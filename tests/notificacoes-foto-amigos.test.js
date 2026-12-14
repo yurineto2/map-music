@@ -23,11 +23,13 @@ test('convite, amizade aceita e calendário têm destino; clique que abre o app 
   assert.match(sw, /notificationclick/);
 });
 
-test('foto e banner do perfil público aparecem em busca, sugestões, pendentes e amigos', () => {
+test('foto aparece nos cards e banner fica só no perfil aberto', () => {
   assert.match(html, /function _amigoVisual\(u, nome\)/);
   assert.ok((html.match(/_amigoVisual\(/g) || []).length >= 6);
   assert.match(html, /_perfisPublicosDe\(sols\.map\(s => s\.de\)\)/);
-  assert.match(html, /bannerFoto: p \? \(p\.bannerFoto/);
+  // banner não é fundo dos cards: _amigoVisual só monta o avatar
+  assert.doesNotMatch(html, /background-image:linear-gradient\(90deg, rgba\(6,12,9,0\.82\)/);
+  assert.match(html, /Cards de amizade mantêm o verde elegante/);
   assert.match(html, /profileId: p \? \(p\.profileId/);
   // fallback elegante: inicial quando não há foto, sem branco quebrado
   assert.match(html, /onerror="this\.remove\(\)"/);

@@ -31,11 +31,12 @@ test('foto e banner em alta qualidade, sem o teto que embaçava', () => {
   assert.match(html, /Não foi possível preparar essa foto/);
 });
 
-test('banner exibido com cover no perfil, perfil público e card de amigo', () => {
+test('banner exibido com cover só no perfil e perfil público, nunca no card', () => {
   assert.match(html, /function _bannerBackgroundSize\(zoom\)/);
   assert.ok((html.match(/_bannerBackgroundSize\(/g) || []).length >= 4);
   assert.doesNotMatch(html, /backgroundSize = \(u\.bannerZoom \|\| 100\) \+ '%'/);
-  assert.match(html, /background-size:cover, cover;background-repeat:no-repeat, no-repeat/);
+  assert.doesNotMatch(html, /background-size:cover, cover;background-repeat:no-repeat, no-repeat/);
+  assert.match(html, /pp-banner.*backgroundSize = _bannerBackgroundSize/);
   // cache curto: banner novo de amigo aparece logo
   assert.match(html, /Date\.now\(\) - c\.em < 60000/);
 });
