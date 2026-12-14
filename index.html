@@ -6558,6 +6558,16 @@ body.performance-mode.viewer-mode .main-layout { padding-top: 145px; }
   body.performance-mode.viewer-mode .main-layout { padding-top: 120px; }
 }
 body.performance-mode .chord-area { pointer-events: none; overflow: hidden; }
+/* Rolagem manual no show (anfitrião, solo e visitante): a página rola na
+   vertical arrastando sobre a cifra. Controles de edição das seções não
+   capturam o toque no show — quem comanda é a rolagem da página. */
+body.performance-mode { overflow-y: auto; touch-action: pan-y; }
+body.performance-mode .main-layout,
+body.performance-mode .notes-section,
+body.performance-mode .section-grid,
+body.performance-mode .song-part { touch-action: pan-y; }
+body.performance-mode .song-part .part-title-input,
+body.performance-mode .song-part > button { pointer-events: none; }
 
 /* ── LANDSCAPE MODE (celular/tablet virado) ─────────────────────────────────
    Dispara apenas em telas com altura ≤ 500px em orientação paisagem.
@@ -14723,6 +14733,22 @@ function togglePerf() {
   });
 }
 
+// Prepara a rolagem manual ao entrar no show: limpa estilos residuais de
+// overlays/biblioteca que travam o fundo, tira o foco de campos e recalcula
+// a altura das cifras já na fonte do show (página com altura real p/ rolar).
+function _prepararRolagemManualShow() {
+  try { _limparBodyStyles(); } catch(e) {}
+  try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch(e) {}
+  requestAnimationFrame(function() {
+    requestAnimationFrame(function() {
+      document.querySelectorAll('.chord-area').forEach(function(ta) {
+        ta.style.height = 'auto';
+        ta.style.height = ta.scrollHeight + 'px';
+      });
+    });
+  });
+}
+
 function _ativarModoShow() {
   if (isViewer) {
     // Visitante entra no show com o estado do anfitrião, sem carregar
@@ -14732,6 +14758,7 @@ function _ativarModoShow() {
     document.getElementById('app-body').classList.add('performance-mode');
     document.getElementById('mode-text').innerText = 'SAIR DO SHOW';
     _perfFontCarregar();
+    _prepararRolagemManualShow();
     if (window._ultimoEstadoSala && window._ultimoEstadoSala.perfMode) aplicarEstado(window._ultimoEstadoSala);
     else if (window._ultimoEstadoSala) _atualizarProximaShow(window._ultimoEstadoSala.nextSongName || null, window._ultimoEstadoSala.nextSongBpm || null);
     setTimeout(_frasesAtualizarVisibilidade, 100);
@@ -14781,6 +14808,7 @@ function _ativarModoShow() {
   setTimeout(atualizarLetreiroDrumCam, 50);
   document.getElementById('app-body').classList.add('performance-mode');
   _perfFontCarregar(); // aplica fonte da música atual no show
+  _prepararRolagemManualShow();
   document.getElementById('mode-text').innerText = 'SAIR DO SHOW';
   atualizarIndicador();
   _rolagemParar(); // show começa com a rolagem desativada; ativa nas configurações
@@ -22631,6 +22659,7 @@ function aplicarEstado(estado) {
   if (estado.perfMode && !eraPerf && !(isViewer && window._viewerSaiuDoShow)) {
     _rolagemParar(); // entrar no show (visitante) começa com a rolagem parada
     body.classList.add('performance-mode');
+    _prepararRolagemManualShow();
     document.getElementById('mode-text').innerText = 'SAIR DO SHOW';
     if (!isViewer) atualizarIndicador(); // viewer não tem songs[] locais — nome vem de estado.currentSongName abaixo
   } else if (!estado.perfMode && eraPerf) {
