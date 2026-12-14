@@ -6620,6 +6620,15 @@ body.performance-mode #perf-font-ctrl { display: flex; }
 .rede-vazio { font-size:11px; color:var(--text-secondary); text-align:center; padding:8px; line-height:1.5; }
 body.theme-light .rede-codigo { background:rgba(0,0,0,0.04); color:#14201a; }
 body.theme-light .sala-modo-seg { background:rgba(0,0,0,0.04); }
+/* Scanner de QR da sala via rede */
+.rede-scan-painel { margin:0 28px 24px; padding:16px; background:rgba(10,158,110,0.05); border:1px solid rgba(10,158,110,0.28); border-radius:16px; }
+.rede-scan-topo { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.rede-scan-titulo { font-size:13px; font-weight:900; letter-spacing:0.4px; color:var(--text-primary, #fff); }
+.rede-scan-fechar { width:44px; height:44px; flex-shrink:0; border-radius:12px; border:1px solid var(--glass-border); background:rgba(255,255,255,0.04); color:var(--text-secondary); font-size:20px; line-height:1; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+.rede-scan-video { display:block; width:100%; max-height:52vh; object-fit:cover; border-radius:14px; background:#000; }
+.rede-scan-status { font-size:11px; color:var(--text-secondary); line-height:1.55; text-align:center; margin:12px 0 0; min-height:18px; }
+.rede-scan-cancelar { margin-top:12px !important; min-height:44px; }
+body.theme-light .rede-scan-titulo { color:#14201a; }
 
 
 /* CAMPO HARMONICO — POPUP */
@@ -9904,7 +9913,16 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
       <button class="modal-btn secondary" style="margin-top:10px;" onclick="fecharModal()">Fechar</button>
       <button class="modal-btn secondary" style="margin-top:6px;" onclick="voltarEscolhaSala()">Voltar</button>
     </div>
-    <video id="rede-scan-video" playsinline muted style="display:none; width:calc(100% - 56px); margin:0 28px 20px; border-radius:14px;"></video>
+    <!-- Scanner de QR (câmera) — usado pelos dois lados da sala via rede -->
+    <div id="rede-scan-painel" class="rede-scan-painel" style="display:none;" role="dialog" aria-label="Escanear QR Code">
+      <div class="rede-scan-topo">
+        <div class="rede-scan-titulo">Escanear QR Code</div>
+        <button type="button" class="rede-scan-fechar" onclick="redePararScan(true)" aria-label="Fechar câmera">&times;</button>
+      </div>
+      <video id="rede-scan-video" class="rede-scan-video" playsinline muted autoplay></video>
+      <p class="rede-scan-status" id="rede-scan-status">Abrindo a câmera...</p>
+      <button type="button" class="modal-btn secondary rede-scan-cancelar" onclick="redePararScan(true)">Cancelar e colar o código</button>
+    </div>
 
   </div>
 </div>
@@ -12563,50 +12581,144 @@ async function _redeMostrarQr(idEl, codigo) {
   }
 }
 var _redeScanStream = null;
+var _redeScanTimer = null;
+var _redeScanStatusId = null;
+var _redeJsQrPromise = null;
+// Decodificador QR no aparelho para navegadores sem BarcodeDetector
+// (Safari/iOS não tem): jsQR leve, cacheado pelo service worker depois
+// do primeiro uso online, como as outras bibliotecas do app.
+function _redeCarregarJsQr() {
+  if (window.jsQR) return Promise.resolve(true);
+  if (_redeJsQrPromise) return _redeJsQrPromise;
+  _redeJsQrPromise = new Promise(function(resolve) {
+    var s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';
+    s.onload = function() { resolve(!!window.jsQR); };
+    s.onerror = function() { _redeJsQrPromise = null; resolve(false); };
+    document.head.appendChild(s);
+  });
+  return _redeJsQrPromise;
+}
+function _redeScanMensagemErro(e) {
+  var nome = (e && e.name) || '';
+  if (nome === 'NotAllowedError' || nome === 'SecurityError') {
+    return 'Permissão da câmera negada. Toque em Escanear QR de novo e permita a câmera quando o aparelho pedir — ou cole o código recebido.';
+  }
+  if (nome === 'NotFoundError' || nome === 'OverconstrainedError') {
+    return 'Nenhuma câmera encontrada neste aparelho. Cole o código recebido.';
+  }
+  if (nome === 'NotReadableError' || nome === 'AbortError') {
+    return 'A câmera está ocupada ou indisponível agora. Feche outros apps que usam a câmera e tente de novo — ou cole o código recebido.';
+  }
+  return 'Não foi possível abrir a câmera. Cole o código recebido.';
+}
+function _redeScanAvisar(idStatus, msg) {
+  _redeStatus(idStatus, msg);
+  var el = document.getElementById('rede-scan-status');
+  if (el) el.innerText = msg;
+  if (typeof showToast === 'function') showToast(msg);
+}
 async function redeEscanearQr(idCampo, idStatus) {
-  if (!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    _redeStatus(idStatus, 'Leitura de QR não suportada neste aparelho. Cole o código recebido.');
+  redePararScan();
+  _redeScanStatusId = idStatus;
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    _redeScanAvisar(idStatus, 'Câmera não suportada neste navegador. Cole o código recebido no campo acima.');
     return;
   }
+  var painel = document.getElementById('rede-scan-painel');
   var video = document.getElementById('rede-scan-video');
+  if (painel) {
+    painel.style.display = 'block';
+    try { painel.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+  }
+  _redeStatus(idStatus, 'Abrindo a câmera... permita o acesso quando o aparelho pedir.');
+  var scanStatus = document.getElementById('rede-scan-status');
+  if (scanStatus) scanStatus.innerText = 'Abrindo a câmera... permita o acesso quando o aparelho pedir.';
   try {
-    var detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-    _redeScanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    try {
+      _redeScanStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } }, audio: false
+      });
+    } catch (e1) {
+      if (e1 && (e1.name === 'OverconstrainedError' || e1.name === 'NotFoundError')) {
+        _redeScanStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      } else { throw e1; }
+    }
     if (video) {
+      video.setAttribute('playsinline', '');
+      video.muted = true;
       video.srcObject = _redeScanStream;
-      video.style.display = 'block';
       await video.play();
     }
+    // BarcodeDetector é rápido onde existe (Chrome/Android); no
+    // Safari/iOS quem decodifica é o jsQR sobre os quadros do vídeo.
+    var detector = null;
+    if ('BarcodeDetector' in window) {
+      try { detector = new window.BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { detector = null; }
+    }
+    if (!detector && !(await _redeCarregarJsQr())) {
+      redePararScan();
+      _redeScanAvisar(idStatus, 'Leitor de QR indisponível agora (sem internet no primeiro uso?). Cole o código recebido no campo acima.');
+      return;
+    }
     _redeStatus(idStatus, 'Aponte a câmera para o QR Code...');
-    var limite = Date.now() + 60000;
+    if (scanStatus) scanStatus.innerText = 'Aponte a câmera para o QR Code do outro aparelho.';
+    var canvas = document.createElement('canvas');
+    var limite = Date.now() + 90000;
     var tentar = async function() {
       if (!_redeScanStream) return;
-      if (Date.now() > limite) { redePararScan(); _redeStatus(idStatus, 'Tempo esgotado. Cole o código recebido.'); return; }
+      if (Date.now() > limite) {
+        redePararScan();
+        _redeScanAvisar(idStatus, 'Tempo esgotado sem ler o QR. Tente de novo ou cole o código recebido.');
+        return;
+      }
+      var lido = '';
       try {
-        var codigos = await detector.detect(video);
-        if (codigos && codigos.length && codigos[0].rawValue) {
-          var campo = document.getElementById(idCampo);
-          if (campo) campo.value = codigos[0].rawValue;
-          redePararScan();
-          _redeStatus(idStatus, 'QR lido! Agora toque no botão para continuar.');
-          return;
+        if (detector) {
+          var codigos = await detector.detect(video);
+          if (codigos && codigos.length && codigos[0].rawValue) lido = codigos[0].rawValue;
+        } else if (video && video.readyState >= 2 && video.videoWidth > 0) {
+          var escala = Math.min(1, 1280 / video.videoWidth);
+          canvas.width = Math.round(video.videoWidth * escala);
+          canvas.height = Math.round(video.videoHeight * escala);
+          var ctx2d = canvas.getContext('2d', { willReadFrequently: true });
+          ctx2d.drawImage(video, 0, 0, canvas.width, canvas.height);
+          var img = ctx2d.getImageData(0, 0, canvas.width, canvas.height);
+          var achado = window.jsQR(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' });
+          if (achado && achado.data) lido = achado.data;
         }
       } catch (e) {}
-      setTimeout(tentar, 350);
+      if (lido) {
+        var campo = document.getElementById(idCampo);
+        if (campo) {
+          campo.value = lido;
+          campo.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        redePararScan();
+        _redeScanAvisar(idStatus, 'QR lido! Agora toque no botão para continuar.');
+        return;
+      }
+      _redeScanTimer = setTimeout(tentar, 250);
     };
     tentar();
   } catch (e) {
     redePararScan();
-    _redeStatus(idStatus, 'Câmera indisponível. Cole o código recebido.');
+    _redeScanAvisar(idStatus, _redeScanMensagemErro(e));
   }
 }
-function redePararScan() {
+function redePararScan(cancelado) {
+  if (_redeScanTimer) { clearTimeout(_redeScanTimer); _redeScanTimer = null; }
   if (_redeScanStream) {
     _redeScanStream.getTracks().forEach(function(t) { t.stop(); });
     _redeScanStream = null;
   }
   var video = document.getElementById('rede-scan-video');
-  if (video) { video.srcObject = null; video.style.display = 'none'; }
+  if (video) { try { video.pause(); } catch (e) {} video.srcObject = null; }
+  var painel = document.getElementById('rede-scan-painel');
+  if (painel) painel.style.display = 'none';
+  if (cancelado && _redeScanStatusId) {
+    _redeStatus(_redeScanStatusId, 'Câmera fechada. Cole o código recebido no campo acima.');
+  }
 }
 
 

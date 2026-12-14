@@ -51,9 +51,10 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   const isNavigation = request.mode === 'navigate';
   const isPwaAsset = url.origin === self.location.origin && PWA_ASSETS.includes(url.pathname);
-  // Bibliotecas de importação (PDF/DOC) do CDN: cache de runtime para
-  // importar cifra offline depois do primeiro uso online.
-  const isCdnLib = url.origin === 'https://cdnjs.cloudflare.com';
+  // Bibliotecas de importação (PDF/DOC), QR e leitura de QR do CDN:
+  // cache de runtime para funcionar offline depois do primeiro uso online.
+  const isCdnLib = url.origin === 'https://cdnjs.cloudflare.com'
+    || url.origin === 'https://cdn.jsdelivr.net';
   if (!isNavigation && !isPwaAsset && !isCdnLib) return;
 
   event.respondWith((async () => {
