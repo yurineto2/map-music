@@ -13,8 +13,8 @@ test('rolagem nasce parada e o show começa desativado para todos', () => {
   // Anfitrião/solo: entrar no show não força velocidade nenhuma
   assert.match(html, /_rolagemParar\(\); \/\/ show começa com a rolagem desativada/);
   assert.doesNotMatch(html, /prevSpeed > 0 \? prevSpeed : 1/);
-  // Visitante: entrar na sala (rede e Firebase) e no show começa parado
-  assert.equal((html.match(/_rolagemParar\(\); \/\/ visitante entra na sala/g) || []).length, 2);
+  // Visitante: entrar na sala Wi-Fi e no show começa parado
+  assert.equal((html.match(/_rolagemParar\(\); \/\/ visitante entra na sala/g) || []).length, 1);
   assert.match(html, /_rolagemParar\(\); \/\/ entrar no show \(visitante\)/);
 });
 

@@ -26,7 +26,6 @@ test('sala vira botão flutuante com painel, sem barra no topo', () => {
   // painel lista pessoas com estado e some no Modo Show
   assert.match(html, /body\.performance-mode #sala-fab\{bottom:calc\(30px/); // acessível também no show (paridade anfitrião/visitante)
   assert.match(html, /_redePeers\[id\]/);
-  assert.match(html, /_viewersOnline\[uid\]/);
 });
 
 test('pílula do Modo Show não aparece fora do show (nem para viewer)', () => {

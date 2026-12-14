@@ -749,25 +749,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return 'Erro: ' + code;
   }
 
-  async function _listarParticipantesSala(codigo) {
-    if (typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return [];
-    try {
-      const url = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT
-        + '/databases/(default)/documents/salas/' + codigo + '/participantes?pageSize=100&key=' + _API_KEY;
-      const r = await _ftFirestore(url, { method: 'GET', headers: { 'Content-Type': 'application/json' } });
-      if (!r.ok) return null;
-      const data = await r.json();
-      const agora = Date.now();
-      return (data.documents || []).map(function(doc) {
-        return Object.assign({ id: doc.name.split('/').pop() }, _fromFirestore(doc.fields));
-      }).filter(function(p) {
-        if (!p.uid || p.uid !== p.id) return false;
-        const sinal = Number(p.ultimoSinal || p.atualizadoEm || p.entrouEm || 0);
-        return !sinal || agora - sinal <= 300000;
-      });
-    } catch(e) { return null; }
-  }
-
+  
   // ── Confirmação de e-mail ────────────────────────────────────────────────
   async function _enviarVerificacaoEmail() {
     try {
@@ -1404,7 +1386,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
             !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
         const ehAdmin = await _sessionEhAdmin();
         const tipo = String(dados.tipo || '');
-        const convite = tipo === 'convite_sala' || tipo === 'convite_rede';
+        const convite = tipo === 'convite_rede';
         const avisoAdmin = tipo === 'admin_msg' && (dados.origem === 'admin' || dados.origem === 'admin_global');
         if (!convite && !avisoAdmin) return false;
         if (avisoAdmin && !ehAdmin) return false;
@@ -1690,116 +1672,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       return await _delete('salas_rede/' + codigo);
     },
 
-    async criarSalaFb(codigo, hostUid, hostNome, estado) {
-      try {
-        const uid = _authSession && _authSession.uid;
-        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) {
-          return { ok: false, erro: 'permissao' };
-        }
-        const dados = {
-          codigo,
-          hostUid: uid,
-          hostNome: String(hostNome || 'Host').slice(0, 80),
-          estado: JSON.stringify(estado || {}),
-          ativa: true,
-          onlineCount: 1
-        };
-        // Criação atômica: o código só é criado se ainda não existir.
-        // O sinal inicial é definido pelo servidor na mesma gravação.
-        const nome = _BASE.replace(/^https:\/\/firestore\.googleapis\.com\/v1\//, '') + '/salas/' + codigo;
-        const resposta = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            writes: [{
-              update: { name: nome, fields: _toFirestore(dados) },
-              updateTransforms: [{ fieldPath: 'hostUltimoSinal', setToServerValue: 'REQUEST_TIME' }],
-              currentDocument: { exists: false }
-            }]
-          })
-        });
-        if (resposta.ok) return { ok: true };
-        const detalhe = await resposta.json().catch(function() { return {}; });
-        const erro = detalhe && detalhe.error || {};
-        const status = String(erro.status || '').toUpperCase();
-        if (resposta.status === 409 || status === 'ALREADY_EXISTS' || status === 'FAILED_PRECONDITION') {
-          return { ok: false, erro: 'colisao' };
-        }
-        if (resposta.status === 401 || resposta.status === 403 || status === 'PERMISSION_DENIED' || status === 'UNAUTHENTICATED') {
-          return { ok: false, erro: 'permissao' };
-        }
-        if (window._DEBUG) console.error('criarSalaFb falhou:', resposta.status, erro);
-        return { ok: false, erro: 'firebase', httpStatus: resposta.status, detalhe: String(erro.message || erro.status || 'Resposta inesperada do Firestore').slice(0, 240) };
-      } catch(e) {
-        if (window._DEBUG) console.error('criarSalaFb erro:', e && e.message, e);
-        return { ok: false, erro: 'rede', detalhe: String(e && e.message || 'Falha de rede ou tempo limite').slice(0, 160) };
-      }
-    },
-    async reativarSalaFb(codigo, hostUid, hostNome, estado) {
-      try {
-        const uid = _authSession && _authSession.uid;
-        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) {
-          return { ok: false, erro: 'permissao' };
-        }
-        const existente = await _getComRetry('salas/' + codigo, 2);
-        if (!existente.encontrado || !existente.data) return { ok: false, erro: 'ausente' };
-        if (existente.data.hostUid !== uid) return { ok: false, erro: 'outro_host' };
-        if (existente.data.ativa === false) return { ok: false, erro: 'encerrada' };
-
-        // Atualiza somente uma sala ainda ativa e pertencente ao host.
-        // As regras do Firestore recusam esta renovação se o sinal já expirou.
-        const dados = {
-          hostUid: uid,
-          hostNome: String(hostNome || 'Host').slice(0, 80),
-          estado: JSON.stringify(estado || {}),
-          ativa: true,
-          onlineCount: 1
-        };
-        const ok = await _setServerTimestamp('salas/' + codigo, dados, 'hostUltimoSinal');
-        return ok ? { ok: true } : { ok: false, erro: 'permissao' };
-      } catch(e) {
-        if (window._DEBUG) console.error('reativarSalaFb erro:', e && e.message, e);
-        return { ok: false, erro: 'rede' };
-      }
-    },
-    async atualizarEstadoSala(codigo, estado, online, ultimoAviso) {
-      try {
-        const uid = _authSession && _authSession.uid;
-        if (!uid) return false; // regras do Firestore garantem que só o host grava
-        const dados = { estado: JSON.stringify(estado || {}) };
-        if (ultimoAviso) dados.ultimoAviso = ultimoAviso;
-        return await _set('salas/' + codigo, dados, true);
-      } catch(e) { return false; }
-    },
-    async verificarSalaReconexao(codigo, hostUid) {
-      // Resultado tipado: nunca confunde sala ausente com falha de leitura.
-      try {
-        if (typeof codigo !== 'string' || !/^\d{4}$/.test(codigo) || !hostUid || !_authSession || _authSession.uid !== hostUid) {
-          return { status: 'permissao', data: null };
-        }
-        const res = await _getComRetry('salas/' + codigo, 3);
-        if (!res.encontrado || !res.data) return { status: 'ausente', data: null };
-        if (res.data.hostUid !== hostUid) return { status: 'outro_host', data: null };
-        if (res.data.ativa === false) return { status: 'encerrada', data: res.data };
-        return { status: 'propria', data: res.data };
-      } catch(e) {
-        const status = e && e.status;
-        return { status: status === 401 || status === 403 ? 'permissao' : 'erro_rede', data: null };
-      }
-    },
-    async getSala(codigo) {
-      try {
-        var res = await _getComRetry('salas/' + codigo, 3);
-        if (!res.encontrado || !res.data) return null;
-        const participantes = await _listarParticipantesSala(codigo);
-        if (!participantes) return null;
-        const viewers = {};
-        participantes.forEach(p => { viewers[p.uid] = p.nome || 'Músico'; });
-        res.data.viewers = viewers;
-        res.data.onlineCount = participantes.length + 1;
-        return res.data;
-      } catch(e) { return null; }
-    },
 
     async buscarPorProfileId(profileId) {
       try {
@@ -1808,195 +1680,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return rows && rows.length > 0 ? rows[0] : null;
       } catch(e) { return null; }
     },
-        async encerrarSala(codigo) {
-      try {
-        const uid = _authSession && _authSession.uid;
-        const sala = await _get('salas/' + codigo);
-        if (!uid || !sala || sala.hostUid !== uid) return false;
-        return await _set('salas/' + codigo, { ativa: false }, true);
-      } catch(e) { return false; }
-    },
-    ouvirSala(codigo, callback) {
-      // Cota: o documento da sala é lido a cada ciclo (sincronia), mas a
-      // lista de participantes (1 leitura por músico) só a cada 30s, com
-      // cache entre ciclos. Aba oculta pausa; erro recua (429 = 60s).
-      var stopped = false, _nextTimer = null, _lastEstado = null;
-      var _viewersCache = {}, _onlineCache = 1, _ultimaLista = 0, _erros = 0;
-      function _intervalo() {
-        return (document.body && document.body.classList.contains('performance-mode')) ? 2000 : 4000;
-      }
-      async function doCheck() {
-        if (stopped) return;
-        var delay = _intervalo();
-        if (window._appPaused) { _nextTimer = setTimeout(doCheck, 5000); return; }
-        try {
-          const data = await _get('salas/' + codigo);
-          if (stopped) return;
-          if (data) {
-            if (Date.now() - _ultimaLista >= 30000) {
-              const participantes = await _listarParticipantesSala(codigo);
-              if (participantes) {
-                _viewersCache = {};
-                participantes.forEach(p => { _viewersCache[p.uid] = p.nome || 'Músico'; });
-                _onlineCache = participantes.length + 1;
-                _ultimaLista = Date.now();
-              }
-            }
-            data.viewers = _viewersCache;
-            data.onlineCount = _onlineCache;
-            const sig = JSON.stringify([data.estado, data.onlineCount, data.ativa, data.ultimoAviso && data.ultimoAviso._t, Object.keys(data.viewers).sort().join(',')]);
-            if (sig !== _lastEstado) { _lastEstado = sig; callback(data); }
-          }
-          _erros = 0;
-        } catch(e) {
-          _erros++;
-          delay = (e && e.status === 429) ? 60000 : Math.min(_intervalo() * Math.pow(2, _erros), 60000);
-        }
-        if (!stopped) _nextTimer = setTimeout(doCheck, delay);
-      }
-      doCheck();
-      return function() { stopped = true; if (_nextTimer) { clearTimeout(_nextTimer); _nextTimer = null; } };
-    },
-    async renovarHostSala(codigo, hostUid) {
-      try {
-        const uid = _authSession && _authSession.uid;
-        if (!uid || hostUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        return await _setServerTimestamp('salas/' + codigo, { hostUid: uid }, 'hostUltimoSinal');
-      } catch(e) { return false; }
-    },
-    async renovarPresencaSala(codigo, viewerUid, viewerNome) {
-      try {
-        const uid = _authSession && _authSession.uid;
-        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        const path = 'salas/' + codigo + '/participantes/' + uid;
-        // Sinal expirado (>5 min) ou documento ausente responde 403 na
-        // leitura: recria a própria presença em vez de ficar invisível.
-        const atual = await _getOpcional(path);
-        if (atual && atual.uid === uid) {
-          const ok = await _setServerTimestamp(path, {
-            uid: atual.uid,
-            nome: String(atual.nome || viewerNome || 'Músico').slice(0, 80),
-            entrouEm: Number(atual.entrouEm) || Date.now()
-          }, 'ultimoSinal');
-          if (ok) return true;
-        }
-        await _delete(path);
-        return await _setServerTimestamp(path, {
-          uid,
-          nome: String(viewerNome || (atual && atual.nome) || 'Músico').slice(0, 80),
-          entrouEm: Date.now()
-        }, 'ultimoSinal', true);
-      } catch(e) { return false; }
-    },
-    async entrarSalaFb(codigo, viewerUid, viewerNome) {
-      try {
-        const uid = _authSession && _authSession.uid;
-        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return { erro: 'permissao' };
-        const res = await _getComRetry('salas/' + codigo, 4);
-        if (!res.encontrado || !res.data) return { erro: 'nao_encontrada' };
-        const data = res.data;
-        if (data.ativa === false) return { erro: 'encerrada' };
-        if (data.hostUid === uid) return { erro: 'host' };
-
-        const participantePath = 'salas/' + codigo + '/participantes/' + uid;
-        const nomeParticipante = String(viewerNome || 'Músico').slice(0, 80);
-        // Primeira entrada: o documento do participante ainda não existe e
-        // a leitura responde 403 (regra depende do conteúdo). Tratar como
-        // ausente e criar — era isso que barraria o primeiro visitante.
-        const atualData = await _getOpcional(participantePath);
-        const atual = { encontrado: !!atualData, data: atualData };
-        let ok = false;
-        if (atual.encontrado && atual.data && atual.data.uid === uid) {
-          // Mantém os campos obrigatórios e altera somente o timestamp do sinal.
-          ok = await _setServerTimestamp(participantePath, {
-            uid,
-            nome: String(atual.data.nome || nomeParticipante).slice(0, 80),
-            entrouEm: Number(atual.data.entrouEm) || Date.now()
-          }, 'ultimoSinal');
-          if (!ok) {
-            // Presença expirada: o dono pode remover apenas o próprio registro.
-            const removido = await _delete(participantePath);
-            if (!removido) return { erro: 'permissao' };
-          }
-        }
-        if (!ok) {
-          // Documento ausente ou presença expirada: cria sem sobrescrever registro alheio.
-          ok = await _setServerTimestamp(participantePath, {
-            uid,
-            nome: nomeParticipante,
-            entrouEm: Date.now()
-          }, 'ultimoSinal', true);
-          if (!ok) {
-            // Registro próprio expirado que a leitura não mostrou: remove
-            // só o próprio e tenta criar uma vez mais.
-            const removido = await _delete(participantePath);
-            if (removido) {
-              ok = await _setServerTimestamp(participantePath, {
-                uid,
-                nome: nomeParticipante,
-                entrouEm: Date.now()
-              }, 'ultimoSinal', true);
-            }
-          }
-        }
-        if (!ok) return { erro: 'permissao' };
-
-        const participantes = await _listarParticipantesSala(codigo);
-        data.viewers = {};
-        if (!participantes) {
-          data.onlineCount = Number(data.onlineCount) || 1;
-          return { ok: true, data, sincronizando: true };
-        }
-        participantes.forEach(p => { data.viewers[p.uid] = p.nome || 'Músico'; });
-        data.onlineCount = participantes.length + 1;
-        return { ok: true, data };
-      } catch(e) {
-        const status = e && e.status;
-        if (status === 403 || status === 401) return { erro: 'permissao' };
-        if (status === 404) return { erro: 'nao_encontrada' };
-        return { erro: 'rede' };
-      }
-    },
-    async sairSalaFb(codigo, viewerUid) {
-      try {
-        const uid = _authSession && _authSession.uid;
-        if (!uid || viewerUid !== uid || typeof codigo !== 'string' || !/^\d{4}$/.test(codigo)) return false;
-        return await _delete('salas/' + codigo + '/participantes/' + uid);
-      } catch(e) { return false; }
-    },
     _set, _get, // expostos para setlist público e outras features internas
-    ouvirMensagensSala(codigo, callback) {
-      let _lastViewers = '{}', _lastOnline = 1, _stopped = false, _timer = null, _erros = 0;
-      async function _check() {
-        if (_stopped) return;
-        if (window._appPaused) { _timer = setTimeout(_check, 5000); return; }
-        try {
-          const participantes = await _listarParticipantesSala(codigo);
-          if (_stopped) return;
-          if (!participantes) throw new Error('Falha ao consultar participantes');
-          const viewers = {};
-          participantes.forEach(p => { viewers[p.uid] = p.nome || 'Músico'; });
-          const onlineCount = participantes.length + 1;
-          const data = { viewers, onlineCount };
-          const viewersStr = JSON.stringify(viewers);
-          if (viewersStr === _lastViewers) {
-            if (onlineCount !== _lastOnline) { _lastOnline = onlineCount; callback([], data); }
-          } else {
-            const oldV = JSON.parse(_lastViewers || '{}'), msgs = [];
-            Object.keys(viewers).forEach(uid => { if (!oldV[uid]) msgs.push({ tipo: 'join', uid, nome: viewers[uid], _t: Date.now() }); });
-            Object.keys(oldV).forEach(uid => { if (!viewers[uid]) msgs.push({ tipo: 'leave', uid, nome: oldV[uid], _t: Date.now() }); });
-            _lastViewers = viewersStr; _lastOnline = onlineCount;
-            if (msgs.length) callback(msgs, data);
-          }
-          _erros = 0;
-        } catch(e) { _erros++; }
-        // Cota: lista de participantes a cada 15s (1 leitura por músico);
-        // entrada/saída é detectada na próxima verificação. Erro recua.
-        if (!_stopped) _timer = setTimeout(_check, _erros ? Math.min(15000 * Math.pow(2, _erros), 120000) : 15000);
-      }
-      _check();
-      return function() { _stopped = true; if (_timer) { clearTimeout(_timer); _timer = null; } };
-    },
 
     async salvarEstatistica(uid, dados) {
       try {
@@ -2329,7 +2013,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 })();
 </script>
 
-<!-- PeerJS removido — sala 100% Firebase -->
 <script>
 // ─── INTERNACIONALIZAÇÃO: PT / EN / ES ───────────────────────────────────────
 var _i18nLang = (function() {
@@ -6422,8 +6105,6 @@ body.theme-light #sala-painel button.sp-acao{background:rgba(0,0,0,.04);color:#1
   /* Modal */
   .modal-box { padding: 24px 18px; width: 95%; }
   .modal-box h2 { font-size: 16px; }
-  .code-inputs { gap: 8px; }
-  .code-input { width: 44px; height: 54px; font-size: 22px; }
 
   /* Sync bar */
   .sync-bar { font-size: 9px; padding: 6px 12px; gap: 8px; }
@@ -6881,9 +6562,6 @@ body.performance-mode #perf-font-ctrl { display: flex; }
 .room-code-display.loading { opacity: 0.3; font-size: 24px; letter-spacing: 2px; }
 
 /* ENTRAR NA SALA */
-.code-inputs { display: flex; gap: 10px; justify-content: center; margin-bottom: 20px; }
-.code-input { width: 52px; height: 60px; border-radius: 10px; border: 2px solid var(--border-color); background: var(--bg-tertiary); color: #fff; font-size: 26px; font-weight: 900; text-align: center; outline: none; transition: 0.2s; caret-color: var(--accent-primary); }
-.code-input:focus { border-color: var(--accent-primary); box-shadow: 0 0 0 3px var(--accent-glow); }
 .modal-btn { width: 100%; padding: 14px; border-radius: var(--radius-full); border: none; font-size: 13px; font-weight: 800; cursor: pointer; transition: 0.2s; letter-spacing: 1px; }
 .modal-btn.primary { background: var(--accent-primary); color: #000; }
 .modal-btn.primary:hover { filter: brightness(1.1); }
@@ -6894,13 +6572,14 @@ body.performance-mode #perf-font-ctrl { display: flex; }
 .connect-status.error { color: #ff4d4d; }
 .connect-status.success { color: var(--accent-primary); }
 /* SALA VIA REDE (Wi-Fi) */
-.sala-modo-rotulo { font-size:11px; font-weight:900; letter-spacing:0.6px; text-transform:uppercase; color:var(--text-secondary); text-align:center; margin:0 0 8px; }
-.sala-modo-seg { display:flex; gap:6px; background:rgba(255,255,255,0.04); border:1px solid var(--glass-border); border-radius:16px; padding:5px; margin-bottom:10px; }
-.sala-modo-btn { flex:1; min-height:58px; border:2px solid transparent; border-radius:12px; background:none; color:var(--text-secondary); font-size:13px; font-weight:900; letter-spacing:0.3px; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; transition:all 0.2s; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; padding:8px 6px; }
-.sala-modo-btn small { font-size:9px; font-weight:700; letter-spacing:0.2px; opacity:0.75; }
-.sala-modo-btn.ativo { background:rgba(10,158,110,0.22); color:var(--accent-primary); border-color:rgba(10,158,110,0.65); box-shadow:0 0 0 1px rgba(10,158,110,0.35), 0 4px 14px rgba(10,158,110,0.18); }
-.sala-selo-firebase { display:flex; align-items:center; gap:8px; font-size:11px; font-weight:800; color:#c4b5fd; background:rgba(124,92,255,0.10); border:1px solid rgba(124,92,255,0.35); border-radius:12px; padding:10px 12px; margin-bottom:16px; line-height:1.45; }
-.sala-modo-desc { font-size:10px; color:var(--text-secondary); line-height:1.55; text-align:center; margin:0 0 16px; }
+.sala-wifi-diagrama{display:flex;justify-content:center;padding:6px 0 2px}
+.sala-wifi-diagrama svg{width:min(300px,100%);height:auto}
+.sala-wifi-onda{animation:salaWifiOnda 2.2s ease-in-out infinite}
+.sala-wifi-onda.o2{animation-delay:.35s}.sala-wifi-onda.o3{animation-delay:.7s}
+@keyframes salaWifiOnda{0%,100%{opacity:.25}50%{opacity:1}}
+.sala-wifi-linha{stroke-dasharray:5 5;animation:salaWifiFluxo 1.2s linear infinite}
+@keyframes salaWifiFluxo{to{stroke-dashoffset:-10}}
+@media (prefers-reduced-motion:reduce){.sala-wifi-onda,.sala-wifi-linha{animation:none}}
 .rede-selo-topo { display:flex; align-items:center; gap:8px; font-size:11px; font-weight:800; color:var(--accent-primary); background:rgba(10,158,110,0.08); border:1px solid rgba(10,158,110,0.25); border-radius:12px; padding:10px 12px; margin-bottom:16px; line-height:1.45; }
 .rede-passo { font-size:11px; color:var(--text-secondary); line-height:1.55; margin:14px 0 10px; text-align:left; }
 .rede-codigo { width:100%; box-sizing:border-box; background:rgba(255,255,255,0.04); border:1px solid var(--glass-border); border-radius:12px; color:var(--text-primary, #fff); font-size:11px; font-family:monospace; padding:10px 12px; resize:vertical; word-break:break-all; }
@@ -6928,7 +6607,6 @@ body.performance-mode #perf-font-ctrl { display: flex; }
 body.theme-light .rede-simples-titulo { color:#14201a; }
 body.theme-light .rede-codigo-input { background:rgba(0,0,0,0.04); color:#14201a; }
 body.theme-light .rede-codigo { background:rgba(0,0,0,0.04); color:#14201a; }
-body.theme-light .sala-modo-seg { background:rgba(0,0,0,0.04); }
 /* Scanner de QR da sala via rede */
 .rede-scan-painel { margin:0 28px 24px; padding:16px; background:rgba(10,158,110,0.05); border:1px solid rgba(10,158,110,0.28); border-radius:16px; }
 .rede-scan-topo { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px; }
@@ -10131,20 +9809,60 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
     <!-- Cabeçalho -->
     <div style="padding:28px 28px 20px; border-bottom:1px solid var(--glass-border);">
       <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;">
-        <h2 style="font-size:17px; font-weight:900; letter-spacing:0.5px;" id="sala-titulo">Sala de Sincronia</h2>
-        <button onclick="fecharModal()" style="background:none; border:none; color:rgba(255,255,255,0.3); font-size:18px; cursor:pointer; line-height:1; padding:4px 6px; border-radius:6px; transition:0.2s;" onmouseover="this.style.color='#fff'" onmouseout="this.style.color='rgba(255,255,255,0.3)'">&times;</button>
+        <h2 style="font-size:17px; font-weight:900; letter-spacing:0.5px;" id="sala-titulo">Sala via Wi-Fi</h2>
+        <span style="display:flex;gap:6px;align-items:center">
+        <button type="button" onclick="_salaAjudaToggle()" aria-label="Como funciona a sala via Wi-Fi" title="Como funciona" style="width:32px;height:32px;border-radius:50%;border:1px solid rgba(10,158,110,.45);background:rgba(10,158,110,.12);color:#55d6a8;font-size:15px;font-weight:900;cursor:pointer;touch-action:manipulation">?</button>
+        <button onclick="fecharModal()" aria-label="Fechar" style="background:none; border:none; color:rgba(255,255,255,0.3); font-size:18px; cursor:pointer; line-height:1; padding:4px 6px; border-radius:6px; transition:0.2s;" onmouseover="this.style.color='#fff'" onmouseout="this.style.color='rgba(255,255,255,0.3)'">&times;</button>
+        </span>
       </div>
-      <p style="font-size:11px; color:var(--text-secondary); line-height:1.6; margin:0;" id="sala-subtitulo">Sincronize cifras e andamento com outros músicos em tempo real.</p>
+      <p style="font-size:11px; color:var(--text-secondary); line-height:1.6; margin:0;" id="sala-subtitulo">A banda sincronizada direto entre os aparelhos, no mesmo Wi-Fi — sem limite diário, sem parar no meio do show.</p>
+      <div id="sala-ajuda" style="display:none;margin-top:14px;padding:14px 16px;border-radius:14px;border:1px solid rgba(10,158,110,.35);background:rgba(10,158,110,.07);font-size:12px;line-height:1.65;color:var(--text-secondary)">
+        <div style="font-weight:900;color:#55d6a8;letter-spacing:.5px;margin-bottom:6px">COMO FUNCIONA</div><div class="sala-wifi-diagrama" aria-hidden="true"><svg viewBox="0 0 300 118" fill="none" role="img" aria-label="Roteador Wi-Fi ligando os celulares da banda">
+<line class="sala-wifi-linha" x1="62" y1="62" x2="128" y2="62" stroke="#2ee6a8" stroke-width="2.5" stroke-linecap="round"/>
+<line class="sala-wifi-linha" x1="172" y1="62" x2="238" y2="62" stroke="#2ee6a8" stroke-width="2.5" stroke-linecap="round"/>
+<g stroke="#e8fff5" stroke-width="2.5" stroke-linecap="round"><rect x="34" y="34" width="30" height="56" rx="7" fill="rgba(10,158,110,.14)"/><line x1="44" y1="82" x2="54" y2="82"/></g>
+<g stroke="#e8fff5" stroke-width="2.5" stroke-linecap="round"><rect x="236" y="34" width="30" height="56" rx="7" fill="rgba(10,158,110,.14)"/><line x1="246" y1="82" x2="256" y2="82"/></g>
+<circle cx="49" cy="56" r="7" fill="#2ee6a8"/><circle cx="251" cy="56" r="7" fill="#2ee6a8"/>
+<path class="sala-wifi-onda o3" d="M118 30a46 46 0 0 1 64 0" stroke="#2ee6a8" stroke-width="3" stroke-linecap="round"/>
+<path class="sala-wifi-onda o2" d="M130 42a30 30 0 0 1 40 0" stroke="#2ee6a8" stroke-width="3" stroke-linecap="round"/>
+<path class="sala-wifi-onda" d="M141 53a15 15 0 0 1 18 0" stroke="#2ee6a8" stroke-width="3" stroke-linecap="round"/>
+<circle cx="150" cy="62" r="4" fill="#2ee6a8"/>
+<g stroke="#e8fff5" stroke-width="2.5" stroke-linecap="round"><rect x="124" y="76" width="52" height="16" rx="6" fill="rgba(10,158,110,.18)"/><line x1="134" y1="76" x2="128" y2="58"/><line x1="166" y1="76" x2="172" y2="58"/></g>
+<circle cx="136" cy="84" r="2.6" fill="#2ee6a8"/><circle cx="148" cy="84" r="2.6" fill="#2ee6a8"/><circle cx="160" cy="84" r="2.6" fill="rgba(255,255,255,.35)"/>
+<text x="49" y="108" text-anchor="middle" font-size="10" font-weight="800" fill="rgba(255,255,255,.65)">ANFITRIÃO</text>
+<text x="150" y="108" text-anchor="middle" font-size="10" font-weight="800" fill="#55d6a8">ROTEADOR WI-FI</text>
+<text x="251" y="108" text-anchor="middle" font-size="10" font-weight="800" fill="rgba(255,255,255,.65)">BANDA</text>
+</svg></div>
+        <div>• Precisa de um <strong>roteador/Wi-Fi</strong> no local (igreja, casa, estúdio).</div>
+        <div>• <strong>Todo mundo conectado no mesmo Wi-Fi</strong> — mesma rede, não dados móveis.</div>
+        <div>• O anfitrião cria a sala e convida os amigos (ou passa o código curto); cada um só toca em <strong>Aceitar</strong>.</div>
+        <div>• A sincronia é <strong>direta entre os aparelhos</strong>: rápida e sem gastar limite diário do servidor.</div>
+        <div>• Sem internet no local? Use a <strong>reserva por QR</strong> — funciona só com o Wi-Fi ligado.</div>
+        <div>• Se não conectar, confira: mesmo Wi-Fi nos dois, roteador sem “isolamento de clientes/AP” e aparelhos não muito longe do roteador.</div>
+      </div>
     </div>
 
     <!-- ECRÃ 1: escolha -->
     <div id="sala-escolha" style="display:block; padding:24px 28px 28px;">
-      <p class="sala-modo-rotulo">Como conectar?</p>
-      <div class="sala-modo-seg" role="tablist" aria-label="Tipo de sala">
-        <button type="button" class="sala-modo-btn ativo" id="sala-modo-firebase" aria-pressed="true" onclick="definirTransporteSala('firebase')">Via Firebase<small>pela nuvem, de qualquer lugar</small></button>
-        <button type="button" class="sala-modo-btn" id="sala-modo-rede" aria-pressed="false" onclick="definirTransporteSala('rede')">Via rede (Wi-Fi)<small>mesmo Wi-Fi, sem gastar o limite</small></button>
+      <div style="padding:14px 16px;border-radius:14px;border:1px solid rgba(10,158,110,.35);background:rgba(10,158,110,.07);margin-bottom:16px;font-size:12px;line-height:1.65;color:var(--text-secondary)">
+        <div style="font-weight:900;color:#55d6a8;margin-bottom:4px">Sala via Wi-Fi (rede local)</div><div class="sala-wifi-diagrama" aria-hidden="true"><svg viewBox="0 0 300 118" fill="none" role="img" aria-label="Roteador Wi-Fi ligando os celulares da banda">
+<line class="sala-wifi-linha" x1="62" y1="62" x2="128" y2="62" stroke="#2ee6a8" stroke-width="2.5" stroke-linecap="round"/>
+<line class="sala-wifi-linha" x1="172" y1="62" x2="238" y2="62" stroke="#2ee6a8" stroke-width="2.5" stroke-linecap="round"/>
+<g stroke="#e8fff5" stroke-width="2.5" stroke-linecap="round"><rect x="34" y="34" width="30" height="56" rx="7" fill="rgba(10,158,110,.14)"/><line x1="44" y1="82" x2="54" y2="82"/></g>
+<g stroke="#e8fff5" stroke-width="2.5" stroke-linecap="round"><rect x="236" y="34" width="30" height="56" rx="7" fill="rgba(10,158,110,.14)"/><line x1="246" y1="82" x2="256" y2="82"/></g>
+<circle cx="49" cy="56" r="7" fill="#2ee6a8"/><circle cx="251" cy="56" r="7" fill="#2ee6a8"/>
+<path class="sala-wifi-onda o3" d="M118 30a46 46 0 0 1 64 0" stroke="#2ee6a8" stroke-width="3" stroke-linecap="round"/>
+<path class="sala-wifi-onda o2" d="M130 42a30 30 0 0 1 40 0" stroke="#2ee6a8" stroke-width="3" stroke-linecap="round"/>
+<path class="sala-wifi-onda" d="M141 53a15 15 0 0 1 18 0" stroke="#2ee6a8" stroke-width="3" stroke-linecap="round"/>
+<circle cx="150" cy="62" r="4" fill="#2ee6a8"/>
+<g stroke="#e8fff5" stroke-width="2.5" stroke-linecap="round"><rect x="124" y="76" width="52" height="16" rx="6" fill="rgba(10,158,110,.18)"/><line x1="134" y1="76" x2="128" y2="58"/><line x1="166" y1="76" x2="172" y2="58"/></g>
+<circle cx="136" cy="84" r="2.6" fill="#2ee6a8"/><circle cx="148" cy="84" r="2.6" fill="#2ee6a8"/><circle cx="160" cy="84" r="2.6" fill="rgba(255,255,255,.35)"/>
+<text x="49" y="108" text-anchor="middle" font-size="10" font-weight="800" fill="rgba(255,255,255,.65)">ANFITRIÃO</text>
+<text x="150" y="108" text-anchor="middle" font-size="10" font-weight="800" fill="#55d6a8">ROTEADOR WI-FI</text>
+<text x="251" y="108" text-anchor="middle" font-size="10" font-weight="800" fill="rgba(255,255,255,.65)">BANDA</text>
+</svg></div>
+        Todos no <strong>mesmo Wi-Fi/roteador</strong>, sincronia direta entre os aparelhos — rápida, sem limite diário e sem parar no meio do show. Toque no <strong>?</strong> acima para saber mais.
       </div>
-      <p class="sala-modo-desc" id="sala-modo-desc">Sincroniza pela nuvem: funciona de qualquer lugar, usando o limite diário do servidor.</p>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px;">
 
         <button onclick="confirmarCriarSala()" style="
@@ -10160,7 +9878,7 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
           </div>
           <div>
             <div style="font-size:12px; font-weight:900; color:#fff; letter-spacing:0.3px;">Criar Sala</div>
-            <div style="font-size:9px; color:rgba(255,255,255,0.4); font-weight:600; margin-top:2px; line-height:1.4;" id="sala-criar-desc">Gera um código e convida músicos</div>
+            <div style="font-size:9px; color:rgba(255,255,255,0.4); font-weight:600; margin-top:2px; line-height:1.4;" id="sala-criar-desc">Você comanda; convida amigos ou passa o código curto</div>
           </div>
         </button>
 
@@ -10177,50 +9895,12 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
           </div>
           <div>
             <div style="font-size:12px; font-weight:900; color:#fff; letter-spacing:0.3px;">Entrar</div>
-            <div style="font-size:9px; color:rgba(255,255,255,0.4); font-weight:600; margin-top:2px; line-height:1.4;" id="sala-entrar-desc">Insere o código de 4 dígitos</div>
+            <div style="font-size:9px; color:rgba(255,255,255,0.4); font-weight:600; margin-top:2px; line-height:1.4;" id="sala-entrar-desc">Aceita o convite ou digita o código curto</div>
           </div>
         </button>
 
       </div>
       <p style="font-size:10px; color:rgba(255,255,255,0.2); text-align:center; letter-spacing:0.5px;">Os espectadores visualizam em tempo real, sem editar</p>
-    </div>
-
-    <!-- ECRÃ 2: criar sala -->
-    <div id="tab-criar" style="display:none; padding:24px 28px 28px;">
-      <div class="sala-selo-firebase"><span class="rede-dot on"></span> Sala via Firebase — sincroniza pela nuvem, usando o limite diário</div>
-      <p style="font-size:11px; color:var(--text-secondary); margin-bottom:12px;">O teu código de sala:</p>
-      <div class="room-code-display loading" id="my-room-code">···</div>
-      <p style="font-size:10px; color:var(--text-secondary); margin-bottom:20px;" id="criar-status">Criando sala...</p>
-      <button class="modal-btn primary" id="btn-copiar-codigo" onclick="copiarCodigo()" disabled>Copiar Código</button>
-      <button class="modal-btn secondary" style="margin-top:8px;" onclick="fecharModal()">Fechar</button>
-      <button class="modal-btn danger" style="margin-top:8px;background:rgba(255,60,60,0.12);border:1px solid rgba(255,60,60,0.3);color:rgba(255,100,100,0.95);font-weight:900;" onclick="(async function(){if(await _modalConfirmar('Encerrar sala?','Os participantes perderão a conexão com esta sala.','Encerrar',true))desconectar();})()">Encerrar Sala</button>
-
-      <!-- Chat de avisos do host -->
-      <div class="sala-chat-wrap" id="sala-chat-host-wrap" style="display:none;">
-        <div class="sala-chat-title">Avisos para a sala</div>
-        <div class="sala-chat-input-row">
-          <input class="sala-chat-input" id="sala-chat-input" placeholder="Ex: Repetir refrão, ir pro final..." maxlength="80"
-            onkeydown="if(event.key==='Enter')enviarAvisoSala()">
-          <button class="sala-chat-send" onclick="enviarAvisoSala()">Enviar</button>
-        </div>
-        <div class="sala-chat-avisos" id="sala-chat-avisos"></div>
-      </div>
-    </div>
-
-    <!-- ECRÃ 3: entrar na sala -->
-    <div id="tab-entrar" style="display:none; padding:24px 28px 28px;">
-      <div class="sala-selo-firebase"><span class="rede-dot on"></span> Entrar via Firebase — pela nuvem. Se o código for de sala via rede, o app reconhece e conecta pelo Wi-Fi.</div>
-      <p style="font-size:11px; color:var(--text-secondary); margin-bottom:16px;">Insere o código de 4 dígitos:</p>
-      <div class="code-inputs">
-        <input class="code-input" maxlength="1" id="d0" inputmode="numeric" pattern="[0-9]*" type="tel" oninput="nextDigit(this,1)" onkeydown="prevDigit(event,0)">
-        <input class="code-input" maxlength="1" id="d1" inputmode="numeric" pattern="[0-9]*" type="tel" oninput="nextDigit(this,2)" onkeydown="prevDigit(event,1)">
-        <input class="code-input" maxlength="1" id="d2" inputmode="numeric" pattern="[0-9]*" type="tel" oninput="nextDigit(this,3)" onkeydown="prevDigit(event,2)">
-        <input class="code-input" maxlength="1" id="d3" inputmode="numeric" pattern="[0-9]*" type="tel" oninput="nextDigit(this,-1)" onkeydown="prevDigit(event,3)">
-      </div>
-      <div class="connect-status" id="connect-status"></div>
-      <button class="modal-btn primary" id="btn-entrar" onclick="entrarNaSala()">Entrar na Sala</button>
-      <button class="modal-btn secondary" style="margin-top:10px;" onclick="voltarEscolhaSala()">Voltar</button>
-      <button class="modal-btn secondary" style="margin-top:6px;font-size:10px;opacity:0.6;" onclick="diagnosticarSala()">Verificar sala</button>
     </div>
 
     <!-- ECRÃ REDE: anfitrião -->
@@ -11331,11 +11011,8 @@ async function _executarSaida() {
   }
 
   // Encerra sala antes de limpar a sessão.
-  if (typeof isHost !== 'undefined' && isHost && typeof encerrarSala === 'function') {
-    try { await encerrarSala(); } catch(e) {}
-  }
-  if (typeof isViewer !== 'undefined' && isViewer && typeof _sairDaSala === 'function') {
-    try { await _sairDaSala(); } catch(e) {}
+  if ((typeof isHost !== 'undefined' && isHost) || (typeof isViewer !== 'undefined' && isViewer)) {
+    try { desconectar(); } catch(e) {}
   }
 
   if (window._eventosProximosInterval) {
@@ -12350,15 +12027,8 @@ const notesArr = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 let songs = (function(){ try { return JSON.parse(_contaRawGet('map_pro_elite_v1') || '[]') || []; } catch(e) { return []; } })();
 
 // ─── PEER / SALA ────────────────────────────────────────────────────────────
-// peer removed (Firebase)
-// hostConn removed (Firebase)       // viewer → host
-let guestConns = []; // kept for compatibility       // host → viewers
 let isHost = false;
 let _fbReady = false;
-let _salaListener = null;
-let _mensagensListener = null;
-let _salaOnlineTimer = null;
-let _salaViewerTimer = null;
 // Sincroniza _fbReady com window._fbReady (definido sincronamente pelo script Firebase)
 function _isFbReady() {
   if (!_fbReady && window._fbReady && window._fb) _fbReady = true;
@@ -12369,7 +12039,6 @@ let myRoomCode = null;
 let syncPaused = false;    // evita loop ao aplicar estado recebido
 
 // Gera ID PeerJS a partir do código de 4 dígitos
-function codeToId(code) { return 'mapmusic-room-' + code; }
 
 function _getSalaUid() {
   return window._fb && typeof window._fb.sessaoUid === 'function'
@@ -12382,147 +12051,24 @@ function gerarCodigo4() {
 }
 
 
-// iniciarPeer removido — Firebase
 
 // duplicate removed
 
 
 // ── Utilitário UI ────────────────────────────────────────────────────────────
-function setConnStatus(msg, type) {
-  // Determina qual aba está visível e usa o elemento correto
-  var tabEntrar = document.getElementById('tab-entrar');
-  var tabCriar  = document.getElementById('tab-criar');
-  var el;
-  if (tabEntrar && tabEntrar.style.display !== 'none') {
-    el = document.getElementById('connect-status') || document.getElementById('entrar-status');
-  } else if (tabCriar && tabCriar.style.display !== 'none') {
-    el = document.getElementById('criar-status');
-  } else {
-    el = document.getElementById('connect-status')
-      || document.getElementById('criar-status')
-      || document.getElementById('entrar-status');
-  }
-  if (el) el.innerText = msg;
-}
 
 // ── HOST: Criar Sala ─────────────────────────────────────────────────────────
-async function criarSala() {
-  if (isHost) { showToast('Sala ja ativa - codigo: ' + myRoomCode); return; }
-  if (navigator.onLine === false) {
-    showToast('A sala ao vivo precisa de internet. Suas cifras continuam disponíveis offline.');
-    return;
-  }
-  // Sincroniza _fbReady com window._fbReady
-  if (!_fbReady && window._fbReady && window._fb) _fbReady = true;
-  if (!window._fb) { showToast('Firebase indisponivel. Verifique a conexao.'); return; }
-  _fbReady = true; // sincroniza variável local
-  let code = null;
-  myRoomCode = null;
 
-  const el = document.getElementById('my-room-code');
-  el.classList.add('loading');
-  el.innerText = '···';
-  document.getElementById('criar-status').innerText = 'Criando sala...';
-
-  const perfil = _getPerfilLocal();
-  const uid    = _getSalaUid();
-  if (!uid) {
-    const msg = 'Sua sessão não está autenticada. Entre novamente na sua conta e tente criar a sala.';
-    document.getElementById('criar-status').innerText = msg;
-    showToast(msg);
-    el.classList.remove('loading');
-    el.innerText = '—';
-    return;
-  }
-  const estado = capturarEstado();
-
-  let ok = false;
-  let erroCriacao = 'rede';
-  let resultadoSalaStatus = null;
-  let resultadoSalaDetalhe = null;
-  let colisao = false;
-  try {
-    // A gravação atômica informa colisão sem consultar salas de terceiros.
-    for (let tentativa = 0; tentativa < 5; tentativa++) {
-      code = gerarCodigo4();
-      document.getElementById('criar-status').innerText =
-        tentativa ? 'Código ocupado. Tentando outro (' + (tentativa + 1) + '/5)...' : 'Criando sala...';
-      const resultado = await window._fb.criarSalaFb(code, uid, perfil.nome || 'Host', estado);
-      ok = !!(resultado && resultado.ok);
-      if (ok) break;
-      erroCriacao = resultado && resultado.erro || 'rede';
-      resultadoSalaStatus = resultado && resultado.httpStatus;
-      resultadoSalaDetalhe = resultado && resultado.detalhe;
-      if (erroCriacao === 'colisao') { colisao = true; continue; }
-      break;
-    }
-  } catch(e) {
-    erroCriacao = 'rede';
-    resultadoSalaDetalhe = String(e && e.message || 'Falha inesperada').slice(0, 160);
-    if (window._DEBUG) console.error('criarSala exception:', e);
-  }
-  if (!ok) {
-    const msg = !navigator.onLine
-      ? 'Sem internet. Liga a rede e tenta novamente.'
-      : erroCriacao === 'permissao'
-        ? 'O Firebase recusou a criação da sala (autenticação ou regras).'
-        : erroCriacao === 'firebase'
-          ? 'Firebase HTTP ' + (resultadoSalaStatus || '—') + ': ' + (resultadoSalaDetalhe || 'erro retornado pelo Firestore')
-        : colisao
-          ? 'Não foi possível encontrar um código livre agora. Tente novamente.'
-          : 'Falha de comunicação com o Firebase ao criar a sala. Tente novamente.';
-    document.getElementById('criar-status').innerText = msg;
-    showToast(msg);
-    el.classList.remove('loading');
-    el.innerText = '—';
-    myRoomCode = null;
-    return;
-  }
-
-  myRoomCode = code;
-
-  isHost = true;
-  atualizarLetreiroDrumCam();
-  el.classList.remove('loading');
-  el.innerText = code;
-  document.getElementById('criar-status').innerText = 'Sala ativa! Partilha o código.';
-  atualizarSyncBar(code);
-  showToast('Sala criada! Código: ' + code);
-  // Mostra painel de chat de avisos
-  _salaAvisos = [];
-  _renderAvisosChat();
-  var chatWrap = document.getElementById('sala-chat-host-wrap');
-  if (chatWrap) chatWrap.style.display = 'block';
-
-  // Escuta mensagens dos viewers (join/leave/ping)
-  _iniciarListenerMensagens(code, uid);
-
-  // Keepalive de cota mínima: renova o sinal do host a cada 60s (regras
-  // expiram em 5 min). O contador de online vem do listener de
-  // participantes (15s) e o estado só é gravado quando muda
-  // (broadcastEstado com deduplicação) — nada de reler a sala aqui.
-  if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
-  _salaOnlineTimer = setInterval(async () => {
-    if (!isHost || !myRoomCode) { clearInterval(_salaOnlineTimer); return; }
-    await window._fb.renovarHostSala(myRoomCode, uid);
-  }, 60000);
-}
-
-function copiarCodigo() {
-  navigator.clipboard.writeText(myRoomCode).then(() => showToast('Código copiado: ' + myRoomCode)).catch(function() { showToast('Não foi possível copiar automaticamente.'); });
-}
 
 // ── HOST: Broadcast de Estado ────────────────────────────────────────────────
-var _broadcastTimer = null, _broadcastUltimoHash = null;
+var _broadcastUltimoHash = null;
 function broadcastEstado() {
+  // Sala só via Wi-Fi: estado vai direto aos aparelhos, na hora, sem
+  // servidor e sem limite diário. Deduplicação evita reenvio igual.
   if (!isHost || syncPaused) return;
-  // Cota: agrupa chamadas em rajada (digitação, vários eventos) e só
-  // grava quando o estado realmente muda.
-  if (_broadcastTimer) clearTimeout(_broadcastTimer);
-  _broadcastTimer = setTimeout(_broadcastEstadoAgora, 700);
+  _broadcastEstadoAgora();
 }
 function _broadcastEstadoAgora() {
-  _broadcastTimer = null;
   if (!isHost || syncPaused) return;
   const estado = capturarEstado();
   const _hash = JSON.stringify(estado);
@@ -12537,24 +12083,15 @@ function _broadcastEstadoAgora() {
     setlistNomes: estado.setlistNomes,
     perfMode: estado.perfMode
   }));
-  if (_salaTransporte === 'rede') {
-    // Sala via rede: estado vai direto aos aparelhos, cota zero.
-    _redeBroadcast(estado);
-    return;
-  }
-  if (_fbReady && window._fb && myRoomCode) {
-    window._fb.atualizarEstadoSala(myRoomCode, estado, null, window._ultimoAvisoHost || null).catch(function(){});
-  }
+  _redeBroadcast(estado);
 }
 
-// ── SALA VIA REDE (Wi-Fi / WebRTC) ─────────────────────────────────────────
-// Transporte alternativo à sala Firebase: os aparelhos ligam direto um no
-// outro (DataChannel), sem passar pelo Firestore — cota zero. A apresentação
-// (sinalização) é por código copiável/QR trocado entre os músicos; só quem
-// recebe o convite e devolve a resposta entra. Sem servidor STUN: só
-// candidatos locais, ou seja, mesmo Wi-Fi/rede local. O payload de estado é
-// exatamente o mesmo da sala Firebase (capturarEstado/aplicarEstado).
-var _salaTransporte = 'firebase'; // 'firebase' | 'rede'
+// ── SALA VIA REDE (Wi-Fi / WebRTC) — ÚNICO transporte ──────────────────────
+// A sala pela nuvem foi removida (2026-12-14): ela gastava o limite diário
+// do servidor e podia parar no meio do show. Agora os aparelhos ligam
+// direto um no outro (DataChannel), todos no mesmo Wi-Fi/roteador. O
+// servidor só apresenta os aparelhos (convite/código curto); sem internet,
+// a reserva por QR apresenta sem servidor nenhum.
 var _redePeers = {};        // host: id -> {pc, dc, nome, estado}
 var _redePeerSeq = 0;
 var _redePendente = null;   // host: convite aguardando resposta {id, pc, dc}
@@ -12806,35 +12343,15 @@ function _redeVerificarPeers() {
   });
 }
 
-// ── UI: escolha do transporte ───────────────────────────────────────────────
-function definirTransporteSala(transporte) {
-  _salaTransporte = transporte === 'rede' ? 'rede' : 'firebase';
-  var bf = document.getElementById('sala-modo-firebase');
-  var br = document.getElementById('sala-modo-rede');
-  if (bf) { bf.classList.toggle('ativo', _salaTransporte === 'firebase'); bf.setAttribute('aria-pressed', _salaTransporte === 'firebase' ? 'true' : 'false'); }
-  if (br) { br.classList.toggle('ativo', _salaTransporte === 'rede'); br.setAttribute('aria-pressed', _salaTransporte === 'rede' ? 'true' : 'false'); }
-  var sub = document.getElementById('sala-modo-desc');
-  if (sub) sub.innerText = _salaTransporte === 'rede'
-    ? 'Aparelhos ligados direto no mesmo Wi-Fi. Convite de amigo ou código curto; QR só como reserva sem internet.'
-    : 'Sincroniza pela nuvem: funciona de qualquer lugar, usando o limite diário do servidor.';
-  var tc = document.getElementById('sala-criar-desc');
-  var te = document.getElementById('sala-entrar-desc');
-  if (tc) tc.innerText = _salaTransporte === 'rede' ? 'Você comanda; convida amigos ou passa o código curto' : 'Gera um código e convida músicos';
-  if (te) te.innerText = _salaTransporte === 'rede' ? 'Aceita o convite ou digita o código curto' : 'Insere o código de 4 dígitos';
-}
+// ── UI da sala ──────────────────────────────────────────────────────────────
 function _redeMostrarTela(id) {
-  ['sala-escolha', 'tab-criar', 'tab-entrar', 'tab-rede-host', 'tab-rede-entrar'].forEach(function(t) {
+  ['sala-escolha', 'tab-rede-host', 'tab-rede-entrar'].forEach(function(t) {
     var el = document.getElementById(t);
     if (el) el.style.display = t === id ? 'block' : 'none';
   });
 }
 
-// ── Detecção automática do código (rede x Firebase) ─────────────────────────
-// O código de 4 dígitos existe nos dois transportes e é fácil digitar na tela
-// errada (teste real 2026-12-14: código de sala via rede na tela Via Firebase
-// lia salas/{codigo} inexistente e o Firestore devolvia 403). Se o código não
-// está no transporte escolhido, sonda o outro e redireciona sozinho.
-// _salaRedirecionando evita o vai-e-volta infinito entre as duas telas.
+// Código digitado/convite antigo: detecta a sala Wi-Fi e entra nela.
 var _salaRedirecionando = false;
 async function _salaRedirecionarParaRede(codigo) {
   if (_salaRedirecionando || !window._fb || typeof window._fb.redeObterSalaSimples !== 'function') return false;
@@ -12843,7 +12360,6 @@ async function _salaRedirecionarParaRede(codigo) {
   if (!sala || sala.status !== 'ok') return false;
   _salaRedirecionando = true;
   try {
-    definirTransporteSala('rede');
     _redeMostrarTela('tab-rede-entrar');
     var input = document.getElementById('rede-codigo-curto-input');
     if (input) input.value = codigo;
@@ -12854,29 +12370,10 @@ async function _salaRedirecionarParaRede(codigo) {
   } finally { _salaRedirecionando = false; }
   return true;
 }
-async function _salaRedirecionarParaFirebase(codigo) {
-  if (_salaRedirecionando) return false;
-  _salaRedirecionando = true;
-  try {
-    definirTransporteSala('firebase');
-    if (typeof mostrarTabsSala === 'function') mostrarTabsSala('entrar');
-    else _redeMostrarTela('tab-entrar');
-    ['d0', 'd1', 'd2', 'd3'].forEach(function(id, i) {
-      var campo = document.getElementById(id);
-      if (campo) campo.value = codigo.charAt(i) || '';
-    });
-    var aviso = 'Este código é de uma sala via Firebase — conectando pela nuvem';
-    showToast(aviso);
-    setConnStatus(aviso + '...', 'loading');
-    await entrarNaSala();
-  } finally { _salaRedirecionando = false; }
-  return true;
-}
 
 // ── HOST via rede ───────────────────────────────────────────────────────────
 function criarSalaRede() {
-  if (!_redeSuportado()) { showToast('Este navegador não suporta sala via rede. Use Via Firebase.'); return; }
-  _salaTransporte = 'rede';
+  if (!_redeSuportado()) { showToast('Este navegador não suporta sala via Wi-Fi.'); return; }
   isHost = true;
   isViewer = false;
   myRoomCode = 'REDE';
@@ -12930,7 +12427,7 @@ async function _redeCriarRespostaDeConvite(texto) {
   pc.onconnectionstatechange = function() {
     if (_redeViewerPc !== pc) return;
     if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-      if (isViewer && _salaTransporte === 'rede') _redeViewerCaiu('a conexão com o anfitrião falhou');
+      if (isViewer) _redeViewerCaiu('a conexão com o anfitrião falhou');
       else {
         _redeStatus('rede-entrar-status', 'Não conectou. Confira o mesmo Wi-Fi nos dois aparelhos e peça um convite novo ao anfitrião.');
         showToast('Sala via rede: não conectou. Mesmo Wi-Fi nos dois aparelhos?');
@@ -12946,7 +12443,7 @@ async function _redeCriarRespostaDeConvite(texto) {
   pc.oniceconnectionstatechange = function() {
     if (_redeViewerPc !== pc) return;
     if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
-      if (isViewer && _salaTransporte === 'rede') _redeViewerCaiu('a rede local interrompeu a conexão');
+      if (isViewer) _redeViewerCaiu('a rede local interrompeu a conexão');
     } else if (pc.iceConnectionState === 'disconnected' && isViewer) _redeViewerInstavel = true;
   };
   await pc.setRemoteDescription({ type: 'offer', sdp: _redeMontarSdp(dados, 'convite') });
@@ -12997,7 +12494,7 @@ function _redeAgendarPollSinais(atraso) {
   _redeSinalTimer = setTimeout(_redePollSinaisHost, atraso);
 }
 async function _redePollSinaisHost() {
-  if (!isHost || _salaTransporte !== 'rede' || !_redeSimplesAtivo || !_redeCodigoCurto) return;
+  if (!isHost || !_redeSimplesAtivo || !_redeCodigoCurto) return;
   if (document.visibilityState === 'hidden') { _redeAgendarPollSinais(15000); return; }
   var pendente = false;
   try {
@@ -13118,7 +12615,7 @@ async function _redeEnviarOfertaSimples(guestUid, guestNome, origem) {
   return true;
 }
 async function redeConvidarAmigo(nome, amigoUid) {
-  if (!isHost || _salaTransporte !== 'rede' || !amigoUid) return;
+  if (!isHost || !amigoUid) return;
   _redeStatus('rede-host-status', 'Convidando ' + (nome || 'amigo') + '...');
   try {
     var ok = await _redeEnviarOfertaSimples(amigoUid, nome, 'convite');
@@ -13166,7 +12663,6 @@ function _redeMostrarConviteRecebido(codigo, hostUid, hostNome) {
   if (banner) banner.style.display = 'block';
 }
 function redeAceitarConviteNotificacao(codigo, hostUid, hostNome) {
-  _salaTransporte = 'rede';
   if (typeof abrirModalSala === 'function') abrirModalSala();
   _redeMostrarTela('tab-rede-entrar');
   _redeMostrarConviteRecebido(codigo, hostUid, hostNome);
@@ -13229,11 +12725,6 @@ async function redeEntrarCodigoCurto() {
   try {
     var sala = await window._fb.redeObterSalaSimples(codigo);
     if (!sala || sala.status !== 'ok') {
-      // Código de sala Via Firebase digitado aqui: redireciona sozinho.
-      // (encerrada/expirada existem na rede, então não são caso de troca)
-      if ((!sala || sala.status === 'ausente' || sala.status === 'permissao') && !_salaRedirecionando) {
-        if (await _salaRedirecionarParaFirebase(codigo)) return;
-      }
       _redeStatus('rede-entrar-status',
         sala && sala.status === 'permissao' ? _redeErroSimples('permissao')
         : sala && sala.status === 'encerrada' ? 'Esta sala já foi encerrada. Confira o código com o anfitrião.'
@@ -13331,7 +12822,7 @@ function _redePararSimples() {
 }
 
 async function redeGerarConvite() {
-  if (!isHost || _salaTransporte !== 'rede') return;
+  if (!isHost) return;
   var btn = document.getElementById('rede-btn-convite');
   if (btn) btn.disabled = true;
   _redeStatus('rede-host-status', 'Gerando convite...');
@@ -13480,7 +12971,7 @@ function _redeRenderConectados() {
 
 // ── MÚSICO via rede ─────────────────────────────────────────────────────────
 function entrarSalaRede() {
-  if (!_redeSuportado()) { showToast('Este navegador não suporta sala via rede. Use Via Firebase.'); return; }
+  if (!_redeSuportado()) { showToast('Este navegador não suporta sala via Wi-Fi.'); return; }
   _redeMostrarTela('tab-rede-entrar');
   _redeStatus('rede-entrar-status', 'Cole o convite do anfitrião (vocês precisam estar no mesmo Wi-Fi).');
 }
@@ -13506,7 +12997,6 @@ async function redeGerarResposta() {
 function _redeLigarCanalViewer(dc) {
   _redeViewerDc = dc;
   dc.onopen = function() {
-    _salaTransporte = 'rede';
     isViewer = true;
     isHost = false;
     _rolagemParar(); // visitante entra na sala com a rolagem dele parada
@@ -13562,7 +13052,7 @@ function _redeLigarCanalViewer(dc) {
   };
   dc.onclose = function() {
     if (_redeViewerDc !== dc) return;
-    if (isViewer && _salaTransporte === 'rede') {
+    if (isViewer) {
       _redeViewerCaiu('o canal com o anfitrião fechou');
     }
   };
@@ -13573,7 +13063,7 @@ function _redeLigarCanalViewer(dc) {
 // reconexão — antes ele só avisava e resetava o relógio, ficando
 // preso numa tela morta achando que ainda estava na sala.
 function _redeViewerVerificar() {
-  if (!isViewer || _salaTransporte !== 'rede') return;
+  if (!isViewer) return;
   _redeEnviar(_redeViewerDc, { tipo: 'ping' });
   var silencio = Date.now() - _redeUltimoSinal;
   if (silencio > _REDE_TIMEOUT_MS) {
@@ -13586,7 +13076,7 @@ function _redeViewerVerificar() {
 // Queda do visitante: sai do modo visualização e abre a tela de
 // reconectar com o motivo, em vez de deixar a cifra congelada.
 function _redeViewerCaiu(motivo) {
-  if (!isViewer || _salaTransporte !== 'rede') return;
+  if (!isViewer) return;
   _redeSairViewer(true);
   ['rede-convite-recebido', 'rede-resposta-saida'].forEach(function(id) {
     var campo = document.getElementById(id);
@@ -13658,7 +13148,7 @@ function _redeEncerrarHost() {
 // cobra o heartbeat na hora — se o silêncio já passou do limite,
 // declara a queda em vez de fingir que continua conectado — e
 function _redeAoVoltar() {
-  if (_salaTransporte !== 'rede' || document.visibilityState === 'hidden') return;
+  if (document.visibilityState === 'hidden') return;
   if (isHost) { _redeVerificarPeers(); }
   else if (isViewer) { _redeViewerVerificar(); }
 }
@@ -14055,7 +13545,7 @@ function redePararScan(cancelado) {
 function enviarAvisoSalaRede() {
   var input = document.getElementById('rede-chat-input');
   var texto = (input ? input.value || '' : '').trim();
-  if (!texto || !isHost || _salaTransporte !== 'rede') return;
+  if (!texto || !isHost) return;
   var hora = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   var avisoObj = { tipo: 'aviso', nome: _redeNomeLocal(), texto: texto, _t: String(Date.now()) };
   window._ultimoAvisoHost = avisoObj;
@@ -14070,43 +13560,6 @@ function enviarAvisoSalaRede() {
 var _salaAvisos = []; // histórico de avisos enviados pelo host nesta sessão
 var _avisoTimer  = null;
 
-function enviarAvisoSala() {
-  var input = document.getElementById('sala-chat-input');
-  if (!input) return;
-  var texto = (input ? input.value || '' : '').trim();
-  if (!texto || !isHost || !myRoomCode) return;
-  var perfil = _getPerfilLocal();
-  var uid    = _getSalaUid();
-  if (_salaTransporte === 'rede') {
-    var horaRede = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    var avisoRede = { tipo: 'aviso', nome: perfil.nome || 'Host', texto: texto, _t: String(Date.now()) };
-    window._ultimoAvisoHost = avisoRede;
-    _redeEnviarAviso(avisoRede);
-    _salaAvisos.unshift({ texto: texto, hora: horaRede });
-    if (_salaAvisos.length > 20) _salaAvisos.pop();
-    _renderAvisosChat();
-    input.value = '';
-    showToast('Aviso enviado!');
-    return;
-  }
-  if (!uid) { showToast('Entre novamente na sua conta para enviar avisos.'); return; }
-  var hora   = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  var avisoObj = { tipo: 'aviso', uid, nome: perfil.nome || 'Host', texto, _t: String(Date.now()) };
-  // Guarda globalmente para que capturarEstado() o inclua no próximo broadcast
-  window._ultimoAvisoHost = avisoObj;
-  // Persiste estado + ultimoAviso em uma única chamada atômica — sem race condition
-  if (window._fb && myRoomCode) {
-    var estado = capturarEstado ? capturarEstado() : {};
-    window._fb.atualizarEstadoSala(myRoomCode, estado, null, avisoObj).catch(function(){});
-  }
-  // Registra localmente e atualiza lista
-  _salaAvisos.unshift({ texto, hora });
-  if (_salaAvisos.length > 20) _salaAvisos.pop();
-  _renderAvisosChat();
-  input.value = '';
-  input.focus();
-  showToast('Aviso enviado!');
-}
 
 function _renderAvisosChat() {
   var lista = document.getElementById('sala-chat-avisos');
@@ -14135,370 +13588,14 @@ function _mostrarAvisoBanner(nomeHost, texto) {
 }
 
 // ── HOST: Escuta mensagens dos viewers ───────────────────────────────────────
-let _viewersOnline = {}; // uid → nome
 
-function _iniciarListenerMensagens(code, hostUid) {
-  if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
-  _mensagensListener = window._fb.ouvirMensagensSala(code, function(msgs, salaData) {
-    // Atualiza contagem diretamente do onlineCount do Firestore (fonte de verdade)
-    if (salaData && salaData.onlineCount) {
-      window._onlineCountCache = salaData.onlineCount;
-      const sc = document.querySelector('#sync-guests-count');
-      if (sc) sc.innerText = salaData.onlineCount + ' online';
-      atualizarSyncBar(myRoomCode);
-    }
-    msgs.forEach(msg => {
-      if (msg.uid === hostUid) return;
-      if (msg.tipo === 'join') {
-        const jaEntrou = !!_viewersOnline[msg.uid];
-        _viewersOnline[msg.uid] = msg.nome;
-        if (!jaEntrou) {
-          showToast((_ve(msg.nome) || 'Músico') + ' entrou na sala');
-          adicionarNotif('event', (_ve(msg.nome) || 'Músico') + ' entrou na sala',
-            'Código ' + myRoomCode, 'join_' + msg.uid);
-        }
-        broadcastEstado();
-        atualizarSyncBar(myRoomCode);
-      } else if (msg.tipo === 'leave') {
-        const nome = _viewersOnline[msg.uid] || 'Músico';
-        delete _viewersOnline[msg.uid];
-        showToast((_ve(nome) || 'Músico') + ' saiu da sala');
-        atualizarSyncBar(myRoomCode);
-      }
-    });
-  });
-}
 
 // ── DIAGNOSTICO DE SALA ─────────────────────────────────────────────────────
-async function diagnosticarSala() {
-  var code = ['d0','d1','d2','d3']
-    .map(function(id){ return document.getElementById(id).value; }).join('').trim().toUpperCase();
-  if (code.length !== 4) { setConnStatus('Digite o codigo de 4 digitos primeiro.', 'error'); return; }
-
-  var BASE = 'https://firestore.googleapis.com/v1/projects/' + _PROJECT + '/databases/(default)/documents';
-
-  setConnStatus('Passo 1/3 — Testando conectividade...', 'loading');
-
-  var pingOk = false, pingStatus = 0, pingMsg = '';
-  try {
-    var r1 = await Promise.race([
-      _ftFirestore(BASE + '?pageSize=1&key=' + _API_KEY),
-      new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
-    ]);
-    pingStatus = r1.status;
-    if (r1.status === 200 || r1.status === 403) pingOk = true;
-    pingMsg = 'HTTP ' + r1.status;
-  } catch(e) { pingMsg = 'FALHOU: ' + (e.message || 'sem resposta'); }
-
-  if (!pingOk) {
-    setConnStatus('Sem acesso ao Firestore.\nErro: ' + pingMsg + '\n\nVerifique:\n- Tem internet? (onLine=' + navigator.onLine + ')\n- Protocolo: ' + window.location.protocol + '\n- Nao abrir como arquivo local (file://)', 'error');
-    return;
-  }
-
-  setConnStatus('Firestore OK (HTTP ' + pingStatus + '). Passo 2/3 — Verificando sala ' + code + '...', 'loading');
-
-  var salaStatus = 0, salaBody = null;
-  try {
-    var r2 = await Promise.race([
-      _ftFirestore(BASE + '/salas/' + code + '?key=' + _API_KEY),
-      new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('timeout')); }, 8000); })
-    ]);
-    salaStatus = r2.status;
-    salaBody = await r2.json().catch(function(){ return null; });
-  } catch(e) {
-    setConnStatus('Erro ao ler sala: ' + (e.message || 'timeout'), 'error');
-    return;
-  }
-
-  if (salaStatus === 403 || salaStatus === 401) {
-    setConnStatus('ACESSO NEGADO (HTTP ' + salaStatus + ')\n\nVerifique se você está conectado à sua conta e se as regras do Firestore permitem consultar esta sala.', 'error');
-    return;
-  }
-  if (salaStatus === 404 || (salaBody && salaBody.error && salaBody.error.code === 404)) {
-    setConnStatus('Sala "' + code + '" nao existe.\n\nO host precisa criar a sala primeiro.', 'error');
-    return;
-  }
-  if (salaStatus !== 200 || !salaBody) {
-    setConnStatus('Resposta inesperada (HTTP ' + salaStatus + '). Tente novamente.', 'error');
-    return;
-  }
-
-  setConnStatus('Sala encontrada. Passo 3/3 — Verificando campos...', 'loading');
-  var fields = salaBody.fields;
-  if (!fields) { setConnStatus('Sala existe mas sem campos. Host deve recriar a sala.', 'error'); return; }
-  var ativa = fields.ativa && fields.ativa.booleanValue;
-  var hostNome = (fields.hostNome && fields.hostNome.stringValue) || '?';
-  var onlineCount = (fields.onlineCount && (fields.onlineCount.integerValue || fields.onlineCount.doubleValue)) || '?';
-  if (ativa === false) {
-    setConnStatus('Sala "' + code + '" esta ENCERRADA.\nO host precisa criar nova sala.', 'error');
-    return;
-  }
-  setConnStatus('Sala OK! Host: ' + hostNome + ' | Online: ' + onlineCount + '\nEntrando...', 'success');
-  setTimeout(entrarNaSala, 600);
-}
 
 // Convite recebido por notificação: entra direto, sem redigitar o código.
-async function entrarSalaPorConviteFirebase(codigo) {
-  if (!/^\d{4}$/.test(String(codigo || ''))) return;
-  definirTransporteSala('firebase');
-  abrirModalSala();
-  mostrarTabsSala('entrar');
-  ['d0', 'd1', 'd2', 'd3'].forEach(function(id, i) {
-    var campo = document.getElementById(id);
-    if (campo) campo.value = String(codigo).charAt(i);
-  });
-  await entrarNaSala();
-}
 
-// ── VIEWER: Entrar na Sala ───────────────────────────────────────────────────
-async function entrarNaSala() {
-  if (navigator.onLine === false) {
-    setConnStatus('Sem internet: a sala ao vivo precisa de conexão. Suas cifras continuam disponíveis offline.', 'error');
-    return;
-  }
-  const code = ['d0','d1','d2','d3']
-    .map(id => document.getElementById(id).value).join('').trim().toUpperCase();
 
-  if (code.length !== 4) { showToast('Código inválido'); return; }
-  // Verifica Firebase
-  if (!_fbReady && window._fbReady && window._fb) _fbReady = true;
-  if (!window._fb) { showToast('Firebase indisponivel. Verifique conexao.'); return; }
-  _fbReady = true;
 
-  const btn = document.getElementById('btn-entrar');
-  if (btn) btn.disabled = true;
-  setConnStatus('Conectando...', 'loading');
-
-  const perfil = _getPerfilLocal();
-  const uid    = _getSalaUid();
-  if (!uid) {
-    setConnStatus('Entre novamente na sua conta para participar da sala.', 'error');
-    if (btn) btn.disabled = false;
-    return;
-  }
-  const nome   = perfil.nome || 'Músico';
-
-  let resultado;
-  try {
-    resultado = await window._fb.entrarSalaFb(code, uid, nome);
-  } catch(err) {
-    setConnStatus('Erro de conexão. Verifique sua internet.', 'error');
-    if (btn) btn.disabled = false;
-    return;
-  }
-
-  // Trata erros tipados retornados por entrarSalaFb
-  if (!resultado || !resultado.ok) {
-    const tipo = resultado && resultado.erro;
-    // Código de sala via rede digitado aqui: salas/{codigo} não existe e o
-    // Firestore responde 403. Sonda salas_rede/{codigo} e redireciona sozinho.
-    if ((tipo === 'permissao' || tipo === 'nao_encontrada') && !_salaRedirecionando) {
-      setConnStatus('Procurando a sala ' + code + '...', 'loading');
-      if (await _salaRedirecionarParaRede(code)) {
-        if (btn) btn.disabled = false;
-        return;
-      }
-    }
-    let msg;
-    if (tipo === 'nao_encontrada') msg = 'Sala ' + code + ' não encontrada. Confira os 4 dígitos e se o anfitrião está com a sala aberta.';
-    else if (tipo === 'permissao') msg = 'Não foi possível entrar na sala ' + code + '. Para sala via Firebase, vocês precisam já ser amigos aceitos e o anfitrião precisa estar com a sala aberta.';
-    else if (tipo === 'encerrada')  msg = 'Esta sala foi encerrada pelo host.';
-    else                            msg = 'Erro de rede. Verifique sua internet e tente novamente.';
-    setConnStatus(msg, 'error');
-    showToast(msg);
-    if (btn) btn.disabled = false;
-    return;
-  }
-
-  const salaData = resultado.data;
-
-  // FIX: isViewer deve ser true ANTES de aplicarEstado para que toda lógica
-  // condicional if(isViewer) dentro da função seja executada corretamente.
-  isViewer = true;
-  window._emSala = true;
-  _rolagemParar(); // visitante entra na sala com a rolagem dele parada
-
-  // FIX Bug aviso: inicializa lastT com o _t do aviso já existente na sala,
-  // evitando que o aviso antigo apareça ao entrar. Avisos NOVOS (com _t maior)
-  // continuarão aparecendo normalmente.
-  try {
-    const _avisoAtual = salaData.ultimoAviso;
-    if (_avisoAtual && _avisoAtual._t) {
-      sessionStorage.setItem('_sala_last_aviso_t', String(_avisoAtual._t));
-    } else {
-      sessionStorage.removeItem('_sala_last_aviso_t');
-    }
-  } catch(e) { sessionStorage.removeItem('_sala_last_aviso_t'); }
-
-  // Aplica estado atual da sala (agora com isViewer=true, todos os blocos
-  // if(isViewer) dentro de aplicarEstado serão executados corretamente)
-  try {
-    const estadoAtual = JSON.parse(salaData.estado || '{}');
-    if (estadoAtual && Object.keys(estadoAtual).length > 0) aplicarEstado(estadoAtual);
-  } catch(e) {}
-  // FIX extra: re-lê o estado mais recente da sala após 500ms
-  // porque entrarSalaFb pode ter lido um estado desatualizado (criado antes da música ser selecionada)
-  setTimeout(async function() {
-    if (!isViewer || !window._fb) return;
-    try {
-      var _freshData = await window._fb._get('salas/' + code);
-      if (_freshData && _freshData.estado) {
-        var _freshEstado = JSON.parse(_freshData.estado);
-        if (_freshEstado && _freshEstado.currentSongName && !window._viewerUltimoNomeMusica) {
-          aplicarEstado(_freshEstado);
-        }
-      }
-    } catch(e) {}
-  }, 600);
-
-  // FIX: garante que o nome da música apareça imediatamente ao entrar na sala.
-  // aplicarEstado() já setou _viewerUltimoNomeMusica e escreveu perf-song-name,
-  // mas viewer-mode ainda não foi adicionado (o badge fica display:none).
-  // Forçamos a atualização da sync-bar e do indicador antes de adicionar a classe.
-  if (window._viewerUltimoNomeMusica) {
-    var _sbSongJoin = document.getElementById('sync-bar-song-name');
-    if (_sbSongJoin) {
-      _sbSongJoin.innerText = '♪ ' + window._viewerUltimoNomeMusica;
-      _sbSongJoin.style.display = 'inline-block';
-    }
-    document.getElementById('perf-song-name').innerText = window._viewerUltimoNomeMusica;
-  }
-  // FIX Bug contador: usa onlineCount do Firestore (fonte de verdade) ao entrar,
-  // não o valor do estado JSON que pode estar desatualizado (só conta host=1).
-  var _joinOnlineCount = salaData.onlineCount || 1;
-  window._onlineCountCache = _joinOnlineCount;
-  var _scJoin = document.getElementById('sync-guests-count');
-  if (_scJoin) _scJoin.innerText = _joinOnlineCount + ' online';
-  atualizarLetreiroDrumCam();
-  setConnStatus('Conectado!', 'success');
-  // Disparar evento para solicitar permissão de notificação
-  document.dispatchEvent(new CustomEvent('map-sala-entrou'));
-  fecharModal();
-  document.getElementById('app-body').classList.add('viewer-mode');
-  atualizarSyncBar(code);
-  showToast(resultado.sincronizando ? 'Sala ' + code + ' — sincronizando participantes' : 'Sala ' + code + ' — modo visualização');
-
-  // Heartbeat específico do participante enquanto permanece na sala.
-  if (_salaViewerTimer) clearInterval(_salaViewerTimer);
-  _salaViewerTimer = setInterval(function() {
-    if (!isViewer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; return; }
-    if (document.visibilityState === 'visible' && navigator.onLine && window._fb) {
-      window._fb.renovarPresencaSala(code, _getSalaUid(), (_getPerfilLocal() || {}).nome || 'Músico').catch(function(){});
-    }
-  }, 60000); // cota: sinal expira em 5 min nas regras; 60s basta
-
-  // Escuta atualizações de estado em tempo real (polling autenticado do Firestore)
-  _salaListener = window._fb.ouvirSala(code, function(data) {
-    if (!isViewer) return;
-    if (!data.ativa) {
-      // Sala encerrada pelo host
-      _sairDaSala();
-      showToast('A sala foi encerrada pelo host');
-      return;
-    }
-    try {
-      const estado = JSON.parse(data.estado || '{}');
-      // LOG SEMPRE (não só em _DEBUG) para diagnóstico
-      console.log('[MAP VIEWER] estado recebido:', JSON.stringify({
-        currentSongName: estado.currentSongName,
-        currentSongIndex: estado.currentSongIndex,
-        setlistPos: estado.setlistPos,
-        setlistNomes: estado.setlistNomes,
-        songTotal: estado.songTotal,
-        perfMode: estado.perfMode
-      }));
-      if (estado && Object.keys(estado).length > 0) aplicarEstado(estado);
-      // Atualiza contagem online (lê onlineCount do Firestore)
-      const total = data.onlineCount || (data.online || []).length || 1;
-      window._onlineCountCache = total;
-      const sc = document.querySelector('#sync-guests-count');
-      if (sc) sc.innerText = total + ' online';
-      atualizarSyncBar();
-      // Verifica aviso mais recente do host — via campo ultimoAviso do Firestore
-      if (data.ultimoAviso && data.ultimoAviso._t) {
-        const avisoT = Number(data.ultimoAviso._t);
-        const lastT  = Number(sessionStorage.getItem('_sala_last_aviso_t') || '0');
-        if (avisoT > lastT) {
-          sessionStorage.setItem('_sala_last_aviso_t', String(avisoT));
-          _mostrarAvisoBanner(data.ultimoAviso.nome || 'Host', data.ultimoAviso.texto || '');
-        }
-      }
-      // Fallback: aviso também pode vir dentro do estado JSON (broadcastEstado)
-      if (estado && estado._ultimoAviso && estado._ultimoAviso._t) {
-        const avisoT2 = Number(estado._ultimoAviso._t);
-        const lastT2  = Number(sessionStorage.getItem('_sala_last_aviso_t') || '0');
-        if (avisoT2 > lastT2) {
-          sessionStorage.setItem('_sala_last_aviso_t', String(avisoT2));
-          _mostrarAvisoBanner(estado._ultimoAviso.nome || 'Host', estado._ultimoAviso.texto || '');
-        }
-      }
-    } catch(e) {}
-  });
-}
-
-// ── Sair da sala (viewer) ────────────────────────────────────────────────────
-async function _sairDaSala() {
-  if (!isViewer) return;
-  _rolagemParar(); // sair da sala para a rolagem
-  if (_salaTransporte === 'rede') { _redeSairViewer(true); return; }
-  const code = (document.getElementById('sync-code-display')?.innerText || '').trim() || myRoomCode;
-  const uid  = _getSalaUid();
-
-  if (_salaListener) { _salaListener(); _salaListener = null; }
-  if (_salaViewerTimer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; }
-  try {
-    if (code) {
-      await window._fb.sairSalaFb(code, uid).catch(() => {});
-    }
-  } catch(e) {}
-
-  isViewer = false;
-  window._emSala = false;
-  document.getElementById('app-body').classList.remove('viewer-mode');
-  atualizarSyncBar();
-  atualizarLetreiroDrumCam();
-  // Recarrega música local para restaurar acordes do usuário
-  if (currentSongIndex >= 0 && songs[currentSongIndex]) {
-    var s = songs[currentSongIndex];
-    document.getElementById('notes-grid').innerHTML = '';
-    (s.parts || []).forEach(function(p) { addPart(p.title || '', p.content || ''); });
-    if (typeof _aplicarFontePartes === 'function') _aplicarFontePartes(_fontePartes);
-  }
-}
-
-// ── Encerrar sala (host) ─────────────────────────────────────────────────────
-async function encerrarSala() {
-  try {
-    if (!isHost) return;
-    const codigo = myRoomCode;
-    if (!codigo || !_fbReady || !window._fb) {
-      showToast('Não foi possível confirmar o encerramento da sala.');
-      return;
-    }
-    // A interface só muda depois da confirmação do Firestore.
-    const encerrada = await window._fb.encerrarSala(codigo);
-    if (!encerrada) {
-      showToast('Não foi possível encerrar a sala. Verifique a conexão e tente novamente.');
-      return;
-    }
-    if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; }
-    if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
-    if (_salaViewerTimer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; }
-    isHost = false;
-    window._emSala = false;
-    _rolagemParar(); // encerrar a sala para a rolagem
-    _viewersOnline = {};
-    myRoomCode = null;
-    _salaAvisos = [];
-    var chatWrap = document.getElementById('sala-chat-host-wrap');
-    if (chatWrap) chatWrap.style.display = 'none';
-    atualizarSyncBar();
-    atualizarLetreiroDrumCam();
-    showToast('Sala encerrada');
-  } catch(e) {
-    showToast('Erro ao encerrar sala.');
-  }
-}
 
 // ── Botão flutuante da sala (substitui a barra superior) ────────────────────
 function _salaPessoas() {
@@ -14506,14 +13603,12 @@ function _salaPessoas() {
   var meuNome = 'Você';
   try { var pf = _lsGet('map_perfil_v1', {}); if (pf && pf.nome) meuNome = pf.nome; } catch(e) {}
   pessoas.push({ nome: meuNome + (isHost ? ' (anfitrião)' : ''), estado: 'conectado' });
-  if (_salaTransporte === 'rede' && isHost && typeof _redePeers !== 'undefined') {
+  if (isHost && typeof _redePeers !== 'undefined') {
     Object.keys(_redePeers).forEach(function(id) {
       var peer = _redePeers[id];
       if (peer.estado === 'conectado' || peer.estado === 'instavel' || peer.estado === 'conectando')
         pessoas.push({ nome: peer.nome || 'Músico', estado: peer.estado });
     });
-  } else if (isHost && typeof _viewersOnline !== 'undefined') {
-    Object.keys(_viewersOnline).forEach(function(uid) { pessoas.push({ nome: _viewersOnline[uid] || 'Músico', estado: 'conectado' }); });
   }
   return pessoas;
 }
@@ -14535,9 +13630,9 @@ function _salaFabAtualizar() {
   var txt = document.getElementById('sala-fab-texto');
   if (txt) txt.innerText = isHost ? 'SALA • ' + total : 'SALA';
   var modo = document.getElementById('sp-modo');
-  if (modo) modo.innerText = _salaTransporte === 'rede' ? 'Via rede (Wi-Fi)' : 'Via Firebase';
+  if (modo) modo.innerText = 'Via Wi-Fi (rede local)';
   var cod = document.getElementById('sp-codigo');
-  if (cod) cod.innerText = (_salaTransporte === 'rede' && typeof _redeCodigoCurto !== 'undefined' && _redeCodigoCurto) ? _redeCodigoCurto : (myRoomCode && myRoomCode !== 'REDE' ? myRoomCode : '—');
+  if (cod) cod.innerText = (typeof _redeCodigoCurto !== 'undefined' && _redeCodigoCurto) ? _redeCodigoCurto : '—';
   var tot = document.getElementById('sp-total');
   if (tot) tot.innerText = total + ' online';
   var lista = document.getElementById('sp-pessoas');
@@ -14620,13 +13715,13 @@ function atualizarSyncBar(code) {
     bar.classList.remove('viewer');
     label.innerText = 'HOST';
     codeEl.innerText = myRoomCode || code || '';
-    const total = _salaTransporte === 'rede' ? _redeTotalOnline() : (window._onlineCountCache || (1 + Object.keys(_viewersOnline || {}).length));
+    const total = _redeTotalOnline();
     guests.style.display = 'flex';
     guests.querySelector('#sync-guests-count').innerText = total + ' online';
-    if (btnSala) { btnSala.innerText = _salaTransporte === 'rede' ? 'REDE' : (myRoomCode || 'SALA'); btnSala.style.background = 'rgba(10,158,110,0.25)'; btnSala.style.borderColor = 'rgba(10,158,110,0.7)'; }
+    if (btnSala) { btnSala.innerText = 'REDE'; btnSala.style.background = 'rgba(10,158,110,0.25)'; btnSala.style.borderColor = 'rgba(10,158,110,0.7)'; }
   } else if (isViewer) {
     bar.classList.add('visible', 'viewer');
-    label.innerText = _salaTransporte === 'rede' ? 'A VER · REDE' : 'A VER';
+    label.innerText = 'A VER · REDE';
     codeEl.innerText = code || codeEl.innerText || '';
     const total = window._onlineCountCache || 1;
     guests.style.display = 'flex';
@@ -14644,24 +13739,9 @@ function atualizarSyncBar(code) {
   try { _salvarCifraSalaAtualizar(); } catch(e) {}
 }
 
-// ── Reconexão automática ao voltar ao foreground ─────────────────────────────
-// visibilitychange handled in sala Firebase block
 document.addEventListener('visibilitychange', function() {
-  if (document.visibilityState !== 'visible') return;
-  if (isHost && _salaTransporte === 'rede') { _redeBroadcast(capturarEstado()); return; }
-  // Host: reenviar estado e atualizar onlineCount após voltar do background
-  if (isHost && myRoomCode && _fbReady && window._fb) {
-    broadcastEstado();
-    window._fb.getSala(myRoomCode).then(function(salaData) {
-      if (!salaData) return;
-      var total = salaData.onlineCount || 1;
-      window._onlineCountCache = total;
-      var sc = document.querySelector('#sync-guests-count');
-      if (sc) sc.innerText = total + ' online';
-    }).catch(function() {});
-  }
+  if (document.visibilityState === 'visible' && isHost) _redeBroadcast(capturarEstado());
 });
-
 var _showReentryGuardMs = 0; // protege APENAS re-entrada apos sair
 function togglePerf() {
   const appBody = document.getElementById('app-body');
@@ -15168,47 +14248,23 @@ function abrirModalSala() {
   _mso.classList.add('show');
   var _btnSala = document.getElementById('btn-sala');
   if (_btnSala) _btnSala.setAttribute('aria-expanded', 'true');
-  if (isHost && _salaTransporte === 'rede') {
+  if (isHost) {
     _redeMostrarTela('tab-rede-host');
     _redeRenderConectados();
-  } else if (isViewer && _salaTransporte === 'rede') {
-    _redeMostrarTela('tab-rede-entrar');
-  } else if (isHost) {
-    mostrarTabsSala('criar');
   } else if (isViewer) {
-    mostrarTabsSala('entrar');
+    _redeMostrarTela('tab-rede-entrar');
   } else {
     mostrarEscolhaSala();
   }
 }
 
 function mostrarEscolhaSala() {
-  const escolha = document.getElementById('sala-escolha');
-  const tabCriar = document.getElementById('tab-criar');
-  const tabEntrar = document.getElementById('tab-entrar');
-  if (escolha) escolha.style.display = 'block';
-  if (tabCriar) tabCriar.style.display = 'none';
-  if (tabEntrar) tabEntrar.style.display = 'none';
-  ['tab-rede-host', 'tab-rede-entrar'].forEach(function(id) {
-    var el = document.getElementById(id);
-    if (el) el.style.display = 'none';
-  });
+  _redeMostrarTela('sala-escolha');
   if (typeof redePararScan === 'function') redePararScan();
-  if (typeof definirTransporteSala === 'function') definirTransporteSala(_salaTransporte);
-  // Reset tela criar para próxima vez
-  const rc = document.getElementById('my-room-code');
-  const cs = document.getElementById('criar-status');
-  const bc = document.getElementById('btn-copiar-codigo');
-  if (rc) { rc.classList.add('loading'); rc.innerText = '···'; }
-  if (cs) cs.innerText = 'Criando sala...';
-  if (bc) bc.disabled = true;
-  // Limpa inputs da tela entrar
-  ['d0','d1','d2','d3'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.value = '';
-  });
-  const cs2 = document.getElementById('connect-status');
-  if (cs2) cs2.innerText = '';
+}
+function _salaAjudaToggle() {
+  var ajuda = document.getElementById('sala-ajuda');
+  if (ajuda) ajuda.style.display = ajuda.style.display === 'none' ? 'block' : 'none';
 }
 
 function voltarEscolhaSala() {
@@ -15217,51 +14273,12 @@ function voltarEscolhaSala() {
 }
 
 function confirmarCriarSala() {
-  if (_salaTransporte === 'rede') {
-    if (!isHost && !isViewer) criarSalaRede();
-    else if (isHost) { _redeMostrarTela('tab-rede-host'); _redeRenderConectados(); }
-    return;
-  }
-  mostrarTabsSala('criar');
-  if (!isHost && !isViewer) criarSala();
+  if (!isHost && !isViewer) criarSalaRede();
+  else if (isHost) { _redeMostrarTela('tab-rede-host'); _redeRenderConectados(); }
 }
-
 function confirmarEntrarSala() {
-  if (_salaTransporte === 'rede') {
-    if (!isViewer) entrarSalaRede();
-    else _redeMostrarTela('tab-rede-entrar');
-    return;
-  }
-  mostrarTabsSala('entrar');
-  // Limpa somente os campos disponíveis no DOM.
-  ['d0','d1','d2','d3'].forEach(id => {
-    const campo = document.getElementById(id);
-    if (campo) campo.value = '';
-  });
-  const status = document.getElementById('connect-status');
-  const botaoEntrar = document.getElementById('btn-entrar');
-  if (status) status.innerText = '';
-  if (botaoEntrar) botaoEntrar.disabled = false;
-  // Não chama .focus() para não abrir teclado virtual automaticamente no celular
-}
-
-function mostrarTabsSala(tab) {
-  if (tab !== 'criar' && tab !== 'entrar') return;
-  const escolha = document.getElementById('sala-escolha');
-  const tabCriar = document.getElementById('tab-criar');
-  const tabEntrar = document.getElementById('tab-entrar');
-  if (escolha) escolha.style.display = 'none';
-  if (tabCriar) tabCriar.style.display = tab === 'criar' ? 'block' : 'none';
-  if (tabEntrar) tabEntrar.style.display = tab === 'entrar' ? 'block' : 'none';
-  ['tab-rede-host', 'tab-rede-entrar'].forEach(function(id) {
-    var el = document.getElementById(id);
-    if (el) el.style.display = 'none';
-  });
-  // Garante que o botão nunca fica preso como disabled ao trocar de aba
-  if (tab === 'entrar') {
-    var btn = document.getElementById('btn-entrar');
-    if (btn) btn.disabled = false;
-  }
+  if (!isViewer) entrarSalaRede();
+  else _redeMostrarTela('tab-rede-entrar');
 }
 
 function fecharModal() {
@@ -15277,25 +14294,11 @@ function fecharModal() {
   if (!isHost && !isViewer) mostrarEscolhaSala();
 }
 
-function switchTab(tab) {
-  mostrarTabsSala(tab);
-  if (tab === 'criar' && !isHost && !isViewer) criarSala();
-}
-
-// copiarCodigo deduplicated
 
 
-// setConnStatus deduplicated
 
 
-// Inputs do código — navegar entre campos
-function nextDigit(el, nextIdx) {
-  el.value = el.value.replace(/\D/,'');
-  if (el.value && nextIdx >= 0) document.getElementById('d'+nextIdx).focus();
-}
-function prevDigit(e, idx) {
-  if (e.key === 'Backspace' && !e.target.value && idx > 0) document.getElementById('d'+(idx-1)).focus();
-}
+
 
 // ─── UI ───────────────────────────────────────────────────────────────────
 var _toastTimer = null;
@@ -16490,46 +15493,12 @@ document.addEventListener('click', function(e) {
 
 function desconectar() {
   _rolagemParar(); // sair da sala para a rolagem
-  try {
-    if (_salaTransporte === 'rede' && (isHost || isViewer)) {
-      if (isHost) _redeEncerrarHost(); else _redeSairViewer(true);
-      try { document.getElementById('sync-bar').classList.remove('visible', 'viewer'); } catch(e) {}
-      try { document.getElementById('modal-sala').classList.remove('show'); } catch(e) {}
-      try { mostrarEscolhaSala(); } catch(e) {}
-      showToast('Sala via rede encerrada.');
-      return;
-    }
-    const code = myRoomCode;
-    const uid = _getUid();
-    // Para listeners
-    try { if (_salaListener) { _salaListener(); _salaListener = null; } } catch(e){}
-    try { if (_mensagensListener) { _mensagensListener(); _mensagensListener = null; } } catch(e){}
-    try { clearInterval(_salaOnlineTimer); } catch(e){}
-    // Firebase: encerra sala (host) ou sai (viewer)
-    try {
-      if (code && window._fb && window._fbReady) {
-        if (isHost) {
-          window._fb.encerrarSala(code).catch(() => {});
-        } else if (isViewer) {
-          window._fb.sairSalaFb(code, uid).catch(() => {});
-        }
-      }
-    } catch(e) { if (window._DEBUG) console.warn('desconectar FB:', e); }
-    // Reset estado
-    isHost = false; isViewer = false;
-    myRoomCode = null;
-    try { _viewersOnline = {}; } catch(e){}
-    try { document.getElementById('app-body').classList.remove('viewer-mode'); } catch(e){}
-    try { document.getElementById('sync-bar').classList.remove('visible', 'viewer'); } catch(e){}
-    // Fecha modal e mostra toast
-    try { document.getElementById('modal-sala').classList.remove('show'); } catch(e){}
-    try { mostrarEscolhaSala(); } catch(e){}
-    try { atualizarSyncBar(''); } catch(e){}
-    showToast('Sala encerrada.');
-  } catch(e) {
-    if (window._DEBUG) console.error('desconectar erro:', e);
-    showToast('Sala encerrada.');
-  }
+  if (isHost) _redeEncerrarHost();
+  else if (isViewer) _redeSairViewer(true);
+  try { document.getElementById('sync-bar').classList.remove('visible', 'viewer'); } catch(e) {}
+  try { document.getElementById('modal-sala').classList.remove('show'); } catch(e) {}
+  try { mostrarEscolhaSala(); } catch(e) {}
+  showToast('Sala via Wi-Fi encerrada.');
 }
 
 // ─── TELEPROMPTER ──────────────────────────────────────────────────────────
@@ -19229,14 +18198,8 @@ function enviarFrasePronta(frase) {
   var uid     = _getUid();
   var hora    = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   var avisoObj = { tipo: 'aviso', uid: uid, nome: perfil.nome || 'Host', texto: frase, _t: String(Date.now()) };
-  if (_salaTransporte === 'rede') {
-    window._ultimoAvisoHost = avisoObj;
-    _redeEnviarAviso(avisoObj);
-  } else if (window._fb && myRoomCode) {
-  // Salva estado + ultimoAviso em chamada única — sem race condition
-    var estado = capturarEstado ? capturarEstado() : {};
-    window._fb.atualizarEstadoSala(myRoomCode, estado, null, avisoObj).catch(function(){});
-  }
+  window._ultimoAvisoHost = avisoObj;
+  _redeEnviarAviso(avisoObj);
   _salaAvisos && _salaAvisos.unshift({ texto: frase, hora: hora });
   _renderAvisosChat && _renderAvisosChat();
   showToast('"' + frase + '" enviado!', 'success');
@@ -21231,153 +20194,12 @@ function _statCard(valor, label, cor) {
 }
 
 // ─── RECONEXÃO AUTOMÁTICA DA SALA ────────────────────────────────────────────
-let _reconectando = false;
 
-function _verificarConexaoSala() {
-  if (_salaTransporte === 'rede') return; // rede local não depende do Firebase
-  if (!isHost && !isViewer) return;
-  // Sala 100% Firebase — verifica se Firebase está disponível
-  if (!window._fb || !window._fbReady) {
-    _tentarReconexao();
-  }
-}
 
-function _tentarReconexao() {
-  if (_reconectando) return;
-  if (!isHost && !isViewer) return;
-  _reconectando = true;
-
-  const eraSala = myRoomCode;
-  const eraHost = isHost;
-  const eraViewer = isViewer;
-
-  showToast('Reconectando sala...');
-
-  setTimeout(async () => {
-    _reconectando = false;
-
-    if (eraHost && eraSala) {
-      // ── Host: reativa sala no Firebase com o mesmo código ──
-      isHost = false;
-      myRoomCode = eraSala;
-
-      const el = document.getElementById('my-room-code');
-      const st = document.getElementById('criar-status');
-      if (el) { el.classList.add('loading'); el.innerText = '···'; }
-      if (st) st.innerText = 'Reconectando...';
-
-      await _reconectarHostFirebase(eraSala, el, st, 0);
-
-    } else if (eraViewer && eraSala) {
-      // ── Viewer: preenche dígitos e reconecta via Firebase ──
-      isViewer = false;
-      const digits = eraSala.split('');
-      ['d0','d1','d2','d3'].forEach((id, i) => {
-        const el = document.getElementById(id);
-        if (el) el.value = digits[i] || '';
-      });
-      mostrarTabsSala('entrar');
-      abrirModalSala();
-      setTimeout(() => entrarNaSala(), 200);
-    }
-  }, 800);
-}
 
 // Reconecta host via Firebase com retry (substitui lógica PeerJS)
-async function _reconectarHostFirebase(savedCode, el, st, tentativa) {
-  if (tentativa > 5) {
-    showToast('Não foi possível reconectar. Cria nova sala.');
-    isHost = false; myRoomCode = null;
-    if (el) { el.classList.remove('loading'); el.innerText = '—'; }
-    if (st) st.innerText = 'Erro ao reconectar. Cria nova sala.';
-    return;
-  }
-
-  if (tentativa > 0) {
-    if (st) st.innerText = 'Aguardando Firebase... (' + tentativa + '/5)';
-    await new Promise(r => setTimeout(r, 2000 * tentativa));
-  }
-
-  try {
-    if (!window._fb) throw new Error('Firebase indisponível');
-    const perfil = _getPerfilLocal();
-    const uid = _getSalaUid();
-    if (!uid) throw new Error('Sessão Firebase não autenticada');
-    const estado = capturarEstado();
-
-    // Verifica a propriedade sem depender da consulta de participantes.
-    // Erro de rede/permissão NUNCA é tratado como sala inexistente.
-    const verificacao = await window._fb.verificarSalaReconexao(savedCode, uid);
-    if (!verificacao || verificacao.status === 'erro_rede') {
-      throw new Error('Não foi possível verificar a sala por falha de comunicação.');
-    }
-    if (verificacao.status === 'permissao') {
-      isHost = false;
-      myRoomCode = null;
-      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
-      if (st) st.innerText = 'Acesso negado ao verificar a sala. Entre novamente na sua conta.';
-      showToast('Não foi possível confirmar a propriedade da sala.');
-      return;
-    }
-    if (verificacao.status === 'outro_host') {
-      isHost = false;
-      myRoomCode = null;
-      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
-      if (st) st.innerText = 'Este código agora pertence a outro anfitrião. Crie uma nova sala.';
-      showToast('Código de sala pertence a outro anfitrião.');
-      return;
-    }
-    if (verificacao.status === 'encerrada') {
-      isHost = false;
-      myRoomCode = null;
-      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
-      if (st) st.innerText = 'A sala já foi encerrada. Crie uma nova sala.';
-      showToast('A sala já foi encerrada.');
-      return;
-    }
-    if (verificacao.status !== 'propria' && verificacao.status !== 'ausente') {
-      throw new Error('Estado de sala não reconhecido.');
-    }
-
-    // Sala própria ativa: renova o sinal e os dados sem tentar recriar o documento.
-    // Sala ausente: cria com precondição atômica para impedir colisão de código.
-    const resultadoSala = verificacao.status === 'propria'
-      ? await window._fb.reativarSalaFb(savedCode, uid, perfil.nome || 'Host', estado)
-      : await window._fb.criarSalaFb(savedCode, uid, perfil.nome || 'Host', estado);
-    const ok = !!(resultadoSala && resultadoSala.ok);
-
-    if (ok) {
-      isHost = true;
-      myRoomCode = savedCode;
-      if (el) { el.classList.remove('loading'); el.innerText = savedCode; }
-      if (st) st.innerText = 'Sala reativada! Código mantido.';
-      atualizarSyncBar(savedCode);
-      showToast('Sala reativada — código ' + savedCode);
-      _iniciarListenerMensagens(savedCode, uid);
-      // Reinicia keepalive timer (Bug 3 fix: limpa anterior antes de criar novo)
-      if (_salaOnlineTimer) { clearInterval(_salaOnlineTimer); _salaOnlineTimer = null; }
-      _salaOnlineTimer = setInterval(async () => {
-        if (!isHost || !myRoomCode) { clearInterval(_salaOnlineTimer); return; }
-        await window._fb.renovarHostSala(myRoomCode, uid);
-      }, 60000);
-    } else if (resultadoSala && resultadoSala.erro === 'rede' && tentativa < 5) {
-      await _reconectarHostFirebase(savedCode, el, st, tentativa + 1);
-    } else {
-      isHost = false;
-      myRoomCode = null;
-      if (el) { el.classList.remove('loading'); el.innerText = '—'; }
-      if (st) st.innerText = 'Não foi possível reativar esta sala. Crie uma nova sala.';
-      showToast('A sala não pôde ser reativada. Crie uma nova sala.');
-    }
-  } catch(e) {
-    await _reconectarHostFirebase(savedCode, el, st, tentativa + 1);
-  }
-}
 
 // _registarConexaoGuest mantido como stub (legado PeerJS — não usado no Firebase)
-function _registarConexaoGuest(conn) {
-  // Stub de compatibilidade — sala usa Firebase, não PeerJS
-}
 
 
 // ─── SISTEMA DE AMIGOS (Firebase) ───────────────────────────────────────────
@@ -21584,10 +20406,10 @@ function _iniciarListenerSolicitacoes() {
             _redeMostrarConviteRecebido(n.codigo, n.de || '', n.deNome || 'Anfitrião');
           }
           showToast((n.deNome || 'Anfitrião') + ' convidou você para a sala via rede ' + n.codigo + '. Toque na notificação para aceitar.');
-        } else if (n.tipo === 'convite_sala' && /^\d{4}$/.test(String(n.codigo || ''))) {
+        } else if (n.tipo === 'convite_sala' /* convite antigo: código detecta a sala Wi-Fi */ && /^\d{4}$/.test(String(n.codigo || ''))) {
           acaoNotif = {
             label: 'Entrar na sala',
-            fn: "entrarSalaPorConviteFirebase('" + n.codigo + "')"
+            fn: "_salaRedirecionarParaRede('" + n.codigo + "')"
           };
           showToast((n.deNome || 'Anfitrião') + ' convidou você para a sala ' + n.codigo + '. Toque na notificação para entrar.');
         }
@@ -21721,7 +20543,7 @@ function _atualizarBannerSala() {
   if (!banner) return;
   if (isHost && myRoomCode) {
     banner.classList.add('show');
-    if (codeEl) codeEl.textContent = _salaTransporte === 'rede' ? (_redeCodigoCurto || 'REDE') : myRoomCode;
+    if (codeEl) codeEl.textContent = _redeCodigoCurto || 'REDE';
   } else {
     banner.classList.remove('show');
   }
@@ -21920,46 +20742,8 @@ async function recusarSolicitacaoFb(solId, deNome) {
 
 // ── Convidar para sala ───────────────────────────────────────────────────────
 async function convidarAmigo(nome, amigoUid) {
-  if (_salaTransporte === 'rede') {
-    if (isHost && typeof redeConvidarAmigo === 'function') { await redeConvidarAmigo(nome, amigoUid); return; }
-    showToast('Crie a sala via rede primeiro para convidar.');
-    return;
-  }
-  if (!isHost || !myRoomCode) { showToast('Cria uma sala primeiro'); return; }
-  const perfil = _getPerfilLocal();
-  const meuNome = perfil.nome || 'Músico';
-  const msg = meuNome + ' convidou você para a sala ' + myRoomCode + ' no Map Music Pro!\n\nCódigo: ' + myRoomCode;
-
-  // 1. Envia notificação no app para o amigo via Firebase
-  let conviteEnviado = false;
-  if (_isFbReady() && amigoUid) {
-    try {
-      conviteEnviado = await window._fb.enviarNotifParaUsuario(amigoUid, {
-        tipo: 'convite_sala',
-        titulo: meuNome + ' te convidou',
-        desc: 'Entre na sala ' + myRoomCode + ' no Map Music Pro',
-        codigo: myRoomCode,
-        de: _getUid(),
-        deNome: meuNome,
-        criadoEm: Date.now()
-      });
-    } catch(e) {
-      conviteEnviado = false;
-    }
-  }
-  if (conviteEnviado) {
-    showToast('Convite enviado para ' + (_ve(nome) || 'amigo') + '.');
-  } else {
-    showToast('Não foi possível enviar o convite no app para ' + (_ve(nome) || 'amigo') + '. Tente novamente.', 'error');
-  }
-
-  // 2. Também partilha externamente se disponível
-  const linkMsg = msg + '\n\n' + window.location.href.split('?')[0];
-  if (navigator.share) {
-    navigator.share({ title: 'Sala ' + myRoomCode + ' — Map Music Pro', text: linkMsg }).catch(() => {});
-  } else {
-    navigator.clipboard.writeText(linkMsg).then(() => {}).catch(function(){});
-  }
+  if (isHost && typeof redeConvidarAmigo === 'function') { await redeConvidarAmigo(nome, amigoUid); return; }
+  showToast('Crie a sala via Wi-Fi primeiro para convidar (todos no mesmo Wi-Fi).');
 }
 
 // ── Render principal ─────────────────────────────────────────────────────────
@@ -22615,7 +21399,7 @@ function capturarEstado() {
     setlistTotal: _getShowSongs().length,
     currentSongArtista: (currentSongIndex >= 0 && songs[currentSongIndex] && songs[currentSongIndex].artista) || '',
     currentSongTags: (currentSongIndex >= 0 && songs[currentSongIndex] && songs[currentSongIndex].tags) ? songs[currentSongIndex].tags.slice() : [],
-    onlineCount: 1 + Object.keys(_viewersOnline || {}).length,
+    onlineCount: (typeof _redeTotalOnline === 'function' ? _redeTotalOnline() : 1),
     roomCode: myRoomCode,
     _ultimoAviso: (function() {
       // Inclui o último aviso no estado para que o broadcastEstado o entregue ao viewer

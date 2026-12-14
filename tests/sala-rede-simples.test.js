@@ -25,7 +25,7 @@ test('Firebase só sinaliza; estado continua WebRTC direto', () => {
   assert.match(html, /_redeEnviarOfertaSimples/);
   assert.match(html, /_redeCriarRespostaDeConvite\(sinal\.oferta\)/);
   const broadcast = html.slice(html.indexOf('function _broadcastEstadoAgora()'), html.indexOf('function _broadcastEstadoAgora()') + 1600);
-  assert.ok(broadcast.indexOf("_salaTransporte === 'rede'") < broadcast.indexOf('atualizarEstadoSala'));
+  assert.doesNotMatch(broadcast, /atualizarEstadoSala/);
   assert.doesNotMatch(html.slice(html.indexOf('async function _redePollSinaisHost'), html.indexOf('function _redeRenderPedidos')), /atualizarEstadoSala|capturarEstado/);
 });
 

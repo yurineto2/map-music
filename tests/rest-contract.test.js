@@ -138,8 +138,7 @@ test('logout confirms backup and finishes room operations before clearing the se
   const end = source.indexOf('function _voltarAoCadastro()', start);
   const logout = source.slice(start, end);
   assert.match(logout, /await window\._fb\.marcarOffline\(uid\)/);
-  assert.match(logout, /await encerrarSala\(\)/);
-  assert.match(logout, /await _sairDaSala\(\)/);
+  assert.match(logout, /desconectar\(\);/);
   assert.ok(logout.indexOf('sessaoEncerrar') > logout.indexOf('salvarBackupCompleto'));
 });
 
