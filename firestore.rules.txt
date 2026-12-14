@@ -63,15 +63,51 @@ service cloud.firestore {
     }
 
 
-    // Nome de usuário não muda: quem já tem um mantém o mesmo (nem o
-    // ADM troca). Só documento legado ainda sem nomeUsuario pode
-    // defini-lo uma única vez; o nome de exibição (nome) segue livre.
-    function nomeUsuarioImutavel() {
-      return !('nomeUsuario' in resource.data)
-        || resource.data.nomeUsuario == null
-        || resource.data.nomeUsuario == ''
-        || ('nomeUsuario' in request.resource.data
-          && request.resource.data.nomeUsuario == resource.data.nomeUsuario);
+    // O valor do campo Nome é o nome de usuário e não muda (nem o
+    // ADM troca, nunca derivado do e-mail): nome fica como está e
+    // nomeUsuario só pode ficar igual a ele. Legado só com
+    // nomeUsuario define nome igual a ele; legado sem nenhum define
+    // os dois iguais uma única vez. Atualização parcial que não
+    // mexe no Nome continua permitida.
+    function nomeFixoImutavel() {
+      return (
+        // Nome já definido: nome não muda; nomeUsuario inalterado ou
+        // curado para ficar igual ao Nome.
+        (('nome' in resource.data)
+          && resource.data.nome is string
+          && resource.data.nome != ''
+          && (!('nome' in request.resource.data)
+            || request.resource.data.nome == resource.data.nome)
+          && (!('nomeUsuario' in request.resource.data)
+            || request.resource.data.nomeUsuario == null
+            || request.resource.data.nomeUsuario == ''
+            || request.resource.data.nomeUsuario == resource.data.nome
+            || (('nomeUsuario' in resource.data)
+              && request.resource.data.nomeUsuario == resource.data.nomeUsuario)))
+        // Legado só com nomeUsuario: ele fica; nome só igual a ele.
+        || (( !('nome' in resource.data)
+              || resource.data.nome == null
+              || resource.data.nome == '')
+          && ('nomeUsuario' in resource.data)
+          && resource.data.nomeUsuario is string
+          && resource.data.nomeUsuario != ''
+          && (!('nomeUsuario' in request.resource.data)
+            || request.resource.data.nomeUsuario == resource.data.nomeUsuario)
+          && (!('nome' in request.resource.data)
+            || request.resource.data.nome == null
+            || request.resource.data.nome == ''
+            || request.resource.data.nome == resource.data.nomeUsuario))
+        // Legado sem nenhum: define uma vez, iguais se os dois vierem.
+        || (( !('nome' in resource.data)
+              || resource.data.nome == null
+              || resource.data.nome == '')
+          && (!('nomeUsuario' in resource.data)
+            || resource.data.nomeUsuario == null
+            || resource.data.nomeUsuario == '')
+          && (!('nome' in request.resource.data)
+            || !('nomeUsuario' in request.resource.data)
+            || request.resource.data.nome == request.resource.data.nomeUsuario))
+      );
     }
 
     function validPublicProfile(uid) {
@@ -166,9 +202,9 @@ service cloud.firestore {
             'bannerPosX','bannerPosY','bannerZoom'
           ]));
 
-      allow update: if (admin() && nomeUsuarioImutavel()) ||
+      allow update: if (admin() && nomeFixoImutavel()) ||
         (owner(uid)
-          && nomeUsuarioImutavel()
+          && nomeFixoImutavel()
           && request.resource.data.uid == resource.data.uid
           && request.resource.data.status == resource.data.status
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -226,7 +262,7 @@ service cloud.firestore {
       allow get, list: if signedIn();
       allow create: if owner(uid) && validPublicProfile(uid);
       allow update: if owner(uid)
-        && nomeUsuarioImutavel()
+        && nomeFixoImutavel()
         && request.resource.data.uid == resource.data.uid
         && validPublicProfile(uid);
       allow delete: if admin() || owner(uid);
