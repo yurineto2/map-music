@@ -153,7 +153,8 @@ self.addEventListener('message', (event) => {
     body: message.body || '',
     icon: '/icons/icon-192.png',
     badge: '/icons/icon-192.png',
-    tag: message.tag || 'map-music-local'
+    tag: message.tag || 'map-music-local',
+    data: { url: message.url || '/?destino=calendario' }
   };
   if (delay <= 0) {
     event.waitUntil(self.registration.showNotification(message.title || 'Map Music Pro', options));
