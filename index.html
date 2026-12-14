@@ -15216,6 +15216,7 @@ let harmonicDebounce = null;
 let harmonicGeracao = 0;          // invalida debounce de seção/foco antigos
 let activeTextarea = null;
 let harmonicSilencio = null;      // { ta, musica } — X fechou: não reabrir aqui
+let _harmonicUltimoToque = null;  // { acorde, em } — evita clique duplicado após pointerdown
 
 function normalizarAcorde(acorde) {
   return String(acorde || '')
@@ -15412,6 +15413,7 @@ function mostrarHarmonic(textarea, acordes) {
     return '<button type="button" class="hp-chord' +
       (c.provavel ? ' provavel' : '') + (usado ? ' usado' : '') + '"' +
       ' aria-label="Inserir acorde ' + c.nome + ', grau ' + c.grau + '"' +
+      ' onpointerdown="inserirAcorde(\'' + c.nome + '\', event)"' +
       ' onclick="inserirAcorde(\'' + c.nome + '\', event)">' +
       '<span class="hp-chord-name">' + c.nome + '</span>' +
       '<span class="hp-chord-degree">' + c.grau + '</span></button>';
@@ -15422,6 +15424,7 @@ function mostrarHarmonic(textarea, acordes) {
     gridInv.innerHTML = gerarInversoes(tonalidade.tonica, tonalidade.menor).map(c =>
       '<button type="button" class="hp-chord"' +
       ' aria-label="Inserir inversão ' + c.nome + ', grau ' + c.grau + '"' +
+      ' onpointerdown="inserirAcorde(\'' + c.nome + '\', event)"' +
       ' onclick="inserirAcorde(\'' + c.nome + '\', event)">' +
       '<span class="hp-chord-name">' + c.nome + '</span>' +
       '<span class="hp-chord-degree">' + c.grau + '</span></button>').join('');
@@ -15448,7 +15451,16 @@ function fecharHarmonic(manual) {
 // Insere o acorde sem partir acorde existente, respeitando a seleção,
 // e marca a alteração para salvar/sincronizar.
 function inserirAcorde(acorde, e) {
-  if (e) e.stopPropagation();
+  if (e) { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); }
+  // Toque insere no pointerdown (sem roubar foco/teclado); o clique que
+  // vem logo depois é o mesmo toque, não uma segunda inserção.
+  // Teclado (Enter/Espaço) chega só como clique e insere normalmente.
+  if (e && e.type === 'click' && _harmonicUltimoToque &&
+      _harmonicUltimoToque.acorde === acorde &&
+      Date.now() - _harmonicUltimoToque.em < 700) return;
+  if (e && e.type === 'pointerdown') {
+    _harmonicUltimoToque = { acorde: acorde, em: Date.now() };
+  }
   if (!activeTextarea) return;
   const ta = activeTextarea;
   let ini = ta.selectionStart, fim = ta.selectionEnd;
@@ -15490,6 +15502,9 @@ if (window.visualViewport) {
 
 // Trocar de seção encerra o silêncio do X e fecha o popup da seção antiga
 document.addEventListener('focusin', e => {
+  // Foco dentro do popup (sugestão/X) não fecha nem apaga a seção ativa:
+  // fechar só no X ou tocando fora de verdade.
+  if (e.target.closest && e.target.closest('#harmonic-popup')) return;
   if (!e.target.classList || !e.target.classList.contains('chord-area')) {
     fecharHarmonic();
     return;
