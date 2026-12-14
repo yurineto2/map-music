@@ -22,9 +22,9 @@ test('fonte e título salvos nascem antes da primeira pintura, sem encolher', ()
 
 test('seções entram de baixo para cima em cascata na tela principal', () => {
   assert.match(html, /@keyframes secaoEntrando \{\s*from \{ opacity: 0; transform: translateY\(22px\); \}/);
-  assert.match(html, /\.song-part\.secao-entrando \{[^}]*animation-delay: var\(--secao-entrada-delay, 0ms\)/);
+  assert.match(html, /\.song-part\.secao-entrando \{[^}]*animation: secaoEntrando 0\.72s[^}]*animation-delay: var\(--secao-entrada-delay, 0ms\)/);
   const helper = html.slice(html.indexOf('function _animarEntradaSecoes'), html.indexOf('function _partesDaTela'));
-  assert.match(helper, /Math\.min\(indice \* 75, 450\)/);
+  assert.match(helper, /Math\.min\(indice \* 120, 720\)/);
   assert.match(helper, /performance-mode/);
   assert.match(helper, /viewer-mode/);
   assert.match(helper, /prefers-reduced-motion: reduce/);
