@@ -24,9 +24,9 @@ test('botões do show em cantos sem sobreposição', () => {
   assert.match(html, /#perf-repertorio-btn \{\s+display:none; position:fixed; top:calc\(84px/);
   // inferior esquerdo: Avisos 24, SALA anfitrião 96
   assert.match(html, /body\.performance-mode #sala-fab\.anfitriao\{bottom:calc\(96px/);
-  // inferior direito: SAIR 30, engrenagem/painel 90
+  // inferior direito: SAIR alinhado com Salvar (--acoes-bottom), painel 90 acima
   assert.match(html, /\.perf-bottom-panel \{\s+position: fixed; bottom: calc\(90px/);
-  assert.match(html, /\.mode-show-container \{\s+position: fixed !important;\s+bottom: 30px/);
+  assert.match(html, /\.mode-show-container \{\s+position: fixed !important;\s+bottom: var\(--acoes-bottom\) !important;/);
 });
 
 test('painéis do show não se sobrepõem: abrir um fecha os outros', () => {
