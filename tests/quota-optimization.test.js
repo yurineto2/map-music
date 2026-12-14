@@ -18,7 +18,7 @@ test('sala: participantes em cache de 30s, pausa em aba oculta, backoff em 429',
 test('heartbeats da sala a cada 60s (sinal expira em 5 min nas regras)', () => {
   const timers = html.match(/renovarHostSala\(myRoomCode, uid\);[\s\S]{0,80}?\}, 60000\);/g) || [];
   assert.ok(timers.length >= 2, 'timers de host: ' + timers.length);
-  assert.match(html, /renovarPresencaSala\(code, _getSalaUid\(\)\)[\s\S]{0,120}?\}, 60000\);/);
+  assert.match(html, /renovarPresencaSala\(code, _getSalaUid\(\),[\s\S]{0,160}?\}, 60000\);/);
   // Host não relê a sala inteira no keepalive.
   assert.doesNotMatch(html, /Leitura do onlineCount: SEMPRE/);
 });
