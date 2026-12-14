@@ -69,15 +69,16 @@ test('acesso permanente ignora campos legados de expiração e exige status expl
   assert.match(source, /return perfil && typeof perfil\.status === 'string' \? perfil\.status : 'pendente'/);
   assert.doesNotMatch(source, /function _acessoExpirado\(perfil\)/);
   assert.doesNotMatch(source, /acessoExpiraEm/);
-  assert.match(source, /const statusConta = _statusAcessoEfetivo\(perfil\)/);
-  assert.match(source, /var st = _statusAcessoEfetivo\(perfilAtual\)/);
-  assert.match(source, /var st2 = _statusAcessoEfetivo\(pf2\)/);
-  assert.doesNotMatch(source, /admSetStatus\((?:uid|uid2),\s*'pendente'\)/);
+  assert.match(source, /const statusConta = ehAdminSessao \? 'ativo' : _statusAcessoEfetivo\(perfil\)/);
+  assert.match(source, /var st = adminPin \? 'ativo' : _statusAcessoEfetivo\(perfilAtual\)/);
+  assert.match(source, /var st2 = adminBoot \? 'ativo' : _statusAcessoEfetivo\(pf2\)/);
+  assert.doesNotMatch(source, /admSetStatus\((?:uid|uid2),\s*'ativo'\)[\s\S]{0,80}pendente/);
 });
 
 test('painel administrativo classifica perfil sem status explícito como pendente', () => {
-  assert.match(source, /_admCache = Array\.isArray\(users\) \? users\.map/);
-  assert.match(source, /Object\.assign\(\{\}, u, \{ status: 'pendente' \}\)/);
+  assert.match(source, /_admCache = \(pagina\.usuarios \|\| \[\]\)\.map/);
+  assert.match(source, /Object\.assign\(\{\}, u, \{ status: _admStatusEfetivo\(u\) \}\)/);
+  assert.match(source, /function _admStatusEfetivo\(u\) \{[\s\S]*?'pendente'/);
 });
 
 test('monitor de status bloqueia a interface se não consegue confirmar o perfil ou status', () => {
@@ -86,7 +87,7 @@ test('monitor de status bloqueia a interface se não consegue confirmar o perfil
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   const monitor = source.slice(start, end);
-  assert.match(monitor, /if \(!pf\) throw new Error/);
+  assert.match(monitor, /if \(!pf && !carimboWatch0\.ativo\)/);
   assert.match(monitor, /if \(!window\._fb\) throw new Error/);
   assert.match(monitor, /if \(st !== 'ativo'\) throw new Error/);
   assert.match(monitor, /catch\(e\) \{[\s\S]*?_mostrarTelaFalhaAcesso/);
@@ -94,8 +95,9 @@ test('monitor de status bloqueia a interface se não consegue confirmar o perfil
 });
 
 
-test('painel administrativo não oferece banimento ou remoção sem fluxo seguro', () => {
-  assert.doesNotMatch(source, /id="adm-btn-banir"/);
+test('painel administrativo oferece banimento seguro e nenhuma remoção falsa', () => {
+  assert.match(source, /id="adm-btn-banir" data-adm-action="alternar-banimento"/);
+  assert.match(source, /forte: 'BANIR'/);
   assert.doesNotMatch(source, /id="adm-btn-remover"/);
   assert.doesNotMatch(source, /id="adm-btn-reativar-email"/);
   assert.match(source, /admGerarChave\(u\.uid\)/);
@@ -105,21 +107,21 @@ test('painel administrativo não oferece banimento ou remoção sem fluxo seguro
 
 test('painel administrativo gera chave individual e restaura acesso permanente sem emitir outra chave', () => {
   assert.match(source, /admGerarChave\(u\.uid\)/);
-  assert.match(source, /tipo === 'desbloquear'/);
+  assert.match(source, /status === 'bloqueado' \? 'desbloquear' : 'bloquear'/);
   assert.match(source, /Nenhuma nova chave será criada/);
   assert.doesNotMatch(source, /admSetAcesso\(u\.uid, 'ativo', _35dias\)/);
 });
 
-test('método administrativo não ativa pendentes e só restaura contas bloqueadas que já resgataram chave', () => {
+test('método administrativo não ativa pendentes e restaura bloqueado/banido com saída', () => {
   const start = source.indexOf('async admSetStatus(uid, status)');
-  const end = source.indexOf('async admRemoverConta(uid)', start);
+  const end = source.indexOf('async admRevogarChave(uid)', start);
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
   const method = source.slice(start, end);
-  assert.match(method, /\['ativo', 'bloqueado', 'banido'\]/);
-  assert.match(method, /perfil\.status !== 'bloqueado'/);
+  assert.match(method, /\['ativo', 'pendente', 'bloqueado', 'banido'\]/);
+  assert.match(method, /status === 'bloqueado' && atual === 'ativo'/);
   assert.match(method, /perfil\.chaveResgatadaId/);
-  assert.doesNotMatch(method, /'pendente'/);
+  assert.match(method, /status === 'pendente' && \(atual === 'bloqueado' \|\| atual === 'banido'\) && !resgatou/);
 });
 
 

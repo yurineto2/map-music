@@ -46,12 +46,12 @@ test('Nome fixo: cliente força o cadastrado em privado e público', () => {
 
 test('Nome fixo: administrador mostra nome em vez de e-mail', () => {
   const render = html.slice(html.indexOf('function admRenderizar'), html.indexOf('function admAbrirAcao'));
-  assert.match(render, /var nome = String\(u\.nome \|\| u\.nomeUsuario \|\| 'Sem nome'\);/);
-  assert.match(render, /adm-user-nome-cadastro">' \+ safe\(nome\)/);
+  assert.match(render, /var nome = _admNome\(u\);/);
+  assert.match(render, /nomeEl\.textContent = nome;/);
   assert.doesNotMatch(render, /u\.email|E-mail não informado|adm-user-email/);
   const acao = html.slice(html.indexOf('function admAbrirAcao'), html.indexOf('function admFecharAcao'));
-  assert.match(acao, /var nomeAdm = u\.nome \|\| u\.nomeUsuario \|\| 'Sem nome';/);
-  assert.match(acao, /= nomeAdm \+ \(u\.instrumento/);
+  assert.match(acao, /var nomeAdm = _admNome\(u\);/);
+  assert.match(acao, /'Instrumento: ' \+ u\.instrumento/);
   assert.doesNotMatch(render + acao, /'@' \+/);
   assert.doesNotMatch(acao, /u\.email/);
   // Cadastro pendente também identifica pelo nome, nunca pelo e-mail.
