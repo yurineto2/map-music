@@ -10720,12 +10720,12 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
           <button class="tp-adj-btn" type="button" onclick="scrollAdj(-1)" aria-label="Diminuir velocidade da rolagem">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
           </button>
-          <input type="range" class="scroll-slider" id="scroll-speed" min="0" max="100" value="1" aria-label="Velocidade da rolagem"
+          <input type="range" class="scroll-slider" id="scroll-speed" min="0" max="100" value="0" aria-label="Velocidade da rolagem"
             oninput="_marcarRolagemLocal();document.getElementById('scroll-speed-val').innerText=this.value;_setScroll(parseInt(this.value))">
           <button class="tp-adj-btn" type="button" onclick="scrollAdj(1)" aria-label="Aumentar velocidade da rolagem">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           </button>
-          <span class="scroll-speed-val" id="scroll-speed-val">1</span>
+          <span class="scroll-speed-val" id="scroll-speed-val">0</span>
         </div>
         <div class="tp-note">Rolagem no seu aparelho — não altera a dos outros.</div>
       </div>
@@ -11962,7 +11962,24 @@ let metroAccelInterval = null;
 let scrollInterval = null;
 window._scrollRafId = null;
 let _scrollAccum = 0;
+var _scrollSpeedBefore = 0; // velocidade antes do background (só retoma dentro do show)
+function _emModoShow() {
+  var app = document.getElementById('app-body');
+  return !!(app && app.classList.contains('performance-mode'));
+}
+// Para a rolagem e zera os controles: estado real = parado (0).
+function _rolagemParar() {
+  _scrollSpeedBefore = 0;
+  _setScroll(0);
+  var slider = document.getElementById('scroll-speed');
+  if (slider) slider.value = 0;
+  var val = document.getElementById('scroll-speed-val');
+  if (val) val.innerText = '0';
+}
 function _setScroll(speed) {
+  // Rolagem automática só existe dentro do Modo Show: fora dele, qualquer
+  // pedido de velocidade vira parada (nada vaza para a tela principal).
+  if (speed > 0 && !_emModoShow()) speed = 0;
   // Cancela RAF anterior
   if (window._scrollRafId) { cancelAnimationFrame(window._scrollRafId); window._scrollRafId = null; }
   if (scrollInterval && scrollInterval !== true) { clearInterval(scrollInterval); }
@@ -11977,6 +11994,7 @@ function _setScroll(speed) {
   var _lastTime = null;
   function _rafStep(ts) {
     if (!window._scrollRafId) return;
+    if (!_emModoShow()) { _rolagemParar(); return; } // saiu do show: para na hora
     if (_lastTime !== null) {
       var dt = Math.min(ts - _lastTime, 100); // cap em 100ms para não saltar após background
       _scrollAccum += pxPerFrame * (dt / (1000 / 60));
@@ -13304,6 +13322,7 @@ function _redeLigarCanalViewer(dc) {
     _salaTransporte = 'rede';
     isViewer = true;
     isHost = false;
+    _rolagemParar(); // visitante entra na sala com a rolagem dele parada
     myRoomCode = 'REDE';
     window._emSala = true;
     _redeUltimoSinal = Date.now();
@@ -13403,6 +13422,7 @@ function redeReconectar() {
   if (input) { input.value = ''; try { input.focus(); } catch (e) {} }
 }
 function _redeSairViewer(restaurar) {
+  _rolagemParar(); // sair da sala para a rolagem
   if (_redeGuestTimer) { clearTimeout(_redeGuestTimer); _redeGuestTimer = null; }
   if (_redeGuestSinal && window._fb) {
     var _uidSair = _getSalaUid();
@@ -13429,6 +13449,7 @@ function _redeSairViewer(restaurar) {
   }
 }
 function _redeEncerrarHost() {
+  _rolagemParar(); // encerrar a sala para a rolagem
   _redePararSimples();
   if (_redePingTimer) { clearInterval(_redePingTimer); _redePingTimer = null; }
   Object.keys(_redePeers).forEach(function(id) {
@@ -14094,6 +14115,7 @@ async function entrarNaSala() {
   // condicional if(isViewer) dentro da função seja executada corretamente.
   isViewer = true;
   window._emSala = true;
+  _rolagemParar(); // visitante entra na sala com a rolagem dele parada
 
   // FIX Bug aviso: inicializa lastT com o _t do aviso já existente na sala,
   // evitando que o aviso antigo apareça ao entrar. Avisos NOVOS (com _t maior)
@@ -14216,6 +14238,7 @@ async function entrarNaSala() {
 // ── Sair da sala (viewer) ────────────────────────────────────────────────────
 async function _sairDaSala() {
   if (!isViewer) return;
+  _rolagemParar(); // sair da sala para a rolagem
   if (_salaTransporte === 'rede') { _redeSairViewer(true); return; }
   const code = (document.getElementById('sync-code-display')?.innerText || '').trim() || myRoomCode;
   const uid  = _getSalaUid();
@@ -14262,6 +14285,7 @@ async function encerrarSala() {
     if (_salaViewerTimer) { clearInterval(_salaViewerTimer); _salaViewerTimer = null; }
     isHost = false;
     window._emSala = false;
+    _rolagemParar(); // encerrar a sala para a rolagem
     _viewersOnline = {};
     myRoomCode = null;
     _salaAvisos = [];
@@ -14511,8 +14535,9 @@ function togglePerf() {
 function _ativarModoShow() {
   if (isViewer) {
     // Visitante entra no show com o estado do anfitrião, sem carregar
-    // música/evento da biblioteca própria.
+    // música/evento da biblioteca própria — e com a rolagem dele parada.
     window._viewerSaiuDoShow = false;
+    _rolagemParar();
     document.getElementById('app-body').classList.add('performance-mode');
     document.getElementById('mode-text').innerText = 'SAIR DO SHOW';
     _perfFontCarregar();
@@ -14567,14 +14592,7 @@ function _ativarModoShow() {
   _perfFontCarregar(); // aplica fonte da música atual no show
   document.getElementById('mode-text').innerText = 'SAIR DO SHOW';
   atualizarIndicador();
-  const slider = document.getElementById('scroll-speed');
-  const prevSpeed = slider ? (parseInt(slider.value) || 0) : 0;
-  if (slider) {
-    slider.value = prevSpeed > 0 ? prevSpeed : 1;
-    var _ssv = document.getElementById('scroll-speed-val');
-    if (_ssv) _ssv.innerText = slider.value;
-  }
-  _setScroll(slider ? parseInt(slider.value) : 1);
+  _rolagemParar(); // show começa com a rolagem desativada; ativa nas configurações
   if (!isViewer) _mostrarAlertaProxima();
   broadcastEstado();
   setTimeout(_frasesAtualizarVisibilidade, 100);
@@ -14849,8 +14867,8 @@ function navegarSetlist(dir) {
   grid.dataset.lastParts = JSON.stringify(s.parts);
   window.scrollTo(0, 0);
   if (scrollInterval) {
-    const spd = parseInt(document.getElementById('scroll-speed').value) || 9;
-    _setScroll(spd);
+    const spd = parseInt(document.getElementById('scroll-speed').value) || 0;
+    if (spd > 0) _setScroll(spd); // só continua se a pessoa tinha ativado
   }
   atualizarIndicador();
   flashSwipe(dir > 0 ? '>' : '<');
@@ -16252,6 +16270,7 @@ document.addEventListener('click', function(e) {
 
 
 function desconectar() {
+  _rolagemParar(); // sair da sala para a rolagem
   try {
     if (_salaTransporte === 'rede' && (isHost || isViewer)) {
       if (isHost) _redeEncerrarHost(); else _redeSairViewer(true);
@@ -16320,10 +16339,7 @@ function scrollAdj(dir) {
 
 function stopScroll() {
   _marcarRolagemLocal();
-  _setScroll(0);
-  if (scrollSlider) scrollSlider.value = 0;
-  var _ssv = document.getElementById('scroll-speed-val');
-  if (_ssv) _ssv.innerText = '0';
+  _rolagemParar();
 }
 
 // ─── FONTE DAS PARTES ────────────────────────────────────────────────────────
@@ -20774,8 +20790,8 @@ document.addEventListener('visibilitychange', function() {
       // Reinicia scheduler se timerID foi perdido
       if (!timerID) scheduler();
     }
-    // Reiniciar scroll se estava ativo antes de ir ao background
-    if (_scrollSpeedBefore > 0) {
+    // Reiniciar scroll se estava ativo antes de ir ao background (só no show)
+    if (_scrollSpeedBefore > 0 && _emModoShow()) {
       _setScroll(_scrollSpeedBefore);
       _scrollSpeedBefore = 0;
     }
@@ -20792,11 +20808,10 @@ document.addEventListener('visibilitychange', function() {
   }
 });
 
-var _scrollSpeedBefore = 0; // guarda velocidade do scroll antes do background
-
 // iOS Safari usa bfcache: pagehide/pageshow para garantir estado correto
 window.addEventListener('pagehide', function() {
   _fbMarcarOffline();
+  if (!_emModoShow()) _scrollSpeedBefore = 0;
   if (window._scrollRafId) { cancelAnimationFrame(window._scrollRafId); window._scrollRafId = null; }
   if (scrollInterval && scrollInterval !== true) { clearInterval(scrollInterval); }
   scrollInterval = null;
@@ -20818,8 +20833,8 @@ window.addEventListener('pageshow', function(e) {
   }
   // Tela sempre ligada com o app aberto (bfcache pode ter soltado o lock)
   ativarWakeLock();
-  // Retomar scroll se estava ativo
-  if (_scrollSpeedBefore > 0) {
+  // Retomar scroll se estava ativo (só no show)
+  if (_scrollSpeedBefore > 0 && _emModoShow()) {
     _setScroll(_scrollSpeedBefore);
     _scrollSpeedBefore = 0;
   }
@@ -22167,7 +22182,6 @@ function capturarEstado() {
     setlistTotal: _getShowSongs().length,
     currentSongArtista: (currentSongIndex >= 0 && songs[currentSongIndex] && songs[currentSongIndex].artista) || '',
     currentSongTags: (currentSongIndex >= 0 && songs[currentSongIndex] && songs[currentSongIndex].tags) ? songs[currentSongIndex].tags.slice() : [],
-    scrollSpeed: parseInt((document.getElementById('scroll-speed') || {value:'0'}).value),
     onlineCount: 1 + Object.keys(_viewersOnline || {}).length,
     roomCode: myRoomCode,
     _ultimoAviso: (function() {
@@ -22210,6 +22224,7 @@ function aplicarEstado(estado) {
   const body = document.getElementById('app-body');
   const eraPerf = body.classList.contains('performance-mode');
   if (estado.perfMode && !eraPerf && !(isViewer && window._viewerSaiuDoShow)) {
+    _rolagemParar(); // entrar no show (visitante) começa com a rolagem parada
     body.classList.add('performance-mode');
     document.getElementById('mode-text').innerText = 'SAIR DO SHOW';
     if (!isViewer) atualizarIndicador(); // viewer não tem songs[] locais — nome vem de estado.currentSongName abaixo
@@ -22263,7 +22278,8 @@ function aplicarEstado(estado) {
       _proximaNome = estado.setlistNomes[_setlistPosViewer + 1] || null;
     }
     _atualizarProximaShow(_proximaNome, estado.nextSongBpm || null);
-    if (_musicaMudou) window._viewerRolagemLocal = false; // música nova: volta a acompanhar o anfitrião
+    // Música nova respeita a escolha do visitante: parado continua parado,
+    // ativado por ele continua na velocidade dele. O anfitrião não religa.
     if (isViewer && estado.perfMode && (_musicaMudou || !_nomeAnterior) && _proximaNome) {
       var alerta = document.getElementById('show-proxima-alerta');
       if (alerta) {
@@ -22279,22 +22295,11 @@ function aplicarEstado(estado) {
   }
   atualizarLetreiroDrumCam();
 
-  // Teleprompter — só reinicia se a velocidade mudou de facto
-  const slider = document.getElementById('scroll-speed');
-  const speed = estado.scrollSpeed || 0;
-  const currentSpeed = parseInt(slider.value) || 0;
-  // Visitante que ajustou a rolagem no próprio aparelho não é sobrescrito
-  // pelo anfitrião até a música trocar (aí volta a acompanhar).
-  if (isViewer && window._viewerRolagemLocal) {
-    // mantém velocidade pessoal
-  } else if (currentSpeed !== speed) {
-    slider.value = speed;
-    document.getElementById('scroll-speed-val').innerText = speed;
-    _setScroll(speed);
-  }
-  // Se devia estar a rolar mas o interval morreu por algum motivo, reinicia
-  else if (speed > 0 && !scrollInterval) {
-    _setScroll(speed);
+  // Rolagem é pessoal em cada aparelho: o estado do anfitrião nunca ativa
+  // nem altera a rolagem do visitante. Fora do show (ou visitante que saiu
+  // do show no aparelho dele), ela fica parada.
+  if (!estado.perfMode || (isViewer && window._viewerSaiuDoShow) || !_emModoShow()) {
+    _rolagemParar();
   }
 
   // Presença online — atualiza sync bar do viewer

@@ -22,10 +22,10 @@ test('próxima música fixa no indicador do show, igual para anfitrião e visita
   assert.doesNotMatch(html, /setlistNomes\[_posViewer \+ 1\]/);
 });
 
-test('rolagem do visitante é pessoal e não é sobrescrita pelo anfitrião', () => {
+test('rolagem do visitante é pessoal e o anfitrião nunca a ativa', () => {
   assert.match(html, /function _marcarRolagemLocal\(\) \{ if \(isViewer\) window\._viewerRolagemLocal = true; \}/);
-  assert.match(html, /if \(isViewer && window\._viewerRolagemLocal\)/);
-  assert.match(html, /if \(_musicaMudou\) window\._viewerRolagemLocal = false;/);
+  assert.doesNotMatch(html, /estado\.scrollSpeed/);
+  assert.doesNotMatch(html, /_viewerRolagemLocal = false/);
   assert.match(html, /Rolagem no seu aparelho/);
 });
 
