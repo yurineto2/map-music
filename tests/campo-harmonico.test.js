@@ -205,13 +205,13 @@ test('toque na sugestão insere a nota sem fechar; clique duplicado não repete'
   assert.equal(estado.dirty, 2);
 });
 
-test('segurar na sugestão abre o mapa da nota sem inserir; mapa solo no dicionário', () => {
+test('segurar na sugestão abre a abazinha do mapa sem inserir nem trocar de tela', () => {
   const { ctx, timers, estado } = carregar();
   const ta = textarea(ctx, estado, 'Am F G ', 7);
   ctx.onChordInput(ta);
   timers.shift()();
   let mapa = null;
-  ctx.window.abrirMapaAcordeDicionario = (nome) => { mapa = nome; };
+  ctx.window.abrirMapaNota = (nome) => { mapa = nome; };
   ctx._harmonicToqueInicio('C', { type: 'pointerdown', preventDefault() {}, stopPropagation() {} });
   timers.shift()(); // ~450ms segurando
   assert.equal(mapa, 'C', 'mapa daquela nota abriu');
@@ -222,9 +222,16 @@ test('segurar na sugestão abre o mapa da nota sem inserir; mapa solo no dicion�
   assert.equal(ctx._acordeNoCursor(ta), 'C/E');
   ta.selectionStart = ta.selectionEnd = 1;
   assert.equal(ctx._acordeNoCursor(ta), 'Am');
-  // dicionário solo: só aquela nota, fechar explícito, arrastar posições
-  assert.match(html, /abrirMapaAcordeDicionario/);
-  assert.match(html, /mapa-solo \.chdict-search/);
-  assert.match(html, /Mapa do acorde — /);
+  // abazinha pequena sobre a tela atual: sem ir para a aba do dicionário,
+  // xizinho fecha só ela, arrastar passa as posições
+  assert.match(html, /id="mapa-nota-popup"/);
+  assert.match(html, /window\.abrirMapaNota=function/);
+  assert.match(html, /window\.fecharMapaNota=function/);
+  assert.match(html, /onclick="fecharMapaNota\(\)"/);
+  assert.match(html, /_mapaSwipe\(document\.getElementById\('mapa-nota-popup'\)\)/);
   assert.match(html, /mapChordGalleryMove\(dx<0\?1:-1\)/);
+  assert.doesNotMatch(html, /mapa-solo|abrirMapaAcordeDicionario/);
+  const abrir = html.slice(html.indexOf('window.abrirMapaNota=function'));
+  assert.doesNotMatch(abrir.slice(0, 400), /abrirDicionarioAcordes|_lockScroll/,
+    'abrir o mapa não troca de tela nem trava a rolagem');
 });
