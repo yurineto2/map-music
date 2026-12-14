@@ -801,6 +801,25 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     return { confirmado: confirmado, email: d.users[0].email || '' };
   }
 
+  // Nome do instrumento sempre com inicial maiúscula (Guitarra, não
+  // guitarra), em todo o app. Valores antigos minúsculos continuam
+  // válidos: a normalização é só de exibição/cadastro, sem quebrar dados.
+  window._instrumentoNome = function _instrumentoNome(v) {
+    var texto = String(v == null ? '' : v).trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!texto) return '';
+    var conhecidos = {
+      guitarra: 'Guitarra', baixo: 'Baixo', teclado: 'Teclado',
+      bateria: 'Bateria', voz: 'Voz', violao: 'Violão', 'violão': 'Violão',
+      produtor: 'Produtor', outro: 'Outro'
+    };
+    var chave = texto.toLowerCase();
+    if (conhecidos[chave]) return conhecidos[chave];
+    return texto.split(' ').map(function(palavra) {
+      if (!palavra) return palavra;
+      return palavra.charAt(0).toUpperCase() + palavra.slice(1).toLowerCase();
+    }).join(' ');
+  };
+
   window._fb = {
     sessaoIniciar: _sessionIniciar,
     enviarVerificacaoEmail: _enviarVerificacaoEmail,
@@ -848,6 +867,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       campos.forEach(function(k) {
         if (Object.prototype.hasOwnProperty.call(dados || {}, k)) publico[k] = dados[k];
       });
+      if (publico.instrumento !== undefined) {
+        publico.instrumento = window._instrumentoNome(publico.instrumento) || null;
+      }
       if (publico.nome !== undefined || publico.nomeUsuario !== undefined) {
         let existente;
         try { existente = await _get('perfis_publicos/' + uid); }
@@ -866,6 +888,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         campos.forEach(function(k) {
           if (Object.prototype.hasOwnProperty.call(dados, k)) privado[k] = dados[k];
         });
+        if (privado.instrumento !== undefined) {
+          privado.instrumento = window._instrumentoNome(privado.instrumento) || null;
+          dados = { ...dados, instrumento: privado.instrumento };
+        }
         const existente = await _get('usuarios/' + uid);
         if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
           this._protegerNomeFixo(existente, privado);
@@ -1209,6 +1235,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
             this._protegerNomeFixo(await _get('usuarios/' + uid), privado);
           }
         }
+        if (privado.instrumento !== undefined) {
+          privado.instrumento = window._instrumentoNome(privado.instrumento) || null;
+          dados = { ...dados, instrumento: privado.instrumento };
+        }
         if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
           privado.nomeLower = String(privado.nomeUsuario || '').trim().toLowerCase();
           // O perfil público recebe o Nome já protegido, nunca o tentado.
@@ -1526,13 +1556,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         // Nome/instrumento/foto vêm do perfil público do servidor quando
         // existe, não do que o cliente declarar na mensagem.
         let nome = String(msg.nome || 'Músico').slice(0, 80);
-        let instrumento = String(msg.instrumento || '').slice(0, 60);
+        let instrumento = window._instrumentoNome(msg.instrumento);
         let foto = String(msg.foto || '');
         try {
           const publico = await _get('perfis_publicos/' + uid);
           if (publico) {
             if (publico.nome) nome = String(publico.nome).slice(0, 80);
-            instrumento = String(publico.instrumento || '').slice(0, 60);
+            instrumento = window._instrumentoNome(publico.instrumento);
             foto = String(publico.foto || '');
           }
         } catch(e) {}
@@ -1808,7 +1838,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         if (!_authSession || uid !== _authSession.uid) return false;
         const nomeSeguro = String(nome || '').trim().slice(0, 80);
-        const instrumentoSeguro = String(instrumento || '').trim().slice(0, 60);
+        const instrumentoSeguro = window._instrumentoNome(instrumento);
         const presencaOk = await _set('presenca/' + uid, {
           uid, nome: nomeSeguro, instrumento: instrumentoSeguro, online: true, onlineEm: Date.now()
         }, true);
@@ -2019,6 +2049,9 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const atual = typeof perfil.status === 'string' ? perfil.status : 'pendente';
         const resgatou = typeof perfil.chaveResgatadaId === 'string' &&
           /^[a-f0-9]{64}$/.test(perfil.chaveResgatadaId);
+        // Acesso já concedido: resgatou a chave ou já teve o acesso
+        // revogado pelo ADM (conta antiga sem registro da chave).
+        const tinhaAcesso = resgatou || typeof perfil.acessoRevogadoEm === 'number';
         // Transições seguras: pendente nunca vira ativo pela mão do ADM
         // (só resgatando a chave); bloquear é só para quem já tinha acesso;
         // desbloquear/desbanir restaura ativo se já resgatou, senão volta
@@ -2026,11 +2059,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const permitido =
           (status === 'bloqueado' && atual === 'ativo') ||
           (status === 'banido' && ['pendente', 'ativo', 'bloqueado'].indexOf(atual) !== -1) ||
-          (status === 'ativo' && (atual === 'bloqueado' || atual === 'banido') && resgatou) ||
-          (status === 'pendente' && (atual === 'bloqueado' || atual === 'banido') && !resgatou);
+          (status === 'ativo' && (atual === 'bloqueado' || atual === 'banido') && tinhaAcesso) ||
+          (status === 'pendente' && (atual === 'bloqueado' || atual === 'banido') && !tinhaAcesso);
         if (!permitido) return false;
         const agora = Date.now();
-        return await _set('usuarios/' + uid, { status: status, statusEm: agora, atualizadoEm: agora }, true);
+        return await _set('usuarios/' + uid, {
+          status: status, statusEm: agora, atualizadoEm: agora,
+          acessoRevogadoEm: status === 'bloqueado' ? agora : null
+        }, true);
       } catch(e) { return false; }
     },
     // Revoga a chave ainda não resgatada: apaga o documento da chave e
@@ -2713,7 +2749,8 @@ function _pinGetSaved() {
   try { return _lsGet('map_perfil_v1', {}).pin || ''; } catch(e) { return ''; }
 }
 
-// Acesso permanente: campos de expiração legados não limitam contas ativadas.
+// Acesso ativado: campos de expiração legados não limitam contas ativadas;
+// o administrador pode revogar e restaurar o acesso a qualquer momento.
 // Perfil sem status explícito nunca recebe acesso por padrão.
 function _statusAcessoEfetivo(perfil) {
   return perfil && typeof perfil.status === 'string' ? perfil.status : 'pendente';
@@ -3137,8 +3174,8 @@ function _pinVerificar() {
     overlay.style.cssText = 'position:fixed;inset:0;z-index:100000003;background:#080d1a;display:flex;align-items:center;justify-content:center;padding:22px;box-sizing:border-box;color:#fff;font-family:inherit;';
     overlay.innerHTML =
       '<div style="width:100%;max-width:360px;display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;">'
-      + '<div style="font-size:21px;font-weight:900;">' + (status === 'banido' ? 'Conta banida' : 'Conta bloqueada') + '</div>'
-      + '<div style="font-size:13px;line-height:1.6;color:rgba(255,255,255,.62);">' + (status === 'banido' ? 'Esta conta foi banida permanentemente.' : 'O acesso está bloqueado até que o administrador desbloqueie a conta.') + '</div>'
+      + '<div style="font-size:21px;font-weight:900;">' + (status === 'banido' ? 'Conta banida' : 'Acesso revogado') + '</div>'
+      + '<div style="font-size:13px;line-height:1.6;color:rgba(255,255,255,.62);">' + (status === 'banido' ? 'Esta conta foi banida permanentemente.' : 'Seu acesso foi revogado pelo administrador. Fale com ele para restaurar o acesso.') + '</div>'
       + '<button id="mm-conta-bloqueada-sair" type="button" style="width:100%;padding:14px;border:1px solid rgba(255,255,255,.12);border-radius:12px;background:rgba(255,255,255,.05);color:#fff;font-size:13px;font-weight:800;">Sair</button>'
       + '</div>';
     document.body.appendChild(overlay);
@@ -9805,14 +9842,14 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
         <div class="ob-field">
           <label class="ob-label">O que você vai usar <span style="font-weight:400;opacity:0.4;font-size:10px;">(opcional)</span></label>
           <div class="ob-chips" id="ob-chips">
-            <button class="ob-chip" data-val="guitarra" onclick="obToggleChip(this)" style="touch-action:manipulation;">Guitarra</button>
-            <button class="ob-chip" data-val="baixo" onclick="obToggleChip(this)" style="touch-action:manipulation;">Baixo</button>
-            <button class="ob-chip" data-val="teclado" onclick="obToggleChip(this)" style="touch-action:manipulation;">Teclado</button>
-            <button class="ob-chip" data-val="bateria" onclick="obToggleChip(this)" style="touch-action:manipulation;">Bateria</button>
-            <button class="ob-chip" data-val="voz" onclick="obToggleChip(this)" style="touch-action:manipulation;">Voz</button>
-            <button class="ob-chip" data-val="violao" onclick="obToggleChip(this)" style="touch-action:manipulation;">Violão</button>
-            <button class="ob-chip" data-val="produtor" onclick="obToggleChip(this)" style="touch-action:manipulation;">Produtor</button>
-            <button class="ob-chip" data-val="outro" onclick="obToggleChip(this)" style="touch-action:manipulation;">Outro</button>
+            <button class="ob-chip" data-val="Guitarra" onclick="obToggleChip(this)" style="touch-action:manipulation;">Guitarra</button>
+            <button class="ob-chip" data-val="Baixo" onclick="obToggleChip(this)" style="touch-action:manipulation;">Baixo</button>
+            <button class="ob-chip" data-val="Teclado" onclick="obToggleChip(this)" style="touch-action:manipulation;">Teclado</button>
+            <button class="ob-chip" data-val="Bateria" onclick="obToggleChip(this)" style="touch-action:manipulation;">Bateria</button>
+            <button class="ob-chip" data-val="Voz" onclick="obToggleChip(this)" style="touch-action:manipulation;">Voz</button>
+            <button class="ob-chip" data-val="Violão" onclick="obToggleChip(this)" style="touch-action:manipulation;">Violão</button>
+            <button class="ob-chip" data-val="Produtor" onclick="obToggleChip(this)" style="touch-action:manipulation;">Produtor</button>
+            <button class="ob-chip" data-val="Outro" onclick="obToggleChip(this)" style="touch-action:manipulation;">Outro</button>
           </div>
         </div>
         <div style="display:flex;gap:10px;margin-top:4px;">
@@ -11442,12 +11479,7 @@ function abrirModalPerfil() {
   // Mostra instrumento escolhido no cadastro (read-only)
   const instEl = document.getElementById('perfil-inst-display');
   if (instEl) {
-    const instMap = {
-      guitarra:'Guitarra', baixo:'Baixo', teclado:'Teclado',
-      bateria:'Bateria', voz:'Voz', violao:'Violão',
-      produtor:'Produtor', outro:'Outro'
-    };
-    instEl.textContent = inst ? (instMap[inst] || inst) : 'Não definido';
+    instEl.textContent = inst ? _instrumentoNome(inst) : 'Não definido';
     instEl.title = 'Definido no cadastro';
     instEl.style.display = 'block';
   }
@@ -12304,8 +12336,7 @@ async function verPerfilUsuario(uid) {
     }
 
     document.getElementById('pp-nome').textContent = nome;
-    const instMap = { guitarra:'Guitarra', baixo:'Baixo', teclado:'Teclado', bateria:'Bateria', voz:'Voz', violao:'Violao', produtor:'Produtor', outro:'Outro' };
-    document.getElementById('pp-inst').textContent = u.instrumento ? 'Instrumento: ' + (instMap[u.instrumento] || u.instrumento) : '';
+    document.getElementById('pp-inst').textContent = u.instrumento ? 'Instrumento: ' + _instrumentoNome(u.instrumento) : '';
     // Presença no perfil: regras só deixam amigo aceito (ou o dono) ler
     // presenca/{uid}; para quem não é amigo, não mostra nada.
     var _ppPres = document.getElementById('pp-presenca');
@@ -20669,7 +20700,7 @@ function _chatGlobalAppendMsg(msg, isTemp, rolar) {
   if (msg.instrumento) {
     var inst = document.createElement('span');
     inst.className = 'chat-msg-inst';
-    inst.textContent = String(msg.instrumento).slice(0, 60);
+    inst.textContent = _instrumentoNome(msg.instrumento);
     meta.appendChild(inst);
   }
   var horaEl = document.createElement('span');
@@ -22739,7 +22770,7 @@ async function buscarAmigosInput(val) {
         <div class="amigo-avatar" data-uid="${u.uid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">${_vis.avatar}</div>
         <div class="amigo-info" data-uid="${u.uid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">
           <div class="amigo-nome">${u.nome || '—'}</div>
-          <div class="amigo-inst">Instrumento: ${_ve(u.instrumento || 'não informado')}</div>
+          <div class="amigo-inst">Instrumento: ${_ve(_instrumentoNome(u.instrumento) || 'não informado')}</div>
         </div>
         <div class="amigo-actions">${btn}</div>
       </div>`;
@@ -22907,7 +22938,7 @@ async function _renderAmigos() {
             + '<div class="amigo-avatar">' + _visS.avatar + '</div>'
             + '<div class="amigo-info">'
             +   '<div class="amigo-nome">' + _es2(u.nome || '—') + '</div>'
-            +   '<div class="amigo-inst">Instrumento: ' + _es2(u.instrumento || 'não informado') + '</div>'
+            +   '<div class="amigo-inst">Instrumento: ' + _es2(_instrumentoNome(u.instrumento) || 'não informado') + '</div>'
             + '</div>'
             + '<div class="amigo-actions">' + btn + '</div>'
             + '</div>';
@@ -22929,7 +22960,7 @@ async function _renderAmigos() {
         <div class="amigo-avatar" data-uid="${s.de}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">${_visP.avatar}</div>
         <div class="amigo-info">
           <div class="amigo-nome">${_ve(_p.nome || s.deNome || '—')}</div>
-          <div class="amigo-inst">Instrumento: ${_ve(_p.instrumento || s.deInst || 'não informado')}</div>
+          <div class="amigo-inst">Instrumento: ${_ve(_instrumentoNome(_p.instrumento || s.deInst) || 'não informado')}</div>
         </div>`; }).join('');
     // botões aceitar/recusar entram abaixo via segunda passagem
     lista.querySelectorAll('.amigo-item').forEach(function(el, i) {
@@ -22978,7 +23009,7 @@ async function _renderAmigos() {
           <div class="amigo-avatar">${_visA.avatar}</div>
           <div class="amigo-info">
             <div class="amigo-nome">${u.nome||'—'}</div>
-            <div class="amigo-inst">Instrumento: ${_ve(u.instrumento || 'não informado')}</div>
+            <div class="amigo-inst">Instrumento: ${_ve(_instrumentoNome(u.instrumento) || 'não informado')}</div>
           </div>
           <div class="amigo-actions">${btn}</div>
         </div>`;
@@ -23014,7 +23045,7 @@ async function _renderAmigos() {
           <div class="amigo-nome">${a.nome||'—'}</div>
           <div class="${isOnline ? 'amigo-online-dot' : 'amigo-offline-dot'}" data-presenca-uid="${_aUid}" title="${isOnline ? 'Online agora' : 'Offline'}"></div>
         </div>
-        <div class="amigo-inst">Instrumento: ${_ve(a.inst || 'não informado')}</div>
+        <div class="amigo-inst">Instrumento: ${_ve(_instrumentoNome(a.inst) || 'não informado')}</div>
       </div>
       <div class="amigo-actions">${btnConvidar}${btnRemover}</div>
     </div>`;
@@ -26251,7 +26282,13 @@ function _admData(ts) {
 }
 function _admChaveEstado(u) {
   if (!u) return '—';
-  if (typeof u.chaveResgatadaId === 'string' && /^[a-f0-9]{64}$/.test(u.chaveResgatadaId)) return 'Resgatada (acesso permanente)';
+  if (typeof u.chaveResgatadaId === 'string' && /^[a-f0-9]{64}$/.test(u.chaveResgatadaId)) {
+    var st = _admStatusEfetivo(u);
+    if (st === 'ativo') return 'Resgatada — acesso ativo';
+    if (st === 'bloqueado') return 'Resgatada — acesso revogado pelo administrador';
+    if (st === 'banido') return 'Resgatada — conta banida';
+    return 'Resgatada';
+  }
   if (typeof u.chaveAtivacaoId === 'string' && u.chaveAtivacaoId) return 'Gerada, aguardando resgate';
   if (u.chaveRevogadaEm) return 'Revogada em ' + _admData(u.chaveRevogadaEm);
   return 'Nenhuma gerada';
@@ -26474,7 +26511,7 @@ async function admExportarLista() {
   var esc = function(v){ return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; };
   var linhas = [['Nome','Instrumento','Status','ID','Cadastro','Chave'].join(';')];
   _admCache.forEach(function(u) {
-    linhas.push([esc(_admNome(u)), esc(u.instrumento || ''), esc(_admStatusEfetivo(u)),
+    linhas.push([esc(_admNome(u)), esc(_instrumentoNome(u.instrumento)), esc(_admStatusEfetivo(u)),
       esc(_admIdFormatado(u)), esc(_admData(u.criadoEm)), esc(_admChaveEstado(u))].join(';'));
   });
   var blob = new Blob(['\ufeff' + linhas.join('\n')], { type: 'text/csv;charset=utf-8' });
@@ -26769,7 +26806,7 @@ function admRenderizar(lista) {
     var linha = document.createElement('span');
     linha.className = 'adm-user-line';
     var partes = [];
-    if (u.instrumento) partes.push('Instrumento: ' + u.instrumento);
+    if (u.instrumento) partes.push('Instrumento: ' + _instrumentoNome(u.instrumento));
     var idFmt = _admIdFormatado(u);
     if (idFmt) partes.push('ID ' + idFmt);
     linha.textContent = partes.join(' · ') || 'Instrumento não informado';
@@ -26822,7 +26859,7 @@ function admAbrirAcao(u) {
   }
   if (el('adm-acao-nome')) el('adm-acao-nome').textContent = nomeAdm;
   if (el('adm-acao-sub')) {
-    el('adm-acao-sub').textContent = (u.instrumento ? 'Instrumento: ' + u.instrumento : 'Instrumento não informado');
+    el('adm-acao-sub').textContent = (u.instrumento ? 'Instrumento: ' + _instrumentoNome(u.instrumento) : 'Instrumento não informado');
   }
   var scfg = {
     ativo:     { bg:'rgba(10,158,110,0.15)',  color:'#0A9E6E', label:'Ativo'     },
@@ -26876,10 +26913,14 @@ function admAbrirAcao(u) {
     el('adm-btn-bloquear').style.display = (!souEu && (status === 'ativo' || isBloqueado)) ? 'flex' : 'none';
     var tituloBloqueio = el('adm-btn-bloquear-titulo');
     var subtituloBloqueio = el('adm-btn-bloquear-sub');
-    if (tituloBloqueio) tituloBloqueio.textContent = isBloqueado ? 'Desbloquear usuário' : 'Bloquear usuário';
+    var tinhaAcesso = (typeof u.chaveResgatadaId === 'string' && /^[a-f0-9]{64}$/.test(u.chaveResgatadaId)) ||
+      typeof u.acessoRevogadoEm === 'number';
+    if (tituloBloqueio) tituloBloqueio.textContent = isBloqueado
+      ? (tinhaAcesso ? 'Restaurar acesso' : 'Desbloquear usuário')
+      : 'Revogar acesso';
     if (subtituloBloqueio) subtituloBloqueio.textContent = isBloqueado
-      ? 'Restaura o acesso já concedido, sem nova chave'
-      : 'Bloqueia o acesso até o administrador desbloquear';
+      ? (tinhaAcesso ? 'Restaura o acesso já concedido, sem nova chave' : 'Volta a pendente e precisará resgatar uma chave')
+      : 'Tira o acesso até o administrador restaurar';
   }
   if (el('adm-btn-banir')) {
     el('adm-btn-banir').style.display = souEu ? 'none' : 'flex';
@@ -27084,16 +27125,17 @@ function admAcao(tipo) {
     showToast('Ação administrativa indisponível.', 'error');
     return;
   }
-  var resgatou = typeof u.chaveResgatadaId === 'string' && /^[a-f0-9]{64}$/.test(u.chaveResgatadaId);
+  var resgatou = (typeof u.chaveResgatadaId === 'string' && /^[a-f0-9]{64}$/.test(u.chaveResgatadaId)) ||
+    typeof u.acessoRevogadoEm === 'number';
   var nomeU = _admNome(u);
   var cfg = {
-    bloquear: { titulo: 'Bloquear usuário', msg: 'Bloquear ' + nomeU + '? O acesso ficará impedido até o administrador desbloquear.', cor: '#ffaa00', novoStatus: 'bloqueado', registro: 'bloquear' },
-    desbloquear: { titulo: 'Desbloquear usuário', msg: resgatou
-      ? 'Restaurar o acesso permanente de ' + nomeU + '? Nenhuma nova chave será criada.'
-      : 'Desbloquear ' + nomeU + '? A conta volta a pendente e precisará resgatar uma chave.', cor: '#0A9E6E', novoStatus: resgatou ? 'ativo' : 'pendente', registro: 'desbloquear' },
+    bloquear: { titulo: 'Revogar acesso', msg: 'Revogar o acesso de ' + nomeU + '? A conta perde o acesso ao aplicativo até o administrador restaurar. Para restaurar, nenhuma chave nova será necessária.', cor: '#ffaa00', novoStatus: 'bloqueado', registro: 'revogar_acesso' },
+    desbloquear: { titulo: resgatou ? 'Restaurar acesso' : 'Desbloquear usuário', msg: resgatou
+      ? 'Restaurar o acesso de ' + nomeU + '? Nenhuma nova chave será criada.'
+      : 'Desbloquear ' + nomeU + '? A conta volta a pendente e precisará resgatar uma chave.', cor: '#0A9E6E', novoStatus: resgatou ? 'ativo' : 'pendente', registro: resgatou ? 'restaurar_acesso' : 'desbloquear' },
     banir: { titulo: 'Banir usuário', msg: 'Banir ' + nomeU + '? A conta perde o acesso e só o administrador pode desbanir. Para confirmar, digite BANIR.', cor: '#ff4444', novoStatus: 'banido', registro: 'banir', forte: 'BANIR' },
     desbanir: { titulo: 'Desbanir usuário', msg: resgatou
-      ? 'Desbanir ' + nomeU + ' e restaurar o acesso permanente?'
+      ? 'Desbanir ' + nomeU + ' e restaurar o acesso? Nenhuma nova chave será criada.'
       : 'Desbanir ' + nomeU + '? A conta volta a pendente e precisará resgatar uma chave.', cor: '#0A9E6E', novoStatus: resgatou ? 'ativo' : 'pendente', registro: 'desbanir' },
     'revogar-chave': { titulo: 'Revogar chave', msg: 'Revogar a chave de ' + nomeU + '? A chave entregue deixa de funcionar na hora. Você poderá gerar outra depois.', cor: '#ffaa00', registro: 'revogar_chave' }
   };
@@ -27163,6 +27205,7 @@ function admAcao(tipo) {
         if (!ok) throw new Error('O servidor não autorizou a alteração. Verifique as regras publicadas e a sessão ADM.');
         u.status = c.novoStatus;
         u.statusEm = Date.now();
+        u.acessoRevogadoEm = c.novoStatus === 'bloqueado' ? Date.now() : null;
       }
       _admRegistrar(c.registro, u, '');
       overlay.remove();
@@ -27171,8 +27214,8 @@ function admAcao(tipo) {
       admAtualizarDestinoComunicado();
       admBuscar();
       var sucesso = {
-        bloquear: 'Usuário bloqueado.',
-        desbloquear: resgatou ? 'Acesso permanente restaurado. Nenhuma chave nova foi criada.' : 'Conta desbloqueada e de volta a pendente.',
+        bloquear: 'Acesso revogado.',
+        desbloquear: resgatou ? 'Acesso restaurado. Nenhuma chave nova foi criada.' : 'Conta desbloqueada e de volta a pendente.',
         banir: 'Usuário banido.',
         desbanir: resgatou ? 'Usuário desbanido e acesso restaurado.' : 'Usuário desbanido e de volta a pendente.',
         'revogar-chave': 'Chave revogada. A chave antiga não funciona mais.'
@@ -27779,7 +27822,7 @@ async function _fbFazerBackupAgora(btn) {
 
       <button id="adm-btn-bloquear" data-adm-action="alternar-bloqueio"
         style="width:100%;padding:13px;border-radius:13px;background:rgba(255,170,0,0.08);border:1.5px solid rgba(255,170,0,0.2);color:#ffaa00;font-size:13px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;display:flex;align-items:center;gap:10px;text-align:left;">
-        <div><div id="adm-btn-bloquear-titulo">Bloquear / Desbloquear</div><div id="adm-btn-bloquear-sub" style="font-size:10px;opacity:0.6;">Controle administrativo permanente</div></div>
+        <div><div id="adm-btn-bloquear-titulo">Revogar / Restaurar acesso</div><div id="adm-btn-bloquear-sub" style="font-size:10px;opacity:0.6;">O administrador pode revogar e restaurar</div></div>
       </button>
 
     </div>

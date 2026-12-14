@@ -10,7 +10,7 @@ test('cards de amigos/busca/sugestões/pendentes sem ID, só nome e Instrumento:
   assert.doesNotMatch(html, /_botaoCopiarIdHtml/);
   const rotulos = html.match(/amigo-inst">Instrumento: |amigo-inst">Instrumento: ' \+/g) || [];
   assert.ok(rotulos.length >= 5, 'cinco cards com rótulo Instrumento:');
-  assert.match(html, /Instrumento: \$\{_ve\(a\.inst \|\| 'não informado'\)\}/);
+  assert.match(html, /Instrumento: \$\{_ve\(_instrumentoNome\(a\.inst\) \|\| 'não informado'\)\}/);
   // ID + copiar + banner continuam no perfil aberto e no próprio
   assert.match(html, /id="pp-copiar-id"/);
   assert.match(html, /onclick="copiarProfileId\(event\)"/);
