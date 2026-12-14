@@ -12562,13 +12562,6 @@ function _redeNovoPc() {
 function _redeNomeLocal() {
   try { return (_getPerfilLocal() || {}).nome || 'Músico'; } catch (e) { return 'Músico'; }
 }
-function _redeWakeLock(ativar) {
-  try {
-    if (ativar) { if (typeof ativarWakeLock === 'function') ativarWakeLock(); }
-    else if (!document.body.classList.contains('performance-mode')
-             && typeof liberarWakeLock === 'function') liberarWakeLock();
-  } catch (e) {}
-}
 // Remove um músico da lista do anfitrião (queda detectada): fecha a
 // conexão morta, atualiza presença/contagem e avisa — nada de fantasma.
 function _redeRemoverPeer(id, motivo) {
@@ -12691,7 +12684,6 @@ function criarSalaRede() {
   atualizarSyncBar('REDE');
   atualizarLetreiroDrumCam();
   _redeStatus('rede-host-status', 'Sala via rede aberta. Convide um amigo ou passe o código curto — todos no mesmo Wi-Fi.');
-  _redeWakeLock(true);
   _redeIniciarSimplesHost();
   if (_redePingTimer) clearInterval(_redePingTimer);
   _redePingTimer = setInterval(_redeVerificarPeers, _REDE_PING_MS);
@@ -13331,8 +13323,7 @@ function _redeLigarCanalViewer(dc) {
     _redeViewerInstavel = false;
     var _blocoRec = document.getElementById('rede-reconectar-bloco');
     if (_blocoRec) _blocoRec.style.display = 'none';
-    _redeWakeLock(true);
-    if (_redePingTimer) clearInterval(_redePingTimer);
+      if (_redePingTimer) clearInterval(_redePingTimer);
     _redePingTimer = setInterval(_redeViewerVerificar, _REDE_PING_MS);
   };
   dc.onmessage = function(ev) {
@@ -13420,7 +13411,6 @@ function _redeSairViewer(restaurar) {
   }
   if (_redePingTimer) { clearInterval(_redePingTimer); _redePingTimer = null; }
   _redeViewerInstavel = false;
-  _redeWakeLock(false);
   try { if (_redeViewerDc) _redeViewerDc.close(); } catch (e) {}
   try { if (_redeViewerPc) _redeViewerPc.close(); } catch (e) {}
   _redeViewerDc = null;
@@ -13441,7 +13431,6 @@ function _redeSairViewer(restaurar) {
 function _redeEncerrarHost() {
   _redePararSimples();
   if (_redePingTimer) { clearInterval(_redePingTimer); _redePingTimer = null; }
-  _redeWakeLock(false);
   Object.keys(_redePeers).forEach(function(id) {
     _redeEnviar(_redePeers[id].dc, { tipo: 'encerrada' });
     try { _redePeers[id].dc.close(); } catch (e) {}
@@ -13460,11 +13449,10 @@ function _redeEncerrarHost() {
 // Voltar ao app (desbloquear tela, trocar de aba, Wi-Fi voltou):
 // cobra o heartbeat na hora — se o silêncio já passou do limite,
 // declara a queda em vez de fingir que continua conectado — e
-// readquire o Wake Lock para a tela não apagar no meio da sala.
 function _redeAoVoltar() {
   if (_salaTransporte !== 'rede' || document.visibilityState === 'hidden') return;
-  if (isHost) { _redeWakeLock(true); _redeVerificarPeers(); }
-  else if (isViewer) { _redeWakeLock(true); _redeViewerVerificar(); }
+  if (isHost) { _redeVerificarPeers(); }
+  else if (isViewer) { _redeViewerVerificar(); }
 }
 document.addEventListener('visibilitychange', _redeAoVoltar);
 window.addEventListener('pageshow', _redeAoVoltar);
@@ -14528,7 +14516,6 @@ function _ativarModoShow() {
     document.getElementById('app-body').classList.add('performance-mode');
     document.getElementById('mode-text').innerText = 'SAIR DO SHOW';
     _perfFontCarregar();
-    ativarWakeLock();
     if (window._ultimoEstadoSala && window._ultimoEstadoSala.perfMode) aplicarEstado(window._ultimoEstadoSala);
     else if (window._ultimoEstadoSala) _atualizarProximaShow(window._ultimoEstadoSala.nextSongName || null, window._ultimoEstadoSala.nextSongBpm || null);
     setTimeout(_frasesAtualizarVisibilidade, 100);
@@ -14580,7 +14567,6 @@ function _ativarModoShow() {
   _perfFontCarregar(); // aplica fonte da música atual no show
   document.getElementById('mode-text').innerText = 'SAIR DO SHOW';
   atualizarIndicador();
-  ativarWakeLock();
   const slider = document.getElementById('scroll-speed');
   const prevSpeed = slider ? (parseInt(slider.value) || 0) : 0;
   if (slider) {
@@ -14614,7 +14600,6 @@ function _desativarModoShow() {
     var modeText = document.getElementById('mode-text');
     if (modeText) modeText.innerText = 'MODO SHOW';
     try { window.scrollTo({ top: 0, behavior: 'auto' }); } catch(e) { window.scrollTo(0, 0); }
-    try { liberarWakeLock(); } catch(e) {}
     try { if (!isViewer) limparShowEvento(); } catch(e) {}
     var badge = document.getElementById('perf-evento-badge');
     if (badge) badge.style.display = 'none';
@@ -20831,10 +20816,8 @@ window.addEventListener('pageshow', function(e) {
     if (actx) nextNoteTime = actx.currentTime + 0.05;
     scheduler();
   }
-  // Reativar WakeLock — bfcache destrói o fallback no iOS
-  if (!_wakeLock && !_noSleepVideo && !_audioWakeLockCtx && !_wakeLockTimer) {
-    ativarWakeLock();
-  }
+  // Tela sempre ligada com o app aberto (bfcache pode ter soltado o lock)
+  ativarWakeLock();
   // Retomar scroll se estava ativo
   if (_scrollSpeedBefore > 0) {
     _setScroll(_scrollSpeedBefore);
@@ -21985,132 +21968,96 @@ document.addEventListener('touchend', function(e) {
 
 // ── Init ao carregar ───────────────────────────────────────────────────────────
 
-// ─── WAKE LOCK ──────────────────────────────────────────────────────────────
-let _wakeLock = null;
-let _wakeLockTimer = null;
-let _noSleepVideo = null; // fallback para Safari/iOS
+// ─── TELA SEMPRE LIGADA COM O APP ABERTO ────────────────────────────────────
+// Pedido do Neto: enquanto o Map Music estiver aberto e visível, a tela não
+// hiberna — em qualquer tela, não só no show/sala. Fechou/ocultou o app,
+// volta o comportamento normal do aparelho. Implementação única:
+// Screen Wake Lock API onde existe; vídeo silencioso em loop (NoSleep)
+// como fallback no Safari/iOS antigo. (O fallback antigo de áudio/timer
+// não segurava a tela e foi removido.)
+let _wakeLock = null;        // lock nativo ativo
+let _wakeLockPedido = false; // pedido nativo em andamento (evita duplicar)
+let _noSleepVideo = null;    // fallback Safari/iOS
+let _wakeLockReativacao = null;
+
+function _wakeLockVisivel() { return document.visibilityState === 'visible'; }
+
+function _agendarReativacaoWakeLock() {
+  if (_wakeLockReativacao) return;
+  _wakeLockReativacao = setTimeout(function() {
+    _wakeLockReativacao = null;
+    if (_wakeLockVisivel()) ativarWakeLock();
+  }, 500);
+}
 
 function ativarWakeLock() {
-  // ── Método 1: Screen Wake Lock API (Chrome, Edge, Android) ──
+  if (!_wakeLockVisivel() || _wakeLock || _wakeLockPedido) return;
+  if (_noSleepVideo) {
+    if (_noSleepVideo.paused) _noSleepVideo.play().catch(function() {});
+    return;
+  }
   if ('wakeLock' in navigator && navigator.wakeLock) {
-    try {
-      navigator.wakeLock.request('screen')
-        .then(function(lock) {
-          _wakeLock = lock;
-          // Quando o sistema revoga o lock (ecrã bloqueou, tab ficou inativo)
-          // re-adquire automaticamente ao voltar
-          lock.addEventListener('release', function() {
-            _wakeLock = null;
-          });
-        })
-        .catch(function() { _ativarFallbackWakeLock(); });
-    } catch(e) { _ativarFallbackWakeLock(); }
+    _wakeLockPedido = true;
+    navigator.wakeLock.request('screen').then(function(lock) {
+      _wakeLockPedido = false;
+      if (!_wakeLockVisivel()) { lock.release().catch(function() {}); return; }
+      _wakeLock = lock;
+      // Sistema revogou (bloqueio, troca de aba, bateria): readquire sozinho
+      lock.addEventListener('release', function() {
+        if (_wakeLock === lock) _wakeLock = null;
+        _agendarReativacaoWakeLock();
+      });
+    }).catch(function() {
+      _wakeLockPedido = false;
+      if (_wakeLockVisivel()) _ativarFallbackWakeLock();
+    });
   } else {
-    // ── Método 2: Fallback via vídeo silencioso (Safari iOS, Firefox) ──
     _ativarFallbackWakeLock();
   }
 }
 
 function _ativarFallbackWakeLock() {
-  // NoSleep technique: tiny looping video keeps screen awake on iOS/Safari
+  if (_noSleepVideo || !_wakeLockVisivel()) return;
   try {
-    if (_noSleepVideo) return;
     _noSleepVideo = document.createElement('video');
     _noSleepVideo.loop = true;
-    _noSleepVideo.setAttribute('playsinline', '');
     _noSleepVideo.muted = true;
+    _noSleepVideo.setAttribute('playsinline', '');
     _noSleepVideo.style.cssText = 'position:fixed;top:-2px;left:-2px;width:1px;height:1px;opacity:0.01;pointer-events:none;';
-    // Valid tiny MP4 (NoSleep.js technique)
+    // MP4 mínimo válido (técnica NoSleep.js)
     _noSleepVideo.src = 'data:video/mp4;base64,AAAAIGZ0eXBtcDQyAAACAGlzb21tcDQyAAAAAQAAADhtZGF0AAAACmdhdmMxAAAbEGxhdmM1OC4xMzQuMTAwAEIAABtAh3jYAAAAA0GaAeT/hAAAfkAAAAMMQZoB5P+EAAEiAAAABkGaQuT/hAAB6AAAAARBmmNk/4QAAXQAAAAERBmnGT/hAABrgAAAAARBmqeT/hAAB1AAAAARBmseT/hAAB6AAAAAA=';
     document.body.appendChild(_noSleepVideo);
     var playPromise = _noSleepVideo.play();
     if (playPromise !== undefined) {
       playPromise.catch(function() {
-        // iOS requires user gesture — set up one-time listener
+        // iOS antigo pode exigir gesto: primeiro toque/clique destrava
         var unlock = function() {
-          _noSleepVideo.play().then(function() {
-            document.removeEventListener('touchstart', unlock);
-            document.removeEventListener('click', unlock);
-          }).catch(function() { _ativarTimerWakeLock(); });
+          if (_noSleepVideo && _wakeLockVisivel()) _noSleepVideo.play().catch(function() {});
         };
         document.addEventListener('touchstart', unlock, { once: true });
         document.addEventListener('click', unlock, { once: true });
-        // Also start timer as backup
-        _ativarTimerWakeLock();
       });
     }
-  } catch(e) { _ativarTimerWakeLock(); }
+  } catch(e) { _noSleepVideo = null; }
 }
 
-let _audioWakeLockCtx = null;
-let _audioWakeLockSrc = null;
-
-function _ativarAudioWakeLock() {
-  if (_audioWakeLockCtx) return;
-  try {
-    var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    _audioWakeLockCtx = new AC();
-    // Buffer silencioso de 1 sample em loop — mantém o audio engine ativo
-    // sem emitir nenhum som audível. Impede hibernação no iOS/Safari.
-    var buf = _audioWakeLockCtx.createBuffer(1, 1, 22050);
-    _audioWakeLockSrc = _audioWakeLockCtx.createBufferSource();
-    _audioWakeLockSrc.buffer = buf;
-    _audioWakeLockSrc.loop = true;
-    _audioWakeLockSrc.connect(_audioWakeLockCtx.destination);
-    _audioWakeLockSrc.start(0);
-  } catch(e) {}
-}
-
-function _ativarTimerWakeLock() {
-  // Mantido como último recurso — agora complementado pelo AudioContext
-  _ativarAudioWakeLock();
-  if (_wakeLockTimer) return;
-  _wakeLockTimer = setInterval(function() {
-    if (document.visibilityState === 'visible') {
-      // Reconecta o AudioContext se o sistema o suspendeu
-      if (_audioWakeLockCtx && _audioWakeLockCtx.state === 'suspended') {
-        _audioWakeLockCtx.resume().catch(function() {});
-      }
-    }
-  }, 15000);
-}
-
-function liberarWakeLock() {
+// App oculto/minimizado/fechando: solta tudo e o aparelho volta ao normal.
+// Ao voltar a ficar visível, ativarWakeLock() readquire.
+function _suspenderWakeLock() {
+  if (_wakeLockReativacao) { clearTimeout(_wakeLockReativacao); _wakeLockReativacao = null; }
   if (_wakeLock) { try { _wakeLock.release(); } catch(e) {} _wakeLock = null; }
-  if (_noSleepVideo) { _noSleepVideo.pause(); _noSleepVideo.remove(); _noSleepVideo = null; }
-  if (_wakeLockTimer) { clearInterval(_wakeLockTimer); _wakeLockTimer = null; }
-  if (_audioWakeLockSrc) { try { _audioWakeLockSrc.stop(); } catch(e) {} _audioWakeLockSrc = null; }
-  if (_audioWakeLockCtx) { try { _audioWakeLockCtx.close(); } catch(e) {} _audioWakeLockCtx = null; }
+  if (_noSleepVideo) { try { _noSleepVideo.pause(); } catch(e) {} }
 }
 
-// Re-ativa ao voltar ao tab ou desbloquear ecrã
 document.addEventListener('visibilitychange', function() {
-  var app = document.getElementById('app-body');
-  var showAtivo = !!(app && app.classList.contains('performance-mode')) || !!window._emSala;
-  if (!showAtivo) {
-    if (_wakeLock || _noSleepVideo || _audioWakeLockCtx || _wakeLockTimer) liberarWakeLock();
-    return;
-  }
-  if (document.visibilityState !== 'visible') return;
-  if (!_wakeLock && 'wakeLock' in navigator && navigator.wakeLock) {
-    navigator.wakeLock.request('screen').then(function(lock) {
-      var atual = document.getElementById('app-body');
-      if (!atual || (!atual.classList.contains('performance-mode') && !window._emSala)) {
-        lock.release().catch(function() {});
-        return;
-      }
-      _wakeLock = lock;
-      lock.addEventListener('release', function() { _wakeLock = null; });
-    }).catch(function() {});
-  }
-  if (_noSleepVideo && _noSleepVideo.paused) _noSleepVideo.play().catch(function() {});
-  if (_audioWakeLockCtx && _audioWakeLockCtx.state === 'suspended') _audioWakeLockCtx.resume().catch(function() {});
-  if (!_wakeLock && !_noSleepVideo && !_audioWakeLockCtx && !_wakeLockTimer) ativarWakeLock();
+  if (_wakeLockVisivel()) ativarWakeLock();
+  else _suspenderWakeLock();
 });
+window.addEventListener('pagehide', _suspenderWakeLock);
 
 window.addEventListener('load', function() {
-  // Wake Lock é ativado somente ao entrar no modo show.
+  // Tela sempre ligada enquanto o app estiver aberto e visível.
+  ativarWakeLock();
   renderNotifPanel();
   atualizarBadge();
   verificarAtualizacoes();
