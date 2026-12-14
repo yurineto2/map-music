@@ -7149,6 +7149,19 @@ body.theme-light .rede-scan-titulo { color:#14201a; }
   font-weight: 600; margin-top: 2px;
   text-transform: capitalize; letter-spacing: 0.5px;
 }
+.amigo-id { color: rgba(46,230,168,0.78); font-family: monospace; font-weight: 800; letter-spacing: 0.5px; white-space: nowrap; }
+.mm-copiar-id-btn {
+  width: 36px; height: 36px; min-width: 36px; padding: 0; margin: -8px 0 -8px 2px;
+  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
+  border-radius: 10px; border: 1px solid rgba(46,230,168,0.22);
+  background: rgba(10,158,110,0.08); color: rgba(46,230,168,0.82);
+  cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+  transition: background 0.15s, color 0.15s, transform 0.1s;
+}
+.mm-copiar-id-btn:hover, .mm-copiar-id-btn:active { background: rgba(10,158,110,0.18); color: #2ee6a8; }
+.mm-copiar-id-btn:active { transform: scale(0.94); }
+.mm-copiar-id-btn:focus-visible { outline: 2px solid rgba(46,230,168,0.75); outline-offset: 2px; }
+body.theme-light .mm-copiar-id-btn { background: rgba(10,158,110,0.07); color: #087a55; border-color: rgba(10,158,110,0.25); }
 .amigo-actions { display: flex; gap: 6px; align-items: center; }
 .amigo-btn {
   padding: 6px 12px; border-radius: 8px;
@@ -9684,8 +9697,8 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
         <div style="display:flex;align-items:center;gap:6px;margin-top:6px;padding-left:2px;">
           <span style="font-size:9px;font-weight:700;color:rgba(255,255,255,0.2);letter-spacing:1px;text-transform:uppercase;">ID</span>
           <span id="perfil-id-display" style="font-size:11px;font-weight:800;color:rgba(255,255,255,0.35);letter-spacing:2px;font-family:monospace;"></span>
-          <button onclick="copiarProfileId()" title="Copiar ID" style="background:none;border:none;color:rgba(255,255,255,0.2);cursor:pointer;padding:2px;display:flex;align-items:center;transition:0.15s;margin-left:2px;" onmouseenter="this.style.color='#0A9E6E'" onmouseleave="this.style.color='rgba(255,255,255,0.2)'">
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <button type="button" class="mm-copiar-id-btn" onclick="copiarProfileId(event)" title="Copiar ID" aria-label="Copiar meu ID">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           </button>
         </div>
       </div>
@@ -11949,6 +11962,10 @@ async function verPerfilUsuario(uid) {
   document.getElementById('pp-nome').textContent = 'Carregando...';
   document.getElementById('pp-inst').textContent = '';
   document.getElementById('pp-id').textContent = '';
+  var _ppIdRowReset = document.getElementById('pp-id-row');
+  if (_ppIdRowReset) _ppIdRowReset.style.display = 'none';
+  var _ppCopiarReset = document.getElementById('pp-copiar-id');
+  if (_ppCopiarReset) _ppCopiarReset.dataset.profileId = '';
   document.getElementById('pp-banner').style.backgroundImage = '';
   document.getElementById('pp-banner').style.background = 'linear-gradient(135deg,#0d2918,#0a1a10)';
   document.getElementById('pp-add-btn').style.display = 'none';
@@ -11987,8 +12004,12 @@ async function verPerfilUsuario(uid) {
     document.getElementById('pp-nome').textContent = nome;
     const instMap = { guitarra:'Guitarra', baixo:'Baixo', teclado:'Teclado', bateria:'Bateria', voz:'Voz', violao:'Violao', produtor:'Produtor', outro:'Outro' };
     document.getElementById('pp-inst').textContent = u.instrumento ? (instMap[u.instrumento] || u.instrumento) : '';
-    const pid = u.profileId || '';
-    document.getElementById('pp-id').textContent = pid.length >= 7 ? pid.slice(0,4) + ' ' + pid.slice(4,8) : pid;
+    const pid = String(u.profileId || '').replace(/\D/g, '').slice(0, 8);
+    document.getElementById('pp-id').textContent = _formatarProfileId(pid);
+    var _ppIdRow = document.getElementById('pp-id-row');
+    if (_ppIdRow) _ppIdRow.style.display = pid ? 'flex' : 'none';
+    var _ppCopiar = document.getElementById('pp-copiar-id');
+    if (_ppCopiar) _ppCopiar.dataset.profileId = pid;
 
     // Botao adicionar (se nao for amigo ja)
     const meuUid = localStorage.getItem('map_uid_v1');
@@ -21315,11 +21336,63 @@ function _getProfileId() {
   return perfil.profileId;
 }
 
-function copiarProfileId() {
-  const pid = _getProfileId();
-  navigator.clipboard.writeText(pid).then(() => showToast('ID copiado: ' + pid)).catch(() => {
-    showToast('ID: ' + pid);
-  });
+function _formatarProfileId(profileId) {
+  const pid = String(profileId || '').replace(/\D/g, '').slice(0, 8);
+  return pid.length >= 7 ? pid.slice(0, 4) + ' ' + pid.slice(4, 8) : pid;
+}
+
+function _botaoCopiarIdHtml(profileId) {
+  const pid = String(profileId || '').replace(/\D/g, '').slice(0, 8);
+  if (!pid) return '';
+  return '<button type="button" class="mm-copiar-id-btn" data-profile-id="' + pid + '" onclick="copiarIdUsuario(this.dataset.profileId,event)" title="Copiar ID" aria-label="Copiar ID ' + _formatarProfileId(pid) + '">'
+    + '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>'
+    + '</button>';
+}
+
+async function _copiarTexto(texto) {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(texto);
+      return true;
+    }
+  } catch(e) {}
+  // Reserva para navegadores sem Clipboard API (ou sem permissão): campo
+  // temporário selecionado + comando clássico de copiar.
+  let campo = null;
+  try {
+    campo = document.createElement('textarea');
+    campo.value = texto;
+    campo.setAttribute('readonly', '');
+    campo.style.position = 'fixed';
+    campo.style.opacity = '0';
+    campo.style.pointerEvents = 'none';
+    document.body.appendChild(campo);
+    campo.focus();
+    campo.select();
+    campo.setSelectionRange(0, campo.value.length);
+    return document.execCommand('copy');
+  } catch(e) {
+    return false;
+  } finally {
+    if (campo && campo.parentNode) campo.parentNode.removeChild(campo);
+  }
+}
+
+async function copiarIdUsuario(profileId, evento) {
+  if (evento) { evento.preventDefault(); evento.stopPropagation(); }
+  const pid = String(profileId || '').replace(/\D/g, '').slice(0, 8);
+  if (!pid) { showToast('ID indisponível'); return false; }
+  if (await _copiarTexto(pid)) {
+    showToast('ID copiado: ' + _formatarProfileId(pid));
+    return true;
+  }
+  // Última reserva: mostra o ID selecionado para a pessoa copiar na mão.
+  try { window.prompt('Copie o ID:', pid); } catch(e) { showToast('ID: ' + _formatarProfileId(pid)); }
+  return false;
+}
+
+function copiarProfileId(evento) {
+  return copiarIdUsuario(_getProfileId(), evento);
 }
 
 function _getPerfilLocal() {
@@ -21655,7 +21728,7 @@ async function buscarAmigosInput(val) {
         <div class="amigo-avatar" data-uid="${u.uid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">${_vis.avatar}</div>
         <div class="amigo-info" data-uid="${u.uid}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">
           <div class="amigo-nome">${u.nome || '—'}</div>
-          <div class="amigo-inst">${u.instrumento || 'Instrumento não definido'}${pidFormatted ? ' · <span style="color:rgba(10,158,110,0.6);font-family:monospace;font-weight:700;">'+pidFormatted+'</span>' : ''}</div>
+          <div class="amigo-inst">${u.instrumento || 'Instrumento não definido'}${pidFormatted ? ' · <span class="amigo-id">'+pidFormatted+'</span>' + _botaoCopiarIdHtml(_pid) : ''}</div>
         </div>
         <div class="amigo-actions">${btn}</div>
       </div>`;
@@ -21860,7 +21933,7 @@ async function _renderAmigos() {
             + '<div class="amigo-avatar">' + _visS.avatar + '</div>'
             + '<div class="amigo-info">'
             +   '<div class="amigo-nome">' + _es2(u.nome || '—') + '</div>'
-            +   '<div class="amigo-inst">' + _es2(u.instrumento || 'Instrumento nao definido') + (pidFmt ? ' <span style="color:rgba(10,158,110,0.5);font-family:monospace;font-weight:700;font-size:10px;">· ' + pidFmt + '</span>' : '') + '</div>'
+            +   '<div class="amigo-inst">' + _es2(u.instrumento || 'Instrumento nao definido') + (pidFmt ? ' · <span class="amigo-id">' + pidFmt + '</span>' + _botaoCopiarIdHtml(pid) : '') + '</div>'
             + '</div>'
             + '<div class="amigo-actions">' + btn + '</div>'
             + '</div>';
@@ -21882,7 +21955,7 @@ async function _renderAmigos() {
         <div class="amigo-avatar" data-uid="${s.de}" onclick="verPerfilUsuario(this.dataset.uid)" style="cursor:pointer;">${_visP.avatar}</div>
         <div class="amigo-info">
           <div class="amigo-nome">${_ve(_p.nome || s.deNome || '—')}</div>
-          <div class="amigo-inst">${_ve(_p.instrumento || s.deInst || 'Instrumento não definido')}${_pidFmtP ? ' · <span style="color:rgba(10,158,110,0.7);font-family:monospace;font-weight:700;">'+_pidFmtP+'</span>' : ''}</div>
+          <div class="amigo-inst">${_ve(_p.instrumento || s.deInst || 'Instrumento não definido')}${_pidFmtP ? ' · <span class="amigo-id">'+_pidFmtP+'</span>' + _botaoCopiarIdHtml(_pidP) : ''}</div>
         </div>`; }).join('');
     // botões aceitar/recusar entram abaixo via segunda passagem
     lista.querySelectorAll('.amigo-item').forEach(function(el, i) {
@@ -21931,7 +22004,7 @@ async function _renderAmigos() {
           <div class="amigo-avatar">${_visA.avatar}</div>
           <div class="amigo-info">
             <div class="amigo-nome">${u.nome||'—'}</div>
-            <div class="amigo-inst">${u.instrumento||'Instrumento não definido'}</div>
+            <div class="amigo-inst">${u.instrumento||'Instrumento não definido'}${u.profileId ? ' · <span class="amigo-id">' + _formatarProfileId(u.profileId) + '</span>' + _botaoCopiarIdHtml(u.profileId) : ''}</div>
           </div>
           <div class="amigo-actions">${btn}</div>
         </div>`;
@@ -21966,7 +22039,7 @@ async function _renderAmigos() {
           <div class="amigo-nome">${a.nome||'—'}</div>
           <div class="${isOnline ? 'amigo-online-dot' : 'amigo-offline-dot'}" title="${isOnline ? 'Online agora' : 'Offline'}"></div>
         </div>
-        <div class="amigo-inst">${a.inst||'Instrumento nao definido'}${a.profileId && a.profileId.length >= 7 ? ' · <span style="color:rgba(10,158,110,0.7);font-family:monospace;font-weight:700;">' + a.profileId.slice(0,4)+' '+a.profileId.slice(4,8) + '</span>' : ''}</div>
+        <div class="amigo-inst">${a.inst||'Instrumento nao definido'}${a.profileId ? ' · <span class="amigo-id">' + _formatarProfileId(a.profileId) + '</span>' + _botaoCopiarIdHtml(a.profileId) : ''}</div>
       </div>
       <div class="amigo-actions">${btnVerPerfil}${btnConvidar}${btnRemover}</div>
     </div>`;
@@ -26624,7 +26697,13 @@ async function _fbFazerBackupAgora(btn) {
     <div style="padding:14px 24px 24px;display:flex;flex-direction:column;gap:6px;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;">
       <div id="pp-nome" style="font-size:20px;font-weight:900;color:#fff;"></div>
       <div id="pp-inst" style="font-size:12px;color:rgba(255,255,255,0.45);font-weight:600;"></div>
-      <div id="pp-id" style="font-size:11px;color:rgba(10,158,110,0.5);font-family:monospace;font-weight:700;letter-spacing:1px;margin-top:2px;"></div>
+      <div id="pp-id-row" style="display:none;align-items:center;gap:4px;margin-top:2px;">
+        <span style="font-size:9px;font-weight:800;color:rgba(255,255,255,0.32);letter-spacing:1.5px;text-transform:uppercase;">ID</span>
+        <span id="pp-id" style="font-size:12px;color:rgba(46,230,168,0.78);font-family:monospace;font-weight:800;letter-spacing:1.5px;"></span>
+        <button type="button" id="pp-copiar-id" class="mm-copiar-id-btn" data-profile-id="" onclick="copiarIdUsuario(this.dataset.profileId,event)" title="Copiar ID" aria-label="Copiar ID desta pessoa">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+      </div>
       <!-- Link social — só aparece para amigos -->
       <a id="pp-link" href="#" target="_blank" rel="noopener noreferrer" style="display:none;margin-top:8px;padding:10px 14px;border-radius:12px;background:rgba(10,158,110,0.07);border:1px solid rgba(10,158,110,0.2);color:#0A9E6E;font-size:12px;font-weight:800;text-decoration:none;display:none;align-items:center;gap:8px;transition:background 0.15s;" onmouseenter="this.style.background='rgba(10,158,110,0.14)'" onmouseleave="this.style.background='rgba(10,158,110,0.07)'">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
