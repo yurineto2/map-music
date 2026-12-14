@@ -6294,6 +6294,11 @@ body.theme-light .part-conteudo { background: #FFFFFF; }
 body.theme-light .part-opcoes-btn { color: rgba(0,0,0,0.35); }
 .song-part .chord-area, .song-part .part-title-input { touch-action: pan-y; }
 .song-part.segurando { box-shadow: 0 0 0 2px var(--accent-primary), 0 18px 50px rgba(0,0,0,0.55) !important; }
+/* Segurando/arrastando: o toque fica preso na seção (e descendentes), para o
+   navegador não assumir o puxar reto para cima/baixo como rolagem da página
+   e cancelar o gesto. Antes de segurar, pan-y continua valendo. */
+.song-part.segurando, .song-part.arrastando-secao,
+.song-part.segurando *, .song-part.arrastando-secao * { touch-action: none !important; }
 .song-part.arrastando-secao {
   z-index: 3000; opacity: 0.97; pointer-events: none;
   box-shadow: 0 24px 64px rgba(0,0,0,0.65), 0 0 0 2px var(--accent-primary) !important;
@@ -15748,6 +15753,7 @@ document.addEventListener('pointerdown', function(e) {
     if (_partGesto !== g || g.modo || g.semArrastar) return; // segurar botão de ação não vira arrastar
     g.modo = 'arrastar';
     part.classList.add('segurando');
+    try { part.setPointerCapture(g.id); } catch(err) {}
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     _partDefinirAcoes(part, false);
     _partArrastarIniciar(g);
@@ -15816,6 +15822,12 @@ function _partGestoFim(e, cancelar) {
 }
 document.addEventListener('pointerup', function(e) { _partGestoFim(e, false); }, true);
 document.addEventListener('pointercancel', function(e) { _partGestoFim(e, true); }, true);
+// Durante o arrasto (e só nele), impede a rolagem nativa: sem isto o
+// navegador rouba o puxar em linha reta para cima/baixo como rolagem e
+// cancela o gesto (pointercancel). Antes de segurar, rolar continua normal.
+document.addEventListener('touchmove', function(e) {
+  if (_partGesto && _partGesto.arrastando) e.preventDefault();
+}, { passive: false });
 // Cara de aplicativo: segurar o dedo em qualquer parte não abre o menu do
 // navegador (recarregar, baixar, imprimir, compartilhar, modo leitura).
 // Só campo editável de verdade mantém o menu (colar, selecionar...).
