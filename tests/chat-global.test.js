@@ -12,7 +12,6 @@ test('chat: renderização sem XSS (DOM/texto, foto e hora validadas, sem onclic
   assert.match(bloco, /nomeEl\.textContent = nome/);
   assert.match(bloco, /_chatGlobalFotoSegura\(msg\.foto\)/);
   assert.match(bloco, /_chatGlobalHoraSegura\(msg\)/);
-  assert.match(bloco, /del\.addEventListener\('click'/);
   assert.doesNotMatch(bloco, /onclick="excluirChatGlobalMsg/);
   assert.doesNotMatch(bloco, /'<img src="' \+ foto/);
   assert.match(bloco, /a\.rel = 'noopener noreferrer'/);
@@ -40,13 +39,13 @@ test('chat: envio com trava, conta ativa, foto enxuta e texto devolvido em falha
   assert.match(html, /maxlength="1000"/);
 });
 
-test('chat: modal acessível, excluir tocável com confirmação, erro visível', () => {
+test('chat: modal acessível, confirmação ao excluir, erro visível', () => {
   assert.match(html, /role="dialog" aria-modal="true" aria-label="Chat Global"/);
   assert.match(html, /aria-label="Fechar chat"/);
   assert.match(html, /85dvh/);
-  assert.match(bloco, /e\.key === 'Escape' && _chatGlobalAberto/);
+  assert.match(bloco, /e\.key !== 'Escape' || !_chatGlobalAberto/);
   assert.match(bloco, /Apagar mensagem\?/);
-  assert.match(html, /\.chat-msg-del \{[^}]*width: 36px; height: 36px/);
+  assert.doesNotMatch(html, /chat-msg-del/);
   assert.doesNotMatch(html, /chat-global-online/);
   assert.match(bloco, /Servidor no limite diário/);
 });
@@ -59,5 +58,42 @@ test('chat: regras preparadas exigem conta ativa e validam _t/hora/foto', () => 
     assert.match(chat, /foto\.size\(\) <= 30000/);
     assert.match(chat, /hora\.matches\('\^\[0-9\]\{2\}:\[0-9\]\{2\}\$'\)/);
     assert.match(chat, /_t\.matches\('\^\[0-9\]\{13\}\$'\)/);
+  }
+});
+
+test('chat: pressionar abre Responder/Excluir; excluir só própria ou ADM', () => {
+  assert.match(bloco, /_chatGlobalPressionarMensagem\(div, textoEl\)/);
+  assert.match(bloco, /setTimeout\(function\(\) \{[\s\S]*?_chatGlobalAbrirMenu\(div, textoEl\);[\s\S]*?\}, 450\)/);
+  assert.match(bloco, /createTextNode\('Responder'\)/);
+  assert.match(bloco, /createTextNode\('Excluir'\)/);
+  assert.match(bloco, /var podeExcluir = !!uid && \(msg\.uid === uid \|\| _chatGlobalEhAdmin\);/);
+  assert.match(bloco, /if \(podeExcluir\) \{/);
+  assert.match(bloco, /role', 'menu'/);
+  assert.match(bloco, /e\.key !== 'Escape'[\s\S]*?_chatGlobalFecharMenu\(true\)/);
+  assert.match(bloco, /contextmenu'[\s\S]*?e\.preventDefault\(\);[\s\S]*?_chatGlobalAbrirMenu/);
+  // Camada _fb: dono ou ADM, nunca outro usuário comum.
+  assert.match(html, /msg\.uid !== uid && !\(await _sessionEhAdmin\(\)\)/);
+});
+
+test('chat: responder citando, citação rola até a original', () => {
+  assert.match(html, /id="chat-global-respondendo"/);
+  assert.match(bloco, /_chatGlobalResponder\(\{ id: msg\.id, uid: msg\.uid, nome: msg\.nome, texto: msg\.texto \}\)/);
+  assert.match(bloco, /if \(resposta\) msg\.resposta = resposta;/);
+  assert.match(bloco, /chat-msg-citacao/);
+  assert.match(bloco, /_chatGlobalIrParaOriginal\(resp\.id\)/);
+  assert.match(bloco, /scrollIntoView\(\{ behavior: 'smooth', block: 'center' \}\)/);
+  assert.match(bloco, /A mensagem original não está mais aqui\./);
+  assert.match(html, /payload\.resposta = \{/);
+  assert.match(bloco, /_chatGlobalCancelarResposta\(\);/);
+});
+
+test('chat: regras um bloco só, resposta validada, excluir dono ou ADM', () => {
+  for (const r of [regras, draft]) {
+    assert.equal((r.match(/match \/chat_global/g) || []).length, 1);
+    const chat = r.slice(r.indexOf('match /chat_global'));
+    assert.match(chat, /'resposta'/);
+    assert.match(chat, /resposta\.texto\.size\(\) <= 280/);
+    assert.match(chat, /allow delete: if admin\(\) \|\| \(activeAccount\(\) && resource\.data\.uid == request\.auth\.uid\);/);
+    assert.doesNotMatch(chat, /allow get, list: if signedIn\(\);/);
   }
 });
