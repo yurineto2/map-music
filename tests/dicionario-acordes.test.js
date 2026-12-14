@@ -74,9 +74,12 @@ test('varredura completa: nenhuma posição com mais de 4 dedos', () => {
   const { d } = carregar();
   let combinacoes = 0;
   let posicoes = 0;
-  for (const mode of ['acordes', 'triades', 'outros']) {
+  for (const mode of ['acordes', 'triades', 'power', 'tetrades', 'suspensos', 'extensoes']) {
     for (const q of Object.keys(d.Q)) {
-      if (!(d.Q[q].m === mode || (d.Q[q].m === 'both' && mode !== 'outros'))) continue;
+      const naCategoria = mode === 'triades'
+        ? ['major', 'minor', 'diminished', 'augmented'].includes(q)
+        : d.Q[q].m === mode;
+      if (!naCategoria) continue;
       for (let r = 0; r < 12; r++) {
         const baixos = [null, ...d.Q[q].v.map((x) => (r + x) % 12)];
         for (const b of baixos) {
@@ -172,9 +175,12 @@ test('apresentação não parece 5 dedos: um selo por dedo, pestana é barra ún
   const fa = d.findVoicings()[0];
   assert.equal((d.svg(fa).match(/class="chdict-dedo"/g) || []).length, 4);
   // Varredura visual amostrada: selos == dedos distintos, sempre <= 4
-  for (const mode of ['acordes', 'triades', 'outros']) {
+  for (const mode of ['acordes', 'triades', 'power', 'tetrades', 'suspensos', 'extensoes']) {
     for (const q of Object.keys(d.Q)) {
-      if (!(d.Q[q].m === mode || (d.Q[q].m === 'both' && mode !== 'outros'))) continue;
+      const naCategoria = mode === 'triades'
+        ? ['major', 'minor', 'diminished', 'augmented'].includes(q)
+        : d.Q[q].m === mode;
+      if (!naCategoria) continue;
       for (let r = 0; r < 12; r++) {
         d.set(r, q, mode, null);
         for (const v of d.findVoicings()) {
@@ -182,34 +188,86 @@ test('apresentação não parece 5 dedos: um selo por dedo, pestana é barra ún
           const selos = (d.svg(v).match(/class="chdict-dedo"/g) || []).length;
           assert.equal(selos, dedos.size, `selos ${selos} != dedos ${dedos.size}: ${r} ${q} ${mode}`);
           assert.ok(selos <= 4, `mais de 4 selos: ${r} ${q} ${mode}`);
-          if (mode === 'acordes') assert.ok(v.notes.length >= 4, `acorde com ${v.notes.length} cordas parece tríade: ${r} ${q}`);
+          if (['acordes', 'tetrades', 'suspensos', 'extensoes'].includes(mode)) {
+            assert.ok(v.notes.length >= 4, `${mode} com ${v.notes.length} cordas parece tríade: ${r} ${q}`);
+          }
           if (mode === 'triades') assert.equal(v.notes.length, 3, `tríade com ${v.notes.length} cordas: ${r} ${q}`);
+          if (mode === 'power') {
+            assert.ok(v.notes.length >= 2 && v.notes.length <= 4, `power com ${v.notes.length} cordas: ${r} ${q}`);
+            assert.ok([...new Set(v.notes.map((n) => n.pc))].every((pc) => pc === r || pc === (r + 7) % 12),
+              `power fora de tônica/quinta: ${r} ${q}`);
+          }
         }
       }
     }
   }
 });
 
-test('abazinha separa ACORDE de TRÍADE concretamente', () => {
+test('categorias concretas na abazinha e no dicionário, sem “3 notas”', () => {
   const { ctx, d, el } = carregar();
-  assert.ok(html.includes('id="mapa-modo-acorde"') && html.includes('TRÍADE · 3 NOTAS'),
-    'segmento ACORDE/TRÍADE na abazinha');
+  assert.ok(!html.includes('3 NOTAS'), 'rótulo sem “3 notas”');
+  for (const id of ['mapa-modo-acorde', 'mapa-modo-triade', 'mapa-modo-power',
+    'mapa-modo-tetrade', 'mapa-modo-suspenso', 'mapa-modo-extensao',
+    'chdict-mode-chords', 'chdict-mode-triads', 'chdict-mode-power',
+    'chdict-mode-tetrads', 'chdict-mode-suspended', 'chdict-mode-extensions']) {
+    assert.ok(html.includes(`id="${id}"`), `botão ${id} existe`);
+  }
+  // Am7 é tétrade: abre em TÉTRADE, deriva as outras categorias da mesma raiz
   ctx.abrirMapaNota('Am7');
-  assert.equal(d.getMode(), 'acordes');
-  assert.ok(el('mapa-nota-result').innerHTML.includes('ACORDE'));
-  assert.ok(el('mapa-nota-result').innerHTML.includes('USA '), 'contagem de dedos visível');
+  assert.equal(d.getMode(), 'tetrades');
+  assert.ok(el('mapa-nota-result').innerHTML.includes('TÉTRADE'));
+  assert.ok(el('mapa-modo-tetrade').classList.contains('active'));
   ctx.mapaNotaModo('triades');
   assert.equal(d.getMode(), 'triades');
-  assert.ok(el('mapa-nota-result').innerHTML.includes('TRÍADE · 3 NOTAS'));
-  assert.ok(el('mapa-modo-triade').classList.contains('active'));
+  assert.ok(el('mapa-nota-result').innerHTML.includes('TRÍADE'));
+  assert.equal(el('mapa-nota-nome').textContent, 'Am');
+  ctx.mapaNotaModo('power');
+  assert.equal(d.getMode(), 'power');
+  assert.equal(el('mapa-nota-nome').textContent, 'A5');
+  assert.ok(el('mapa-nota-result').innerHTML.includes('POWER CHORD'));
+  ctx.mapaNotaModo('suspensos');
+  assert.equal(el('mapa-nota-nome').textContent, 'Asus4');
+  ctx.mapaNotaModo('extensoes');
+  assert.equal(el('mapa-nota-nome').textContent, 'Am9');
   ctx.mapaNotaModo('acordes');
-  assert.equal(d.getMode(), 'acordes', 'volta ao acorde original Am7');
-  assert.ok(el('mapa-nota-result').innerHTML.includes('ACORDE'));
+  assert.equal(el('mapa-nota-nome').textContent, 'Am');
+  ctx.mapaNotaModo('tetrades');
+  assert.equal(el('mapa-nota-nome').textContent, 'Am7', 'volta ao original');
   ctx.fecharMapaNota();
+  assert.equal(d.getMode(), 'tetrades');
+  // Dó maior deriva C5, Cmaj7, Csus4 e Cadd9
+  ctx.abrirMapaNota('C');
   assert.equal(d.getMode(), 'acordes');
-  // Diminuta é tríade: ACORDE desabilitado, rótulo concreto
+  ctx.mapaNotaModo('power');
+  assert.equal(el('mapa-nota-nome').textContent, 'C5');
+  ctx.mapaNotaModo('tetrades');
+  assert.equal(el('mapa-nota-nome').textContent, 'Cmaj7');
+  ctx.mapaNotaModo('suspensos');
+  assert.equal(el('mapa-nota-nome').textContent, 'Csus4');
+  ctx.mapaNotaModo('extensoes');
+  assert.equal(el('mapa-nota-nome').textContent, 'Cadd9');
+  ctx.fecharMapaNota();
+  // Diminuta é tríade: ACORDE e EXTENSÃO desabilitados, TÉTRADE vira dim7
   ctx.abrirMapaNota('Bdim');
   assert.equal(d.getMode(), 'triades');
   assert.equal(el('mapa-modo-acorde').disabled, true);
-  assert.ok(el('mapa-nota-result').innerHTML.includes('TRÍADE · 3 NOTAS'));
+  assert.equal(el('mapa-modo-extensao').disabled, true);
+  assert.ok(el('mapa-nota-result').innerHTML.includes('TRÍADE'));
+  ctx.mapaNotaModo('tetrades');
+  assert.equal(el('mapa-nota-nome').textContent, 'Bdim7');
+  ctx.fecharMapaNota();
+  // Dicionário: mesmas categorias, busca cai na categoria certa
+  ctx.abrirDicionarioAcordes();
+  assert.equal(d.getMode(), 'acordes', 'dicionário abre em acordes');
+  ctx.mapChordSearch('C5');
+  assert.equal(d.getMode(), 'power');
+  ctx.mapChordSearch('Csus4');
+  assert.equal(d.getMode(), 'suspensos');
+  ctx.mapChordSearch('Cmaj7');
+  assert.equal(d.getMode(), 'tetrades');
+  ctx.mapChordSearch('Cadd9');
+  assert.equal(d.getMode(), 'extensoes');
+  ctx.mapSetChordMode('power');
+  assert.equal(d.getMode(), 'power');
+  assert.ok(el('chdict-mode-power').classList.contains('active'));
 });
