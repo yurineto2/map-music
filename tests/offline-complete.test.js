@@ -36,8 +36,8 @@ test('edição offline não é sobrescrita pela nuvem no boot', () => {
 });
 
 test('funções que exigem servidor avisam com clareza offline', () => {
-  assert.match(html, /A sala ao vivo precisa de internet/);
-  assert.match(html, /a sala ao vivo precisa de conexão/);
+  assert.match(html, /Sem internet para a conexão simples\. Use a reserva por QR/);
+  assert.match(html, /reserva por QR abaixo funciona só no Wi-Fi/);
   assert.match(html, /Amigos e convites precisam de internet/);
   assert.match(html, /window\.addEventListener\('offline', function\(\) \{\n  _mostrarAvisoOffline\(\);/);
 });

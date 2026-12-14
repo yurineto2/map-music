@@ -83,26 +83,11 @@ test('UID de amigos vem da sessão e listener troca de conta', () => {
   assert.match(html, /await _atualizarSolEnviadas\(\);\s*await _renderAmigos\(\);/);
 });
 
-test('primeira entrada na sala Firebase: participante ausente não barra', () => {
-  const entrar = trecho('async entrarSalaFb(codigo, viewerUid, viewerNome)', 'async sairSalaFb(codigo, viewerUid)');
-  assert.match(entrar, /const atualData = await _getOpcional\(participantePath\);/);
-  assert.doesNotMatch(entrar, /_getComRetry\(participantePath/);
-  // Presença expirada recria em vez de ficar invisível.
-  const renovar = trecho('async renovarPresencaSala(codigo, viewerUid, viewerNome)', 'async entrarSalaFb(codigo');
-  assert.match(renovar, /_getOpcional\(path\)/);
-  assert.match(renovar, /await _delete\(path\);/);
-});
-
-test('convite de sala Firebase tem botão de entrar na notificação', () => {
+test('convite antigo de sala entra detectando a sala Wi-Fi pelo código', () => {
   assert.match(html, /n\.tipo === 'convite_sala'/);
   assert.match(html, /label: 'Entrar na sala'/);
-  assert.match(html, /async function entrarSalaPorConviteFirebase\(codigo\)/);
-  const convite = trecho('async function entrarSalaPorConviteFirebase(codigo)', '// ── VIEWER: Entrar na Sala');
-  assert.match(convite, /definirTransporteSala\('firebase'\);/);
-  assert.match(convite, /await entrarNaSala\(\);/);
-  // Forma da notificação bate com as regras (amigo aceito + sala do host).
-  assert.match(regras, /request\.resource\.data\.tipo in \['convite_sala', 'convite_rede'\]/);
-  assert.match(regras, /acceptedFriend\(request\.resource\.data\.para\)/);
+  assert.match(html, /fn: "_salaRedirecionarParaRede\('/);
+  assert.doesNotMatch(html, /entrarSalaFb|entrarNaSala/);
 });
 
 test('sem código morto da coleção antiga de amigos', () => {

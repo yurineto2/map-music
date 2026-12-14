@@ -80,30 +80,35 @@ test('mensagem grande é fragmentada e remonta sem perder nada', () => {
   assert.equal(ctx._redeFragmentar('{"tipo":"ping"}').join(''), '{"tipo":"ping"}');
 });
 
-test('UI oferece Via Firebase | Via rede e fluxo guiado em pt-BR', () => {
-  assert.match(html, /id="sala-modo-firebase"[^>]*onclick="definirTransporteSala\('firebase'\)"/);
-  assert.match(html, /id="sala-modo-rede"[^>]*onclick="definirTransporteSala\('rede'\)"/);
-  assert.match(html, /Via rede \(Wi-Fi\)/);
+test('UI só Wi-Fi: sem seletor Firebase, descrição e ajuda ?', () => {
+  assert.doesNotMatch(html, /Via Firebase|definirTransporteSala|sala-modo-firebase/);
+  assert.match(html, /Sala via Wi-Fi \(rede local\)/);
+  assert.match(html, /mesmo Wi-Fi\/roteador/);
+  assert.match(html, /onclick="_salaAjudaToggle\(\)"[^>]*>\?<\/button>/);
+  assert.match(html, /id="sala-ajuda"/);
+  assert.match(html, /Precisa de um <strong>roteador\/Wi-Fi<\/strong>/);
+  assert.match(html, /Todo mundo conectado no mesmo Wi-Fi/);
+  assert.match(html, /sala-wifi-diagrama/);
+  assert.match(html, /ROTEADOR WI-FI/);
+  assert.match(html, /sala-wifi-linha/);
   assert.match(html, /id="tab-rede-host"/);
   assert.match(html, /id="tab-rede-entrar"/);
   assert.match(html, /onclick="redeGerarConvite\(\)"/);
   assert.match(html, /onclick="redeAceitarResposta\(\)"/);
   assert.match(html, /onclick="redeGerarResposta\(\)"/);
-  assert.match(html, /mesmo Wi-Fi/);
 });
 
-test('transporte via rede é direto, sem STUN e sem gravar no Firestore', () => {
+test('transporte via rede é direto, sem STUN e sem gravar estado no Firestore', () => {
   assert.match(html, /new RTCPeerConnection\(\{ iceServers: \[\] \}\)/);
   assert.doesNotMatch(html, /['"]stun:|['"]turn:/i);
   assert.match(html, /createDataChannel\('map-music-sala'/);
-  const broadcast = html.slice(html.indexOf('function _broadcastEstadoAgora()'));
-  const trecho = broadcast.slice(0, 1600);
-  assert.ok(trecho.indexOf("_salaTransporte === 'rede'") < trecho.indexOf('atualizarEstadoSala'),
-    'via rede desvia antes do Firestore');
-  assert.match(trecho, /_redeBroadcast\(estado\)/);
+  assert.doesNotMatch(html, /atualizarEstadoSala|ouvirSala|entrarSalaFb|criarSalaFb/);
+  const broadcast = html.slice(html.indexOf('function broadcastEstado()'), html.indexOf('function broadcastEstado()') + 700);
+  assert.match(broadcast, /_broadcastEstadoAgora\(\);/); // imediato, sem debounce
+  assert.doesNotMatch(broadcast, /setTimeout/);
 });
 
-test('estado e avisos reutilizam o mesmo payload da sala Firebase', () => {
+test('estado e avisos pelo payload direto da rede', () => {
   assert.match(html, /function _redeBroadcast\(estado\)/);
   assert.match(html, /\{ tipo: 'estado', estado: estado \}/);
   assert.match(html, /aplicarEstado\(msg\.estado\)/);
@@ -112,10 +117,8 @@ test('estado e avisos reutilizam o mesmo payload da sala Firebase', () => {
   assert.match(html, /\{ tipo: 'encerrada' \}/);
 });
 
-test('sala Firebase e convites de amigos ficam intactos', () => {
-  assert.match(html, /async function criarSala\(\)/);
-  assert.match(html, /async function entrarNaSala\(\)/);
+test('sala pela nuvem removida; convite de amigo é via Wi-Fi', () => {
+  assert.doesNotMatch(html, /async function criarSala\(\)|async function entrarNaSala\(\)/);
   assert.match(html, /async function convidarAmigo\(nome, amigoUid\)/);
-  assert.match(html, /const btnConvidar = \(isHost && myRoomCode\)/);
   assert.match(html, /redeConvidarAmigo\(nome, amigoUid\)/);
 });
