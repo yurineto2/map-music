@@ -6335,17 +6335,18 @@ body.viewer-mode .part-opcoes-btn, body.viewer-mode .part-acoes { display: none 
 }
 .chord-area { font-family: 'Monaco', monospace; font-size: 19px; font-weight: 700; color: var(--note-color); background: none; border: none; width: 100%; resize: none; outline: none; margin-top: 10px; line-height: 1.4; }
 
-/* Layout das seções no modo show — cascata força 1 coluna (empilhado),
-   mesmo em telas largas (tablet/PC) onde a grade normal usa várias colunas */
-body.performance-mode.layout-secoes-cascata .section-grid { grid-template-columns: 1fr !important; }
+/* Layout das seções — mesma preferência na aba principal e no Modo Show.
+   Cascata: 1 coluna preenchendo todo o espaço, mesmo em telas largas
+   (tablet/PC) onde a grade normal usa várias colunas. */
+body.layout-secoes-cascata .section-grid { grid-template-columns: 1fr !important; }
 /* Lado a lado: 2 colunas de verdade também no celular — sem esta regra, a
    media query mobile (max-width:640px) forçava 1 coluna e o botão não
    tinha efeito visível em retrato. minmax(0,1fr) evita estouro da cifra. */
-body.performance-mode.layout-secoes-grade .section-grid {
+body.layout-secoes-grade .section-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   gap: 12px; align-items: start;
 }
-body.performance-mode.layout-secoes-grade .song-part { min-width: 0; box-sizing: border-box; --part-pad: 12px; }
+body.layout-secoes-grade .song-part { min-width: 0; box-sizing: border-box; --part-pad: 12px; }
 body.performance-mode.layout-secoes-grade .main-layout { padding-left: 4%; padding-right: 4%; }
 
 /* METRÔNOMO */
@@ -6553,6 +6554,12 @@ body.performance-mode .teleprompter-panel { display: block; }
 .cc-adj-btn { width:44px; height:44px; flex:0 0 44px; border-radius:50%; border:1px solid rgba(255,255,255,0.14); background:rgba(255,255,255,0.05); color:rgba(255,255,255,0.8); cursor:pointer; display:flex; align-items:center; justify-content:center; touch-action:manipulation; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; padding:0; font-family:inherit; font-size:15px; font-weight:900; }
 .cc-adj-btn:active { border-color:rgba(10,158,110,0.55); color:var(--accent-primary); background:rgba(10,158,110,0.12); }
 .cc-val { flex:1; font-size:13px; font-weight:900; color:rgba(255,255,255,0.75); min-width:34px; text-align:center; }
+.cc-segmented { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:5px; border:1px solid rgba(255,255,255,0.1); border-radius:999px; background:rgba(255,255,255,0.04); }
+.cc-seg-btn { min-height:44px; border:none; border-radius:999px; background:transparent; color:rgba(255,255,255,0.55); font-family:inherit; font-size:11px; font-weight:900; letter-spacing:1px; text-transform:uppercase; cursor:pointer; touch-action:manipulation; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; transition:background .18s,color .18s; padding:0 6px; }
+.cc-seg-btn.ativo { background:rgba(10,158,110,0.2); color:#39d69a; box-shadow:inset 0 0 0 1px rgba(46,230,168,0.5); }
+body.theme-light .cc-segmented { border-color:rgba(0,0,0,0.1); background:rgba(0,0,0,0.04); }
+body.theme-light .cc-seg-btn { color:rgba(24,24,27,0.55); }
+body.theme-light .cc-seg-btn.ativo { background:rgba(10,143,98,0.14); color:#0a8f62; box-shadow:inset 0 0 0 1px rgba(10,143,98,0.45); }
 @media (orientation: landscape) and (max-height: 500px) {
   #cifra-config-panel { max-height:calc(100vh - 160px); overflow-y:auto; -webkit-overflow-scrolling:touch; }
 }
@@ -10522,6 +10529,13 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
         <button class="cc-adj-btn" type="button" onclick="_tituloFontAjustar(-1)" aria-label="Diminuir fonte dos títulos">A−</button>
         <span class="cc-val" id="titulo-font-val"></span>
         <button class="cc-adj-btn" type="button" onclick="_tituloFontAjustar(+1)" aria-label="Aumentar fonte dos títulos">A+</button>
+      </div>
+    </div>
+    <div class="cc-section">
+      <div class="cc-header"><span class="cc-label">Layout das seções</span></div>
+      <div class="cc-segmented" role="group" aria-label="Layout das seções">
+        <button class="cc-seg-btn" id="layout-cifra-seg-cascata" type="button" aria-pressed="false" onclick="definirLayoutSecoes('cascata')">Cascata</button>
+        <button class="cc-seg-btn" id="layout-cifra-seg-grade" type="button" aria-pressed="true" onclick="definirLayoutSecoes('grade')">Lado a lado</button>
       </div>
     </div>
   </div>
@@ -15380,7 +15394,7 @@ function _aplicarConfigCifra() {
   var btn = document.getElementById('cifra-config-btn');
   if (panel) panel.style.display = _configCifraAberto ? 'block' : 'none';
   if (btn) { btn.classList.toggle('active', _configCifraAberto); btn.setAttribute('aria-expanded', String(_configCifraAberto)); }
-  if (_configCifraAberto) { try { _salvarCifraSalaAtualizar(); } catch(e) {} _cifraFontSincLabel(); _tituloFontSincLabel(); }
+  if (_configCifraAberto) { try { _salvarCifraSalaAtualizar(); } catch(e) {} _cifraFontSincLabel(); _tituloFontSincLabel(); if (typeof _aplicarLayoutSecoes === 'function') _aplicarLayoutSecoes(); }
 }
 document.addEventListener('click', function(e) {
   if (!_configCifraAberto) return;
@@ -15874,8 +15888,8 @@ function transposeAll(dir) {
   broadcastEstado();
 }
 
-// ─── LAYOUT DAS SEÇÕES NO MODO SHOW: grade (padrão, lado a lado em telas
-// largas) ou cascata (força empilhado, uma seção embaixo da outra) ───────────
+// ─── LAYOUT DAS SEÇÕES (aba principal e Modo Show, mesma preferência):
+// grade = lado a lado (2 colunas) ou cascata (1 coluna, preenche o espaço) ──
 var _LAYOUT_SECOES_KEY = 'map_layout_secoes_v1';
 var _layoutSecoes = localStorage.getItem(_LAYOUT_SECOES_KEY) || 'grade'; // 'grade' | 'cascata'
 
@@ -15890,10 +15904,14 @@ function _aplicarLayoutSecoes() {
       ta.style.height = ta.scrollHeight + 'px';
     });
   });
-  var cascata = document.getElementById('layout-seg-cascata');
-  var grade = document.getElementById('layout-seg-grade');
-  if (cascata) { cascata.classList.toggle('ativo', _layoutSecoes === 'cascata'); cascata.setAttribute('aria-pressed', String(_layoutSecoes === 'cascata')); }
-  if (grade) { grade.classList.toggle('ativo', _layoutSecoes !== 'cascata'); grade.setAttribute('aria-pressed', String(_layoutSecoes !== 'cascata')); }
+  // Segmentados do show e da aba principal sempre em sincronia.
+  [['layout-seg-cascata', 'layout-seg-grade'],
+   ['layout-cifra-seg-cascata', 'layout-cifra-seg-grade']].forEach(function(ids) {
+    var cascata = document.getElementById(ids[0]);
+    var grade = document.getElementById(ids[1]);
+    if (cascata) { cascata.classList.toggle('ativo', _layoutSecoes === 'cascata'); cascata.setAttribute('aria-pressed', String(_layoutSecoes === 'cascata')); }
+    if (grade) { grade.classList.toggle('ativo', _layoutSecoes !== 'cascata'); grade.setAttribute('aria-pressed', String(_layoutSecoes !== 'cascata')); }
+  });
 }
 
 function definirLayoutSecoes(layout) {
