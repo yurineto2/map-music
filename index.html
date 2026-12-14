@@ -1345,12 +1345,13 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         // Dedup por uid
         const vistos = new Set();
         const uniq = amigos.filter(a => { if (vistos.has(a.uid)) return false; vistos.add(a.uid); return true; });
-        // Perfil de amigo com cache de 5 min (evita reler todos a cada abertura)
+        // Perfil de amigo com cache de 60s (evita reler todos a cada abertura,
+        // mas foto/banner novos aparecem logo)
         if (!window._perfisAmigosCache) window._perfisAmigosCache = {};
         const _cache = window._perfisAmigosCache;
         const perfis = await Promise.all(uniq.map(async a => {
           const c = _cache[a.uid];
-          if (c && Date.now() - c.em < 300000) return c.dados;
+          if (c && Date.now() - c.em < 60000) return c.dados;
           const dados = await _get('perfis_publicos/' + a.uid).catch(() => null);
           if (dados) _cache[a.uid] = { dados, em: Date.now() };
           return dados;
@@ -11968,7 +11969,7 @@ async function verPerfilUsuario(uid) {
       const bpx = u.bannerPosX !== undefined ? u.bannerPosX : 50;
       const bpy = u.bannerPosY !== undefined ? u.bannerPosY : 50;
       document.getElementById('pp-banner').style.backgroundImage = 'url(' + bannerSrc + ')';
-      document.getElementById('pp-banner').style.backgroundSize = (u.bannerZoom || 100) + '%';
+      document.getElementById('pp-banner').style.backgroundSize = _bannerBackgroundSize(u.bannerZoom || 100);
       document.getElementById('pp-banner').style.backgroundPosition = bpx + '% ' + bpy + '%';
     }
 
@@ -21565,7 +21566,7 @@ function _amigoVisual(u, nome) {
   var bx = u.bannerPosX !== undefined ? +u.bannerPosX : 50;
   var by = u.bannerPosY !== undefined ? +u.bannerPosY : 50;
   var estilo = banner
-    ? ' style="background-image:linear-gradient(90deg, rgba(6,12,9,0.88), rgba(6,12,9,0.55)), url(' + banner + ');background-position:center, ' + (isFinite(bx)?bx:50) + '% ' + (isFinite(by)?by:50) + '%;"'
+    ? ' style="background-image:linear-gradient(90deg, rgba(6,12,9,0.82), rgba(6,12,9,0.35)), url(' + banner + ');background-size:cover, cover;background-repeat:no-repeat, no-repeat;background-position:center, ' + (isFinite(bx)?bx:50) + '% ' + (isFinite(by)?by:50) + '%;"'
     : '';
   return { avatar: avatar, estilo: estilo };
 }
@@ -22658,6 +22659,8 @@ function removerBannerFoto() {
     delete perfil.bannerZoom;
     _lsSet('map_perfil_v1', perfil);
     if (window._invalidarCachePerfil) window._invalidarCachePerfil();
+    _sincronizarBannerPerfil({ bannerFoto: null, bannerOffX: null, bannerOffY: null,
+                               bannerPosX: null, bannerPosY: null, bannerZoom: null });
   } catch(e) {}
   const eb = document.getElementById('banner-editar-btn');
   const rb = document.getElementById('banner-remover-btn');
@@ -22875,8 +22878,11 @@ function salvarEdicaoFoto() {
     const banner = document.getElementById('perfil-hero-banner');
     if (banner) {
       banner.style.backgroundPosition = posX + '% ' + posY + '%';
-      banner.style.backgroundSize = (zoom > 100 ? zoom : 100) + '%';
+      banner.style.backgroundSize = _bannerBackgroundSize(zoom);
     }
+    _sincronizarBannerPerfil({ bannerFoto: perfil.bannerFoto || null,
+      bannerOffX: _editorOffX, bannerOffY: _editorOffY, bannerZoom: zoom,
+      bannerPosX: posX, bannerPosY: posY });
     showToast('Posição da capa salva!');
   } else {
     perfil.fotoOffX = _editorOffX;
@@ -22942,6 +22948,57 @@ function atualizarPreviewPerfil() {
   }
 }
 
+
+// ── Qualidade de foto/banner do perfil ────────────────────────────────────
+// Foto e banner vivem como data URL no documento do Firestore (regras:
+// até 700 mil caracteres cada). Comprimimos com qualidade alta e só
+// reduzimos se passar do orçamento — sem embaçar à toa (antes: foto
+// 400px e banner 1200x400, ambos JPEG 0.75; foto em retrato virava
+// banner estreito e era esticada na exibição).
+var _PERFIL_IMG_MAX_CHARS = 650000;
+function _imagemPerfilDataUrl(img, maxW, maxH, maxPixels) {
+  var escala = Math.min(1, maxW / img.width, maxH / img.height,
+                        Math.sqrt(maxPixels / (img.width * img.height)));
+  for (var tentativa = 0; tentativa < 8; tentativa++) {
+    var w = Math.max(1, Math.round(img.width * escala));
+    var h = Math.max(1, Math.round(img.height * escala));
+    var canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    var ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+    var qualidades = [0.92, 0.88, 0.84, 0.8];
+    for (var i = 0; i < qualidades.length; i++) {
+      var webp = canvas.toDataURL('image/webp', qualidades[i]);
+      if (webp.indexOf('data:image/webp') === 0 && webp.length <= _PERFIL_IMG_MAX_CHARS) return webp;
+      var jpeg = canvas.toDataURL('image/jpeg', qualidades[i]);
+      if (jpeg.length <= _PERFIL_IMG_MAX_CHARS) return jpeg;
+    }
+    escala *= 0.82; // imagem muito detalhada: reduz um pouco e tenta de novo
+  }
+  return null;
+}
+// 100% no editor = preencher a área (cover), sem esticar imagem estreita.
+function _bannerBackgroundSize(zoom) {
+  return (zoom && zoom > 100) ? zoom + '%' : 'cover';
+}
+// Sincroniza campos do banner com o Firestore (privado + público).
+// Sem isto o banner ficava só neste aparelho e nunca aparecia para amigos.
+function _sincronizarBannerPerfil(campos) {
+  try {
+    if (!window._fb || !window._fbReady) return;
+    var perfil = _lsGet('map_perfil_v1', {});
+    var uid = perfil.uid || _getUid();
+    if (!uid || uid === 'admin_local' || uid === 'admin') return;
+    window._fb.salvarPerfilCompleto(uid, campos).then(function(ok) {
+      if (ok !== true) showToast('Capa salva neste aparelho, mas não sincronizou. Verifique a conexão e salve o perfil de novo.', 'error');
+    }).catch(function() {
+      showToast('Capa salva neste aparelho, mas não sincronizou. Verifique a conexão e salve o perfil de novo.', 'error');
+    });
+  } catch(e) {}
+}
+
 function perfilCarregarFoto(input) {
   const file = input.files[0];
   if (!file) return;
@@ -22959,17 +23016,13 @@ function perfilCarregarFoto(input) {
   reader.onload = function(e) {
     const img = new Image();
     img.onload = function() {
-      // Comprime para max 400x400 e qualidade 0.75
-      const MAX = 400;
-      let w = img.width, h = img.height;
-      if (w > MAX || h > MAX) {
-        if (w > h) { h = Math.round(h * MAX / w); w = MAX; }
-        else { w = Math.round(w * MAX / h); h = MAX; }
+      // Foto nítida: até 1024px por lado, qualidade alta, dentro do
+      // orçamento do documento (ver _imagemPerfilDataUrl).
+      perfilFotoBase64 = _imagemPerfilDataUrl(img, 1024, 1024, 800 * 800);
+      if (!perfilFotoBase64) {
+        showToast('Não foi possível preparar essa foto. Tente uma imagem menor.');
+        input.value = ''; return;
       }
-      const canvas = document.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-      perfilFotoBase64 = canvas.toDataURL('image/jpeg', 0.75);
       // Reset input para permitir selecionar o mesmo arquivo novamente
       input.value = '';
       atualizarPreviewPerfil();
@@ -23038,6 +23091,7 @@ async function salvarPerfil() {
         link: perfil.link || null
       };
       if (perfil.foto) fbData.foto = perfil.foto;
+      fbData.bannerFoto = perfil.bannerFoto || null;
       ['fotoOffX','fotoOffY','fotoZoom','fotoPosX','fotoPosY',
        'bannerOffX','bannerOffY','bannerZoom','bannerPosX','bannerPosY'].forEach(function(k) {
         if (perfil[k] !== undefined) fbData[k] = perfil[k];
@@ -23084,16 +23138,15 @@ function perfilBannerChange(input) {
   reader.onload = function(e) {
     const img = new Image();
     img.onload = function() {
-      // Comprime banner para max 1200x400 e qualidade 0.75 antes de salvar
-      const MAX_W = 1200, MAX_H = 400;
-      let w = img.width, h = img.height;
-      const ratio = w / h;
-      if (w > MAX_W) { w = MAX_W; h = Math.round(w / ratio); }
-      if (h > MAX_H) { h = MAX_H; w = Math.round(h * ratio); }
-      const canvas = document.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-      const base64 = canvas.toDataURL('image/jpeg', 0.75);
+      // Banner nítido: até 1920px de largura e 1,6 megapixel no total,
+      // qualidade alta, dentro do orçamento do documento. Sem o teto
+      // antigo de 400px de altura, que estreitava foto em retrato e
+      // embaçava tudo ao esticar na exibição.
+      const base64 = _imagemPerfilDataUrl(img, 1920, 1920, 1600000);
+      if (!base64) {
+        showToast('Não foi possível preparar essa capa. Tente uma imagem menor.');
+        input.value = ''; return;
+      }
       try {
         const perfil = _lsGet('map_perfil_v1', {});
         perfil.bannerFoto = base64;
@@ -23104,6 +23157,9 @@ function perfilBannerChange(input) {
         _lsSet('map_perfil_v1', perfil);
         if (window._invalidarCachePerfil) window._invalidarCachePerfil();
       } catch(err) {}
+      // Sincroniza já: amigos veem o banner pelo perfil público.
+      _sincronizarBannerPerfil({ bannerFoto: base64, bannerOffX: null, bannerOffY: null,
+                                 bannerPosX: null, bannerPosY: null, bannerZoom: null });
       // Reset input para permitir selecionar o mesmo arquivo novamente
       input.value = '';
       _aplicarBannerFoto(base64);
@@ -23128,7 +23184,7 @@ function _aplicarBannerFoto(base64) {
     const posY = perfil.bannerPosY !== undefined ? perfil.bannerPosY : 50;
     const zoom = perfil.bannerZoom || 100;
     banner.style.backgroundImage = 'url(' + base64 + ')';
-    banner.style.backgroundSize  = (zoom > 100 ? zoom : 100) + '%';
+    banner.style.backgroundSize  = _bannerBackgroundSize(zoom);
     banner.style.backgroundPosition = posX + '% ' + posY + '%';
     if (editarBtn)  editarBtn.style.display  = 'flex';
     if (removerBtn) removerBtn.style.display = 'flex';
