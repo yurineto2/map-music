@@ -4725,7 +4725,12 @@ body.theme-light .harmonic-popup {
 }
 body.theme-light .hp-header { border-bottom-color: rgba(0,0,0,0.07) !important; }
 body.theme-light .hp-key { color: #1A1A1E !important; }
-body.theme-light .hp-close { color: rgba(24,24,27,0.4) !important; }
+body.theme-light .hp-close { color: rgba(24,24,27,0.55) !important; }
+body.theme-light .hp-chord { background: rgba(0,0,0,0.03) !important; border-color: rgba(0,0,0,0.1) !important; }
+body.theme-light .hp-chord.provavel { background: rgba(10,143,98,0.12) !important; border-color: rgba(10,143,98,0.45) !important; }
+body.theme-light .hp-chord-name { color: #1A1A1E !important; }
+body.theme-light .hp-chord-degree { color: rgba(24,24,27,0.5) !important; }
+body.theme-light .hp-rotulo { color: rgba(24,24,27,0.45) !important; }
 
 /* ── 20. PERFORMANCE MODE ───────────────────────────────────────── */
 body.theme-light .perf-song-name,
@@ -6912,8 +6917,8 @@ body.theme-light .rede-scan-titulo { color:#14201a; }
   border-radius: 14px;
   backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
   box-shadow: 0 16px 48px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.03) inset;
-  padding: 14px 16px 16px;
-  width: 280px;
+  padding: 10px 14px 14px;
+  width: min(320px, calc(100vw - 20px));
   display: none;
   flex-direction: column;
   gap: 10px;
@@ -6929,22 +6934,36 @@ body.theme-light .rede-scan-titulo { color:#14201a; }
   text-transform: uppercase; color: var(--accent-primary);
 }
 .hp-close {
-  background: none; border: none; color: rgba(255,255,255,0.3);
-  cursor: pointer; font-size: 13px; line-height: 1; padding: 2px 5px;
-  transition: 0.2s; border-radius: 4px;
+  background: none; border: none; color: rgba(255,255,255,0.55);
+  cursor: pointer; font-size: 20px; line-height: 1;
+  width: 44px; height: 44px; min-width: 44px;
+  display: flex; align-items: center; justify-content: center;
+  transition: 0.2s; border-radius: 10px; touch-action: manipulation;
 }
 .hp-close:hover { color: #fff; }
 
 .hp-grid {
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
 }
+.hp-rotulo {
+  font-size: 9px; font-weight: 900; letter-spacing: 1.5px;
+  text-transform: uppercase; color: rgba(255,255,255,0.35);
+}
+.hp-grid-inv .hp-chord { min-height: 44px; padding: 6px 2px; }
+.hp-grid-inv .hp-chord-name { font-size: 12px; }
 .hp-chord {
   background: rgba(255,255,255,0.04);
   border: 1px solid rgba(255,255,255,0.08);
-  border-radius: 8px; padding: 7px 4px;
-  text-align: center; cursor: pointer;
-  transition: all 0.15s;
+  border-radius: 10px; padding: 8px 4px; min-height: 52px;
+  text-align: center; cursor: pointer; font-family: inherit;
+  transition: all 0.15s; touch-action: manipulation;
 }
+.hp-chord.provavel {
+  background: rgba(10,158,110,0.16);
+  border-color: rgba(10,158,110,0.55);
+}
+.hp-chord.usado { opacity: 0.55; }
+.hp-chord.usado .hp-chord-degree::after { content: ' · usado'; }
 .hp-chord:hover {
   background: rgba(10,158,110,0.15);
   border-color: rgba(10,158,110,0.5);
@@ -10907,12 +10926,14 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
 </button>
 
 <!-- CAMPO HARMONICO POPUP -->
-<div class="harmonic-popup" id="harmonic-popup">
+<div class="harmonic-popup" id="harmonic-popup" role="dialog" aria-label="Sugestões do campo harmônico">
   <div class="hp-header">
-    <span class="hp-key" id="hp-key-label">Campo Harmonico</span>
-    <button class="hp-close" onclick="fecharHarmonic()">&times;</button>
+    <span class="hp-key" id="hp-key-label">Campo Harmônico</span>
+    <button type="button" class="hp-close" aria-label="Fechar sugestões" onclick="fecharHarmonic(true)">&times;</button>
   </div>
   <div class="hp-grid" id="hp-grid"></div>
+  <span class="hp-rotulo">Inversões</span>
+  <div class="hp-grid hp-grid-inv" id="hp-grid-inv"></div>
 </div>
 
 <script>
@@ -15172,31 +15193,29 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 // ─── CAMPO HARMONICO ──────────────────────────────────────────────────────
+// Sugestões de acordes do tom detectado enquanto cadastra a cifra.
+// Só aparece com acorde completo (separador depois dele) e confiança mínima;
+// fechar no X silencia até trocar de seção ou de música.
 
-// Escalas maiores: I  ii  iii IV  V   vi  vii°
-// ── Teoria musical: escalas e qualidades ──────────────────────────────────
-// Maior:        I    ii   iii   IV    V    vi   vii°
+// Maior:        I    ii     iii   IV    V    vi   viiø
 const MAJOR_SCALE_STEPS = [0,   2,   4,   5,   7,   9,   11];
-const MAJOR_QUALITIES   = ['',  'm', 'm', '',  '',  'm', 'dim'];
-const DEGREES           = ['I', 'ii','iii','IV','V', 'vi','vii°'];
+const MAJOR_QUALITIES   = ['',  'm', 'm', '',  '',  'm', 'm7b5'];
+const DEGREES           = ['I', 'ii','iii','IV','V', 'vi','viiø'];
 
-// Menor natural: i    ii°   III   iv    v    VI   VII
+// Menor (harmônica no V, como se toca no louvor): i iiø III iv V VI VII
 const MINOR_SCALE_STEPS = [0,   2,   3,   5,   7,   8,   10];
-const MINOR_QUALITIES   = ['m','dim','',  'm', 'm', '',  ''];
-const MINOR_DEGREES     = ['i','ii°','III','iv','v', 'VI','VII'];
+const MINOR_QUALITIES   = ['m','m7b5','', 'm', '',  '',  ''];
+const MINOR_DEGREES     = ['i','iiø','III','iv','V', 'VI','VII'];
 
 const SHARP_TO_FLAT = { 'C#':'Db','D#':'Eb','F#':'Gb','G#':'Ab','A#':'Bb' };
-
-// Pré-calcula os 24 campos (12 maior + 12 menor) para lookup O(1)
-const CAMPOS_SET = {};
-for (let i = 0; i < 12; i++) {
-  const t = notesArr[i];
-  CAMPOS_SET[t]       = new Set(MAJOR_SCALE_STEPS.map((s,j) => notesArr[(i+s)%12] + MAJOR_QUALITIES[j]));
-  CAMPOS_SET[t + 'm'] = new Set(MINOR_SCALE_STEPS.map((s,j) => notesArr[(i+s)%12] + MINOR_QUALITIES[j]));
-}
+// Tônicas internas (sustenido) cuja grafia correta é com bemol
+const _BEMOL_MAIOR = ['F','A#','D#','G#','C#','F#'];       // F Bb Eb Ab Db Gb
+const _BEMOL_MENOR = ['D','G','C','F','A#','D#'];          // Dm Gm Cm Fm Bbm Ebm
 
 let harmonicDebounce = null;
+let harmonicGeracao = 0;          // invalida debounce de seção/foco antigos
 let activeTextarea = null;
+let harmonicSilencio = null;      // { ta, musica } — X fechou: não reabrir aqui
 
 function normalizarAcorde(acorde) {
   return String(acorde || '')
@@ -15205,27 +15224,50 @@ function normalizarAcorde(acorde) {
     .replace(/^Bb/,'A#').replace(/^E#/,'F').replace(/^B#/,'C');
 }
 
+// Forma canônica para comparar com o campo: raiz interna + '', 'm' ou 'dim'
+// (dim, ° e m7b5 contam como o mesmo grau diminuto/meio-diminuto).
+function _acordeCanonico(token) {
+  let limpo = String(token || '').trim().replace(/^[([{]+|[)\]},;]+$/g, '');
+  if (!limpo) return null;
+  if (!ehAcorde(limpo)) {
+    const cap = limpo.charAt(0).toUpperCase() + limpo.slice(1);
+    if (!ehAcorde(cap)) return null;
+    limpo = cap;
+  }
+  const base = limpo.split('/')[0];
+  const raiz = base.match(/^[A-G][#b]?/)[0];
+  const qualidade = base.slice(raiz.length);
+  let q = '';
+  if (/^(dim|°|m7b5)/.test(qualidade)) q = 'dim';
+  else if (/^m(?!aj)/.test(qualidade) || /^min/.test(qualidade)) q = 'm';
+  return normalizarAcorde(raiz) + q;
+}
+
 function extrairAcordes(text) {
   const matches = [];
-  String(text || '').split(/\s+/).forEach(function(token) {
-    // Considera o acorde inteiro antes de extrair a fundamental; isso impede
-    // que a nota do baixo em C/E ou F#m7(11)/C# conte como outro acorde.
-    const limpo = token.replace(/^[([{]+|[)\]},;]+$/g, '');
-    if (!ehAcorde(limpo)) return;
-    const acordeBase = limpo.split('/')[0];
-    const raiz = acordeBase.match(/^[A-G][#b]?/)[0];
-    const qualidade = acordeBase.slice(raiz.length);
-    const ehMenor = /^m(?!aj)/.test(qualidade) || /^min/.test(qualidade);
-    matches.push(normalizarAcorde(raiz) + (ehMenor ? 'm' : ''));
+  // Separadores reais de cifra: espaço, quebra, barra de compasso e hífen
+  // entre acordes (C-G, Am-F) — sem partir alterações como C(5-).
+  String(text || '').split(/[\s|]+/).forEach(function(token) {
+    token.split(/(?<=[A-Za-z0-9°])-(?=[A-Ga-g][#b]?(?:m|dim|sus|\d|$|[-|]))/).forEach(function(parte) {
+      const canonico = _acordeCanonico(parte);
+      if (canonico) matches.push(canonico);
+    });
   });
   return matches;
 }
 
-// ── Detecção de tonalidade — algoritmo clínico ─────────────────────────────
-function detectarTonalidade(acordes) {
-  if (!acordes.length) return null;
+function _campoCanonico(idxTon, menor) {
+  const steps = menor ? MINOR_SCALE_STEPS : MAJOR_SCALE_STEPS;
+  const quals = menor ? MINOR_QUALITIES : MAJOR_QUALITIES;
+  return steps.map((s, j) => notesArr[(idxTon + s) % 12] +
+    (quals[j] === 'm7b5' ? 'dim' : quals[j]));
+}
 
-  // Conta frequência de cada acorde (acordes que aparecem mais pesam mais)
+// Detecção de tonalidade com confiança: devolve null sem evidência suficiente.
+function detectarTonalidade(acordesBrutos) {
+  const acordes = (acordesBrutos || []).map(_acordeCanonico).filter(Boolean);
+  if (acordes.length < 2) return null;
+
   const freq = {};
   acordes.forEach(a => { freq[a] = (freq[a] || 0) + 1; });
   const unicos = Object.keys(freq);
@@ -15236,179 +15278,224 @@ function detectarTonalidade(acordes) {
 
   for (let i = 0; i < 12; i++) {
     const t = notesArr[i];
-
-    for (const [sufixo, steps, quals] of [
-      ['',  MAJOR_SCALE_STEPS, MAJOR_QUALITIES],
-      ['m', MINOR_SCALE_STEPS, MINOR_QUALITIES],
-    ]) {
-      const campo = steps.map((s,j) => notesArr[(i+s)%12] + quals[j]);
+    for (const menor of [false, true]) {
+      const campo = _campoCanonico(i, menor);
       const campoSet = new Set(campo);
-      const chave = t + sufixo;
+      // v menor também é aceito como diatônico no menor (forma natural)
+      if (menor) campoSet.add(notesArr[(i + 7) % 12] + 'm');
+      const tonica = t + (menor ? 'm' : '');
 
-      // Pontuação base: soma freq de cada acorde diatônico
       let pts = 0;
-      unicos.forEach(a => {
-        if (campoSet.has(a)) pts += freq[a];
-      });
-
-      // Normaliza pela quantidade total de acordes (0 a 1)
-      let score = pts / total;
-
-      // Bônus forte: tônica aparece na música
-      if (freq[t + sufixo]) score += 0.4;
-
-      // Bônus: dominante (V maior) aparece — forte indicador tonal
-      const dominante = campo[4]; // grau V
-      if (freq[dominante]) score += 0.25;
-
-      // Bônus: primeiro acorde da música coincide com a tônica
-      if (acordes[0] === t + sufixo) score += 0.2;
-
-      // Penalidade: acordes fora do campo (cromatismo/modulação)
-      const foraCount = unicos.filter(a => !campoSet.has(a)).reduce((s,a) => s + freq[a], 0);
-      score -= (foraCount / total) * 0.3;
+      unicos.forEach(a => { if (campoSet.has(a)) pts += freq[a]; });
+      const ratio = pts / total;
+      let score = ratio;
+      if (freq[tonica]) score += 0.4;
+      if (freq[campo[4]]) score += 0.25;              // dominante maior
+      if (acordes[0] === tonica) score += 0.2;
+      const fora = unicos.filter(a => !campoSet.has(a))
+        .reduce((s, a) => s + freq[a], 0);
+      score -= (fora / total) * 0.3;
 
       if (score > melhorPts) {
         melhorPts = score;
-        melhor = { tonica: t, menor: sufixo === 'm' };
+        melhor = { tonica: t, menor, ratio,
+          rotulo: _rotuloTom(t, menor) };
       }
     }
   }
 
-  return melhorPts > 0 ? melhor : null;
+  // Confiança mínima: maioria dos acordes dentro do campo
+  if (!melhor || melhor.ratio < 0.6) return null;
+  return melhor;
 }
 
-// Converte nota interna (C#) para exibição amigável
-// Tonalidades menores e com bemóis usam bemóis; demais usam sustenidos
-function notaParaExibicao(nota, usarBemol) {
-  if (usarBemol && SHARP_TO_FLAT[nota]) return SHARP_TO_FLAT[nota];
-  return nota;
+function _usarBemol(tonica, menor) {
+  return (menor ? _BEMOL_MENOR : _BEMOL_MAIOR).includes(tonica);
+}
+function _rotuloTom(tonica, menor) {
+  const nome = _usarBemol(tonica, menor) && SHARP_TO_FLAT[tonica]
+    ? SHARP_TO_FLAT[tonica] : tonica;
+  return nome + (menor ? 'm' : '');
 }
 
-// Tonalidades que preferem bemóis na exibição
-const TONALIDADES_BEMOL = ['F','Bb','Eb','Ab','Db','Gb','Dm','Gm','Cm','Fm','Bbm','Ebm'];
-
-// Gera os 7 acordes do campo harmônico
+// Gera os 7 acordes do campo harmônico com grafia correta da tonalidade
 function gerarCampoHarmonico(tonica, menor) {
   const steps   = menor ? MINOR_SCALE_STEPS : MAJOR_SCALE_STEPS;
   const quals   = menor ? MINOR_QUALITIES   : MAJOR_QUALITIES;
   const degrees = menor ? MINOR_DEGREES     : DEGREES;
   const idxTon  = notesArr.indexOf(tonica);
-  const tonicaLabel = tonica + (menor ? 'm' : '');
-  const usarBemol = TONALIDADES_BEMOL.includes(tonicaLabel);
+  const usarBemol = _usarBemol(tonica, menor);
+  // Graus principais (mais prováveis no louvor) ganham destaque
+  const principais = menor ? [0, 3, 4, 5] : [0, 3, 4, 5];
 
   return steps.map((s, i) => {
     const notaBase = notesArr[(idxTon + s) % 12];
-    const notaExib = notaParaExibicao(notaBase, usarBemol);
+    const notaExib = usarBemol && SHARP_TO_FLAT[notaBase]
+      ? SHARP_TO_FLAT[notaBase] : notaBase;
     return {
-      nome:  notaExib + quals[i],
-      grau:  degrees[i]
+      nome: notaExib + quals[i],
+      grau: degrees[i],
+      provavel: principais.includes(i)
     };
   });
 }
 
+// Inversões úteis para linha de baixo (descida/passagem), sem poluir:
+// maior: I/3, I/5, vi/V, IV/V (C/E, C/G, Am/G, F/G)
+// menor: i/3, i/5, VI/3, iv/V (Am/C, Am/E, F/A, Dm/A)
+function gerarInversoes(tonica, menor) {
+  const campo = gerarCampoHarmonico(tonica, menor);
+  const idxTon = notesArr.indexOf(tonica);
+  const usarBemol = _usarBemol(tonica, menor);
+  const baixo = (semitons) => {
+    const n = notesArr[(idxTon + semitons) % 12];
+    return usarBemol && SHARP_TO_FLAT[n] ? SHARP_TO_FLAT[n] : n;
+  };
+  const defs = menor
+    ? [[0, 3, 'i/3'], [0, 7, 'i/5'], [5, 0, 'VI/3'], [3, 0, 'iv/V']]
+    : [[0, 4, 'I/3'], [0, 7, 'I/5'], [5, 7, 'vi/V'], [3, 7, 'IV/V']];
+  return defs.map(([grauIdx, semiBaixo, rotulo]) => ({
+    nome: campo[grauIdx].nome + '/' + baixo(semiBaixo),
+    grau: rotulo,
+    provavel: false
+  }));
+}
+
+function _harmonicPosicionar() {
+  const popup = document.getElementById('harmonic-popup');
+  if (!popup || !activeTextarea || !popup.classList.contains('visible')) return;
+  if (!activeTextarea.isConnected) { fecharHarmonic(); return; }
+  const refEl = activeTextarea.closest('.song-part') || activeTextarea;
+  const rect = refEl.getBoundingClientRect();
+  const popupH = popup.offsetHeight || 190;
+  const popupW = popup.offsetWidth || 320;
+  const margin = 8;
+  const visH = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+  if (rect.bottom < 0 || rect.top > visH) { fecharHarmonic(); return; }
+
+  let top = rect.top - popupH - margin;
+  if (top < 60) {
+    const abaixo = rect.bottom + margin;
+    top = (abaixo + popupH < visH - margin) ? abaixo : Math.max(60, top);
+  }
+  top = Math.max(60, Math.min(top, visH - popupH - margin));
+  let left = rect.left;
+  if (left + popupW > window.innerWidth - 10) left = window.innerWidth - popupW - 10;
+  popup.style.top = top + 'px';
+  popup.style.left = Math.max(10, left) + 'px';
+}
+
+let _harmonicReposAgendado = false;
+function _harmonicReposicionar() {
+  if (_harmonicReposAgendado) return;
+  _harmonicReposAgendado = true;
+  requestAnimationFrame(() => { _harmonicReposAgendado = false; _harmonicPosicionar(); });
+}
+
 // Mostra o popup junto ao textarea ativo
 function mostrarHarmonic(textarea, acordes) {
+  if (document.body.classList.contains('performance-mode') || isViewer) {
+    fecharHarmonic(); return;
+  }
   const tonalidade = detectarTonalidade(acordes);
   if (!tonalidade) { fecharHarmonic(); return; }
 
   const campo = gerarCampoHarmonico(tonalidade.tonica, tonalidade.menor);
+  const usados = new Set(acordes.map(_acordeCanonico).filter(Boolean));
   const popup = document.getElementById('harmonic-popup');
   const grid  = document.getElementById('hp-grid');
   const label = document.getElementById('hp-key-label');
 
-  label.innerText = 'Tom: ' + tonalidade.tonica + (tonalidade.menor ? 'm' : '');
-  grid.innerHTML = campo.map(c => `
-    <div class="hp-chord diatonic" onclick="inserirAcorde('${c.nome}', event)">
-      <span class="hp-chord-name">${c.nome}</span>
-      <span class="hp-chord-degree">${c.grau}</span>
-    </div>`).join('');
+  label.innerText = 'Tom: ' + tonalidade.rotulo;
+  grid.innerHTML = campo.map(c => {
+    const usado = usados.has(_acordeCanonico(c.nome));
+    return '<button type="button" class="hp-chord' +
+      (c.provavel ? ' provavel' : '') + (usado ? ' usado' : '') + '"' +
+      ' aria-label="Inserir acorde ' + c.nome + ', grau ' + c.grau + '"' +
+      ' onclick="inserirAcorde(\'' + c.nome + '\', event)">' +
+      '<span class="hp-chord-name">' + c.nome + '</span>' +
+      '<span class="hp-chord-degree">' + c.grau + '</span></button>';
+  }).join('');
 
-  popup.classList.add('visible');
+  const gridInv = document.getElementById('hp-grid-inv');
+  if (gridInv) {
+    gridInv.innerHTML = gerarInversoes(tonalidade.tonica, tonalidade.menor).map(c =>
+      '<button type="button" class="hp-chord"' +
+      ' aria-label="Inserir inversão ' + c.nome + ', grau ' + c.grau + '"' +
+      ' onclick="inserirAcorde(\'' + c.nome + '\', event)">' +
+      '<span class="hp-chord-name">' + c.nome + '</span>' +
+      '<span class="hp-chord-degree">' + c.grau + '</span></button>').join('');
+  }
+
   activeTextarea = textarea;
-
-  const posicionarPopup = function() {
-    // Usa a seção pai (.song-part) como referência — mais estável que o textarea
-    var refEl = textarea.closest('.song-part') || textarea;
-    const rect    = refEl.getBoundingClientRect();
-    const popupH  = popup.offsetHeight || 170;
-    const popupW  = popup.offsetWidth  || 280;
-    const margin  = 8;
-    const visH    = window.innerHeight; // já considera teclado no iOS
-
-    // Sempre tenta acima da seção
-    var top = rect.top - popupH - margin;
-
-    // Se não couber acima (muito perto do topo), coloca abaixo mas só se houver espaço
-    if (top < 60) {
-      var topAbaixo = rect.bottom + margin;
-      // Só vai abaixo se houver espaço suficiente antes do teclado
-      if (topAbaixo + popupH < visH * 0.6) {
-        top = topAbaixo;
-      } else {
-        // Não cabe nem acima nem abaixo — ancora no topo seguro
-        top = Math.max(60, rect.top - popupH - margin);
-      }
-    }
-
-    // Garante limites verticais
-    top = Math.max(60, Math.min(top, visH - popupH - margin));
-
-    // Posição horizontal — alinha com a seção
-    var left = rect.left;
-    if (left + popupW > window.innerWidth - 10) left = window.innerWidth - popupW - 10;
-    left = Math.max(10, left);
-
-    popup.style.top  = top + 'px';
-    popup.style.left = left + 'px';
-  };
-
-  posicionarPopup();
-  requestAnimationFrame(posicionarPopup);
+  popup.classList.add('visible');
+  _harmonicPosicionar();
+  requestAnimationFrame(_harmonicPosicionar);
 }
 
-function fecharHarmonic() {
-  document.getElementById('harmonic-popup').classList.remove('visible');
+// manual=true (X): silencia nesta seção/música até trocar de seção ou música
+function fecharHarmonic(manual) {
+  clearTimeout(harmonicDebounce);
+  harmonicGeracao++;
+  const popup = document.getElementById('harmonic-popup');
+  if (popup) popup.classList.remove('visible');
+  if (manual && activeTextarea) {
+    harmonicSilencio = { ta: activeTextarea, musica: currentSongIndex };
+  }
   activeTextarea = null;
 }
 
-// Insere o acorde clicado no final da linha atual do textarea
+// Insere o acorde sem partir acorde existente, respeitando a seleção,
+// e marca a alteração para salvar/sincronizar.
 function inserirAcorde(acorde, e) {
-  e.stopPropagation();
+  if (e) e.stopPropagation();
   if (!activeTextarea) return;
   const ta = activeTextarea;
-  const pos = ta.selectionStart;
+  let ini = ta.selectionStart, fim = ta.selectionEnd;
   const val = ta.value;
-  const before = val.substring(0, pos);
-  const after  = val.substring(pos);
-  const sep = before.length && !before.endsWith(' ') && !before.endsWith('\n') ? ' ' : '';
-  ta.value = before + sep + acorde + ' ' + after;
+  if (ini === fim) {
+    // Cursor no meio de um acorde: insere depois dele, nunca no meio
+    while (fim < val.length && !/[\s|]/.test(val[fim])) fim++;
+    ini = fim;
+  }
+  const before = val.substring(0, ini);
+  const after = val.substring(fim);
+  const sepAntes = before.length && !/[\s|]$/.test(before) ? ' ' : '';
+  const jaTemEspaco = /^ /.test(after);
+  const sepDepois = jaTemEspaco ? '' : ' ';
+  ta.value = before + sepAntes + acorde + sepDepois + after;
   ta.style.height = ''; ta.style.height = ta.scrollHeight + 'px';
+  _markDirty();
   ta.focus();
-  const newPos = before.length + sep.length + acorde.length + 1;
-  ta.setSelectionRange(newPos, newPos);
-  broadcastEstado();
+  const pos = before.length + sepAntes.length + acorde.length + 1;
+  ta.setSelectionRange(pos, pos);
+  onChordInput(ta); // sincroniza a sala e atualiza as sugestões
 }
 
 // Fecha popup ao clicar fora
 document.addEventListener('click', e => {
   const popup = document.getElementById('harmonic-popup');
+  if (!popup || !popup.classList.contains('visible')) return;
   if (!popup.contains(e.target) && !e.target.classList.contains('chord-area')) {
     fecharHarmonic();
   }
 });
 
-// Fecha ao deslizar o dedo (touchmove) — só corre quando o popup harmônico está aberto
-document.addEventListener('touchmove', function(e) {
-  var popup = document.getElementById('harmonic-popup');
-  if (!popup || popup.style.display === 'none' || !popup.classList.contains('show')) return;
-  if (e.target.closest('#harmonic-popup, .chord-area')) return;
-  fecharHarmonic();
-}, { passive: true });
+// Rolagem/teclado: reposiciona junto da seção (fecha se ela sair da tela)
+window.addEventListener('scroll', _harmonicReposicionar, { passive: true, capture: true });
+window.addEventListener('resize', _harmonicReposicionar, { passive: true });
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', _harmonicReposicionar);
+}
 
-// Fecha ao mudar de seção (foco em outro campo)
+// Trocar de seção encerra o silêncio do X e fecha o popup da seção antiga
 document.addEventListener('focusin', e => {
-  if (!e.target.classList.contains('chord-area')) fecharHarmonic();
+  if (!e.target.classList || !e.target.classList.contains('chord-area')) {
+    fecharHarmonic();
+    return;
+  }
+  if (harmonicSilencio && harmonicSilencio.ta !== e.target) harmonicSilencio = null;
+  if (activeTextarea && activeTextarea !== e.target) fecharHarmonic();
 });
 
 // ─── FONTE POR MÚSICA (MODO SHOW) ────────────────────────────────────────────
@@ -15916,18 +16003,34 @@ function onChordInput(ta) {
   ta.style.height = ''; ta.style.height = ta.scrollHeight + 'px';
   broadcastEstado();
 
-  // Detecção com debounce de 600ms
   clearTimeout(harmonicDebounce);
+  const geracao = ++harmonicGeracao;
+
+  // Fechou no X: não reabre nesta seção/música
+  if (harmonicSilencio && harmonicSilencio.ta === ta &&
+      harmonicSilencio.musica === currentSongIndex) return;
+  if (document.body.classList.contains('performance-mode') || isViewer) return;
+
+  // Só sugere com acorde completo: separador (espaço/quebra/|) antes do
+  // cursor — nada de popup no meio de digitar F# a caminho de F#m.
+  const antesCursor = ta.value.substring(0, ta.selectionStart);
+  if (!/[\s|]$/.test(antesCursor)) return;
+
   harmonicDebounce = setTimeout(() => {
-    // Reúne todos os acordes de todos os campos
-    const todosAcordes = Array.from(document.querySelectorAll('.chord-area'))
+    if (geracao !== harmonicGeracao || !ta.isConnected ||
+        document.activeElement !== ta) return;
+    // Seção atual pesa o dobro; seções antigas não dominam a detecção
+    const daSecao = extrairAcordes(ta.value);
+    const outras = Array.from(document.querySelectorAll('.chord-area'))
+      .filter(a => a !== ta)
       .flatMap(a => extrairAcordes(a.value));
-    if (todosAcordes.length >= 2) {
+    const todosAcordes = daSecao.concat(daSecao, outras);
+    if (daSecao.length >= 2 || todosAcordes.length >= 4) {
       mostrarHarmonic(ta, todosAcordes);
     } else {
       fecharHarmonic();
     }
-  }, 600);
+  }, 450);
 }
 
 // ─── TRANSPOSIÇÃO ─────────────────────────────────────────────────────────
@@ -20236,8 +20339,8 @@ function ehAcorde(tk) {
   const t = String(tk || '').trim().replace(/^\*\*|\*\*$/g, '');
   if (!t || t.length > 22) return false;
   // Extensões, alterações, acordes suspensos e inversões.
-  // Exemplos: F7M(2)/C, F#m7(11)/C#, D6(9), G7M, C/E.
-  return /^[A-G][#b]?(?:(?:m(?:aj)?|min|M(?:aj)?|dim|aug)?(?:7|9|11|13|6|5|4|2)M?|7sus[24]?|m7b5|sus[24]?|dim7?|°7?|\+|add(?:2|4|6|9|11|13)?|6(?:\/9)?|[2-7]|(?:maj|min)?(?:7|9|11|13))?(?:[#b](?:5|6|9|11|13))*(?:\((?:5-|[#b]?(?:2|4|5|6|9|11|13))(?:\/[#b]?(?:5|6|9|11|13))?\))?(?:\/[A-G][#b]?)?$/.test(t);
+  // Exemplos: Am, F#m, F7M(2)/C, F#m7(11)/C#, D6(9), G7M, C/E.
+  return /^[A-G][#b]?(?:(?:m(?:aj)?|min|M(?:aj)?|dim|aug)(?:(?:7|9|11|13|6|5|4|2)M?)?|(?:7|9|11|13|6|5|4|2)M?|7sus[24]?|m7b5|sus[24]?|dim7?|°7?|\+|add(?:2|4|6|9|11|13)?|6(?:\/9)?|[2-7]|(?:maj|min)?(?:7|9|11|13))?(?:[#b](?:5|6|9|11|13))*(?:\((?:5-|[#b]?(?:2|4|5|6|9|11|13))(?:\/[#b]?(?:5|6|9|11|13))?\))?(?:\/[A-G][#b]?)?$/.test(t);
 }
 
 const CORDAS_GUITARRA = new Set(['E','A','D','G','B']);
@@ -20494,7 +20597,7 @@ function aplicarCifra() {
   const tonalidade = detectarTonalidade(todosAcordes.map(normalizarAcorde));
   const badge = document.getElementById('tom-original-badge');
   const valEl = document.getElementById('tom-original-val');
-  const tomOriginal = cifraMetadados.tom || (tonalidade ? tonalidade.tonica + (tonalidade.menor ? 'm' : '') : null);
+  const tomOriginal = cifraMetadados.tom || (tonalidade ? tonalidade.rotulo : null);
   if (tomOriginal) {
     valEl.innerText = tomOriginal;
     badge.style.display = 'flex';
