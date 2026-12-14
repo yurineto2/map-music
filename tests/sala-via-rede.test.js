@@ -1,0 +1,121 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+
+// Extrai e executa só as funções puras da sala via rede (sem DOM).
+const inicio = html.indexOf('// [rede-puro-inicio]');
+const fim = html.indexOf('// [rede-puro-fim]');
+assert.ok(inicio > 0 && fim > inicio, 'marcadores das funções puras');
+const ctx = { TextEncoder, TextDecoder, btoa, atob, console };
+vm.createContext(ctx);
+vm.runInContext(html.slice(inicio, fim), ctx);
+
+const SDP_EXEMPLO = [
+  'v=0',
+  'o=- 123456 2 IN IP4 127.0.0.1',
+  's=-',
+  't=0 0',
+  'a=group:BUNDLE 0',
+  'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+  'c=IN IP4 0.0.0.0',
+  'a=ice-ufrag:AbC1',
+  'a=ice-pwd:senhaIceCom22CaracteresOk',
+  'a=ice-options:trickle',
+  'a=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99',
+  'a=setup:actpass',
+  'a=mid:0',
+  'a=sctp-port:5000',
+  'a=candidate:1 1 udp 2113937151 192.168.0.10 54321 typ host generation 0 network-id 1',
+  'a=candidate:2 1 udp 2113937151 fe80::1 54322 typ host generation 0 network-id 2',
+  'a=candidate:3 1 udp 1677729535 203.0.113.9 60000 typ srflx raddr 192.168.0.10 rport 54321 generation 0',
+  'a=end-of-candidates',
+  ''
+].join('\r\n');
+
+test('código de apresentação guarda só candidatos locais e volta íntegro', () => {
+  const codigo = ctx._redeCodificarSinal('convite', 'Neto', SDP_EXEMPLO);
+  assert.match(codigo, /^MMREDE1\.[A-Za-z0-9\-_]+$/);
+  assert.ok(codigo.length < 900, 'código curto o bastante para QR: ' + codigo.length);
+  const dados = ctx._redeDecodificarSinal('  ' + codigo + '\n');
+  assert.equal(dados.t, 'convite');
+  assert.equal(dados.nome, 'Neto');
+  assert.equal(dados.ufrag, 'AbC1');
+  assert.equal(dados.cands.length, 2, 'srflx (internet) fica fora');
+  assert.ok(dados.cands.every(c => / typ host/.test(c)));
+});
+
+test('SDP reconstruído tem o essencial para o DataChannel', () => {
+  const dados = ctx._redeDecodificarSinal(ctx._redeCodificarSinal('resposta', 'Músico', SDP_EXEMPLO));
+  const sdp = ctx._redeMontarSdp(dados, 'resposta');
+  assert.match(sdp, /m=application 9 UDP\/DTLS\/SCTP webrtc-datachannel/);
+  assert.match(sdp, /a=ice-ufrag:AbC1/);
+  assert.match(sdp, /a=fingerprint:sha-256 AA:BB/);
+  assert.match(sdp, /a=setup:active/);
+  assert.match(sdp, /a=candidate:1 1 udp .* typ host/);
+  assert.match(ctx._redeMontarSdp(dados, 'convite'), /a=setup:actpass/);
+});
+
+test('código inválido ou trocado é recusado com mensagem clara', () => {
+  assert.throws(() => ctx._redeDecodificarSinal('qualquer coisa'), /não reconhecido/);
+  assert.throws(() => ctx._redeDecodificarSinal('MMREDE1.%%%'), /não reconhecido|inválido/);
+  const semRede = ctx._redeCodificarSinal('convite', 'X',
+    SDP_EXEMPLO.replace(/a=candidate:.*\r\n/g, ''));
+  assert.throws(() => ctx._redeDecodificarSinal(semRede), /incompleto/);
+});
+
+test('mensagem grande é fragmentada e remonta sem perder nada', () => {
+  const grande = JSON.stringify({ tipo: 'estado', texto: 'á'.repeat(40000) });
+  const partes = ctx._redeFragmentar(grande);
+  assert.ok(partes.length > 1);
+  const caixa = {};
+  partes.forEach(p => { const m = JSON.parse(p); caixa[m.parte] = m.dados; });
+  const remontado = Object.keys(caixa).sort((a, b) => a - b).map(k => caixa[k]).join('');
+  assert.equal(remontado, grande);
+  assert.equal(ctx._redeFragmentar('{"tipo":"ping"}').join(''), '{"tipo":"ping"}');
+});
+
+test('UI oferece Via Firebase | Via rede e fluxo guiado em pt-BR', () => {
+  assert.match(html, /id="sala-modo-firebase"[^>]*onclick="definirTransporteSala\('firebase'\)"/);
+  assert.match(html, /id="sala-modo-rede"[^>]*onclick="definirTransporteSala\('rede'\)"/);
+  assert.match(html, /Via rede \(Wi-Fi\)/);
+  assert.match(html, /id="tab-rede-host"/);
+  assert.match(html, /id="tab-rede-entrar"/);
+  assert.match(html, /onclick="redeGerarConvite\(\)"/);
+  assert.match(html, /onclick="redeAceitarResposta\(\)"/);
+  assert.match(html, /onclick="redeGerarResposta\(\)"/);
+  assert.match(html, /mesmo Wi-Fi/);
+});
+
+test('transporte via rede é direto, sem STUN e sem gravar no Firestore', () => {
+  assert.match(html, /new RTCPeerConnection\(\{ iceServers: \[\] \}\)/);
+  assert.doesNotMatch(html, /['"]stun:|['"]turn:/i);
+  assert.match(html, /createDataChannel\('map-music-sala'/);
+  const broadcast = html.slice(html.indexOf('function _broadcastEstadoAgora()'));
+  const trecho = broadcast.slice(0, 1600);
+  assert.ok(trecho.indexOf("_salaTransporte === 'rede'") < trecho.indexOf('atualizarEstadoSala'),
+    'via rede desvia antes do Firestore');
+  assert.match(trecho, /_redeBroadcast\(estado\)/);
+});
+
+test('estado e avisos reutilizam o mesmo payload da sala Firebase', () => {
+  assert.match(html, /function _redeBroadcast\(estado\)/);
+  assert.match(html, /\{ tipo: 'estado', estado: estado \}/);
+  assert.match(html, /aplicarEstado\(msg\.estado\)/);
+  assert.match(html, /_mostrarAvisoBanner\(msg\.aviso\.nome/);
+  assert.match(html, /\{ tipo: 'presenca', total:/);
+  assert.match(html, /\{ tipo: 'encerrada' \}/);
+});
+
+test('sala Firebase e convites de amigos ficam intactos', () => {
+  assert.match(html, /async function criarSala\(\)/);
+  assert.match(html, /async function entrarNaSala\(\)/);
+  assert.match(html, /async function convidarAmigo\(nome, amigoUid\)/);
+  assert.match(html, /_salaTransporte !== 'rede'\)\n      \? `<button class="amigo-btn amigo-btn-convidar"/);
+  assert.match(html, /Sala via rede: convide pelo código\/QR/);
+});
