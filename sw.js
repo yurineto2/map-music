@@ -6,7 +6,7 @@
  * reserva offline e nunca prende o usuário numa versão antiga.
  * Dados e APIs do Firebase não passam por aqui (só GET da mesma origem).
  */
-const CACHE_NAME = 'map-music-shell-v3';
+const CACHE_NAME = 'map-music-shell-v4';
 const RUNTIME_CACHE = 'map-music-runtime-v1';
 // Rede lenta (igreja/palco) não pode prender a abertura: passado o prazo,
 // serve o shell em cache e atualiza em segundo plano.
@@ -59,7 +59,7 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(isCdnLib ? RUNTIME_CACHE : CACHE_NAME);
     const cacheKey = isNavigation ? APP_SHELL : request;
-    const network = fetch(request).then(async (fresh) => {
+    const network = fetch(request, isNavigation ? { cache: 'no-store' } : undefined).then(async (fresh) => {
       if (fresh && (fresh.ok || fresh.type === 'opaque')) {
         try { await cache.put(cacheKey, fresh.clone()); } catch (_) {}
       }
