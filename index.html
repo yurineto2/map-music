@@ -2757,26 +2757,48 @@ function _encerrarSessaoDefinitiva(mensagem) {
   location.reload();
 }
 
-// Aviso discreto de modo offline + reconfirmação automática em segundo plano.
+// Selo discreto de estado de conexão no topo do app + reconfirmação
+// automática em segundo plano. Substitui o banner inferior que cobria
+// cifras e botões (Salvar Música / Modo Show). No modo show o cabeçalho
+// inteiro some, então o selo também não atrapalha a leitura da cifra.
 var _offlineRetryTimer = null;
-function _mostrarAvisoOffline(erro) {
-  var existente = document.getElementById('mm-offline-aviso');
-  if (existente) {
-    if (_ehCotaEsgotada(erro)) existente.textContent = 'Servidor no limite diário — usando dados salvos neste aparelho';
-    return;
+var _estadoConexao = null; // null | 'offline' | 'cota'
+var _estadoSyncSelo = null; // null | 'pendente' | 'sincronizando' | 'sincronizado'
+var _seloOkTimer = null;
+function _atualizarSeloConexao() {
+  var selo = document.getElementById('mm-conexao-selo');
+  if (!selo) {
+    // Cabeçalho ainda não existe no DOM: cria o selo e encaixa quando der.
+    selo = document.createElement('span');
+    selo.id = 'mm-conexao-selo';
+    selo.setAttribute('role', 'status');
+    selo.setAttribute('aria-live', 'polite');
+    var acoes = document.querySelector('.app-header .header-actions');
+    if (acoes) acoes.insertBefore(selo, acoes.firstChild);
+    else if (document.body) document.body.appendChild(selo);
+    else return;
   }
-  var aviso = document.createElement('div');
-  aviso.id = 'mm-offline-aviso';
-  aviso.setAttribute('role', 'status');
-  aviso.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom, 0px));z-index:99999990;max-width:calc(100vw - 32px);padding:9px 16px;border-radius:999px;border:1px solid rgba(142,170,157,.35);background:rgba(8,13,18,.92);color:#b9cdc2;font:700 11px Arial,sans-serif;letter-spacing:.04em;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.45);pointer-events:none;';
-  aviso.textContent = _ehCotaEsgotada(erro)
+  var texto = '', classe = '';
+  if (_estadoConexao === 'cota') texto = 'LIMITE DIÁRIO';
+  else if (_estadoConexao === 'offline') texto = 'MODO OFF-LINE';
+  else if (_estadoSyncSelo === 'sincronizando') { texto = 'SINCRONIZANDO…'; classe = 'estado-sync'; }
+  else if (_estadoSyncSelo === 'pendente') texto = 'MODO OFF-LINE';
+  else if (_estadoSyncSelo === 'sincronizado') { texto = 'SINCRONIZADO'; classe = 'estado-ok'; }
+  selo.textContent = texto;
+  selo.className = texto ? ('visivel' + (classe ? ' ' + classe : '')) : '';
+  selo.title = _estadoConexao === 'cota'
     ? 'Servidor no limite diário — usando dados salvos neste aparelho'
-    : 'Sem conexão — usando dados salvos neste aparelho';
-  document.body.appendChild(aviso);
+    : (_estadoConexao === 'offline' || _estadoSyncSelo === 'pendente')
+      ? 'Sem conexão — usando dados salvos neste aparelho'
+      : '';
+}
+function _mostrarAvisoOffline(erro) {
+  _estadoConexao = _ehCotaEsgotada(erro) ? 'cota' : 'offline';
+  _atualizarSeloConexao();
 }
 function _ocultarAvisoOffline() {
-  var aviso = document.getElementById('mm-offline-aviso');
-  if (aviso) aviso.remove();
+  _estadoConexao = null;
+  _atualizarSeloConexao();
   if (_offlineRetryTimer) { clearTimeout(_offlineRetryTimer); _offlineRetryTimer = null; }
 }
 function _agendarReconfirmacaoAcesso(erro) {
@@ -2790,7 +2812,7 @@ function _agendarReconfirmacaoAcesso(erro) {
   }, atraso);
 }
 window.addEventListener('online', function() {
-  if (document.getElementById('mm-offline-aviso') &&
+  if (_estadoConexao &&
       typeof window._reconfirmarAcesso === 'function') window._reconfirmarAcesso();
 });
 
@@ -4898,6 +4920,30 @@ body { font-family: -apple-system, 'Inter', BlinkMacSystemFont, 'Segoe UI', sans
 }
 .app-header .menu-container > .menu-btn { width:40px; padding:6px; }
 #menu-item-admin { color:#24c58b; }
+/* Selo discreto de estado de conexão no topo (substitui o banner inferior
+   que cobria cifras e botões). Some no modo show junto com o cabeçalho. */
+#mm-conexao-selo {
+  display:none; align-items:center; gap:6px; flex:0 0 auto;
+  padding:5px 10px; border-radius:999px; pointer-events:none;
+  border:1px solid rgba(142,170,157,.45); background:rgba(8,13,18,.85);
+  color:#cfe3d8; font:800 9px/1 Arial,sans-serif; letter-spacing:.14em;
+  text-transform:uppercase; white-space:nowrap;
+}
+#mm-conexao-selo.visivel { display:inline-flex; }
+#mm-conexao-selo::before {
+  content:''; width:6px; height:6px; border-radius:50%;
+  background:#f5b544; flex:0 0 auto;
+}
+#mm-conexao-selo.estado-sync::before { background:#38bdf8; animation:pulse 1.2s infinite; }
+#mm-conexao-selo.estado-ok::before { background:#2ee6a8; }
+body.theme-light #mm-conexao-selo { background:rgba(240,248,244,.92); color:#14532d; border-color:rgba(20,83,45,.35); }
+@media (max-width:640px) {
+  #mm-conexao-selo { padding:4px 8px; font-size:8px; letter-spacing:.1em; }
+}
+@media (max-width:380px) {
+  /* Telas muito estreitas: selo só com o ponto e texto curto, sem empurrar ações. */
+  #mm-conexao-selo { padding:4px 7px; }
+}
 #menu-item-admin svg { color:#24c58b; }
 @media (max-width:640px) {
   .app-header .header-actions { gap:7px !important; }
@@ -9407,6 +9453,7 @@ body.theme-light .chdict-section-label,body.theme-light .chdict-voicing-sub,body
       <button id="admin-tab-painel" style="display:none;"></button>
     </div>
     <div class="header-actions" style="display:flex; align-items:center; gap:12px;">
+      <span id="mm-conexao-selo" role="status" aria-live="polite"></span>
       <button id="mm-fullscreen-toggle" type="button" aria-label="Ativar tela cheia" title="Tela cheia">
   <svg id="mm-fullscreen-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M3 16v3a2 2 0 0 0 2 2h3"/>
@@ -17952,19 +17999,27 @@ function _syncPendente() {
 }
 
 function _mostrarAvisoSync(texto) {
-  var aviso = document.getElementById('mm-sync-aviso');
-  if (!aviso) {
-    aviso = document.createElement('div');
-    aviso.id = 'mm-sync-aviso';
-    aviso.setAttribute('role', 'status');
-    aviso.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(58px + env(safe-area-inset-bottom, 0px));z-index:99999990;max-width:calc(100vw - 32px);padding:9px 16px;border-radius:999px;border:1px solid rgba(46,230,168,.4);background:rgba(8,13,18,.92);color:#b9cdc2;font:700 11px Arial,sans-serif;letter-spacing:.04em;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.45);pointer-events:none;';
-    document.body.appendChild(aviso);
-  }
-  aviso.textContent = texto;
+  // Estado persistente mora no selo do topo; nada de banner embaixo
+  // cobrindo cifras e botões.
+  if (_seloOkTimer) { clearTimeout(_seloOkTimer); _seloOkTimer = null; }
+  _estadoSyncSelo = /Sincronizando/.test(String(texto || '')) ? 'sincronizando' : 'pendente';
+  _atualizarSeloConexao();
 }
 function _ocultarAvisoSync() {
-  var aviso = document.getElementById('mm-sync-aviso');
-  if (aviso) aviso.remove();
+  var estavaAtivo = (_estadoSyncSelo === 'sincronizando' || _estadoSyncSelo === 'pendente');
+  _estadoSyncSelo = null;
+  if (estavaAtivo && !_estadoConexao) {
+    // Confirmação breve no selo e some sozinho.
+    _estadoSyncSelo = 'sincronizado';
+    _atualizarSeloConexao();
+    if (_seloOkTimer) clearTimeout(_seloOkTimer);
+    _seloOkTimer = setTimeout(function() {
+      _seloOkTimer = null;
+      if (_estadoSyncSelo === 'sincronizado') { _estadoSyncSelo = null; _atualizarSeloConexao(); }
+    }, 2500);
+    return;
+  }
+  _atualizarSeloConexao();
 }
 
 function _marcarSyncPendente() {
