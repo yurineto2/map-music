@@ -58,9 +58,10 @@ test('reload do service worker nunca derruba sala ativa', () => {
   assert.match(trecho.slice(0, 900), /if \(window\._emSala\) return;/);
 });
 
-test('tela acesa na sala e heartbeat cobrado ao voltar ao app', () => {
-  assert.match(html, /function _redeWakeLock\(ativar\)/);
-  assert.match(html, /_redeWakeLock\(true\);/);
+test('tela acesa com o app aberto e heartbeat cobrado ao voltar ao app', () => {
+  // wake lock é do app aberto (tests/tela-sempre-ligada.test.js), sem função da sala
+  assert.doesNotMatch(html, /_redeWakeLock/);
+  assert.match(html, /function ativarWakeLock\(\)/);
   assert.match(html, /function _redeAoVoltar\(\)/);
   assert.match(html, /addEventListener\('visibilitychange', _redeAoVoltar\)/);
   assert.match(html, /addEventListener\('pageshow', _redeAoVoltar\)/);
