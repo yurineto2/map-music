@@ -6354,6 +6354,56 @@ body.layout-secoes-grade .section-grid {
 body.layout-secoes-grade .song-part { min-width: 0; box-sizing: border-box; --part-pad: 12px; }
 body.performance-mode.layout-secoes-grade .main-layout { padding-left: 4%; padding-right: 4%; }
 
+/* Responsivo por plataforma: celular, tablet (retrato e deitado) e
+   computador. A fonte escolhida pelo usuário é multiplicada por
+   --fonte-escala (aplicada em _aplicarFontePartes/_perfFontAplicar), e as
+   larguras aproveitam a tela — no tablet deitado nada fica pequenininho
+   como no celular. Cascata continua 1 coluna cheia; lado a lado, 2. */
+:root { --fonte-escala: 1; }
+/* Tablet retrato */
+@media (min-width: 641px) and (max-width: 900px) {
+  :root { --fonte-escala: 1.12; }
+  .main-layout { padding-left: 20px; padding-right: 20px; }
+  body.layout-secoes-grade .section-grid { gap: 16px; }
+  body.layout-secoes-grade .song-part { --part-pad: 16px; }
+  body.layout-secoes-cascata .song-part { --part-pad: 18px; }
+  body.performance-mode .main-layout { padding: 100px 5% 150px; }
+  body.performance-mode.layout-secoes-grade .main-layout { padding-left: 3.5%; padding-right: 3.5%; }
+}
+/* Tablet deitado: largura de verdade, fonte proporcional */
+@media (min-width: 901px) and (max-width: 1280px) and (orientation: landscape) {
+  :root { --fonte-escala: 1.22; }
+  .main-layout { max-width: none; padding-left: 24px; padding-right: 24px; }
+  body.layout-secoes-grade .section-grid { gap: 18px; }
+  body.layout-secoes-grade .song-part { --part-pad: 18px; }
+  body.layout-secoes-cascata .song-part { --part-pad: 20px; }
+  body.performance-mode .main-layout { padding: 96px 3% 150px; }
+  body.performance-mode.layout-secoes-grade .main-layout { padding-left: 2.5%; padding-right: 2.5%; }
+}
+/* Tablet retrato grande / janela média */
+@media (min-width: 901px) and (max-width: 1280px) and (orientation: portrait) {
+  :root { --fonte-escala: 1.15; }
+  body.layout-secoes-grade .section-grid { gap: 18px; }
+  body.layout-secoes-grade .song-part { --part-pad: 18px; }
+  body.performance-mode .main-layout { padding: 100px 4% 150px; }
+}
+/* Computador */
+@media (min-width: 1281px) {
+  :root { --fonte-escala: 1.15; }
+  .main-layout { max-width: 1600px; }
+  body.layout-secoes-grade .section-grid { gap: 22px; }
+  body.layout-secoes-grade .song-part { --part-pad: 20px; }
+  body.layout-secoes-cascata .song-part { --part-pad: 22px; }
+  body.performance-mode .main-layout {
+    padding-left: max(4%, calc((100vw - 1600px) / 2));
+    padding-right: max(4%, calc((100vw - 1600px) / 2));
+  }
+  body.performance-mode.layout-secoes-grade .main-layout {
+    padding-left: max(3%, calc((100vw - 1600px) / 2));
+    padding-right: max(3%, calc((100vw - 1600px) / 2));
+  }
+}
+
 /* METRÔNOMO */
 .metronome-card { background: var(--bg-secondary); border-radius: var(--radius-xl); border: 1px solid var(--border-color); padding: 20px; text-align: center; position: sticky; top: 100px; }
 .bpm-val { font-size: 56px; font-weight: 800; color: var(--accent-primary); }
@@ -15339,9 +15389,8 @@ function _perfFontAtual() {
 function _perfFontAplicar(size) {
   var el = document.getElementById('font-parts-css');
   if (!el) { el = document.createElement('style'); el.id = 'font-parts-css'; document.head.appendChild(el); }
-  el.textContent = '.chord-area { font-size: ' + _fontePartes + 'px !important; }'
-    + 'body.performance-mode .chord-area { font-size: ' + size + 'px !important; }'
-    + '@media (max-width:640px) { body.performance-mode .chord-area { font-size: ' + size + 'px !important; } }';
+  el.textContent = '.chord-area { font-size: calc(' + _fontePartes + 'px * var(--fonte-escala, 1)) !important; }'
+    + 'body.performance-mode .chord-area { font-size: calc(' + size + 'px * var(--fonte-escala, 1)) !important; }';
   var lbl = document.getElementById('perf-font-val');
   if (lbl) lbl.textContent = size + 'px';
   var lblShow = document.getElementById('perf-font-val-show');
@@ -15429,8 +15478,8 @@ function _aplicarTituloFonte(size) {
   // títulos em 16px no celular — o A-/A+ mudava o valor, mas não a tela.
   // Ao editar (:focus), mantém no mínimo 16px para o Safari não dar zoom.
   var sel = 'input[type="text"].part-title-input.part-title-input.part-title-input.part-title-input.part-title-input.part-title-input';
-  el.textContent = sel + ' { font-size: ' + size + 'px !important; }'
-    + '@media (max-width: 820px) { ' + sel + ':focus { font-size: max(16px, ' + size + 'px) !important; } }';
+  el.textContent = sel + ' { font-size: calc(' + size + 'px * var(--fonte-escala, 1)) !important; }'
+    + '@media (max-width: 820px) { ' + sel + ':focus { font-size: max(16px, calc(' + size + 'px * var(--fonte-escala, 1))) !important; } }';
 }
 
 function _tituloFontAjustar(delta) {
@@ -15938,6 +15987,14 @@ function alternarLayoutSecoes() {
   _aplicarLayoutSecoes();
 }
 
+// Girar o aparelho / redimensionar a janela muda largura e escala da fonte:
+// recalcula a altura das cifras para nada ficar cortado ou sobrando.
+var _resizeCifraTimer = null;
+window.addEventListener('resize', function() {
+  clearTimeout(_resizeCifraTimer);
+  _resizeCifraTimer = setTimeout(function() { _aplicarLayoutSecoes(); }, 150);
+});
+
 // ─── PAINEL DE ROLAGEM RETRÁTIL (mesmo padrão do afinador: clique abre, clique fecha) ──
 var _tpAberto = false;
 function _tpRender() {
@@ -16345,9 +16402,8 @@ function _aplicarFontePartes(size) {
   var showSize = (currentSongIndex >= 0 && typeof songs !== 'undefined' && songs[currentSongIndex] && songs[currentSongIndex].fonteShow)
     ? songs[currentSongIndex].fonteShow
     : (_fonteShow || parseInt(localStorage.getItem(_FONTE_SHOW_KEY) || '48'));
-  el.textContent = '.chord-area { font-size: ' + size + 'px !important; }'
-    + 'body.performance-mode .chord-area { font-size: ' + showSize + 'px !important; }'
-    + '@media (max-width:640px) { body.performance-mode .chord-area { font-size: ' + showSize + 'px !important; } }';
+  el.textContent = '.chord-area { font-size: calc(' + size + 'px * var(--fonte-escala, 1)) !important; }'
+    + 'body.performance-mode .chord-area { font-size: calc(' + showSize + 'px * var(--fonte-escala, 1)) !important; }';
   var lbl = document.getElementById('perf-font-val');
   if (lbl) lbl.textContent = showSize + 'px';
   // Reajusta alturas de todos os textareas visíveis

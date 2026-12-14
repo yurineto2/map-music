@@ -34,7 +34,7 @@ test('fonte dos títulos vence a regra anti-zoom de 16px no celular', () => {
 });
 
 test('ao editar o título, fonte mínima de 16px evita o zoom do iOS', () => {
-  assert.match(html, /sel \+ ':focus \{ font-size: max\(16px, '/);
+  assert.match(html, /sel \+ ':focus \{ font-size: max\(16px, calc\('/);
 });
 
 test('títulos funcionam nos dois painéis e persistem', () => {
