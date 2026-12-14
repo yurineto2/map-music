@@ -57,10 +57,14 @@ function conferirDigitacao(v, rotulo) {
     if (membros.length < 2) continue;
     const min = Math.min(...membros.map((n) => n.string));
     const max = Math.max(...membros.map((n) => n.string));
-    for (const n of v.notes) {
-      if (n.string > min && n.string < max) {
-        assert.ok(n.fret >= membros[0].fret,
-          `${rotulo}: pestana abafaria corda do meio`);
+    for (let corda = min + 1; corda < max; corda++) {
+      const meio = v.notes.find((n) => n.string === corda);
+      assert.ok(meio, `${rotulo}: pestana cruza corda muda`);
+      assert.ok(meio.fret >= membros[0].fret,
+        `${rotulo}: pestana abafaria corda do meio`);
+      if (meio.fret === membros[0].fret) {
+        assert.equal(meio.finger, membros[0].finger,
+          `${rotulo}: mesma casa com outro dedo dentro da pestana`);
       }
     }
   }
@@ -144,6 +148,68 @@ test('pestana desenhada também em posição calculada', () => {
     new Set(v.notes.filter((n) => n.finger).map((n) => n.finger)).size <
     v.notes.filter((n) => n.finger).length);
   assert.ok(calculada, 'existe calculada com dedo repetido (pestana)');
-  assert.ok(d.svg(calculada).includes('stroke-width="8"'),
-    'linha verde da pestana no SVG da calculada');
+  assert.ok(d.svg(calculada).includes('class="chdict-pestana"'),
+    'barra verde da pestana no SVG da calculada');
+});
+
+test('apresentação não parece 5 dedos: um selo por dedo, pestana é barra única', () => {
+  const { d } = carregar();
+  // Exemplo que parecia 5 dedos: Dó forma tipo A, 5 cordas pressionadas, 2 dedos
+  d.set(0, 'major', 'acordes', null);
+  const galeria = d.findVoicings();
+  const tipoA = galeria.find((v) => v.notes.filter((n) => n.fret > 0).length === 5 &&
+    new Set(v.notes.filter((n) => n.fret > 0).map((n) => n.finger)).size === 2);
+  assert.ok(tipoA, 'posição de 5 cordas e 2 dedos existe');
+  const desenho = d.svg(tipoA);
+  assert.equal((desenho.match(/class="chdict-dedo"/g) || []).length, 2,
+    'só 2 selos de dedo desenhados');
+  assert.equal((desenho.match(/class="chdict-nota"/g) || []).length, 0,
+    'nenhum círculo por corda na pestana');
+  assert.equal((desenho.match(/class="chdict-pestana"/g) || []).length, 2,
+    'duas barras de pestana');
+  // Fá: 6 cordas, 4 dedos, 4 selos
+  d.set(5, 'major', 'acordes', null);
+  const fa = d.findVoicings()[0];
+  assert.equal((d.svg(fa).match(/class="chdict-dedo"/g) || []).length, 4);
+  // Varredura visual amostrada: selos == dedos distintos, sempre <= 4
+  for (const mode of ['acordes', 'triades', 'outros']) {
+    for (const q of Object.keys(d.Q)) {
+      if (!(d.Q[q].m === mode || (d.Q[q].m === 'both' && mode !== 'outros'))) continue;
+      for (let r = 0; r < 12; r++) {
+        d.set(r, q, mode, null);
+        for (const v of d.findVoicings()) {
+          const dedos = new Set(v.notes.filter((n) => n.fret > 0).map((n) => n.finger));
+          const selos = (d.svg(v).match(/class="chdict-dedo"/g) || []).length;
+          assert.equal(selos, dedos.size, `selos ${selos} != dedos ${dedos.size}: ${r} ${q} ${mode}`);
+          assert.ok(selos <= 4, `mais de 4 selos: ${r} ${q} ${mode}`);
+          if (mode === 'acordes') assert.ok(v.notes.length >= 4, `acorde com ${v.notes.length} cordas parece tríade: ${r} ${q}`);
+          if (mode === 'triades') assert.equal(v.notes.length, 3, `tríade com ${v.notes.length} cordas: ${r} ${q}`);
+        }
+      }
+    }
+  }
+});
+
+test('abazinha separa ACORDE de TRÍADE concretamente', () => {
+  const { ctx, d, el } = carregar();
+  assert.ok(html.includes('id="mapa-modo-acorde"') && html.includes('TRÍADE · 3 NOTAS'),
+    'segmento ACORDE/TRÍADE na abazinha');
+  ctx.abrirMapaNota('Am7');
+  assert.equal(d.getMode(), 'acordes');
+  assert.ok(el('mapa-nota-result').innerHTML.includes('ACORDE'));
+  assert.ok(el('mapa-nota-result').innerHTML.includes('USA '), 'contagem de dedos visível');
+  ctx.mapaNotaModo('triades');
+  assert.equal(d.getMode(), 'triades');
+  assert.ok(el('mapa-nota-result').innerHTML.includes('TRÍADE · 3 NOTAS'));
+  assert.ok(el('mapa-modo-triade').classList.contains('active'));
+  ctx.mapaNotaModo('acordes');
+  assert.equal(d.getMode(), 'acordes', 'volta ao acorde original Am7');
+  assert.ok(el('mapa-nota-result').innerHTML.includes('ACORDE'));
+  ctx.fecharMapaNota();
+  assert.equal(d.getMode(), 'acordes');
+  // Diminuta é tríade: ACORDE desabilitado, rótulo concreto
+  ctx.abrirMapaNota('Bdim');
+  assert.equal(d.getMode(), 'triades');
+  assert.equal(el('mapa-modo-acorde').disabled, true);
+  assert.ok(el('mapa-nota-result').innerHTML.includes('TRÍADE · 3 NOTAS'));
 });
