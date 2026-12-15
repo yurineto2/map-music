@@ -52,8 +52,9 @@ test('excluir pede confirmação e oferece desfazer', () => {
   assert.match(html, /btn\.textContent = 'Desfazer'/);
 });
 
-test('ordem persiste na biblioteca/offline e sincroniza a sala; visitante não edita', () => {
-  assert.match(html, /function _partesPersistir\(\) \{[\s\S]*?songs\[currentSongIndex\]\.parts = _partesDaTela\(\);[\s\S]*?updateStorage\(\);[\s\S]*?broadcastEstado\(\);/);
+test('ordem é rascunho até Salvar e sincroniza a sala; visitante não edita', () => {
+  assert.match(html, /function _partesRascunho\(\) \{\s+if \(!isViewer\) _markDirty\(\);\s+broadcastEstado\(\);\s+\}/);
+  assert.doesNotMatch(html, /_partesPersistir/);
   assert.match(html, /if \(!grid \|\| isViewer \|\| _partGesto \|\| _emModoShow\(\)\) return;/);
   assert.match(html, /body\.viewer-mode \.part-opcoes-btn, body\.viewer-mode \.part-acoes \{ display: none !important; \}/);
 });

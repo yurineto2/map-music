@@ -28,7 +28,8 @@ test('título: setas bonitinhas e swipe próxima/anterior no modo editar', () =>
   assert.match(html, /id="cifra-nav-proxima" onclick="navegarMusicaTitulo\(1\)"/);
   assert.match(html, /body\.performance-mode \.cifra-nav-btn, body\.viewer-mode \.cifra-nav-btn \{ display: none; \}/);
   assert.match(html, /function navegarMusicaTitulo\(dir\)/);
-  assert.match(html, /songs\[currentSongIndex\]\.parts = _partesDaTela\(\);/);
+  assert.doesNotMatch(html, /songs\[currentSongIndex\]\.parts = _partesDaTela\(\);/); // swipe não salva sozinho
+  assert.match(html, /Salve a alteração antes de trocar de música/);
   assert.match(html, /navegarSetlist\(dir, \{ editar: true \}\);/);
   const ini = html.indexOf('function _swipeTituloDirecao');
   const fim = html.indexOf('\n(function() {', ini);

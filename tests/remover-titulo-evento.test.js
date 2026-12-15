@@ -29,7 +29,7 @@ test('regra da fonte e título na biblioteca continuam', () => {
   assert.match(html, /<div class="evento-nome">\$\{ev\.nome\}<\/div>/);
   assert.match(html, /document\.getElementById\('evento-detalhe-title'\)\.textContent = ev\.nome;/);
   // vizinhos do painel principal intactos: TOM, + PARTE, cabeçalho com BPM
-  assert.match(html, /onclick="addPart\(\)"[^>]*>\+ PARTE<\/button>/);
+  assert.match(html, /onclick="adicionarParte\(\)"[^>]*>\+ PARTE<\/button>/);
   assert.match(html, /id="cifra-titulo"/);
   assert.match(html, /id="cifra-bpm"/);
 });
