@@ -83,7 +83,7 @@ test('estrutura e caminhos que alimentam o BPM do título', () => {
   // Biblioteca/evento/show do anfitrião: BPM salvo, ou rascunho ainda não salvo
   assert.match(html, /_atualizarCabecalhoCifra\(currentSong \? currentSong\.name : \(_impMeta \? _impMeta\.titulo : ''\), currentSong \? currentSong\.artista : \(_impMeta \? _impMeta\.artista : ''\), _bpmRascunho != null \? _bpmRascunho : \(currentSong \? currentSong\.bpm : \(_impMeta \? _impMeta\.bpm : null\)\), currentSong \? currentSong\.capo : \(_impMeta \? _impMeta\.capotraste : 0\), currentSong \? \(currentSong\.tom \|\| currentSong\.tonalidade\) : \(_impMeta \? _impMeta\.tom : ''\)\)/);
   // Importação: BPM detectado na cifra
-  assert.match(html, /_atualizarCabecalhoCifra\(cifraMetadados\.titulo \|\| '', cifraMetadados\.artista \|\| '', cifraMetadados\.bpm \|\| null, cifraMetadados\.capotraste \|\| 0\)/);
+  assert.match(html, /_atualizarCabecalhoCifra\(cifraMetadados\.titulo \|\| '', cifraMetadados\.artista \|\| '', cifraMetadados\.bpm \|\| null, cifraMetadados\.capotraste \|\| 0, cifraMetadados\.tom \|\| ''\)/);
   // Sala: anfitrião envia o BPM salvo (nunca o padrão 120 do metrônomo)
   assert.match(html, /currentSongBpm: \(function\(\) \{/);
   assert.match(html, /if \(_cur\) return _cur\.bpm \|\| null;/);

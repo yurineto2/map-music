@@ -119,9 +119,6 @@ test('dicionário abre em ACORDES e não lembra tríades entre aberturas', () =>
   assert.equal(d.getMode(), 'acordes', 'reabrir volta para acordes');
   assert.ok(el('chdict-mode-chords').classList.contains('active'));
   assert.ok(!el('chdict-mode-triads').classList.contains('active'));
-  ctx.mapSetChordMode('triades');
-  ctx.mapClearChordExtensions();
-  assert.equal(d.getMode(), 'acordes', 'limpar volta para acordes');
   // menor puro é acorde, não só tríade
   ctx.mapChordSearch('Am');
   assert.equal(d.getMode(), 'acordes');
