@@ -19,7 +19,7 @@ test('painel mostra ordem, atual destacada, próxima, tom/BPM; vazio elegante', 
   assert.match(html, /rep-selo-proxima">A seguir</);
   assert.match(html, /'Tom: ' \+ _ve\(it\.tom\)/);
   assert.match(html, /it\.bpm \+ ' BPM'/);
-  assert.match(html, /Nenhum evento com repertório neste show/);
+  assert.match(html, /Nenhuma lista neste show/);
 });
 
 test('anfitrião reordena com setas; visitante só vê', () => {
@@ -34,11 +34,11 @@ test('anfitrião reordena com setas; visitante só vê', () => {
   assert.match(mover, /_mostrarAlertaProxima\(\)/);
   const dados = html.slice(html.indexOf('function _repertorioDados'), html.indexOf('function _repertorioRender'));
   assert.match(dados, /editavel: false/);
-  assert.match(dados, /editavel: true/);
+  assert.match(dados, /editavel: !!\(showSetlist && showSetlist\.length\)/);
 });
 
 test('estado da sala leva repertório e visitante atualiza painel/A seguir', () => {
-  assert.match(html, /repertorio: \(showSetlist && showSetlist\.length\)/);
+  assert.match(html, /repertorio: _getShowSongs\(\)\.length/);
   assert.match(html, /_proximaAnteriorSala !== _proximaNome/);
   assert.match(html, /if \(_repOv && _repOv\.classList\.contains\('show'\)\) _repertorioRender\(\)/);
 });

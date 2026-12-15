@@ -30,7 +30,9 @@ test('botões do show em cantos sem sobreposição', () => {
 });
 
 test('painéis do show não se sobrepõem: abrir um fecha os outros', () => {
-  assert.match(html, /Painéis do show não se sobrepõem: fecha Avisos e Repertório/);
-  assert.match(html, /Painéis do show não se sobrepõem: fecha SALA e Repertório/);
-  assert.match(html, /Painéis do show não se sobrepõem: fecha SALA, Avisos e Configurações/);
+  assert.match(html, /function _fecharPaineisShow\(exceto\)/);
+  assert.match(html, /_fecharPaineisShow\('sala'\);/);
+  assert.match(html, /_fecharPaineisShow\('frases'\);/);
+  assert.match(html, /_fecharPaineisShow\('repertorio'\);/);
+  assert.match(html, /_fecharPaineisShow\('config'\);/);
 });
