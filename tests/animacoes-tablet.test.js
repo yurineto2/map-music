@@ -64,7 +64,7 @@ test('todas as animacoes referenciadas tem @keyframes definido', () => {
 
 test('service worker novo nao prende o tablet na versao antiga', () => {
   const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
-  assert.match(sw, /map-music-shell-v7/);
+  assert.match(sw, /map-music-shell-v8/);
   assert.match(sw, /cache: 'no-store'/);
   assert.match(html, /updateViaCache: 'none'/);
   assert.match(html, /controllerchange/);

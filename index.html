@@ -247,8 +247,15 @@ try {
   if (!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.addEventListener('message', function(e) {
     if (!e.data || e.data.type !== 'SHELL_ATUALIZADO') return;
-    if (!document.getElementById('ob-splash')) return;
+    // Splash já saiu mas a abertura foi agora (HTML grande pode demorar
+    // mais que o splash): ainda recarrega na versão nova. Depois disso,
+    // só na próxima abertura — nunca interrompe o uso.
+    var aberturaRecente = false;
+    try { aberturaRecente = performance.now() < 20000; } catch(_) {}
+    if (!document.getElementById('ob-splash') && !aberturaRecente) return;
     if (document.body.classList.contains('performance-mode') || window._emSala) return;
+    var focado = document.activeElement;
+    if (focado && (focado.tagName === 'TEXTAREA' || focado.tagName === 'INPUT' || focado.isContentEditable)) return;
     try {
       var ultimo = Number(sessionStorage.getItem('map_shell_reload_v1') || 0);
       if (Date.now() - ultimo < 30000) return;
@@ -6475,8 +6482,8 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
    decide é a .section-grid; aqui a cifra ocupa a largura útil inteira.
    touch-action: pan-y em toda a cadeia: arrastar o dedo para cima/baixo
    sobre a cifra rola a página (o gesto horizontal das seções continua). */
-.main-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; max-width: 1400px; margin: 0 auto; width: 100%; padding: 20px 20px calc(var(--acoes-bottom) + var(--acoes-altura) + 28px); align-items: start; box-sizing: border-box; touch-action: pan-y; }
-.notes-section { min-width: 0; width: 100%; touch-action: pan-y; }
+.main-layout { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: stretch; gap: 20px; max-width: 1400px; margin: 0 auto; width: 100%; padding: 20px 20px calc(var(--acoes-bottom) + var(--acoes-altura) + 28px); align-items: start; box-sizing: border-box; touch-action: pan-y; }
+.notes-section { min-width: 0; width: 100%; justify-self: stretch; touch-action: pan-y; }
 .section-grid, .song-part { touch-action: pan-y; }
 
 /* ── TABLET (até 1100px) ── */
@@ -6618,9 +6625,14 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
   .mm-loadbar{animation:loadBar 1.8s ease-in-out infinite!important;}
   .mm-spinner{animation:spinAdm 0.7s linear infinite!important;}
 }
-.section-grid { display: grid; gap: 15px; } /* colunas: só layout-secoes-cascata/grade */
+/* Largura ocupada de verdade: sem template, a coluna implícita da grade
+   nasce do tamanho do conteúdo e as seções ficam espremidas na esquerda
+   mesmo com o contêiner cheio. A base já é 1 coluna minmax(0,1fr)
+   ocupando 100%; cascata mantém, lado a lado troca para 2. */
+.section-grid { display: grid; gap: 15px; width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .song-part {
   --part-pad: 15px;
+  width: 100%; min-width: 0; box-sizing: border-box;
   background: var(--bg-secondary); border-radius: var(--radius-lg);
   padding: var(--part-pad); border-left: 5px solid var(--accent-primary);
   position: relative; overflow: hidden;
@@ -6753,7 +6765,7 @@ body.viewer-mode .part-opcoes-btn, body.viewer-mode .part-acoes { display: none 
 /* Layout das seções — mesma preferência na aba principal e no Modo Show.
    Cascata: 1 coluna preenchendo todo o espaço, mesmo em telas largas
    (tablet/PC) onde a grade normal usa várias colunas. */
-body.layout-secoes-cascata .section-grid { grid-template-columns: 1fr !important; }
+body.layout-secoes-cascata .section-grid { grid-template-columns: minmax(0, 1fr) !important; }
 /* Lado a lado: 2 colunas de verdade também no celular — sem esta regra, a
    media query mobile (max-width:640px) forçava 1 coluna e o botão não
    tinha efeito visível em retrato. minmax(0,1fr) evita estouro da cifra. */
@@ -21119,7 +21131,20 @@ setTimeout(_chatGlobalIniciarPolling, 3000);
       window.location.reload();
     });
     navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
-      .then(function(reg) { if (reg && reg.update) reg.update().catch(function() {}); })
+      .then(function(reg) {
+        if (!reg || !reg.update) return;
+        var checar = function() { reg.update().catch(function() {}); };
+        checar();
+        // App aberto por horas (tablet no palco) também recebe a versão
+        // nova: checa ao voltar para o app e a cada 5 minutos visível.
+        // O reload em si continua barrado em show/sala (controllerchange).
+        document.addEventListener('visibilitychange', function() {
+          if (document.visibilityState === 'visible') checar();
+        });
+        setInterval(function() {
+          if (document.visibilityState === 'visible') checar();
+        }, 5 * 60 * 1000);
+      })
       .catch(function() {});
   }
 

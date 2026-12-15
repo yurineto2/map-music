@@ -6,7 +6,7 @@
  * splash. Manifest e ícones seguem network-first.
  * Dados e APIs do Firebase não passam por aqui (só GET da mesma origem).
  */
-const CACHE_NAME = 'map-music-shell-v7';
+const CACHE_NAME = 'map-music-shell-v8';
 const RUNTIME_CACHE = 'map-music-runtime-v1';
 // Esperar a rede antes de pintar era a piscada branca restante: mesmo
 // com prazo curto, o sistema segurava a tela branca até o HTML chegar.
@@ -73,9 +73,13 @@ self.addEventListener('fetch', (event) => {
         // HTML novo já gravado: avisa a página para recarregar uma vez
         // ainda no splash, sem prender ninguém na versão anterior.
         if (isNavigation && cached && antes && depois && antes !== depois) {
-          const clientId = event.resultingClientId || event.clientId;
-          const client = clientId ? await self.clients.get(clientId) : null;
-          if (client) client.postMessage({ type: 'SHELL_ATUALIZADO' });
+          // O cliente da navegação pode vir vazio na navegação em
+          // alguns navegadores — avisar só esse cliente deixava o tablet
+          // preso na versão antiga (seções espremidas da grade morta).
+          // Avisar todas as janelas do app; cada página decide se pode
+          // recarregar (nunca em show/sala/editando).
+          const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+          for (const janela of janelas) janela.postMessage({ type: 'SHELL_ATUALIZADO' });
         }
       }
       return fresh;
