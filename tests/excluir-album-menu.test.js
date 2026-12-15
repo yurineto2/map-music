@@ -87,7 +87,7 @@ test('excluir álbum: confirmação remove a música e grava local + backup', ()
   const chamadas = { storage: 0, backup: null, render: null, toast: null };
   const corpo = el();
   const ctx = {
-    songs: [{ id: 1, name: 'Fica' }, { id: 2, name: 'Sai' }],
+    songs: [{ id: 1, name: 'Fica' }, { id: 2, name: 'Sai' }], eventos: [], currentSongIndex: -1, salvarEventos: () => {},
     document: {
       querySelector: () => null,
       createElement: () => el(),
@@ -104,7 +104,7 @@ test('excluir álbum: confirmação remove a música e grava local + backup', ()
     _boxBg: extra => extra,
     _txtColor: () => '#fff',
     _txtSecColor: () => '#aaa',
-    _antiGhostClick: () => {},
+    _bloquearFantasma: () => {},
   };
   vm.createContext(ctx);
   vm.runInContext(fonte + '\ndeleteSongBiblioteca(2, null);', ctx);
