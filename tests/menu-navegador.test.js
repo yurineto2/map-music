@@ -46,6 +46,6 @@ test('sem dica de gesto; título e artista no topo da cifra', () => {
   assert.match(html, /<div id="cifra-cabecalho"><div id="cifra-titulo"><\/div><div id="cifra-subtitulo"><span id="cifra-artista"><\/span><span id="cifra-bpm"><\/span><\/div><\/div>/);
   assert.match(html, /#cifra-titulo \{\s+font-size: clamp\(22px, 4\.5vw, 32px\)/);
   assert.match(html, /function _atualizarCabecalhoCifra\(nome, artista, bpmSalvo\)/);
-  assert.match(html, /if \(!isViewer\) _atualizarCabecalhoCifra\(currentSong \? currentSong\.name : '', currentSong \? currentSong\.artista : '', currentSong \? currentSong\.bpm : null\);/);
+  assert.match(html, /_impMeta \? _impMeta\.titulo/);
   assert.match(html, /_atualizarCabecalhoCifra\(estado\.currentSongName, estado\.currentSongArtista \|\| '', estado\.currentSongBpm \|\| null\);/);
 });

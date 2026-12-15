@@ -14985,7 +14985,10 @@ function _atualizarCabecalhoCifra(nome, artista, bpmSalvo) {
 function atualizarIndicador() {
   const lista = _getShowSongs();
   const currentSong = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
-  if (!isViewer) _atualizarCabecalhoCifra(currentSong ? currentSong.name : '', currentSong ? currentSong.artista : '', currentSong ? currentSong.bpm : null);
+  if (!isViewer) {
+    var _impMeta = (!currentSong && window._cifraImportadaMetadados) ? window._cifraImportadaMetadados : null;
+    _atualizarCabecalhoCifra(currentSong ? currentSong.name : (_impMeta ? _impMeta.titulo : ''), currentSong ? currentSong.artista : (_impMeta ? _impMeta.artista : ''), currentSong ? currentSong.bpm : (_impMeta ? _impMeta.bpm : null));
+  }
   const posLista = currentSong ? lista.findIndex(s => s.id === currentSong.id) : -1;
 
   if (lista.length === 0 || !currentSong || posLista === -1) {
@@ -16992,6 +16995,7 @@ function saveSong() {
     if (window._cifraImportadaMetadados) {
       if (window._cifraImportadaMetadados.titulo) inp.value = window._cifraImportadaMetadados.titulo;
       if (window._cifraImportadaMetadados.artista) inpArtista.value = window._cifraImportadaMetadados.artista;
+      if (window._cifraImportadaMetadados.bpm) inpBpm.value = window._cifraImportadaMetadados.bpm;
     }
     setTimeout(function(){ inp.focus(); }, 100);
     var _doSave = function() {
@@ -21476,6 +21480,7 @@ function abrirModalCifra() {
   document.getElementById('cifra-file-name').innerText = 'Buscar arquivo .txt';
   document.getElementById('cifra-file-input').value = '';
   cifraSecoes = [];
+  window._cifraPdfMetadados = null;
   cifraMetadados = { bpm: null, tom: null, capotraste: null, titulo: '', artista: '' };
 }
 function fecharModalCifra() {
@@ -21521,6 +21526,16 @@ async function lerArquivoCifra(input) {
         pdfjsLib.GlobalWorkerOptions.workerSrc =
           'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         const pdf = await pdfjsLib.getDocument({ data: e.target.result }).promise;
+        // Título/artista de reserva: metadados do PDF ("Artista - Música -
+        // Cifra Club") ou nome do arquivo, caso o cabeçalho não seja lido.
+        window._cifraPdfMetadados = null;
+        try {
+          const _metaPdf = await pdf.getMetadata();
+          const _titPdf = (_metaPdf && _metaPdf.info && _metaPdf.info.Title) || file.name.replace(/\.[^.]+$/, '').replace(/_/g, ' ');
+          const _partesTit = _titPdf.split(/\s+-\s+/).map(x => x.trim()).filter(x => x && !/^cifra club$/i.test(x));
+          if (_partesTit.length >= 2) window._cifraPdfMetadados = { artista: _partesTit[0], titulo: _partesTit.slice(1).join(' - ') };
+          else if (_partesTit.length === 1) window._cifraPdfMetadados = { artista: '', titulo: _partesTit[0] };
+        } catch (e) { /* sem metadados: segue só com o texto */ }
         let textoTotal = '';
 
         // Detecta cor de acorde (Cifra Club usa laranja para acordes)
@@ -21589,6 +21604,9 @@ async function lerArquivoCifra(input) {
                 textoTotal += '\n';
               }
 
+              if (/^\[/.test(textoLinha) || /^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|ritmo)\b/i.test(textoLinha)) {
+                textoTotal += textoLinha + '\n'; prevY = linha.y; continue;
+              }
               const temLaranja = linha.tokens.some(s => s.isOrange);
               if (temLaranja) {
                 const acordesStr = linha.tokens.filter(s => s.isOrange).map(s => s.str).join(' ').trim();
@@ -21640,9 +21658,17 @@ async function lerArquivoCifra(input) {
               // Filtra metadados do PDF
               if (/^(Afina[\u00E7c]|Tunin|Compos)/i.test(linha)) continue;
 
+              // Marcador de seção e metadados vão inteiros: separar
+              // "[Intro] C G" ou "Tom : Em" criava seção falsa e
+              // apagava tom/título/BPM.
+              if (/^\[/.test(linha) || /^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|ritmo|composi)/i.test(linha)) {
+                linhasFinal.push(linha); continue;
+              }
               const acordes = tokens.filter(ehAcordeTk);
               const naoAcordes = tokens.filter(t => !ehAcordeTk(t) && t.length > 2 && /[aeiou\u00E1\u00E9\u00ED\u00F3\u00FA]/i.test(t));
-              if (acordes.length > 0 && naoAcordes.length > 0) {
+              // Só separa linha mista com 2+ acordes: um "E" solto da
+              // letra não vira acorde da seção.
+              if (acordes.length >= 2 && naoAcordes.length > 0) {
                 linhasFinal.push(acordes.join('  '));
                 linhasFinal.push(naoAcordes.join(' '));
               } else {
@@ -21711,7 +21737,7 @@ function _cifraExtrairMetadados(texto) {
       }
     }
     if (tomDetectado === null) {
-      const t = linhaMeta.match(/^\s*(?:tom|tonalidade|key)\s*[:=]\s*([A-G][#b]?(?:m(?!aj))?)/i);
+      const t = linhaMeta.match(/^\s*(?:tom|tonalidade|key)\s*[:=]?\s+([A-G][#b]?(?:m(?!aj))?)\s*$/i) || linhaMeta.match(/^\s*(?:tom|tonalidade|key)\s*[:=]\s*([A-G][#b]?(?:m(?!aj))?)/i);
       if (t) tomDetectado = t[1].charAt(0).toUpperCase() + t[1].slice(1).toLowerCase();
     }
     if (capotrasteDetectado === null) {
@@ -21735,12 +21761,17 @@ function _cifraExtrairMetadados(texto) {
   // antes de marcador, metadado ou linha de acordes.
   if (!tituloDetectado || !artistaDetectado) {
     const candidatos = [];
+    let _linhasVistas = 0;
     for (const linha of linhas) {
       const t = linha.trim().replace(/^#+\s*/, '').replace(/\*\*/g, '').trim();
       if (!t) continue;
-      if (/^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|tempo|afina[çc][ãa]o|tuning)\s*[:=]/i.test(t)) break;
-      if (/^(?:composi[çc][ãa]o|compositor)\b/i.test(t)) break;
-      if (/^\[(?:tab|tablatura|ritmo)\b/i.test(t)) break;
+      if (++_linhasVistas > 15) break;
+      // Metadados podem vir antes do título na extração do PDF: pula,
+      // não encerra a busca do cabeçalho.
+      if (/^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|tempo|afina[çc][ãa]o|tuning)\s*[:=]/i.test(t)) continue;
+      if (/^(?:composi[çc][ãa]o|compositor)\b/i.test(t)) continue;
+      if (/^\[\s*(?:tab|tablatura|ritmo)\b/i.test(t)) continue;
+      if (/^ritmo\b/i.test(t)) continue;
       if (typeof _cifraIdentificarMarcador === 'function' && _cifraIdentificarMarcador(t)) break;
       if (typeof _cifraExtrairAcordesLinha === 'function' && _cifraExtrairAcordesLinha(t).length) break;
       if (t.length > 80 || /https?:\/\//i.test(t)) break;
@@ -21785,6 +21816,10 @@ function analisarCifra() {
 
   setTimeout(() => {
     cifraSecoes = parsearCifra(texto);
+    if (window._cifraPdfMetadados) {
+      if (!cifraMetadados.titulo) cifraMetadados.titulo = window._cifraPdfMetadados.titulo || '';
+      if (!cifraMetadados.artista) cifraMetadados.artista = window._cifraPdfMetadados.artista || '';
+    }
     document.getElementById('cifra-loading').style.display = 'none';
 
     if (!cifraSecoes.length) {
@@ -21901,6 +21936,7 @@ function _cifraIdentificarMarcador(linha) {
   if (/^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|tempo|afina[çc][ãa]o|tuning)\s*[:=]/i.test(t)) {
     return { tipo: 'ignorar' };
   }
+  if (/^\[?\s*ritmo\b/i.test(t)) return { tipo: 'ignorar' };
   if (/^(?:parte|part)\s+\d+\s+de\s+\d+$/i.test(t)) return { tipo: 'ignorar' };
 
   const nomeLimpo = t.replace(/[:：]\s*$/, '').trim();
@@ -21979,7 +22015,11 @@ function parsearCifra(texto) {
     // mesmos acordes, ex.: dois refrões iguais) entra uma vez só.
     // Mesmo título com acordes diferentes continua entrando.
     const conteudo = blocos.join('\n');
-    if (!resultado.some(s => s.titulo === tituloAtual && s.conteudo === conteudo)) {
+    // Comparação por notas, não por quebra de linha: refrão idêntico
+    // entra uma vez; se acrescenta notas diferentes, mesmo 1-2, é
+    // outro refrão separado, na ordem em que aparece.
+    const _notas = c => c.split(/\s+/).filter(Boolean).join(' ');
+    if (!resultado.some(s => s.titulo === tituloAtual && _notas(s.conteudo) === _notas(conteudo))) {
       resultado.push({ titulo: tituloAtual, conteudo: conteudo });
     }
     blocos = [];
@@ -22077,11 +22117,24 @@ function parsearCifra(texto) {
       if (si === resultado.length - 1 && li === linhasUltima.length - 1) return;
       l.split(/\s+/).filter(Boolean).forEach(a => anteriores.add(a));
     }));
-    const ultimaLinha = linhasUltima[linhasUltima.length - 1].split(/\s+/).filter(Boolean);
-    if (pareceListaDiagramas(ultimaLinha, anteriores)) {
-      linhasUltima.pop();
-      if (linhasUltima.length) ultima.conteudo = linhasUltima.join('\n');
-      else resultado.pop();
+    let _removeuDiagramas = false;
+    for (let _n = 1; _n <= 3 && !_removeuDiagramas; _n++) {
+      if (linhasUltima.length < _n) break;
+      const _caudaLinhas = linhasUltima.slice(-_n).join(' ').split(/\s+/).filter(Boolean);
+      const _antes = new Set();
+      resultado.forEach((s, si) => s.conteudo.split('\n').forEach((l, li) => {
+        if (si === resultado.length - 1 && li >= linhasUltima.length - _n) return;
+        l.split(/\s+/).filter(Boolean).forEach(a => _antes.add(a));
+      }));
+      if (pareceListaDiagramas(_caudaLinhas, _antes)) {
+        const _resto = linhasUltima.slice(0, linhasUltima.length - _n);
+        if (_resto.length) ultima.conteudo = _resto.join('\n');
+        else resultado.pop();
+        _removeuDiagramas = true;
+      }
+    }
+    if (_removeuDiagramas) {
+      // lista de diagramas removida
     } else {
       let corte = linhasUltima.length;
       const cauda = [];
@@ -23925,6 +23978,8 @@ function capturarEstado() {
           return _melhorMusica.name;
         }
       }
+      // 3b. Cifra recém-importada ainda não salva
+      if (window._cifraImportadaMetadados && window._cifraImportadaMetadados.titulo) return window._cifraImportadaMetadados.titulo;
       // 4. Fallback final: lê do elemento visual do indicador
       var _el = document.getElementById('perf-song-name');
       var _n = _el ? _el.innerText : '';
@@ -23959,7 +24014,7 @@ function capturarEstado() {
           return { nome: s.name || '', artista: s.artista || '', bpm: s.bpm || null, tom: s.tom || s.tonalidade || '' };
         })
       : [],
-    currentSongArtista: (currentSongIndex >= 0 && songs[currentSongIndex] && songs[currentSongIndex].artista) || '',
+    currentSongArtista: (currentSongIndex >= 0 && songs[currentSongIndex] && songs[currentSongIndex].artista) || (window._cifraImportadaMetadados && window._cifraImportadaMetadados.artista) || '',
     currentSongBpm: (function() {
       var _cur = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
       if (_cur) return _cur.bpm || null;

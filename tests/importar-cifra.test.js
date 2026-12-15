@@ -95,3 +95,57 @@ test('refrão igual não repete; refrão diferente entra', () => {
   assert.equal(secoes.map(s => s.titulo).join('|'), 'REFRÃO|VERSO|REFRÃO');
   assert.match(secoes[2].conteudo, /E {2}B {2}A {2}B/);
 });
+
+test('extração real PDF: ritmo não vira seção e metadados chegam', () => {
+  const { parsearCifra, meta } = carregarParser();
+  const secoes = parsearCifra([
+    'Tempo Perdido', 'Legião Urbana', 'Tom : Em',
+    '[ Ritmo Padrão ] 93 bpm', '1 2 3 4',
+    '[Intro] C7M Am7 Bm7 Em', 'C Am7 Bm7 Em',
+    '[Tab - Intro]', 'E|---0---|',
+    '[Primeira Parte]', '[Tab - Estrofes]', 'E|---0---|',
+    'C Am7', 'linha qualquer', 'Bm Em', 'E palavra qualquer',
+    '[Segunda Parte]', 'C Am7 Bm', 'linha qualquer', 'Em C Am7',
+    '[Terceira Parte]', 'C Am7 Bm', 'linha qualquer', 'Em C Am7 Bm Em Bm',
+    'Am7 Bm Bm7 C C7M D5', 'E5 Em',
+  ].join('\n'));
+  assert.equal(secoes.map(s => s.titulo).join('|'), 'INTRODUÇÃO|VERSO|VERSO 2|VERSO 3');
+  assert.match(secoes[0].conteudo, /C7M {2}Am7/);
+  assert.doesNotMatch(secoes.map(s => s.titulo + s.conteudo).join(' '), /Ritmo|Padrão/);
+  assert.doesNotMatch(secoes[3].conteudo, /D5/);
+  assert.equal(meta().titulo, 'Tempo Perdido');
+  assert.equal(meta().artista, 'Legião Urbana');
+  assert.equal(meta().tom, 'Em');
+  assert.equal(meta().bpm, 93);
+});
+
+test('metadados antes do título na extração não escondem cabeçalho', () => {
+  const { parsearCifra, meta } = carregarParser();
+  parsearCifra(['Tom : Em', '[ Ritmo Padrão ] 93 bpm', 'Tempo Perdido', 'Legião Urbana', '[Intro] C Am7'].join('\n'));
+  assert.equal(meta().titulo, 'Tempo Perdido');
+  assert.equal(meta().artista, 'Legião Urbana');
+  assert.equal(meta().bpm, 93);
+});
+
+test('PDF: marcador/metadado inteiro, reserva de título e cabeçalho importado', () => {
+  assert.match(html, /_cifraPdfMetadados/);
+  assert.match(html, /getMetadata\(\)/);
+  assert.match(html, /acordes\.length >= 2 && naoAcordes\.length > 0/);
+  assert.match(html, /_impMeta \? _impMeta\.titulo/);
+  assert.match(html, /inpBpm\.value = window\._cifraImportadaMetadados\.bpm/);
+});
+
+test('refrão: idêntico uma vez; 1-2 notas diferentes vira outro na ordem', () => {
+  const { parsearCifra } = carregarParser();
+  const secoes = parsearCifra([
+    '[Verso]', 'C Am7',
+    '[Refrão]', 'E B C#m A',
+    '[Verso 2]', 'C Am7 Bm',
+    '[Refrão]', 'E B', 'C#m A',
+    '[Refrão]', 'E B C#m A F#m',
+    '[Refrão]', 'E B C#m A B',
+  ].join('\n'));
+  assert.equal(secoes.map(s => s.titulo).join('|'), 'VERSO|REFRÃO|VERSO 2|REFRÃO|REFRÃO');
+  assert.match(secoes[3].conteudo, /F#m/);
+  assert.match(secoes[4].conteudo, /A {2}B/);
+});
