@@ -6739,9 +6739,21 @@ body.theme-light .part-opcoes-btn { color: rgba(0,0,0,0.35); }
 }
 /* Cabeçalho da cifra: título + artista da música aberta, no fluxo (não
    cobre botão nenhum), bonito e legível no celular e no tablet. */
-#cifra-cabecalho { display: none; margin: 2px 2px 16px; padding-right: 8px; }
-#cifra-cabecalho.visivel { display: flex; align-items: center; gap: 10px; touch-action: pan-y; }
-#cifra-cabecalho-texto { flex: 1; min-width: 0; }
+#cifra-cabecalho { display: none; margin: 2px 2px 16px; }
+#cifra-cabecalho.visivel {
+  display: flex; align-items: center; gap: 10px;
+  /* Painel escuro do título/artista é o alvo do swipe: área generosa e
+     pan-y em TODA a cadeia (touch-action não herda — sem isto o toque
+     caía no título/artista com touch-action auto, o navegador assumia
+     o arrastar e o pointerup do swipe nunca chegava). */
+  padding: 10px 12px; border-radius: 16px;
+  background: var(--bg-secondary); border: 1px solid var(--border-color);
+  touch-action: pan-y; -webkit-touch-callout: none;
+  -webkit-user-select: none; user-select: none;
+}
+#cifra-cabecalho-texto, #cifra-titulo, #cifra-subtitulo,
+#cifra-artista, #cifra-bpm { touch-action: pan-y; }
+#cifra-cabecalho-texto { flex: 1; min-width: 0; padding: 4px 2px; }
 .cifra-nav-btn {
   width: 44px; height: 44px; flex: 0 0 44px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
@@ -6885,6 +6897,11 @@ body.performance-mode .chord-area { pointer-events: none; overflow: hidden; }
 body.performance-mode { overflow: hidden; }
 body.performance-mode .main-layout {
   position: fixed; inset: 0; z-index: 1;
+  /* height:auto vence o fit-content !important do mobile (<=640px):
+     sem isto a caixa fixa crescia com o conteúdo, passava da tela e
+     não sobrava rolagem interna — visitante no celular ficava refém
+     sem ver o final (anfitrião no tablet não caía na regra). */
+  height: auto !important; max-height: none !important;
   overflow-y: auto; overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
@@ -8578,7 +8595,11 @@ body.theme-light .chat-global-status[data-tipo="permissao"] { color: #9f1239; ba
 .mm-picker-hora-rotulo { font-size: 10px; font-weight: 900; letter-spacing: 1.5px; color: rgba(255,255,255,0.35); }
 .mm-picker-hora-sep { font-size: 34px; font-weight: 900; color: rgba(255,255,255,0.35); }
 
-/* VIEWER MODE: bloqueia edição */
+/* VIEWER MODE: bloqueia edição, nunca a navegação — arrastar para
+   cima/baixo sobre a cifra rola a tela principal até o final. */
+body.viewer-mode .main-layout, body.viewer-mode .notes-section,
+body.viewer-mode .section-grid, body.viewer-mode .song-part,
+body.viewer-mode .part-conteudo { touch-action: pan-y; }
 body.viewer-mode .chord-area { pointer-events: none; }
 body.viewer-mode .btn-save-vitro { display: none; } /* engrenagem da cifra fica: fonte pessoal + salvar cifra da sala */
 body.viewer-mode input[type="text"] { pointer-events: none; }
@@ -14062,6 +14083,7 @@ function _redeLigarCanalViewer(dc) {
     window._emSala = true;
     _redeUltimoSinal = Date.now();
     document.getElementById('app-body').classList.add('viewer-mode');
+    try { _limparBodyStyles(); } catch(e) {} // sem trava residual de modal na navegação
     document.dispatchEvent(new CustomEvent('map-sala-entrou'));
     _redeEnviar(dc, { tipo: 'ola', nome: _redeNomeLocal() });
     atualizarSyncBar('REDE');
@@ -14992,8 +15014,15 @@ function _ativarModoShow() {
     setTimeout(_frasesAtualizarVisibilidade, 100);
     return;
   }
+  // Show roda a sessão/tela principal atual. Cifra importada, limpa ou
+  // ainda não salva manda no show: nada de restaurar evento antigo nem
+  // puxar a primeira música da biblioteca por cima dela. Biblioteca/
+  // evento só entram quando acionados/escolhidos (biblioteca, evento
+  // ou swipe/setas no título).
+  var _showTelaAtual = !!window._showFonteTelaAtual || currentSongIndex < 0 || !songs[currentSongIndex];
+  if (_showTelaAtual) window._showFonteTelaAtual = true;
   // Restaura evento anterior se o usuário re-entrar no show sem ter escolhido um novo evento
-  if (window._lastShowEventoId != null && showSetlist == null) {
+  if (!_showTelaAtual && window._lastShowEventoId != null && showSetlist == null) {
     var _ev = eventos.find(function(e) { return e.id === window._lastShowEventoId; });
     if (_ev && _ev.musicIds && _ev.musicIds.length > 0) {
       var _ids = _ev.musicIds.map(Number).filter(function(id) { return songs.find(function(s) { return s.id === id; }); });
@@ -15012,26 +15041,6 @@ function _ativarModoShow() {
   var padsOverlay = document.getElementById('pads-overlay');
   if (padsOverlay && padsOverlay.classList.contains('show')) padsOverlay.classList.remove('show');
 
-  // FIX: se o host entra no show sem música selecionada, carrega automaticamente a primeira da setlist
-  if (currentSongIndex < 0 || !songs[currentSongIndex]) {
-    var _lista = _getShowSongs();
-    if (_lista && _lista.length > 0) {
-      var _primeiraMusica = _lista[0];
-      var _primeiroIdx = songs.findIndex(function(s) { return s.id === _primeiraMusica.id; });
-      if (_primeiroIdx >= 0) {
-        currentSongIndex = _primeiroIdx;
-        var _s = songs[_primeiroIdx];
-        bpm = _s.bpm || 120;
-        document.getElementById('bpm-display').innerText = bpm;
-        var _grid = document.getElementById('notes-grid');
-        if (_grid) {
-          _grid.innerHTML = '';
-          (_s.parts || []).forEach(function(p) { addPart(p.title || '', p.content || ''); });
-          _grid.dataset.lastParts = JSON.stringify(_s.parts || []);
-        }
-      }
-    }
-  }
   _showIniciadoEm = Date.now(); // marca início para calcular duração
   setTimeout(atualizarLetreiroDrumCam, 50);
   document.getElementById('app-body').classList.add('performance-mode');
@@ -15201,8 +15210,10 @@ function _atualizarCabecalhoCifra(nome, artista, bpmSalvo, capoSalvo) {
   var _visitanteNav = (typeof isViewer !== 'undefined') && isViewer;
   var _btnAnt = document.getElementById('cifra-nav-anterior');
   var _btnProx = document.getElementById('cifra-nav-proxima');
-  if (_btnAnt) _btnAnt.disabled = _visitanteNav || _posNav <= 0;
-  if (_btnProx) _btnProx.disabled = _visitanteNav || _posNav < 0 || _posNav >= _listaNav.length - 1;
+  var _temListaNav = (typeof songs !== 'undefined' && songs.length > 0);
+  if (_btnAnt) _btnAnt.disabled = _visitanteNav || !_temListaNav || _posNav === 0;
+  if (_btnProx) _btnProx.disabled = _visitanteNav || !_temListaNav
+    || (_posNav >= 0 && _posNav >= _listaNav.length - 1);
 }
 function atualizarIndicador() {
   const lista = _getShowSongs();
@@ -15215,7 +15226,8 @@ function atualizarIndicador() {
 
   if (lista.length === 0 || !currentSong || posLista === -1) {
     document.getElementById('perf-song-pos').innerText = '—';
-    document.getElementById('perf-song-name').innerText = 'Nenhuma musica';
+    var _impNome = (!currentSong && window._cifraImportadaMetadados && window._cifraImportadaMetadados.titulo) || '';
+    document.getElementById('perf-song-name').innerText = _impNome || 'Nenhuma musica';
     _atualizarProximaShow(null, null);
     // Mostra/esconde badge do evento
     _atualizarBadgeEvento();
@@ -15265,6 +15277,8 @@ function ativarShowEvento(eventoId, startSongId) {
     return;
   }
 
+  window._showFonteTelaAtual = false; // evento acionado/escolhido
+  window._cifraImportadaMetadados = null;
   showSetlist = idsValidos;
   showSetlistEventoId   = ev.id;
   showSetlistEventoNome = ev.nome;
@@ -15320,6 +15334,9 @@ function limparShowEvento() {
 }
 
 function _getShowSongs() {
+  // Sessão da tela atual (importada/limpa/não salva): show sem lista da
+  // biblioteca — sem próxima inventada nem navegação para o álbum.
+  if (window._showFonteTelaAtual) return [];
   // Retorna o array de músicas ativas no show (evento ou todas)
   if (showSetlist && showSetlist.length > 0) {
     return showSetlist.map(id => songs.find(s => s.id === id)).filter(Boolean);
@@ -15329,6 +15346,9 @@ function _getShowSongs() {
 
 function navegarSetlist(dir, opcoes) {
   if (isViewer) { flashSwipe('ANFITRIÃO'); return; } // quem comanda a setlist é o anfitrião
+  // Show da tela atual não roda a biblioteca; só o swipe/setas no
+  // título (editar) escolhe a lista e libera a navegação nela.
+  if (window._showFonteTelaAtual && !(opcoes && opcoes.editar)) { flashSwipe('TELA ATUAL'); return; }
   const lista = _getShowSongs();
   if (lista.length === 0) { showToast('Setlist vazio.'); return; }
 
@@ -15370,11 +15390,24 @@ function navegarSetlist(dir, opcoes) {
 // Modo editar: setas/swipe no título trocam de música na lista ativa
 // (evento ou biblioteca), preservando a edição da música atual.
 function navegarMusicaTitulo(dir) {
-  if (isViewer || document.body.classList.contains('performance-mode')) return;
+  if (isViewer) return; // visitante não comanda a lista
+  var emShow = document.body.classList.contains('performance-mode');
+  // Sessão atual (importada/limpa/não salva): swipe/setas no título é o
+  // gesto que ACIONA a biblioteca/evento — entra pela primeira (próxima)
+  // ou última (anterior) da fonte ativa, nunca sozinho pelo show.
   if (currentSongIndex < 0 || !songs[currentSongIndex]) {
-    showToast('Salve a música para navegar pelo título.');
+    var _listaEscolha = (showSetlist && showSetlist.length)
+      ? showSetlist.map(function(id) { return songs.find(function(x) { return x.id === id; }); }).filter(Boolean)
+      : songs;
+    if (!_listaEscolha.length) { showToast('Biblioteca vazia.'); return; }
+    var _alvo = dir > 0 ? _listaEscolha[0] : _listaEscolha[_listaEscolha.length - 1];
+    window._showFonteTelaAtual = false;
+    loadSong(_alvo.id);
+    if (emShow) { _showRolarParaTopo(); _mostrarAlertaProxima(); }
     return;
   }
+  if (emShow) { navegarSetlist(dir); return; } // swipe no título também troca no show do evento/biblioteca
+  window._showFonteTelaAtual = false; // swipe/setas no título escolheu a lista
   var idAtual = songs[currentSongIndex].id;
   songs[currentSongIndex].parts = _partesDaTela();
   songs[currentSongIndex].bpm = bpm;
@@ -15384,25 +15417,37 @@ function navegarMusicaTitulo(dir) {
   navegarSetlist(dir, { editar: true });
 }
 function _swipeTituloDirecao(dx, dy) {
-  if (Math.abs(dx) < 48 || Math.abs(dy) > 40 || Math.abs(dx) < Math.abs(dy) * 1.6) return 0;
+  if (Math.abs(dx) < 40 || Math.abs(dy) > 64 || Math.abs(dx) < Math.abs(dy) * 1.3) return 0;
   return dx < 0 ? 1 : -1; // direita→esquerda: próxima; esquerda→direita: anterior
 }
 (function() {
   var cab = document.getElementById('cifra-cabecalho');
   if (!cab) return;
   var inicio = null;
+  function tentar(e) {
+    if (!inicio || inicio.disparou || e.pointerId !== inicio.id) return false;
+    var dir = _swipeTituloDirecao(e.clientX - inicio.x, e.clientY - inicio.y);
+    if (!dir || Date.now() - inicio.em >= 1200) return false;
+    inicio.disparou = true;
+    if (e.cancelable) e.preventDefault(); // horizontal é swipe, não rolagem/seleção
+    navegarMusicaTitulo(dir);
+    return true;
+  }
   cab.addEventListener('pointerdown', function(e) {
     if (e.target.closest && e.target.closest('button')) { inicio = null; return; }
-    inicio = { id: e.pointerId, x: e.clientX, y: e.clientY, em: Date.now() };
+    inicio = { id: e.pointerId, x: e.clientX, y: e.clientY, em: Date.now(), disparou: false };
+    try { cab.setPointerCapture(e.pointerId); } catch(err) {}
   });
+  // Dispara ainda no movimento: esperar o pointerup perdia o gesto
+  // quando o navegador cancelava o ponteiro no meio do arrastar.
+  cab.addEventListener('pointermove', function(e) { tentar(e); }, { passive: false });
   cab.addEventListener('pointerup', function(e) {
-    if (!inicio || e.pointerId !== inicio.id) return;
-    var dir = _swipeTituloDirecao(e.clientX - inicio.x, e.clientY - inicio.y);
-    var rapido = Date.now() - inicio.em < 700;
-    inicio = null;
-    if (dir && rapido) navegarMusicaTitulo(dir);
+    tentar(e);
+    if (inicio && e.pointerId === inicio.id) inicio = null;
   });
-  cab.addEventListener('pointercancel', function() { inicio = null; });
+  cab.addEventListener('pointercancel', function(e) {
+    if (inicio && e.pointerId === inicio.id) inicio = null;
+  });
 })();
 
 function flashSwipe(txt) {
@@ -15787,8 +15832,17 @@ function resetSection() {
     'Todas as partes e acordes serão removidos. O metrônomo voltará para 120 BPM.',
     'Limpar', 'rgba(255,60,60,0.85)',
     function() {
-      document.getElementById('notes-grid').innerHTML = "";
+      var _gridLimpar = document.getElementById('notes-grid');
+      _gridLimpar.innerHTML = "";
+      delete _gridLimpar.dataset.lastParts;
       ["INTRO","VERSO","REFRÃO","PONTE","FINAL"].forEach(p => addPart(p));
+      // Limpar limpa também o cabeçalho: sem título/cantor/BPM/capo da
+      // música anterior nem metadados da importada ressuscitando ele.
+      window._cifraImportadaMetadados = null;
+      window._showFonteTelaAtual = true;
+      window._lastShowEventoId = null;
+      if (typeof limparShowEvento === 'function') limparShowEvento();
+      _atualizarCabecalhoCifra('', '');
       _animarEntradaSecoes('musica');
       bpm = 120;
       document.getElementById('bpm-display').innerText = 120;
@@ -17129,12 +17183,17 @@ document.addEventListener('pointerdown', function(e) {
     clearTimeout(_partGesto.timer);
     _partGesto.semArrastar = true;
   }
-  // Nota sob o dedo: o gesto é do app em qualquer estado (importada,
-  // editando, show, visitante). preventDefault sempre — sem seleção,
-  // sem callout, sem menu do navegador; toque curto põe o cursor ao
-  // soltar e segurar abre o catálogo antes do menu do sistema (~500ms).
-  e.preventDefault();
-  seg.preveniu = true;
+  // Nota sob o dedo: segurar abre o catálogo em qualquer estado.
+  // Editando/fora do show, preventDefault segura foco/seleção/menu e o
+  // toque curto põe o cursor ao soltar. No show e para o visitante NÃO
+  // prevenir: o preventDefault no pointerdown cancelava o arrastar
+  // vertical no celular e ele não navegava; seleção/callout/menu já
+  // estão barrados por CSS + contextmenu/selectstart, e mover cancela
+  // o segurar (rolagem livre até o final).
+  if (!emShow && !isViewer) {
+    e.preventDefault();
+    seg.preveniu = true;
+  }
   seg.timer = setTimeout(function() { _cifraSegurandoAbrir(seg); }, 450);
 }, true);
 document.addEventListener('pointermove', function(e) {
@@ -17435,6 +17494,8 @@ function saveSong() {
       var newSong = { name: name, artista: artista, dataSalvo: dataSalvo, bpm: bpmSalvo, capo: (window._cifraImportadaMetadados && window._cifraImportadaMetadados.capotraste) || 0, tags: tagsSalvas, parts: parts, id: Date.now(), favorite: false };
       songs.push(newSong);
       currentSongIndex = songs.length - 1;
+      window._cifraImportadaMetadados = null;
+      window._showFonteTelaAtual = false;
       updateStorage();
       _fbBackupMusicas();
       showToast(_i18n('songSaved'), 'success');
@@ -17512,6 +17573,8 @@ function loadSong(id) {
   if (!songs[idx].playCount) songs[idx].playCount = 0;
   songs[idx].playCount++;
   updateStorage();
+  window._showFonteTelaAtual = false; // música acionada/escolhida na biblioteca
+  window._cifraImportadaMetadados = null;
   currentSongIndex = idx;
   atualizarLetreiroDrumCam();
   const s = songs[idx];
@@ -17542,7 +17605,10 @@ function deleteSong(id, e) {
       // FIX: se a música deletada estava carregada, resetar índice
       if (currentSongIndex === deletedIdx) {
         currentSongIndex = -1;
+        window._cifraImportadaMetadados = null;
+        window._showFonteTelaAtual = true;
         document.getElementById('notes-grid').innerHTML = '';
+        _atualizarCabecalhoCifra('', '');
         if (typeof atualizarBtnSalvar === 'function') atualizarBtnSalvar();
       } else if (currentSongIndex > deletedIdx) {
         currentSongIndex--; // ajusta índice se a deletada era anterior
@@ -19462,7 +19528,22 @@ function loadSongBiblioteca(id) {
       setTimeout(function() { card.style.transform = ''; card.style.filter = ''; }, 160);
     }
   }
+  var _eventoFonte = (typeof eventoAbertoId !== 'undefined') ? eventoAbertoId : null;
   setTimeout(function() {
+    // Fonte das músicas: aberta pelo evento, swipe/setas seguem a ordem
+    // do evento; aberta pela biblioteca, seguem a biblioteca.
+    var _evFonte = _eventoFonte != null
+      ? eventos.find(function(e) { return Number(e.id) === Number(_eventoFonte); }) : null;
+    var _idsFonte = _evFonte ? (_evFonte.musicIds || []).map(Number)
+      .filter(function(mid) { return songs.find(function(x) { return x.id === mid; }); }) : [];
+    if (_evFonte && _idsFonte.includes(Number(id))) {
+      showSetlist = _idsFonte;
+      showSetlistEventoId = _evFonte.id;
+      showSetlistEventoNome = _evFonte.nome;
+      showSetlistPos = _idsFonte.indexOf(Number(id));
+    } else {
+      limparShowEvento();
+    }
     loadSong(id);
     fecharBiblioteca();
     showToast('Música carregada!');
@@ -23198,6 +23279,12 @@ function aplicarCifra() {
   cifraMetadados.capotraste = _cifraCapoAtual;
   window._cifraImportadaMetadados = Object.assign({}, cifraMetadados);
   currentSongIndex = -1;
+  // Carregar nas seções faz desta cifra a sessão atual: o Modo Show
+  // roda ela, não o álbum da biblioteca nem evento antigo.
+  window._showFonteTelaAtual = true;
+  window._lastShowEventoId = null;
+  if (typeof limparShowEvento === 'function') limparShowEvento();
+  delete document.getElementById('notes-grid').dataset.lastParts;
   if (typeof atualizarBtnSalvar === 'function') atualizarBtnSalvar();
   if (typeof _atualizarCabecalhoCifra === 'function') {
     _atualizarCabecalhoCifra(cifraMetadados.titulo || '', cifraMetadados.artista || '', cifraMetadados.bpm || null, cifraMetadados.capotraste || 0);
@@ -25077,9 +25164,29 @@ function aplicarEstado(estado) {
     const grid = document.getElementById('notes-grid');
     const partsJson = JSON.stringify(estado.parts || []);
     if (grid.dataset.lastParts !== partsJson) {
+      // Reconstruir as seções não pode roubar a navegação do visitante:
+      // mesma música preserva onde ele estava; música nova começa no
+      // topo. Alturas recalculadas já na fonte atual (show/principal),
+      // senão a última seção ficava cortada e o final inalcançável.
+      var _mesmaMusicaSala = !estado.currentSongName
+        || !window._viewerUltimoNomeMusica
+        || estado.currentSongName === window._viewerUltimoNomeMusica;
+      var _layoutSala = document.querySelector ? document.querySelector('.main-layout') : null;
+      var _scrollSala = _emModoShow() && _layoutSala
+        ? _layoutSala.scrollTop : (window.scrollY || 0);
       grid.dataset.lastParts = partsJson;
       grid.innerHTML = '';
       (estado.parts || []).forEach(p => addPart(p.title || '', p.content || ''));
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(function() {
+        if (document.querySelectorAll) document.querySelectorAll('.chord-area').forEach(function(ta) {
+          ta.style.height = 'auto';
+          ta.style.height = ta.scrollHeight + 'px';
+        });
+        if (_mesmaMusicaSala) {
+          if (_emModoShow() && _layoutSala) _layoutSala.scrollTop = _scrollSala;
+          else if (!estado.perfMode) window.scrollTo(0, _scrollSala);
+        }
+      });
     }
   }
 
