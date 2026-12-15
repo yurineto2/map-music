@@ -6867,6 +6867,9 @@ body.performance-mode .notes-section,
 body.performance-mode .section-grid,
 body.performance-mode .song-part,
 body.performance-mode .part-conteudo { touch-action: pan-y; }
+/* A fração de pixel da rolagem automática é composta nesta camada;
+   sem ela, velocidades de poucos px/s só aparecem em degraus de 1px. */
+body.performance-mode .notes-section { will-change: transform; }
 body.performance-mode .song-part .part-title-input { pointer-events: none; }
 /* Show é só tocar: nenhuma função de edição de seção aparece, em
    nenhuma sala/papel — sem Excluir, sem opções (⋮). */
@@ -12539,8 +12542,8 @@ let metroAccelBarCount = 0;
 let metroAccelInterval = null;
 let scrollInterval = null;
 window._scrollRafId = null;
-let _scrollPos = null; // posição fracionária (subpixel) da rolagem automática
-let _scrollPosAplicada = null; // última posição aplicada (detecta rolagem manual/troca de música)
+let _scrollPos = null; // posição visual fracionária da rolagem automática
+let _scrollBaseAplicada = null; // scrollTop inteiro aplicado (detecta rolagem manual/troca de música)
 var _scrollSpeedBefore = 0; // velocidade antes do background (só retoma dentro do show)
 function _emModoShow() {
   var app = document.getElementById('app-body');
@@ -12556,21 +12559,35 @@ function _showScroller() {
   }
   return window;
 }
+function _showPosicaoAtual(alvo) {
+  return alvo === window ? (window.scrollY || window.pageYOffset || 0) : alvo.scrollTop;
+}
+// iOS e vários navegadores só renderizam scrollTop em pixels inteiros.
+// Por isso a parte inteira vai para o contêiner e a fração (<1px) desloca
+// o conteúdo com transform: a cifra anda um pouquinho a cada quadro mesmo
+// a 1–10px/s, em vez de ficar parada e pular 1px de tempos em tempos.
+function _scrollLimparFracao(confirmarPosicao) {
+  var conteudo = document.querySelector('.notes-section');
+  if (conteudo && conteudo.style) conteudo.style.transform = '';
+  if (confirmarPosicao && _scrollPos !== null && _emModoShow()) {
+    var layout = document.querySelector('.main-layout');
+    if (layout) layout.scrollTop = Math.round(_scrollPos);
+  }
+  _scrollBaseAplicada = null;
+}
 function _showRolar(passo) {
+  _scrollLimparFracao(true);
   var alvo = _showScroller();
   if (alvo === window) window.scrollBy(0, passo);
   else alvo.scrollTop += passo;
   _scrollPos = null; // movimento externo: a automática relê a posição real
 }
-function _showPosicaoAtual(alvo) {
-  return alvo === window ? (window.scrollY || window.pageYOffset || 0) : alvo.scrollTop;
-}
 function _showRolarParaTopo() {
+  _scrollLimparFracao(false);
   var layout = document.querySelector('.main-layout');
   if (layout) layout.scrollTop = 0;
   window.scrollTo(0, 0);
   _scrollPos = null;
-  _scrollPosAplicada = null;
 }
 // Para a rolagem e zera os controles: estado real = parado (0).
 function _rolagemParar() {
@@ -12589,9 +12606,12 @@ function _setScroll(speed) {
   if (window._scrollRafId) { cancelAnimationFrame(window._scrollRafId); window._scrollRafId = null; }
   if (scrollInterval && scrollInterval !== true) { clearInterval(scrollInterval); }
   scrollInterval = null;
-  _scrollPos = null;
-  _scrollPosAplicada = null;
-  if (speed <= 0) return;
+  if (speed <= 0) {
+    _scrollLimparFracao(true);
+    _scrollPos = null;
+    return;
+  }
+  // Trocar a velocidade sem parar preserva a posição fracionária atual.
   // Converte speed (1-100) para px por segundo
   // Curva exponencial (não linear): a maior parte do controle fica na faixa
   // bem devagar, ideal pra hinos congregacionais — só o topo da escala acelera de verdade.
@@ -12608,18 +12628,32 @@ function _setScroll(speed) {
       if (dt > 0) {
         var alvo = _showScroller();
         var atual = _showPosicaoAtual(alvo);
-        // Posição fracionária acumulada e aplicada a CADA quadro (subpixel):
-        // nada de esperar juntar 1px inteiro — era isso que fazia a rolagem
-        // andar em pulinhos ("pá pá pá") nas velocidades baixas.
-        // Se a posição real divergiu do que aplicamos (dedo arrastou,
-        // trocou de música, bateu no fim), adota a real e segue dela.
-        if (_scrollPos === null || _scrollPosAplicada === null || Math.abs(atual - _scrollPosAplicada) > 2) {
-          _scrollPos = atual;
+        // Se a base real divergiu da aplicada (dedo arrastou ou trocou de
+        // música), adota a posição visual real: base atual + fração que
+        // estava deslocando o conteúdo.
+        if (_scrollPos === null || _scrollBaseAplicada === null || Math.abs(atual - _scrollBaseAplicada) > 1) {
+          var fracaoAtual = _scrollPos === null ? 0 : _scrollPos - Math.floor(_scrollPos);
+          _scrollPos = atual + fracaoAtual;
         }
         _scrollPos += pxPorSegundo * (dt / 1000);
-        if (alvo === window) window.scrollTo(0, _scrollPos);
-        else alvo.scrollTop = _scrollPos;
-        _scrollPosAplicada = _scrollPos;
+        if (alvo === window) {
+          window.scrollTo(0, _scrollPos);
+          _scrollBaseAplicada = _showPosicaoAtual(alvo);
+        } else {
+          if (alvo.scrollHeight && alvo.clientHeight) {
+            _scrollPos = Math.min(_scrollPos, Math.max(0, alvo.scrollHeight - alvo.clientHeight));
+          }
+          var base = Math.floor(_scrollPos);
+          var fracao = _scrollPos - base;
+          // Só toca no scrollTop quando o pixel inteiro muda: menos
+          // repintura no tablet e nenhum truncamento da fração no iOS.
+          if (base !== _scrollBaseAplicada) alvo.scrollTop = base;
+          var conteudo = document.querySelector('.notes-section');
+          if (conteudo && conteudo.style) {
+            conteudo.style.transform = fracao > 0.0001 ? 'translate3d(0,-' + fracao.toFixed(4) + 'px,0)' : '';
+          }
+          _scrollBaseAplicada = base;
+        }
       }
     }
     _lastTime = ts;
