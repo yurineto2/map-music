@@ -11450,7 +11450,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
     <div class="rep-title-row">
       <div style="min-width:0">
         <div class="rep-title">Repertório</div>
-        <div class="rep-evento" id="rep-evento-nome">Evento</div>
+        <div class="rep-evento">Repertório da noite</div>
       </div>
       <button class="rep-close" type="button" onclick="fecharRepertorioShow()" aria-label="Fechar repertório" title="Fechar">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -15143,8 +15143,6 @@ function _desativarModoShow() {
     if (modeText) modeText.innerText = 'MODO SHOW';
     try { _showRolarParaTopo(); } catch(e) {}
     try { if (!isViewer) limparShowEvento(); } catch(e) {}
-    var badge = document.getElementById('perf-evento-badge');
-    if (badge) badge.style.display = 'none';
     try { fecharRepertorioShow(); } catch(e) {}
     var painel = document.getElementById('frases-prontas-painel');
     if (painel) painel.style.display = 'none';
@@ -15299,32 +15297,14 @@ function atualizarIndicador() {
     var _impNome = (!currentSong && window._cifraImportadaMetadados && window._cifraImportadaMetadados.titulo) || '';
     document.getElementById('perf-song-name').innerText = _impNome || 'Nenhuma musica';
     _atualizarProximaShow(null, null);
-    // Mostra/esconde badge do evento
-    _atualizarBadgeEvento();
     return;
   }
   document.getElementById('perf-song-pos').innerText = (posLista + 1) + '/' + lista.length;
   document.getElementById('perf-song-name').innerText = currentSong.name;
   var _proxInd = lista[posLista + 1] || null;
   _atualizarProximaShow(_proxInd ? _proxInd.name : null, _proxInd ? _proxInd.bpm : null);
-  _atualizarBadgeEvento();
 }
 
-function _atualizarBadgeEvento() {
-  let badge = document.getElementById('perf-evento-badge');
-  if (!badge) {
-    badge = document.createElement('div');
-    badge.id = 'perf-evento-badge';
-    badge.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:200;background:rgba(10,158,110,0.18);border:1px solid rgba(10,158,110,0.4);border-radius:20px;padding:3px 12px;font-size:9px;font-weight:800;color:#0A9E6E;letter-spacing:1.5px;pointer-events:none;white-space:nowrap;display:none;transition:opacity 0.3s;';
-    document.body.appendChild(badge);
-  }
-  if (showSetlistEventoNome) {
-    badge.textContent = showSetlistEventoNome.toUpperCase();
-    badge.style.display = 'block';
-  } else {
-    badge.style.display = 'none';
-  }
-}
 
 
 // ─── ATIVAR SHOW COM EVENTO ───────────────────────────────────────────────────
@@ -15385,7 +15365,7 @@ function ativarShowEvento(eventoId, startSongId) {
     }
   }, 80);
 
-  showToast('Show: ' + (_ve(ev.nome) || 'Evento') + ' · ' + idsValidos.length + ' músicas');
+  showToast('Show do evento · ' + idsValidos.length + ' músicas');
 }
 
 function limparShowEvento() {
@@ -15393,9 +15373,6 @@ function limparShowEvento() {
   showSetlistEventoId = null;
   showSetlistEventoNome = null;
   showSetlistPos = 0;
-  // Esconde o badge do evento imediatamente
-  const badge = document.getElementById('perf-evento-badge');
-  if (badge) badge.style.display = 'none';
 }
 
 function _getShowSongs() {
@@ -15569,7 +15546,6 @@ function _repertorioDados() {
     var est = window._ultimoEstadoSala || {};
     var listaV = Array.isArray(est.repertorio) ? est.repertorio : [];
     return {
-      eventoNome: est.eventoNome || null,
       posAtual: (typeof est.setlistPos === 'number') ? est.setlistPos : -1,
       itens: listaV.map(function(it) {
         return { nome: it.nome || '', artista: it.artista || '', bpm: it.bpm || null, tom: it.tom || '' };
@@ -15578,12 +15554,11 @@ function _repertorioDados() {
     };
   }
   if (!showSetlist || !showSetlist.length) {
-    return { eventoNome: showSetlistEventoNome || null, posAtual: -1, itens: [], editavel: false };
+    return { posAtual: -1, itens: [], editavel: false };
   }
   var lista = _getShowSongs();
   var cur = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
   return {
-    eventoNome: showSetlistEventoNome || null,
     posAtual: cur ? lista.findIndex(function(s) { return s.id === cur.id; }) : -1,
     itens: lista.map(function(s) {
       return { nome: s.name || '', artista: s.artista || '', bpm: s.bpm || null, tom: s.tom || s.tonalidade || '' };
@@ -15595,8 +15570,6 @@ function _repertorioRender() {
   var listaEl = document.getElementById('rep-lista');
   if (!listaEl) return;
   var dados = _repertorioDados();
-  var nomeEl = document.getElementById('rep-evento-nome');
-  if (nomeEl) nomeEl.textContent = dados.eventoNome || 'Repertório da noite';
   var rodape = document.getElementById('rep-rodape');
   if (!dados.itens.length) {
     listaEl.innerHTML = '<div class="rep-vazio">Nenhum evento com repertório neste show.<br>Monte um evento com as músicas da noite e entre no show por ele para ver e organizar a ordem aqui.</div>';
@@ -25343,7 +25316,6 @@ function capturarEstado() {
     setlistNomes: (showSetlist && showSetlist.length)
       ? showSetlist.map(function(id){ var s=songs.find(function(x){return x.id===id;}); return s?s.name:''; }).filter(Boolean)
       : [],
-    eventoNome: showSetlistEventoNome || null,
     nextSongName: (function() {
       var lista = _getShowSongs();
       var cur = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
