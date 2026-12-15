@@ -80,7 +80,7 @@ test('progressão com hífen vale o acorde sob o dedo', () => {
 
 test('gesto: dedo manda, show/visitante alcança, mover cancela, toque curto edita', () => {
   // nota calculada pela posição do toque, nunca pelo cursor
-  assert.match(html, /var hit = _acordeNaPosicao\(ta, e\.clientX, e\.clientY\);/);
+  assert.match(html, /var hit = _acordeNaPosicao\(ta, e\.clientX, e\.clientY, !emShow && !isViewer\);/);
   assert.match(html, /abrirMapaAcorde\(seg\.nome, seg\.estado\);/);
   assert.doesNotMatch(html, /var nome = _acordeNoCursor\(ta\);/);
   // show/visitante: toque cai na seção (pointer-events:none) e acha a cifra
@@ -91,11 +91,14 @@ test('gesto: dedo manda, show/visitante alcança, mover cancela, toque curto edi
   assert.match(html, /Math\.hypot\(e\.clientX - seg\.x, e\.clientY - seg\.y\) > 12/);
   // segurar a nota não arrasta a seção
   assert.match(html, /_partGesto\.semArrastar = true;/);
-  // nota sob o dedo editando: preventDefault (sem seleção/menu do
-  // navegador), inclusive importada; toque curto foca no ponto.
+  // nota sob o dedo: fora de edição a cifra nem recebe o toque
+  // (pointer-events:none), editando preventDefault + trava aos 280ms
+  // desarmam seleção/menu do sistema; toque curto foca no ponto.
   // Show/visitante NÃO previne: cancelava o arrastar vertical dele.
-  assert.match(html, /if \(!emShow && !isViewer\) \{\s*e\.preventDefault\(\);\s*seg\.preveniu = true;\s*\}/);
-  assert.match(html, /\.song-part \.chord-area \{[^}]*-webkit-touch-callout: none;[^}]*user-select: none;/s);
+  assert.match(html, /body:not\(\.performance-mode\):not\(\.viewer-mode\) \.song-part \.chord-area:not\(:focus\) \{\s*pointer-events: none;/);
+  assert.match(html, /if \(editandoEsta\) e\.preventDefault\(\);/);
+  assert.match(html, /seg\.travaTimer = setTimeout\(function\(\) \{[\s\S]*?\}, 280\);/);
+  assert.match(html, /\.song-part \.chord-area, \.song-part \.part-title-input \{[^}]*-webkit-touch-callout: none !important;[^}]*user-select: none !important;/s);
   assert.match(html, /el\.classList\.contains\('chord-area'\)\) return false;/);
   assert.match(html, /if \(_cifraSegurando\) _cifraSegurandoAbrir\(_cifraSegurando\);/);
   assert.match(html, /seg\.ta\.focus\(\{ preventScroll: true \}\);/);

@@ -5415,11 +5415,23 @@ body.viewer-mode .chord-area, body.viewer-mode input[type="text"] {
 }
 /* Segurar a nota é gesto do app (catálogo), nunca menu do navegador:
    na cifra, sem callout nem seleção do sistema — inclusive importada
-   e mesmo editando. Editar continua: toque curto põe o cursor. */
-.song-part .chord-area {
-  -webkit-touch-callout: none;
-  -webkit-user-select: none;
-  user-select: none;
+   e mesmo editando. Editar continua: toque curto põe o cursor.
+   !important porque a regra genérica de textarea (selecionável) não
+   pode vencer aqui: era ela que deixava selecionar e abrir o menu
+   copiar/colar/recortar/traduzir ao pressionar a nota. */
+.song-part .chord-area, .song-part .part-title-input {
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+.song-part .chord-area::selection { background: transparent; }
+/* Fora de edição a cifra não recebe o toque direto: quem recebe é a
+   seção. Assim o toque longo do sistema não tem textarea para
+   selecionar nem menu para abrir — segurar a nota é só do app
+   (catálogo), toque curto foca e edita, arrastar rola/desliza.
+   Editando (focada), a cifra volta a receber o toque normalmente. */
+body:not(.performance-mode):not(.viewer-mode) .song-part .chord-area:not(:focus) {
+  pointer-events: none;
 }
 /* Foco por teclado continua visível; o toque não deixa contorno/seleção. */
 button:focus-visible, [role="button"]:focus-visible, a:focus-visible,
@@ -16450,7 +16462,7 @@ function _acordeNoCursor(ta) {
 // então linha/coluna do toque viram índice no texto, respeitando a quebra
 // de linha visual da textarea. Assim pressionar a nota abre o catálogo em
 // qualquer estado — sem precisar clicar para editar antes.
-function _acordeNaPosicao(ta, clientX, clientY) {
+function _acordeNaPosicao(ta, clientX, clientY, comIndice) {
   if (!ta || !ta.getBoundingClientRect) return null;
   const rect = ta.getBoundingClientRect();
   if (clientX < rect.left || clientX > rect.right ||
@@ -16528,7 +16540,9 @@ function _acordeNaPosicao(ta, clientX, clientY) {
   let nome = _acordeNoIndice(val, indice);
   // Dedo na borda direita do acorde (célula do espaço seguinte): vale ele.
   if (!nome && indice > seg.ini) nome = _acordeNoIndice(val, indice - 1);
-  return nome ? { nome: nome, indice: indice } : null;
+  if (nome) return { nome: nome, indice: indice };
+  // Toque curto fora de nota ainda edita: devolve só o índice do dedo.
+  return comIndice ? { nome: null, indice: indice } : null;
 }
 // Toque curto na sugestão insere; segurar (~450ms) abre o mapa sem inserir.
 function _harmonicToqueInicio(acorde, e) {
@@ -16940,6 +16954,11 @@ document.addEventListener('pointerdown', function(e) {
   // Pressionar uma nota abre o catálogo e restaura esta edição ao fechar:
   // não dar blur agora, senão o estado capturado já nasce sem edição.
   if (e.target.closest && e.target.closest('#notes-grid .chord-area')) return;
+  // Fora de edição a cifra não recebe o toque (pointer-events:none):
+  // ele cai na seção. Não dar blur agora — toque curto foca a nova
+  // cifra e pressionar a nota restaura esta edição ao fechar.
+  if (e.target.closest && e.target.closest('#notes-grid .song-part') &&
+      !e.target.closest('button, input, .part-acoes, .part-opcoes-btn')) return;
   if ((document.body.classList.contains('performance-mode') || isViewer) &&
       e.target.closest && e.target.closest('#notes-grid .song-part')) return;
   var rotulo = e.target.closest ? e.target.closest('label') : null;
@@ -17146,10 +17165,18 @@ document.addEventListener('pointerup', function(e) { _partGestoFim(e, false); },
 // clicar para editar antes. Mover continua sendo rolagem/swipe/arrastar
 // seção (segurar fora de uma nota); no show, só rola ou mapa.
 var _cifraSegurando = null;
+function _cifraSegurandoDestravar(seg) {
+  if (!seg) return;
+  clearTimeout(seg.travaTimer);
+  if (seg.travouReadonly) { seg.ta.readOnly = false; seg.travouReadonly = false; }
+}
 function _cifraSegurandoAbrir(seg) {
   if (!seg || _cifraSegurando !== seg) return;
   clearTimeout(seg.timer);
+  _cifraSegurandoDestravar(seg);
   _cifraSegurando = null;
+  // Nenhuma seleção do sistema fica para trás com o catálogo aberto.
+  try { seg.ta.setSelectionRange(seg.indice, seg.indice); } catch (err) {}
   if (_partGesto && _partGesto.arrastando) { _partArrastarTerminar(_partGesto, true); _partGestoLimpar(); }
   // Mouse pode ter focado a cifra ao pressionar: sem edição prévia,
   // fechar o catálogo não pode deixar teclado/cursor para trás.
@@ -17171,47 +17198,61 @@ document.addEventListener('pointerdown', function(e) {
     if (part) ta = part.querySelector('.chord-area');
   }
   if (!ta) return;
-  var hit = _acordeNaPosicao(ta, e.clientX, e.clientY);
-  if (!hit) return; // fora de uma nota: gestos normais (arrastar/rolar)
   var emShow = typeof _emModoShow === 'function' && _emModoShow();
+  // Fora de nota, toque curto ainda edita (índice do dedo); segurar
+  // fora de nota continua arrastando a seção. Show/visitante: só nota.
+  var hit = _acordeNaPosicao(ta, e.clientX, e.clientY, !emShow && !isViewer);
+  if (!hit) return; // fora da cifra: gestos normais (arrastar/rolar)
   var editandoEsta = !emShow && !isViewer && document.activeElement === ta;
   var seg = _cifraSegurando = {
     ta: ta, id: e.pointerId, x: e.clientX, y: e.clientY, timer: null,
     nome: hit.nome, indice: hit.indice, editandoEsta: editandoEsta,
-    emShow: emShow, preveniu: false,
+    emShow: emShow, preveniu: false, travaTimer: null, travouReadonly: false,
     estado: (typeof _estadoEdicaoCapturar === 'function' ? _estadoEdicaoCapturar() : null)
   };
   // Segurar a nota não arrasta a seção (arrastar é segurar fora da nota);
   // o gesto continua vivo para o swipe lateral e a rolagem.
-  if (_partGesto && _partGesto.part === ta.closest('.song-part')) {
+  if (hit.nome && _partGesto && _partGesto.part === ta.closest('.song-part')) {
     clearTimeout(_partGesto.timer);
     _partGesto.semArrastar = true;
   }
-  // Nota sob o dedo: segurar abre o catálogo em qualquer estado.
-  // Editando/fora do show, preventDefault segura foco/seleção/menu e o
-  // toque curto põe o cursor ao soltar. No show e para o visitante NÃO
-  // prevenir: o preventDefault no pointerdown cancelava o arrastar
-  // vertical no celular e ele não navegava; seleção/callout/menu já
-  // estão barrados por CSS + contextmenu/selectstart, e mover cancela
-  // o segurar (rolagem livre até o final).
+  // Regra do gesto: apertar uma vez edita (toque curto põe o cursor
+  // ao soltar; deslizar exclui); pressionar a nota abre o catálogo.
+  // Fora de edição a cifra nem recebe o toque (pointer-events:none),
+  // então o sistema não seleciona nem abre menu. Editando, o
+  // preventDefault + a trava aos 280ms (desfoca, colapsa a seleção e
+  // congela readonly) desarmam o toque longo do sistema ANTES do
+  // menu copiar/colar aparecer (~500ms); o catálogo abre aos 450ms e
+  // fechar restaura a edição capturada. No show e para o visitante
+  // NÃO prevenir: cancelava o arrastar vertical e ele não navegava.
   if (!emShow && !isViewer) {
-    e.preventDefault();
+    if (editandoEsta) e.preventDefault();
     seg.preveniu = true;
   }
+  if (!hit.nome) return; // sem nota: só o toque curto para editar
+  seg.travaTimer = setTimeout(function() {
+    if (_cifraSegurando !== seg) return;
+    seg.travado = true;
+    try { seg.ta.setSelectionRange(seg.indice, seg.indice); } catch (err) {}
+    if (!seg.ta.readOnly) { seg.ta.readOnly = true; seg.travouReadonly = true; }
+    if (document.activeElement === seg.ta) seg.ta.blur();
+  }, 280);
   seg.timer = setTimeout(function() { _cifraSegurandoAbrir(seg); }, 450);
 }, true);
 document.addEventListener('pointermove', function(e) {
   var seg = _cifraSegurando;
   if (seg && e.pointerId === seg.id &&
       Math.hypot(e.clientX - seg.x, e.clientY - seg.y) > 12) {
-    clearTimeout(seg.timer); _cifraSegurando = null; // mover: rolagem/swipe
+    clearTimeout(seg.timer); _cifraSegurandoDestravar(seg);
+    _cifraSegurando = null; // mover: rolagem/swipe
   }
 }, true);
 document.addEventListener('pointerup', function(e) {
   var seg = _cifraSegurando;
   if (!seg || e.pointerId !== seg.id) return;
-  clearTimeout(seg.timer); _cifraSegurando = null;
-  // Toque curto fora de edição continua editando como antes: foca a
+  clearTimeout(seg.timer); _cifraSegurandoDestravar(seg);
+  _cifraSegurando = null;
+  // Toque curto continua editando como antes: foca a
   // cifra com o cursor onde o dedo tocou. Show/visitante nunca edita.
   if (seg.preveniu && !seg.emShow && !isViewer &&
       Math.hypot(e.clientX - seg.x, e.clientY - seg.y) <= 12) {
@@ -17221,7 +17262,9 @@ document.addEventListener('pointerup', function(e) {
 }, true);
 document.addEventListener('pointercancel', function(e) {
   if (_cifraSegurando && e.pointerId === _cifraSegurando.id) {
-    clearTimeout(_cifraSegurando.timer); _cifraSegurando = null;
+    clearTimeout(_cifraSegurando.timer);
+    _cifraSegurandoDestravar(_cifraSegurando);
+    _cifraSegurando = null;
   }
 }, true);
 document.addEventListener('pointercancel', function(e) { _partGestoFim(e, true); }, true);
@@ -17249,8 +17292,26 @@ function _alvoEditavel(e) {
   }
   return false;
 }
+// Com o segurar já travado (280ms), o toque não vira seleção/menu do
+// sistema nem rolagem: é o catálogo que abre. Antes da trava, nada é
+// prevenido — toque curto edita e arrastar rola/desliza normalmente.
+document.addEventListener('touchstart', function(e) {
+  if (_cifraSegurando && _cifraSegurando.travado) e.preventDefault();
+}, { passive: false, capture: true });
+// Se o sistema tentar selecionar a nota durante o segurar, colapsa na
+// hora: sem seleção, sem menu copiar/colar/recortar/traduzir.
+document.addEventListener('selectionchange', function() {
+  var seg = _cifraSegurando;
+  if (!seg || !seg.nome) return;
+  if (seg.ta.selectionStart !== seg.ta.selectionEnd) {
+    try { seg.ta.setSelectionRange(seg.indice, seg.indice); } catch (err) {}
+  }
+});
 document.addEventListener('contextmenu', function(e) {
   if (!_alvoEditavel(e)) e.preventDefault();
+  if (_cifraSegurando) {
+    try { _cifraSegurando.ta.setSelectionRange(_cifraSegurando.indice, _cifraSegurando.indice); } catch (err) {}
+  }
   // Se o sistema tentar o menu durante o segurar, o catálogo abre na
   // hora em vez do menu (Android dispara contextmenu no long-press).
   if (_cifraSegurando) _cifraSegurandoAbrir(_cifraSegurando);
