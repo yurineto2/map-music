@@ -28,7 +28,7 @@ function montarVisitante() {
     if (!elementos[id]) {
       const classes = new Set(id === 'app-body' ? ['performance-mode', 'viewer-mode'] : []);
       elementos[id] = {
-        id, innerText: '', innerHTML: '', dataset: {}, style: {},
+        id, innerText: '', innerHTML: '', dataset: {}, style: {}, setAttribute() {},
         classList: {
           add: (c) => classes.add(c),
           remove: (c) => classes.delete(c),

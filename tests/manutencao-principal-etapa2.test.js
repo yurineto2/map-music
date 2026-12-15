@@ -94,9 +94,9 @@ test('catálogo: fora de nota não abre vazio; na nota abre', () => {
 test('multitoque/pinça não vira gesto; teclado do show ignora campo', () => {
   assert.match(html, /cab\.addEventListener\('pointerdown', function\(e\) \{\s+if \(!e\.isPrimary\) \{ inicio = null; return; \}/);
   assert.match(html, /Segundo dedo \(pinça\): cancela gesto em curso sem excluir\/mover/);
-  assert.match(html, /if \(e\.touches\.length !== 1\) \{ touchStartX = null; return; \}/);
+  assert.match(html, /if \(e\.touches\.length !== 1\) \{ touchStartX = null; touchStartAlvo = null; return; \}/);
   assert.match(html, /if \(touchStartX === null \|\| e\.changedTouches\.length !== 1\) return;/);
-  assert.match(html, /INPUT\|TEXTAREA\|SELECT/);
+  assert.match(html, /_showGestoBloqueado\(_alvoTecla\)/);
 });
 
 test('lixo removido: lista lateral escondida e CSS morto', () => {
