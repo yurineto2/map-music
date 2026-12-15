@@ -6740,7 +6740,19 @@ body.theme-light .part-opcoes-btn { color: rgba(0,0,0,0.35); }
 /* Cabeçalho da cifra: título + artista da música aberta, no fluxo (não
    cobre botão nenhum), bonito e legível no celular e no tablet. */
 #cifra-cabecalho { display: none; margin: 2px 2px 16px; padding-right: 8px; }
-#cifra-cabecalho.visivel { display: block; }
+#cifra-cabecalho.visivel { display: flex; align-items: center; gap: 10px; touch-action: pan-y; }
+#cifra-cabecalho-texto { flex: 1; min-width: 0; }
+.cifra-nav-btn {
+  width: 44px; height: 44px; flex: 0 0 44px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(10,158,110,0.09); border: 1px solid rgba(10,158,110,0.3);
+  color: var(--accent-primary); cursor: pointer; padding: 0;
+  touch-action: manipulation; -webkit-touch-callout: none;
+  -webkit-user-select: none; user-select: none;
+}
+.cifra-nav-btn:active { transform: scale(0.94); }
+.cifra-nav-btn:disabled { opacity: 0.28; cursor: default; }
+body.performance-mode .cifra-nav-btn, body.viewer-mode .cifra-nav-btn { display: none; }
 #cifra-titulo {
   font-size: clamp(22px, 4.5vw, 32px); font-weight: 900; line-height: 1.15;
   letter-spacing: -0.3px; color: var(--text-primary);
@@ -11029,7 +11041,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
         <span id="tom-original-val" style="font-size:14px; font-weight:900; color:var(--accent-primary); line-height:1;">—</span>
       </div>
     </div>
-    <div id="cifra-cabecalho"><div id="cifra-titulo"></div><div id="cifra-subtitulo"><span id="cifra-artista"></span><span id="cifra-bpm"></span></div></div>
+    <div id="cifra-cabecalho"><button type="button" class="cifra-nav-btn" id="cifra-nav-anterior" onclick="navegarMusicaTitulo(-1)" aria-label="Música anterior" title="Música anterior"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button><div id="cifra-cabecalho-texto"><div id="cifra-titulo"></div><div id="cifra-subtitulo"><span id="cifra-artista"></span><span id="cifra-bpm"></span></div></div><button type="button" class="cifra-nav-btn" id="cifra-nav-proxima" onclick="navegarMusicaTitulo(1)" aria-label="Próxima música" title="Próxima música"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button></div>
     <div class="section-grid" id="notes-grid"></div>
   </main>
 
@@ -14097,7 +14109,9 @@ function _redeLigarCanalViewer(dc) {
       } else if (msg.tipo === 'bemvindo') {
         if (msg.hostNome) _redeHostNome = msg.hostNome;
       } else if (msg.tipo === 'encerrada') {
-        _redeViewerCaiu('o anfitrião encerrou a sala');
+        _redeSairViewer(false);
+        try { document.getElementById('modal-sala').classList.remove('show'); } catch (e) {}
+        showToast('O anfitrião encerrou a sala');
       }
     });
   };
@@ -14123,6 +14137,75 @@ function _redeViewerVerificar() {
     _redeViewerInstavel = true;
     showToast('Sem sinal do anfitrião — conexão instável...');
   }
+}
+// Limpeza da sala: apaga conexão, estado recebido, avisos, código,
+// pedidos e indicadores. Visitante volta à tela principal zerada,
+// como se nada tivesse acontecido (biblioteca própria não é tocada;
+// cópia já salva continua salva). Anfitrião mantém a música dele.
+function _salaLimparDados(zerarTela) {
+  window._ultimoEstadoSala = null;
+  window._viewerUltimoNomeMusica = null;
+  window._ultimoAvisoHost = null;
+  window._onlineCountCache = 0;
+  window._viewerSaiuDoShow = false;
+  _salaAvisos = [];
+  _redeHostNome = '';
+  if (typeof _redeRemoverNotifsPedido === 'function') _redeRemoverNotifsPedido(null);
+  ['rede-convite-recebido', 'rede-resposta-saida', 'rede-codigo-curto-input',
+   'rede-convite-codigo', 'rede-resposta-codigo', 'rede-chat-input'].forEach(function(id) {
+    var campo = document.getElementById(id);
+    if (campo) campo.value = '';
+  });
+  ['rede-pedidos', 'rede-conectados', 'rede-amigos-lista',
+   'rede-convite-qr', 'rede-resposta-qr'].forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) el.innerHTML = '';
+  });
+  ['rede-resposta-bloco', 'rede-reconectar-bloco', 'rede-convite-bloco',
+   'rede-convite-banner'].forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+  });
+  var codigoCurto = document.getElementById('rede-codigo-curto');
+  if (codigoCurto) codigoCurto.textContent = '—';
+  var syncSong = document.getElementById('sync-bar-song-name');
+  if (syncSong) { syncSong.textContent = ''; syncSong.style.display = 'none'; }
+  var syncCode = document.getElementById('sync-code-display');
+  if (syncCode) syncCode.textContent = '';
+  var syncGuests = document.getElementById('sync-guests-count');
+  if (syncGuests) syncGuests.textContent = '';
+  var painel = document.getElementById('sala-painel');
+  if (painel) painel.classList.remove('aberto');
+  if (!zerarTela) return;
+  // Visitante: sai do show, apaga a música da sala e volta ao início.
+  _rolagemParar();
+  document.getElementById('app-body').classList.remove('performance-mode', 'viewer-mode');
+  var modeText = document.getElementById('mode-text');
+  if (modeText) modeText.innerText = 'MODO SHOW';
+  currentSongIndex = -1;
+  window._cifraImportadaMetadados = null;
+  bpm = 120;
+  var bpmDisplay = document.getElementById('bpm-display');
+  if (bpmDisplay) bpmDisplay.innerText = bpm;
+  var transVal = document.getElementById('trans-val');
+  if (transVal) transVal.innerText = 0;
+  var tomBadge = document.getElementById('tom-original-badge');
+  if (tomBadge) tomBadge.style.display = 'none';
+  var grid = document.getElementById('notes-grid');
+  if (grid) {
+    grid.innerHTML = '';
+    delete grid.dataset.lastParts;
+    ['INTRO', 'VERSO', 'REFRÃO', 'PONTE', 'FINAL'].forEach(function(t) { addPart(t); });
+  }
+  _atualizarCabecalhoCifra('', '');
+  var perfName = document.getElementById('perf-song-name');
+  if (perfName) perfName.innerText = 'Nenhuma musica';
+  var perfPos = document.getElementById('perf-song-pos');
+  if (perfPos) perfPos.innerText = '—';
+  _atualizarProximaShow(null, null);
+  if (typeof _markClean === 'function') _markClean();
+  if (typeof atualizarBtnSalvar === 'function') atualizarBtnSalvar();
+  window.scrollTo(0, 0);
 }
 // Queda do visitante: sai do modo visualização e abre a tela de
 // reconectar com o motivo, em vez de deixar a cifra congelada.
@@ -14167,14 +14250,9 @@ function _redeSairViewer(restaurar) {
   window._emSala = false;
   if (myRoomCode === 'REDE') myRoomCode = null;
   document.getElementById('app-body').classList.remove('viewer-mode');
+  _salaLimparDados(true);
   atualizarSyncBar();
   atualizarLetreiroDrumCam();
-  if (restaurar && currentSongIndex >= 0 && songs[currentSongIndex]) {
-    var s = songs[currentSongIndex];
-    document.getElementById('notes-grid').innerHTML = '';
-    (s.parts || []).forEach(function(p) { addPart(p.title || '', p.content || ''); });
-    _animarEntradaSecoes('musica');
-  }
 }
 function _redeEncerrarHost() {
   _rolagemParar(); // encerrar a sala para a rolagem
@@ -14190,7 +14268,7 @@ function _redeEncerrarHost() {
   isHost = false;
   window._emSala = false;
   if (myRoomCode === 'REDE') myRoomCode = null;
-  _salaAvisos = [];
+  _salaLimparDados(false);
   atualizarSyncBar();
   atualizarLetreiroDrumCam();
 }
@@ -15114,6 +15192,17 @@ function _atualizarCabecalhoCifra(nome, artista, bpmSalvo, capoSalvo) {
     b.style.display = _extras.length ? '' : 'none';
   }
   if (sub) sub.style.display = (artista || bpmNum || capoNum) ? 'flex' : 'none';
+  // Setas do título (modo editar): desligadas nas pontas, sem música
+  // salva aberta, para visitante e no show (CSS também esconde lá).
+  var _listaNav = (typeof _getShowSongs === 'function') ? _getShowSongs() : [];
+  var _idxNav = (typeof currentSongIndex !== 'undefined') ? currentSongIndex : -1;
+  var _atualNav = (_idxNav >= 0 && typeof songs !== 'undefined') ? songs[_idxNav] : null;
+  var _posNav = _atualNav ? _listaNav.findIndex(function(x) { return x.id === _atualNav.id; }) : -1;
+  var _visitanteNav = (typeof isViewer !== 'undefined') && isViewer;
+  var _btnAnt = document.getElementById('cifra-nav-anterior');
+  var _btnProx = document.getElementById('cifra-nav-proxima');
+  if (_btnAnt) _btnAnt.disabled = _visitanteNav || _posNav <= 0;
+  if (_btnProx) _btnProx.disabled = _visitanteNav || _posNav < 0 || _posNav >= _listaNav.length - 1;
 }
 function atualizarIndicador() {
   const lista = _getShowSongs();
@@ -15238,7 +15327,7 @@ function _getShowSongs() {
   return songs;
 }
 
-function navegarSetlist(dir) {
+function navegarSetlist(dir, opcoes) {
   if (isViewer) { flashSwipe('ANFITRIÃO'); return; } // quem comanda a setlist é o anfitrião
   const lista = _getShowSongs();
   if (lista.length === 0) { showToast('Setlist vazio.'); return; }
@@ -15265,18 +15354,56 @@ function navegarSetlist(dir) {
   grid.innerHTML = '';
   s.parts.forEach(p => addPart(p.title, p.content));
   grid.dataset.lastParts = JSON.stringify(s.parts);
-  _showRolarParaTopo();
+  if (!(opcoes && opcoes.editar)) _showRolarParaTopo();
   if (scrollInterval) {
     const spd = parseInt(document.getElementById('scroll-speed').value) || 0;
     if (spd > 0) _setScroll(spd); // só continua se a pessoa tinha ativado
   }
   atualizarIndicador();
-  flashSwipe(dir > 0 ? '>' : '<');
+  if (!(opcoes && opcoes.editar)) flashSwipe(dir > 0 ? '>' : '<');
   _perfFontCarregar(); // aplica fonte da nova música
   _markClean();
+  atualizarBtnSalvar();
   broadcastEstado();
-  _mostrarAlertaProxima();
+  if (!(opcoes && opcoes.editar)) _mostrarAlertaProxima();
 }
+// Modo editar: setas/swipe no título trocam de música na lista ativa
+// (evento ou biblioteca), preservando a edição da música atual.
+function navegarMusicaTitulo(dir) {
+  if (isViewer || document.body.classList.contains('performance-mode')) return;
+  if (currentSongIndex < 0 || !songs[currentSongIndex]) {
+    showToast('Salve a música para navegar pelo título.');
+    return;
+  }
+  var idAtual = songs[currentSongIndex].id;
+  songs[currentSongIndex].parts = _partesDaTela();
+  songs[currentSongIndex].bpm = bpm;
+  updateStorage();
+  var idx = songs.findIndex(function(x) { return x.id === idAtual; });
+  if (idx >= 0) currentSongIndex = idx;
+  navegarSetlist(dir, { editar: true });
+}
+function _swipeTituloDirecao(dx, dy) {
+  if (Math.abs(dx) < 48 || Math.abs(dy) > 40 || Math.abs(dx) < Math.abs(dy) * 1.6) return 0;
+  return dx < 0 ? 1 : -1; // direita→esquerda: próxima; esquerda→direita: anterior
+}
+(function() {
+  var cab = document.getElementById('cifra-cabecalho');
+  if (!cab) return;
+  var inicio = null;
+  cab.addEventListener('pointerdown', function(e) {
+    if (e.target.closest && e.target.closest('button')) { inicio = null; return; }
+    inicio = { id: e.pointerId, x: e.clientX, y: e.clientY, em: Date.now() };
+  });
+  cab.addEventListener('pointerup', function(e) {
+    if (!inicio || e.pointerId !== inicio.id) return;
+    var dir = _swipeTituloDirecao(e.clientX - inicio.x, e.clientY - inicio.y);
+    var rapido = Date.now() - inicio.em < 700;
+    inicio = null;
+    if (dir && rapido) navegarMusicaTitulo(dir);
+  });
+  cab.addEventListener('pointercancel', function() { inicio = null; });
+})();
 
 function flashSwipe(txt) {
   const el = document.getElementById('swipe-hint');
