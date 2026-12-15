@@ -32,7 +32,7 @@ test('rolagem do visitante é pessoal e o anfitrião nunca a ativa', () => {
 test('comandos da sala são só do anfitrião, sem botão morto para o visitante', () => {
   assert.match(html, /function navegarSetlist\(dir, opcoes\) \{\s*if \(isViewer\)/);
   assert.match(html, /function transposeAll\(dir\) \{\s*if \(isViewer\)/);
-  assert.match(html, /body\.viewer-mode \.toolbar-central \.tool-group button/);
+  assert.match(html, /body\.viewer-mode \.toolbar-central \.tool-group,\s+body\.viewer-mode #btn-adicionar-parte/);
 });
 
 test('fonte do visitante não grava na biblioteca própria pelo índice do anfitrião', () => {

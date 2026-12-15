@@ -101,7 +101,7 @@ test('gesto: dedo manda, show/visitante alcança, mover cancela, toque curto edi
   assert.match(html, /seg\.travaTimer = setTimeout\(function\(\) \{[\s\S]*?\}, 280\);/);
   assert.match(html, /\.song-part \.chord-area, \.song-part \.part-title-input \{[^}]*-webkit-touch-callout: none !important;[^}]*user-select: none !important;/s);
   assert.match(html, /el\.classList\.contains\('chord-area'\)\) return false;/);
-  assert.match(html, /if \(_cifraSegurando\) _cifraSegurandoAbrir\(_cifraSegurando\);/);
+  assert.match(html, /if \(_cifraSegurando && _cifraSegurando\.nome\) \{[\s\S]*?_cifraSegurandoAbrir\(_cifraSegurando\);/);
   assert.match(html, /seg\.ta\.focus\(\{ preventScroll: true \}\);/);
   assert.match(html, /seg\.ta\.setSelectionRange\(seg\.indice, seg\.indice\)/);
   // show/visitante nunca edita no toque curto

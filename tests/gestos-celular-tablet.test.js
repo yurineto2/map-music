@@ -25,7 +25,7 @@ test('tablet: long-press Android não mata o catálogo', () => {
   // pointercancel já travado (dedo parado na nota) mantém o timer
   assert.match(seg, /if \(seg\.nome && seg\.travado\) \{ seg\.canceladoSistema = true; return; \}/);
   // contextmenu do Android abre o catálogo na hora
-  assert.match(seg, /if \(_cifraSegurando\) _cifraSegurandoAbrir\(_cifraSegurando\);/);
+  assert.match(seg, /if \(_cifraSegurando && _cifraSegurando\.nome\) \{[\s\S]*?_cifraSegurandoAbrir\(_cifraSegurando\);/);
   // tolerância de jitter maior, sem perder rolagem/swipe
   assert.match(seg, /Math\.abs\(dy\) > 14 && Math\.abs\(dy\) >= Math\.abs\(dx\)/);
   assert.match(seg, /Math\.hypot\(dx, dy\) > 22/);
