@@ -60,9 +60,30 @@ test('tema claro atualiza barra do sistema sem clarear o splash', () => {
   assert.match(html, /_aplicarMetaTema\(saved === 'light'\)/);
 });
 
-test('SW pinta o shell em cache rápido em rede lenta, sem prender a abertura', () => {
+test('splash crítico pinta antes dos scripts e CSS pesados', () => {
+  const html = read('index.html');
+  const splash = html.indexOf('id="ob-splash"');
+  assert.ok(splash > 0 && splash < 20000, 'splash precisa nascer nos primeiros KB: ' + splash);
+  assert.ok(splash < html.indexOf('FIREBASE via REST'), 'Firebase depois do splash');
+  assert.ok(splash < html.indexOf('--bg-primary'), 'CSS pesado depois do splash');
+  assert.ok(html.indexOf('<meta charset=') < 1024, 'charset no início do documento');
+  // CSS do splash já vem no crítico, sem reiniciar a animação depois.
+  assert.equal((html.match(/#ob-splash-name \{/g) || []).length, 1);
+  assert.match(html, /body\{visibility:hidden/);
+  assert.match(html, /#ob-splash\{visibility:visible!important;background:#06060c;\}/);
+});
+
+test('SW entrega o shell em cache na hora e avisa se o HTML mudou', () => {
   const sw = read('sw.js');
-  assert.match(sw, /map-music-shell-v6/);
-  assert.match(sw, /NETWORK_TIMEOUT_MS = 1200/);
+  const html = read('index.html');
+  assert.match(sw, /map-music-shell-v7/);
+  assert.doesNotMatch(sw, /NETWORK_TIMEOUT_MS/);
   assert.match(sw, /request\.mode === 'navigate'/);
+  assert.match(sw, /if \(isNavigation && cached\)/);
+  assert.match(sw, /SHELL_ATUALIZADO/);
+  assert.match(html, /SHELL_ATUALIZADO/);
+  assert.match(html, /map_shell_reload_v1/);
+  // Recarregar só durante o splash, nunca em show/sala.
+  assert.match(html, /if \(!document\.getElementById\('ob-splash'\)\) return;/);
+  assert.match(html, /performance-mode'\) \|\| window\._emSala/);
 });

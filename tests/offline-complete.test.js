@@ -8,14 +8,15 @@ const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 
-test('app shell offline: cache versionado, timeout de rede lenta e limpeza', () => {
-  assert.match(sw, /map-music-shell-v6/);
-  assert.match(sw, /NETWORK_TIMEOUT_MS = 1200/);
+test('app shell offline: cache versionado, abertura instantânea e limpeza', () => {
+  assert.match(sw, /map-music-shell-v7/);
   assert.match(sw, /icon-maskable-512\.png/);
   assert.match(sw, /map-music-runtime-/);
   assert.match(sw, /cdnjs\.cloudflare\.com/);
-  // Network-first preservado: versão nova vem da rede quando ela responde.
-  assert.match(sw, /Promise\.race/);
+  // Navegação sai do cache na hora e atualiza atrás; HTML novo avisa
+  // a página para recarregar ainda no splash.
+  assert.match(sw, /if \(isNavigation && cached\)/);
+  assert.match(sw, /SHELL_ATUALIZADO/);
 });
 
 test('fila de sincronização offline persistente com backoff', () => {
