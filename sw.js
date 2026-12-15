@@ -6,11 +6,12 @@
  * reserva offline e nunca prende o usuário numa versão antiga.
  * Dados e APIs do Firebase não passam por aqui (só GET da mesma origem).
  */
-const CACHE_NAME = 'map-music-shell-v5';
+const CACHE_NAME = 'map-music-shell-v6';
 const RUNTIME_CACHE = 'map-music-runtime-v1';
-// Rede lenta (igreja/palco) não pode prender a abertura: passado o prazo,
-// serve o shell em cache e atualiza em segundo plano.
-const NETWORK_TIMEOUT_MS = 3500;
+// Rede lenta (igreja/palco) não pode prender a abertura nem deixar a tela
+// de abertura do sistema esperando: passado o prazo curto, serve o shell
+// em cache (splash escuro pinta na hora) e atualiza em segundo plano.
+const NETWORK_TIMEOUT_MS = 1200;
 const APP_SHELL = '/';
 const PWA_ASSETS = [
   '/',

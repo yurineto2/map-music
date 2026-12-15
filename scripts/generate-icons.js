@@ -69,11 +69,11 @@ function pixel(x, y, scale) {
   return rgb;
 }
 
-function render(size, scale) {
+// RGB cru (sem byte de filtro) do ícone quadrado.
+function renderRgb(size, scale) {
   const big = size * SS;
-  const rows = [];
+  const data = Buffer.alloc(size * size * 3);
   for (let y = 0; y < size; y++) {
-    const row = Buffer.alloc(1 + size * 3);
     for (let x = 0; x < size; x++) {
       let r = 0, g = 0, b = 0;
       for (let j = 0; j < SS; j++) {
@@ -85,13 +85,97 @@ function render(size, scale) {
         }
       }
       const n = SS * SS;
-      row[1 + x * 3] = Math.round(r / n);
-      row[2 + x * 3] = Math.round(g / n);
-      row[3 + x * 3] = Math.round(b / n);
+      const o = (y * size + x) * 3;
+      data[o] = Math.round(r / n);
+      data[o + 1] = Math.round(g / n);
+      data[o + 2] = Math.round(b / n);
     }
+  }
+  return data;
+}
+
+function rowsComFiltro(width, height, data) {
+  const rows = [];
+  for (let y = 0; y < height; y++) {
+    const row = Buffer.alloc(1 + width * 3);
+    data.copy(row, 1, y * width * 3, (y + 1) * width * 3);
     rows.push(row);
   }
-  return encodePng(size, size, Buffer.concat(rows));
+  return Buffer.concat(rows);
+}
+
+function render(size, scale) {
+  return encodePng(size, size, rowsComFiltro(size, size, renderRgb(size, scale)));
+}
+
+// Telas de abertura do iOS (apple-touch-startup-image): sem elas o iPhone/
+// iPad mostra tela branca do sistema até a página pintar. Fundo escuro do
+// app (#06060c) com o "M" no centro, igual ao splash interno — a abertura
+// nasce escura e emenda no splash sem piscar branco.
+// [larguraPx, alturaPx, larguraCss, alturaCss, dpr, orientação]
+const SPLASH_SIZES = [
+  [750, 1334, 375, 667, 2, 'portrait'],
+  [828, 1792, 414, 896, 2, 'portrait'],
+  [1125, 2436, 375, 812, 3, 'portrait'],
+  [1242, 2688, 414, 896, 3, 'portrait'],
+  [1170, 2532, 390, 844, 3, 'portrait'],
+  [1179, 2556, 393, 852, 3, 'portrait'],
+  [1206, 2622, 402, 874, 3, 'portrait'],
+  [1290, 2796, 430, 932, 3, 'portrait'],
+  [1320, 2868, 440, 956, 3, 'portrait'],
+  [1488, 2266, 744, 1133, 2, 'portrait'],
+  [1536, 2048, 768, 1024, 2, 'portrait'],
+  [1620, 2160, 810, 1080, 2, 'portrait'],
+  [1640, 2360, 820, 1180, 2, 'portrait'],
+  [1668, 2388, 834, 1194, 2, 'portrait'],
+  [2048, 2732, 1024, 1366, 2, 'portrait'],
+  [2048, 1536, 1024, 768, 2, 'landscape'],
+  [2160, 1620, 1080, 810, 2, 'landscape'],
+  [2360, 1640, 1180, 820, 2, 'landscape'],
+  [2388, 1668, 1194, 834, 2, 'landscape'],
+  [2732, 2048, 1366, 1024, 2, 'landscape'],
+];
+
+let _icone512 = null;
+function renderSplash(width, height) {
+  if (!_icone512) _icone512 = renderRgb(512, 1.0);
+  const data = Buffer.alloc(width * height * 3);
+  const iconSize = Math.round(Math.min(width, height) * 0.36);
+  const x0 = Math.round((width - iconSize) / 2);
+  const y0 = Math.round((height - iconSize) / 2);
+  // Fundo: gradiente alinhado ao do ícone (mesma faixa vertical), para a
+  // borda do quadrado do "M" sumir no fundo sem retângulo visível.
+  for (let y = 0; y < height; y++) {
+    const t = Math.max(0, Math.min(1, (y - y0) / iconSize));
+    const rgb = lerp(BG_TOP, BG_BOTTOM, t);
+    const rowStart = y * width * 3;
+    for (let x = 0; x < width; x++) {
+      const o = rowStart + x * 3;
+      data[o] = rgb[0]; data[o + 1] = rgb[1]; data[o + 2] = rgb[2];
+    }
+  }
+  // "M" centrado, reamostrado bilinear do ícone 512.
+  for (let iy = 0; iy < iconSize; iy++) {
+    const sy = ((iy + 0.5) / iconSize) * 512 - 0.5;
+    const sy0 = Math.max(0, Math.min(511, Math.floor(sy)));
+    const sy1 = Math.min(511, sy0 + 1);
+    const fy = Math.max(0, Math.min(1, sy - sy0));
+    for (let ix = 0; ix < iconSize; ix++) {
+      const sx = ((ix + 0.5) / iconSize) * 512 - 0.5;
+      const sx0 = Math.max(0, Math.min(511, Math.floor(sx)));
+      const sx1 = Math.min(511, sx0 + 1);
+      const fx = Math.max(0, Math.min(1, sx - sx0));
+      const o = ((y0 + iy) * width + (x0 + ix)) * 3;
+      for (let c = 0; c < 3; c++) {
+        const top = _icone512[(sy0 * 512 + sx0) * 3 + c] * (1 - fx)
+          + _icone512[(sy0 * 512 + sx1) * 3 + c] * fx;
+        const bottom = _icone512[(sy1 * 512 + sx0) * 3 + c] * (1 - fx)
+          + _icone512[(sy1 * 512 + sx1) * 3 + c] * fx;
+        data[o + c] = Math.round(top * (1 - fy) + bottom * fy);
+      }
+    }
+  }
+  return encodePng(width, height, rowsComFiltro(width, height, data), 6);
 }
 
 // --- PNG mínimo (RGB, sem filtro) usando zlib da stdlib ---
@@ -113,7 +197,7 @@ function chunk(type, data) {
   crc.writeUInt32BE(crc32(body));
   return Buffer.concat([len, body, crc]);
 }
-function encodePng(width, height, rawRows) {
+function encodePng(width, height, rawRows, nivel) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
@@ -122,7 +206,7 @@ function encodePng(width, height, rawRows) {
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr),
-    chunk('IDAT', zlib.deflateSync(rawRows, { level: 9 })),
+    chunk('IDAT', zlib.deflateSync(rawRows, { level: nivel || 9 })),
     chunk('IEND', Buffer.alloc(0)),
   ]);
 }
@@ -135,7 +219,12 @@ function main() {
   fs.writeFileSync(path.join(dir, 'apple-touch-icon.png'), render(192, 1.0));
   // maskable: símbolo menor, com margem segura p/ máscaras circulares
   fs.writeFileSync(path.join(dir, 'icon-maskable-512.png'), render(512, 0.78));
-  console.log('ícones gerados em', dir);
+  // telas de abertura iOS: abertura escura com o "M", sem tela branca
+  for (const [w, h] of SPLASH_SIZES) {
+    fs.writeFileSync(path.join(dir, 'splash-' + w + 'x' + h + '.png'), renderSplash(w, h));
+  }
+  console.log('ícones e telas de abertura gerados em', dir);
 }
 
 if (require.main === module) main();
+module.exports = { SPLASH_SIZES };
