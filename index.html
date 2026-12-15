@@ -10778,6 +10778,13 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
         <input id="cifra-titulo-input" type="text" placeholder="Nome da música" maxlength="80" style="flex:1; min-width:0; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); color:#fff; font-size:14px; font-family:inherit; outline:none; box-sizing:border-box;">
         <input id="cifra-artista-input" type="text" placeholder="Artista" maxlength="80" style="flex:1; min-width:0; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); color:#fff; font-size:14px; font-family:inherit; outline:none; box-sizing:border-box;">
       </div>
+      <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;">
+        <label for="cifra-capo-select" style="font-size:11px; font-weight:700; color:var(--text-secondary);">Capotraste</label>
+        <select id="cifra-capo-select" onchange="_cifraCapoMudou()" style="flex:1; min-width:0; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); color:inherit; font-size:14px; font-family:inherit; outline:none; box-sizing:border-box;">
+          <option value="0">Sem capo</option>
+          <option value="1">Casa 1</option><option value="2">Casa 2</option><option value="3">Casa 3</option><option value="4">Casa 4</option><option value="5">Casa 5</option><option value="6">Casa 6</option><option value="7">Casa 7</option><option value="8">Casa 8</option><option value="9">Casa 9</option><option value="10">Casa 10</option><option value="11">Casa 11</option><option value="12">Casa 12</option>
+        </select>
+      </div>
       <div class="cifra-preview show" id="cifra-preview"></div>
       <div style="display:flex; gap:8px; margin-top:14px;">
         <button class="modal-btn primary" onclick="aplicarCifra()">Carregar nas Seções</button>
@@ -14963,7 +14970,7 @@ function _atualizarProximaShow(nome, bpmProx) {
 // Título + artista + BPM salvo no topo da cifra, para qualquer música
 // aberta (biblioteca, evento, show, visitante). Sem música, cabeçalho
 // some; sem BPM salvo/importado, nada é inventado ao lado do cantor.
-function _atualizarCabecalhoCifra(nome, artista, bpmSalvo) {
+function _atualizarCabecalhoCifra(nome, artista, bpmSalvo, capoSalvo) {
   var cab = document.getElementById('cifra-cabecalho');
   if (!cab) return;
   nome = (nome || '').trim(); artista = (artista || '').trim();
@@ -14976,18 +14983,22 @@ function _atualizarCabecalhoCifra(nome, artista, bpmSalvo) {
   var sub = document.getElementById('cifra-subtitulo');
   if (t) t.textContent = nome;
   if (a) { a.textContent = artista; a.style.display = artista ? '' : 'none'; }
+  var capoNum = Math.max(0, Math.min(12, Math.round(Number(capoSalvo) || 0)));
   if (b) {
-    b.textContent = bpmNum ? (artista ? '· ' : '') + bpmNum + ' BPM' : '';
-    b.style.display = bpmNum ? '' : 'none';
+    var _extras = [];
+    if (bpmNum) _extras.push(bpmNum + ' BPM');
+    if (capoNum) _extras.push('Capo ' + capoNum);
+    b.textContent = _extras.length ? (artista ? '· ' : '') + _extras.join(' · ') : '';
+    b.style.display = _extras.length ? '' : 'none';
   }
-  if (sub) sub.style.display = (artista || bpmNum) ? 'flex' : 'none';
+  if (sub) sub.style.display = (artista || bpmNum || capoNum) ? 'flex' : 'none';
 }
 function atualizarIndicador() {
   const lista = _getShowSongs();
   const currentSong = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
   if (!isViewer) {
     var _impMeta = (!currentSong && window._cifraImportadaMetadados) ? window._cifraImportadaMetadados : null;
-    _atualizarCabecalhoCifra(currentSong ? currentSong.name : (_impMeta ? _impMeta.titulo : ''), currentSong ? currentSong.artista : (_impMeta ? _impMeta.artista : ''), currentSong ? currentSong.bpm : (_impMeta ? _impMeta.bpm : null));
+    _atualizarCabecalhoCifra(currentSong ? currentSong.name : (_impMeta ? _impMeta.titulo : ''), currentSong ? currentSong.artista : (_impMeta ? _impMeta.artista : ''), currentSong ? currentSong.bpm : (_impMeta ? _impMeta.bpm : null), currentSong ? currentSong.capo : (_impMeta ? _impMeta.capotraste : 0));
   }
   const posLista = currentSong ? lista.findIndex(s => s.id === currentSong.id) : -1;
 
@@ -17009,7 +17020,7 @@ function saveSong() {
       _tagsSelecionadas = [];
       var agora = new Date();
       var dataSalvo = agora.toLocaleDateString('pt-BR') + ' ' + agora.toLocaleTimeString('pt-BR', {hour:'2-digit',minute:'2-digit'});
-      var newSong = { name: name, artista: artista, dataSalvo: dataSalvo, bpm: bpmSalvo, tags: tagsSalvas, parts: parts, id: Date.now(), favorite: false };
+      var newSong = { name: name, artista: artista, dataSalvo: dataSalvo, bpm: bpmSalvo, capo: (window._cifraImportadaMetadados && window._cifraImportadaMetadados.capotraste) || 0, tags: tagsSalvas, parts: parts, id: Date.now(), favorite: false };
       songs.push(newSong);
       currentSongIndex = songs.length - 1;
       updateStorage();
@@ -21741,7 +21752,7 @@ function _cifraExtrairMetadados(texto) {
       if (t) tomDetectado = t[1].charAt(0).toUpperCase() + t[1].slice(1).toLowerCase();
     }
     if (capotrasteDetectado === null) {
-      const c = linhaMeta.match(/(?:capotraste|capo)\s*[:=]?\s*(\d{1,2})\s*(?:ª|a|º|o)?\s*(?:casa|traste)?/i);
+      const c = linhaMeta.match(/(?:capotraste|capo)(?:\s+na)?\s*[:=]?\s*(\d{1,2})\s*(?:ª|a|º|o)?\s*(?:casa|traste)?/i);
       if (c) {
         const valor = parseInt(c[1], 10);
         if (valor >= 0 && valor <= 24) capotrasteDetectado = valor;
@@ -21807,6 +21818,60 @@ function _cifraExtrairMetadados(texto) {
   return { bpm: bpmDetectado, tom: tomDetectado, capotraste: capotrasteDetectado, titulo: tituloDetectado, artista: artistaDetectado };
 }
 
+// Capotraste: os acordes da cifra são as formas com o capo original e
+// o tom é o que soa. Trocar para a casa K transpõe as formas em
+// (capoOriginal - K) semitons: sem capo soa igual sem capo; casa maior
+// pede formas mais graves, casa menor formas mais agudas.
+let _cifraCapoOriginal = 0;
+let _cifraCapoAtual = 0;
+let _cifraSecoesBase = [];
+function _cifraTransporNota(nota, delta, prefereBemol) {
+  const SHARP = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  const FLAT = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+  let idx = SHARP.indexOf(nota);
+  const usaBemol = idx === -1;
+  if (usaBemol) idx = FLAT.indexOf(nota);
+  if (idx === -1) return nota;
+  const novo = ((idx + delta) % 12 + 12) % 12;
+  return (usaBemol || prefereBemol) ? FLAT[novo] : SHARP[novo];
+}
+function _cifraTransporAcorde(acorde, delta) {
+  if (!delta) return acorde;
+  const m = String(acorde).match(/^([A-G][#b]?)(.*?)(?:\/([A-G][#b]?))?$/);
+  if (!m) return acorde;
+  const _bemol = delta < 0 && !/^m(?!aj)/.test(m[2]);
+  const _raiz = _cifraTransporNota(m[1], delta, _bemol);
+  return _raiz + m[2] + (m[3] ? '/' + _cifraTransporNota(m[3], delta, _raiz.includes('b')) : '');
+}
+function _cifraAplicarCapo(secoes, capoOriginal, capoNovo) {
+  const delta = (capoOriginal || 0) - (capoNovo || 0);
+  return (secoes || []).map(s => ({
+    titulo: s.titulo,
+    conteudo: s.conteudo.split('\n').map(linha =>
+      linha.split(/\s+/).filter(Boolean).map(tk => ehAcorde(tk) ? _cifraTransporAcorde(tk, delta) : tk).join('  ')
+    ).join('\n')
+  }));
+}
+function _cifraRenderPreview() {
+  document.getElementById('cifra-preview-label').innerText =
+    cifraSecoes.length + ' seção(ões) detectada(s)';
+  const metaCifra = [];
+  if (cifraMetadados.tom) metaCifra.push('Tom: ' + cifraMetadados.tom);
+  if (cifraMetadados.bpm) metaCifra.push('BPM: ' + cifraMetadados.bpm);
+  metaCifra.push(_cifraCapoAtual > 0 ? 'Capotraste: casa ' + _cifraCapoAtual : 'Sem capo');
+  document.getElementById('cifra-preview').innerHTML = `<div class="preview-section"><div class="preview-section-title">DADOS DA CIFRA</div><div class="preview-section-content">${escapeHtml(metaCifra.join(' · '))}</div></div>` + cifraSecoes.map(s => `
+      <div class="preview-section">
+        <div class="preview-section-title">${escapeHtml(s.titulo)}</div>
+        <div class="preview-section-content">${escapeHtml(s.conteudo)}</div>
+      </div>`).join('');
+}
+function _cifraCapoMudou() {
+  const sel = document.getElementById('cifra-capo-select');
+  _cifraCapoAtual = Math.max(0, Math.min(12, parseInt(sel && sel.value, 10) || 0));
+  cifraSecoes = _cifraAplicarCapo(_cifraSecoesBase, _cifraCapoOriginal, _cifraCapoAtual);
+  _cifraRenderPreview();
+}
+
 function analisarCifra() {
   const texto = document.getElementById('cifra-input').value.replace(/\r\n/g,'\n').replace(/\r/g,'\n').trim();
   if (!texto) { showToast('Cola uma cifra ou abra um arquivo.'); return; }
@@ -21828,19 +21893,14 @@ function analisarCifra() {
       return;
     }
 
-    document.getElementById('cifra-preview-label').innerText =
-      cifraSecoes.length + ' seção(ões) detectada(s)';
     document.getElementById('cifra-titulo-input').value = cifraMetadados.titulo || '';
     document.getElementById('cifra-artista-input').value = cifraMetadados.artista || '';
-    const metaCifra = [];
-    if (cifraMetadados.tom) metaCifra.push('Tom: ' + cifraMetadados.tom);
-    if (cifraMetadados.bpm) metaCifra.push('BPM: ' + cifraMetadados.bpm);
-    if (cifraMetadados.capotraste !== null) metaCifra.push('Capotraste: ' + cifraMetadados.capotraste);
-    document.getElementById('cifra-preview').innerHTML = (metaCifra.length ? `<div class="preview-section"><div class="preview-section-title">DADOS DA CIFRA</div><div class="preview-section-content">${escapeHtml(metaCifra.join(' · '))}</div></div>` : '') + cifraSecoes.map(s => `
-      <div class="preview-section">
-        <div class="preview-section-title">${escapeHtml(s.titulo)}</div>
-        <div class="preview-section-content">${escapeHtml(s.conteudo)}</div>
-      </div>`).join('');
+    _cifraCapoOriginal = Math.max(0, Math.min(12, cifraMetadados.capotraste || 0));
+    _cifraCapoAtual = _cifraCapoOriginal;
+    _cifraSecoesBase = cifraSecoes;
+    const _selCapo = document.getElementById('cifra-capo-select');
+    if (_selCapo) _selCapo.value = String(_cifraCapoAtual);
+    _cifraRenderPreview();
     document.getElementById('cifra-step-2').style.display = 'block';
   }, 350);
 }
@@ -22023,9 +22083,14 @@ function parsearCifra(texto) {
     // refrão, instrumental, solo, final): mesma família e mesmas
     // notas entra uma vez; qualquer nota diferente separa nova
     // seção, na ordem. Verso 2 idêntico ao Verso não repete.
-    const _familia = t => t.replace(/\s+\d+$/, '').replace(/\s+FINAL$/, '');
-    if (!resultado.some(s => _familia(s.titulo) === _familia(tituloAtual) && _notas(s.conteudo) === _notas(conteudo))) {
-      resultado.push({ titulo: tituloAtual, conteudo: conteudo });
+    const _familia = t => t.replace(/\s+COM INVERSÃO$/, '').replace(/\s+\d+$/, '').replace(/\s+FINAL$/, '');
+    // Inversão indicada no título para saber/aprender; o acorde
+    // invertido fica preservado e conta como diferença na dedupe.
+    const _temInversao = conteudo.split(/\s+/).some(tk => /\/[A-G][#b]?$/.test(tk));
+    const _tituloFinal = _temInversao && !/COM INVERSÃO$/.test(tituloAtual)
+      ? tituloAtual + ' COM INVERSÃO' : tituloAtual;
+    if (!resultado.some(s => _familia(s.titulo) === _familia(_tituloFinal) && _notas(s.conteudo) === _notas(conteudo))) {
+      resultado.push({ titulo: _tituloFinal, conteudo: conteudo });
     }
     blocos = [];
   }
@@ -22164,8 +22229,8 @@ function parsearCifra(texto) {
     }
   }
   // Solo que fecha a música é o solo final.
-  if (resultado.length && resultado[resultado.length - 1].titulo === 'SOLO') {
-    resultado[resultado.length - 1].titulo = 'SOLO FINAL';
+  if (resultado.length && /^SOLO( COM INVERSÃO)?$/.test(resultado[resultado.length - 1].titulo)) {
+    resultado[resultado.length - 1].titulo = resultado[resultado.length - 1].titulo.replace(/^SOLO/, 'SOLO FINAL');
   }
   return resultado;
 }
@@ -22179,11 +22244,12 @@ function aplicarCifra() {
   const _artImp = document.getElementById('cifra-artista-input');
   if (_titImp) cifraMetadados.titulo = _titImp.value.trim();
   if (_artImp) cifraMetadados.artista = _artImp.value.trim();
+  cifraMetadados.capotraste = _cifraCapoAtual;
   window._cifraImportadaMetadados = Object.assign({}, cifraMetadados);
   currentSongIndex = -1;
   if (typeof atualizarBtnSalvar === 'function') atualizarBtnSalvar();
   if (typeof _atualizarCabecalhoCifra === 'function') {
-    _atualizarCabecalhoCifra(cifraMetadados.titulo || '', cifraMetadados.artista || '', cifraMetadados.bpm || null);
+    _atualizarCabecalhoCifra(cifraMetadados.titulo || '', cifraMetadados.artista || '', cifraMetadados.bpm || null, cifraMetadados.capotraste || 0);
   }
 
   // Usa a tonalidade declarada no texto quando existir; caso contrário, detecta pelos acordes.
@@ -22220,7 +22286,7 @@ function aplicarCifra() {
   broadcastEstado();
   const detalhes = [];
   if (cifraMetadados.bpm) detalhes.push(cifraMetadados.bpm + ' BPM aplicado');
-  if (cifraMetadados.capotraste !== null) detalhes.push('capotraste ' + cifraMetadados.capotraste + ' identificado');
+  detalhes.push(cifraMetadados.capotraste > 0 ? 'capo na casa ' + cifraMetadados.capotraste : 'sem capo');
   showToast(cifraSecoes.length + ' seções carregadas!' + (detalhes.length ? ' · ' + detalhes.join(' · ') : ''));
 }
 
@@ -24020,6 +24086,7 @@ function capturarEstado() {
         })
       : [],
     currentSongArtista: (currentSongIndex >= 0 && songs[currentSongIndex] && songs[currentSongIndex].artista) || (window._cifraImportadaMetadados && window._cifraImportadaMetadados.artista) || '',
+    currentSongCapo: (currentSongIndex >= 0 && songs[currentSongIndex] && songs[currentSongIndex].capo) || (window._cifraImportadaMetadados && window._cifraImportadaMetadados.capotraste) || 0,
     currentSongBpm: (function() {
       var _cur = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
       if (_cur) return _cur.bpm || null;
@@ -24099,7 +24166,7 @@ function aplicarEstado(estado) {
       : (currentSongIndex >= 0 && songs[currentSongIndex] ? songs[currentSongIndex].name : null);
     currentSongIndex = estado.currentSongIndex;
     document.getElementById('perf-song-name').innerText = estado.currentSongName;
-    _atualizarCabecalhoCifra(estado.currentSongName, estado.currentSongArtista || '', estado.currentSongBpm || null);
+    _atualizarCabecalhoCifra(estado.currentSongName, estado.currentSongArtista || '', estado.currentSongBpm || null, estado.currentSongCapo || 0);
     // FIX: usa setlistPos para exibir posição correta na setlist (ex: 2/5), não o índice do songs[]
     var _posDisplay = _setlistPosViewer >= 0 ? _setlistPosViewer : estado.currentSongIndex;
     var _totalDisplay = estado.setlistTotal

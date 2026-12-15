@@ -61,7 +61,7 @@ test('colado: título/artista colados, zero-width, repetições e acordes comple
     '[Refrão Final]', 'E B C#m A',
   ].join('\n').split('').join(zw).replaceAll(zw + '\n', '\n'));
   assert.equal(secoes.map(s => s.titulo).join('|'),
-    'INTRODUÇÃO|VERSO|PRÉ-REFRÃO|REFRÃO|VERSO 2|SOLO|REFRÃO FINAL');
+    'INTRODUÇÃO COM INVERSÃO|VERSO COM INVERSÃO|PRÉ-REFRÃO|REFRÃO COM INVERSÃO|VERSO 2|SOLO COM INVERSÃO|REFRÃO FINAL');
   assert.match(secoes[0].conteudo, /C#m7\(9\)/);
   assert.match(secoes[0].conteudo, /Am\/E/);
   assert.match(secoes[1].conteudo, /F#m7\(11\)/);
@@ -162,4 +162,42 @@ test('deduplicação vale todas seções; nota diferente separa na ordem', () =>
   ].join('\n'));
   assert.equal(secoes.map(s => s.titulo).join('|'),
     'INTRODUÇÃO|VERSO|PONTE|PONTE|INSTRUMENTAL|SOLO|FINAL');
+});
+
+test('capotraste: casas transpoem formas mantendo o tom que soa', () => {
+  const html2 = html;
+  const inicio = html2.indexOf('function _cifraTransporNota');
+  const fim = html2.indexOf('function _cifraRenderPreview', inicio);
+  assert.ok(inicio > 0 && fim > inicio);
+  const ctx2 = {};
+  require('node:vm').createContext(ctx2);
+  const norm = html2.slice(html2.indexOf('function normStr'), html2.indexOf('function ehAcorde'));
+  const parser = html2.slice(html2.indexOf('let cifraMetadados ='), html2.indexOf('\nfunction aplicarCifra()'));
+  require('node:vm').runInContext(norm + '\n' + parser + '\nthis.aplicarCapo=_cifraAplicarCapo; this.parsear=parsearCifra; this.meta=()=>cifraMetadados;', ctx2);
+  const base = [{ titulo: 'VERSO', conteudo: 'F  C  Dm  Bb\nF/A  C/E  Gm7  C7M(9)' }];
+  assert.equal(ctx2.aplicarCapo(base, 2, 0)[0].conteudo, 'G  D  Em  C\nG/B  D/F#  Am7  D7M(9)');
+  assert.equal(ctx2.aplicarCapo(base, 2, 1)[0].conteudo, 'F#  C#  D#m  B\nF#/A#  C#/F  G#m7  C#7M(9)');
+  assert.equal(ctx2.aplicarCapo(base, 2, 2)[0].conteudo, base[0].conteudo);
+  assert.equal(ctx2.aplicarCapo(base, 2, 3)[0].conteudo, 'E  B  C#m  A\nE/G#  B/D#  F#m7  B7M(9)');
+  assert.equal(ctx2.aplicarCapo(base, 0, 2)[0].conteudo, 'Eb  Bb  Cm  Ab\nEb/G  Bb/D  Fm7  Bb7M(9)');
+  ctx2.parsear(['Música', 'Cantor', 'Tom: G', 'Capotraste na 2ª casa', '[Verso]', 'F C'].join('\n'));
+  assert.equal(ctx2.meta().capotraste, 2);
+  assert.equal(ctx2.meta().tom, 'G');
+  assert.match(html, /id="cifra-capo-select"/);
+  assert.match(html, /Sem capo/);
+  assert.match(html, /Casa 12/);
+});
+
+test('inversão indicada no título de qualquer seção e conta na dedupe', () => {
+  const { parsearCifra } = carregarParser();
+  const secoes = parsearCifra([
+    '[Refrão]', 'E B C#m A',
+    '[Refrão]', 'E B/D# C#m A',
+    '[Verso]', 'C Am7 Bm Em',
+    '[Ponte]', 'F/A G/B Am',
+    '[Solo]', 'Am G/B F',
+  ].join('\n'));
+  assert.equal(secoes.map(s => s.titulo).join('|'),
+    'REFRÃO|REFRÃO COM INVERSÃO|VERSO|PONTE COM INVERSÃO|SOLO FINAL COM INVERSÃO');
+  assert.match(secoes[1].conteudo, /B\/D#/);
 });
