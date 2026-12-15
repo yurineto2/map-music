@@ -53,7 +53,9 @@ test('fora do show a rolagem continua sendo a da janela', () => {
 });
 
 test('automática e arrastar seção rolam o mesmo contêiner; automática nasce parada', () => {
-  assert.match(html, /if \(px >= 1\) \{ _showRolar\(px\);/);
+  // automática subpixel: posição fracionária aplicada a cada quadro, sem esperar 1px inteiro
+  assert.doesNotMatch(html, /px >= 1/);
+  assert.match(html, /_scrollPos \+= pxPorSegundo \* \(dt \/ 1000\);/);
   assert.match(html, /if \(passo\) \{ _showRolar\(passo\); _partArrastarMover\(_partGesto\); \}/);
   assert.doesNotMatch(html, /window\.scrollBy\(0, px\)/);
   assert.match(html, /_rolagemParar\(\); \/\/ show começa com a rolagem desativada/);
