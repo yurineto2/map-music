@@ -81,7 +81,7 @@ test('sem música o cabeçalho some e limpa o BPM anterior', () => {
 test('estrutura e caminhos que alimentam o BPM do título', () => {
   assert.match(html, /id="cifra-cabecalho"[\s\S]*?id="cifra-titulo"[\s\S]*?id="cifra-artista"[\s\S]*?id="cifra-bpm"/);
   // Biblioteca/evento/show do anfitrião: BPM salvo da música aberta
-  assert.match(html, /_atualizarCabecalhoCifra\(currentSong \? currentSong\.name : \(_impMeta \? _impMeta\.titulo : ''\), currentSong \? currentSong\.artista : \(_impMeta \? _impMeta\.artista : ''\), currentSong \? currentSong\.bpm : \(_impMeta \? _impMeta\.bpm : null\), currentSong \? currentSong\.capo : \(_impMeta \? _impMeta\.capotraste : 0\)\)/);
+  assert.match(html, /_atualizarCabecalhoCifra\(currentSong \? currentSong\.name : \(_impMeta \? _impMeta\.titulo : ''\), currentSong \? currentSong\.artista : \(_impMeta \? _impMeta\.artista : ''\), currentSong \? currentSong\.bpm : \(_impMeta \? _impMeta\.bpm : null\), currentSong \? currentSong\.capo : \(_impMeta \? _impMeta\.capotraste : 0\), currentSong \? \(currentSong\.tom \|\| currentSong\.tonalidade\) : \(_impMeta \? _impMeta\.tom : ''\)\)/);
   // Importação: BPM detectado na cifra
   assert.match(html, /_atualizarCabecalhoCifra\(cifraMetadados\.titulo \|\| '', cifraMetadados\.artista \|\| '', cifraMetadados\.bpm \|\| null, cifraMetadados\.capotraste \|\| 0\)/);
   // Sala: anfitrião envia o BPM salvo (nunca o padrão 120 do metrônomo)
