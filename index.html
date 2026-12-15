@@ -17230,12 +17230,21 @@ document.addEventListener('pointerdown', function(e) {
   // Fora de nota, toque curto ainda edita (índice do dedo); segurar
   // fora de nota continua arrastando a seção. Show/visitante: só nota.
   var hit = _acordeNaPosicao(ta, e.clientX, e.clientY, !emShow && !isViewer);
-  if (!hit) return; // fora da cifra: gestos normais (arrastar/rolar)
+  if (!hit && !emShow && !isViewer) {
+    // Toque na área vazia da seção (abaixo/ao lado dos acordes, comum
+    // no celular com a seção estreita): toque curto edita no fim da
+    // cifra para botar nota; segurar continua arrastando a seção.
+    var _r = ta.getBoundingClientRect();
+    hit = { nome: null, indice: e.clientY < _r.top ? 0 : (ta.value || '').length };
+  }
+  if (!hit) return; // show/visitante fora de nota: só rola
   var editandoEsta = !emShow && !isViewer && document.activeElement === ta;
   var seg = _cifraSegurando = {
     ta: ta, id: e.pointerId, x: e.clientX, y: e.clientY, timer: null,
     nome: hit.nome, indice: hit.indice, editandoEsta: editandoEsta,
     emShow: emShow, preveniu: false, travaTimer: null, travouReadonly: false,
+    inicio: Date.now(), acoesAbertas: !!(ta.closest('.song-part') &&
+      ta.closest('.song-part').classList.contains('acoes-abertas')),
     estado: (typeof _estadoEdicaoCapturar === 'function' ? _estadoEdicaoCapturar() : null)
   };
   // Segurar a nota não arrasta a seção (arrastar é segurar fora da nota);
@@ -17269,8 +17278,13 @@ document.addEventListener('pointerdown', function(e) {
 }, true);
 document.addEventListener('pointermove', function(e) {
   var seg = _cifraSegurando;
-  if (seg && e.pointerId === seg.id &&
-      Math.hypot(e.clientX - seg.x, e.clientY - seg.y) > 12) {
+  if (!seg || e.pointerId !== seg.id) return;
+  var dx = e.clientX - seg.x, dy = e.clientY - seg.y;
+  // Tolerância maior que a do swipe/rolagem: o dedo no tablet
+  // (Android) oscila mais segurando a nota e cancelava o catálogo.
+  // Mover de verdade (vertical dominante ou longe) continua rolando.
+  if ((Math.abs(dy) > 14 && Math.abs(dy) >= Math.abs(dx)) ||
+      Math.hypot(dx, dy) > 22) {
     clearTimeout(seg.timer); _cifraSegurandoDestravar(seg);
     _cifraSegurando = null; // mover: rolagem/swipe
   }
@@ -17282,18 +17296,41 @@ document.addEventListener('pointerup', function(e) {
   _cifraSegurando = null;
   // Toque curto continua editando como antes: foca a
   // cifra com o cursor onde o dedo tocou. Show/visitante nunca edita.
-  if (seg.preveniu && !seg.emShow && !isViewer &&
-      Math.hypot(e.clientX - seg.x, e.clientY - seg.y) <= 12) {
+  if (seg.preveniu && !seg.emShow && !isViewer && !seg.acoesAbertas &&
+      Date.now() - seg.inicio < 450 &&
+      Math.hypot(e.clientX - seg.x, e.clientY - seg.y) <= 22) {
     seg.ta.focus({ preventScroll: true });
     try { seg.ta.setSelectionRange(seg.indice, seg.indice); } catch (err) {}
+    // iPhone (Safari/PWA): focus() no pointerup NÃO abre o teclado —
+    // só o click conta como gesto de edição. Guardar o toque curto e
+    // focar de novo no click que vem logo depois. No tablet Android
+    // o pointerup já foca; o click só recoloca o cursor, sem dano.
+    _cifraToqueCurto = { ta: seg.ta, indice: seg.indice, em: Date.now() };
   }
 }, true);
+var _cifraToqueCurto = null;
+document.addEventListener('click', function(e) {
+  var toque = _cifraToqueCurto;
+  if (!toque) return;
+  _cifraToqueCurto = null;
+  if (Date.now() - toque.em > 700 || isViewer || _emModoShow()) return;
+  if (!e.target.closest || !e.target.closest('#notes-grid .song-part')) return;
+  toque.ta.focus({ preventScroll: true });
+  try { toque.ta.setSelectionRange(toque.indice, toque.indice); } catch (err) {}
+}, true);
 document.addEventListener('pointercancel', function(e) {
-  if (_cifraSegurando && e.pointerId === _cifraSegurando.id) {
-    clearTimeout(_cifraSegurando.timer);
-    _cifraSegurandoDestravar(_cifraSegurando);
-    _cifraSegurando = null;
-  }
+  var seg = _cifraSegurando;
+  if (!seg || e.pointerId !== seg.id) return;
+  // Tablet Android: o long-press do sistema dispara pointercancel
+  // (e/ou contextmenu) antes dos 450ms e matava o catálogo — no
+  // celular (iPhone) isso não acontece. Já travado (280ms, dedo
+  // parado sobre a nota), o cancelamento é do sistema, não do
+  // usuário: manter o timer e abrir o catálogo. Cancelamento cedo
+  // (rolagem/gesto do sistema) continua cancelando.
+  if (seg.nome && seg.travado) { seg.canceladoSistema = true; return; }
+  clearTimeout(seg.timer);
+  _cifraSegurandoDestravar(seg);
+  _cifraSegurando = null;
 }, true);
 document.addEventListener('pointercancel', function(e) { _partGestoFim(e, true); }, true);
 // Durante o arrasto (e só nele), impede a rolagem nativa: sem isto o

@@ -19,7 +19,7 @@ test('visitante rola livre na aba principal e no show', () => {
   // pressionar nota não cancela o arrastar do visitante/show
   assert.match(html, /if \(!emShow && !isViewer\) \{\s*if \(editandoEsta\) e\.preventDefault\(\);/);
   // mover cancela o segurar (vira rolagem); segurar parado abre catálogo
-  assert.match(html, /Math\.hypot\(e\.clientX - seg\.x, e\.clientY - seg\.y\) > 12/);
+  assert.match(html, /Math\.hypot\(dx, dy\) > 22/);
   assert.match(html, /_cifraSegurandoAbrir\(seg\); \}, 450\);/);
   // entrar na sala limpa trava residual de modal
   assert.match(html, /classList\.add\('viewer-mode'\);\s*try \{ _limparBodyStyles\(\); \} catch\(e\) \{\}/);

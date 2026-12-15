@@ -86,9 +86,10 @@ test('gesto: dedo manda, show/visitante alcança, mover cancela, toque curto edi
   // show/visitante: toque cai na seção (pointer-events:none) e acha a cifra
   assert.match(html, /var part = e\.target\.closest\('#notes-grid \.song-part'\);/);
   assert.match(html, /if \(part\) ta = part\.querySelector\('\.chord-area'\);/);
-  // segurar 450ms (antes do menu do sistema); mover >12px cancela
+  // segurar 450ms (antes do menu do sistema); mover de verdade cancela
+  // (tolerância de jitter do tablet: vertical >14 ou total >22)
   assert.match(html, /_cifraSegurandoAbrir\(seg\); \}, 450\);/);
-  assert.match(html, /Math\.hypot\(e\.clientX - seg\.x, e\.clientY - seg\.y\) > 12/);
+  assert.match(html, /Math\.hypot\(dx, dy\) > 22/);
   // segurar a nota não arrasta a seção
   assert.match(html, /_partGesto\.semArrastar = true;/);
   // nota sob o dedo: fora de edição a cifra nem recebe o toque

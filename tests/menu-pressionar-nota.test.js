@@ -32,8 +32,7 @@ test('editando: trava aos 280ms desarma o menu antes do catálogo', () => {
   // catálogo continua aos 450ms, antes do menu do sistema (~500ms)
   assert.match(html, /_cifraSegurandoAbrir\(seg\); \}, 450\);/);
   // readonly temporário sempre restaurado (abrir/mover/soltar/cancelar)
-  assert.equal((html.match(/_cifraSegurandoDestravar\(seg\)/g) || []).length, 4);
-  assert.match(html, /_cifraSegurandoDestravar\(_cifraSegurando\);/);
+  assert.equal((html.match(/_cifraSegurandoDestravar\(seg\)/g) || []).length, 5);
   assert.match(html, /if \(seg\.travouReadonly\) \{ seg\.ta\.readOnly = false;/);
 });
 
@@ -58,8 +57,8 @@ test('toque curto edita, deslizar exclui, segurar fora de nota arrasta', () => {
   // swipe de excluir continua vivo (gesto da seção não foi desligado)
   assert.match(html, /g\.modo = 'swipe';/);
   assert.match(html, /_partExcluir\(btnExcluir, true\);/);
-  // mover >12px cancela o segurar: rolagem livre
-  assert.match(html, /Math\.hypot\(e\.clientX - seg\.x, e\.clientY - seg\.y\) > 12/);
+  // mover de verdade cancela o segurar: rolagem livre
+  assert.match(html, /Math\.hypot\(dx, dy\) > 22/);
 });
 
 test('show/visitante: sem prevenir, sem editar, catálogo abre', () => {
