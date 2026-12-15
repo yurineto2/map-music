@@ -19,8 +19,8 @@ test('layout salvo é aplicado antes da primeira pintura, sem piscar', () => {
 test('sem grade antiga competindo antes da classe de layout', () => {
   assert.doesNotMatch(html, /repeat\(auto-fill, minmax\(300px/);
   assert.doesNotMatch(html, /\.section-grid \{ grid-template-columns: 1fr 1fr; \}/);
-  assert.match(html, /\.section-grid \{ display: grid; gap: 15px; \}/);
-  assert.match(html, /body\.layout-secoes-cascata \.section-grid \{ grid-template-columns: 1fr !important; \}/);
+  assert.match(html, /\.section-grid \{ display: grid; gap: 15px; width: 100%; min-width: 0; grid-template-columns: minmax\(0, 1fr\); \}/);
+  assert.match(html, /body\.layout-secoes-cascata \.section-grid \{ grid-template-columns: minmax\(0, 1fr\) !important; \}/);
   assert.match(html, /body\.layout-secoes-grade \.section-grid \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\) !important;/);
 });
 

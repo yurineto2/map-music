@@ -15,7 +15,7 @@ test('engrenagem da cifra (aba principal) tem Cascata | Lado a lado', () => {
 });
 
 test('layout vale fora do show: cascata 1 coluna cheia, lado a lado 2 colunas', () => {
-  assert.match(html, /body\.layout-secoes-cascata \.section-grid \{ grid-template-columns: 1fr !important; \}/);
+  assert.match(html, /body\.layout-secoes-cascata \.section-grid \{ grid-template-columns: minmax\(0, 1fr\) !important; \}/);
   assert.match(html, /body\.layout-secoes-grade \.section-grid \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\) !important;/);
   assert.match(html, /body\.layout-secoes-grade \.song-part \{ min-width: 0;/);
   // sem regra presa ao Modo Show (era o que impedia a aba principal)

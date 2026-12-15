@@ -23,7 +23,7 @@ test('computador com largura máxima maior e colunas proporcionais', () => {
   assert.match(html, /\.main-layout \{ max-width: 1600px; \}/);
   assert.match(html, /body\.layout-secoes-grade \.section-grid \{ gap: 22px; \}/);
   // cascata 1 coluna cheia e lado a lado 2 colunas continuam valendo
-  assert.match(html, /body\.layout-secoes-cascata \.section-grid \{ grid-template-columns: 1fr !important; \}/);
+  assert.match(html, /body\.layout-secoes-cascata \.section-grid \{ grid-template-columns: minmax\(0, 1fr\) !important; \}/);
   assert.match(html, /grid-template-columns: repeat\(2, minmax\(0, 1fr\)\) !important;/);
 });
 

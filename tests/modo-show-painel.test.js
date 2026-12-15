@@ -38,7 +38,7 @@ test('lado a lado força 2 colunas no Modo Show, inclusive no celular', () => {
   // e o botão "Lado a lado" não tinha efeito visível em retrato.
   assert.match(html, /body\.layout-secoes-grade \.section-grid \{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\) !important;/);
   assert.match(html, /classList\.toggle\('layout-secoes-grade', _layoutSecoes !== 'cascata'\)/);
-  assert.match(html, /body\.layout-secoes-cascata \.section-grid \{ grid-template-columns: 1fr !important; \}/);
+  assert.match(html, /body\.layout-secoes-cascata \.section-grid \{ grid-template-columns: minmax\(0, 1fr\) !important; \}/);
 });
 
 test('trocar o layout recalcula a altura das cifras', () => {
