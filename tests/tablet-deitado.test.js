@@ -27,3 +27,15 @@ test('rolagem vertical livre sobre a cifra fora do show', () => {
   // Modo Show mantém o contêiner próprio de rolagem.
   assert.match(html, /body\.performance-mode \.main-layout \{\s+position: fixed; inset: 0;/);
 });
+
+test('painéis de configuração: Fonte dos títulos em cima, Letra da cifra embaixo', () => {
+  for (const [inicio, fim] of [['id="cifra-config-panel"', 'id="cifra-config-btn"'],
+                               ['Configurações do show', 'id="mode-show-btn"']]) {
+    const painel = html.slice(html.indexOf(inicio), html.indexOf(fim));
+    const fonte = painel.indexOf('Fonte dos títulos');
+    const letra = painel.indexOf('Letra da cifra');
+    assert.ok(fonte !== -1 && letra !== -1 && fonte < letra, inicio);
+    // controles vizinhos intactos
+    assert.match(painel, /Layout das seções/);
+  }
+});
