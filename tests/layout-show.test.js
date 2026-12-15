@@ -13,7 +13,7 @@ test('A seguir no lado direito, SALA/Avisos livres à esquerda', () => {
 });
 
 test('SALA vermelho dentro do Modo Show, verde fora', () => {
-  assert.match(html, /body\.performance-mode #sala-fab\{border-color:rgba\(255,90,100,\.45\);background:rgba\(52,14,18,\.78\);backdrop-filter:blur\(8px\)/);
+  assert.match(html, /body\.performance-mode #sala-fab\{border-color:rgba\(255,90,100,\.45\);background:rgba\(52,14,18,\.94\);color:#ffb3b3\}/); // vermelho no show, sem backdrop-filter (rolagem fluida)
   assert.match(html, /#sala-fab\{[^}]*color:#55d6a8/); // fora do show continua verde
   assert.match(html, /body\.performance-mode #sala-painel \.sp-titulo\{color:#ff9a9a\}/);
 });

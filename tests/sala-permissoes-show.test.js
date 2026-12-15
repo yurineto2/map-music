@@ -23,6 +23,6 @@ test('botões Avisos e Sala empilhados no show, sem sobreposição', () => {
 
 test('Avisos em vermelho elegante, sem roxo no botão', () => {
   const btn = html.match(/id="frases-toggle-btn"[\s\S]{0,400}/)[0];
-  assert.ok(btn.includes('rgba(220,38,38'), 'vermelho');
+  assert.ok(btn.includes('rgba(64,14,18,0.94)'), 'vermelho elegante opaco, sem blur sobre a cifra rolando');
   assert.ok(!btn.includes('138,92,246'), 'sem roxo');
 });
