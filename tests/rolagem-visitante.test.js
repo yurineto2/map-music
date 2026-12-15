@@ -31,7 +31,7 @@ test('rolagem automática só roda dentro do Modo Show, sem vazar', () => {
   // Sair da sala/show para timers e zera controles
   assert.match(html, /function _redeSairViewer\(restaurar\) \{\s*_rolagemParar\(\);/);
   assert.match(html, /function _redeEncerrarHost\(\) \{\s*_rolagemParar\(\);/);
-  assert.match(html, /function desconectar\(\) \{\s*_rolagemParar\(\);/);
+  assert.match(html, /function desconectar\(\) \{\s*if \(!isHost && !isViewer\) return;[\s\S]{0,120}_rolagemParar\(\);/);
   assert.match(html, /function stopScroll\(\) \{\s*_marcarRolagemLocal\(\);\s*_rolagemParar\(\);\s*\}/);
   // Background/bfcache só retoma dentro do show
   assert.equal((html.match(/_scrollSpeedBefore > 0 && _emModoShow\(\)/g) || []).length, 2);

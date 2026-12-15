@@ -30,7 +30,7 @@ test('cura automática do banner só local ao abrir o próprio perfil', () => {
 test('sem botão Ver nos cards; toque no card abre perfil; lixeirinha desfaz com confirmação', () => {
   assert.doesNotMatch(html, /btnVerPerfil/);
   assert.doesNotMatch(html, />Ver<\/button>/);
-  assert.match(html, /class="amigo-info" data-uid="\$\{_aUid\}" onclick="verPerfilUsuario\(this\.dataset\.uid\)"/);
+  assert.match(html, /class="amigo-info" data-uid="\$\{_aUid\}" role="button" tabindex="0"[^>]*onclick="verPerfilUsuario\(this\.dataset\.uid\)"/);
   assert.match(html, /title="Desfazer amizade" aria-label="Desfazer amizade"/);
   assert.match(html, /event\.stopPropagation\(\);removerAmigo\(this\.dataset\.uid,this\.dataset\.nome\)/);
   assert.match(html, /'Desfazer amizade\?'/);
