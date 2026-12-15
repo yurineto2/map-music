@@ -8417,11 +8417,16 @@ body.theme-light .chat-global-status[data-tipo="permissao"] { color: #9f1239; ba
 
 /* MODAL IMPORTAR CIFRA */
 .cifra-textarea {
-  width: 100%; min-height: 180px; max-height: 280px;
+  width: 100%; min-height: 180px; max-height: 280px; box-sizing: border-box;
   background: var(--bg-tertiary); border: 1px solid var(--border-color);
-  border-radius: 10px; color: #fff; font-family: 'Monaco', monospace;
+  border-radius: 10px; color: #fff;
+  font-family: ui-monospace, 'SF Mono', 'Monaco', Menlo, Consolas, monospace;
   font-size: 12px; line-height: 1.6; padding: 12px; outline: none;
   resize: vertical; transition: border-color 0.2s;
+  /* Colar preserva o original: sem quebra visual de linha, espaços e
+     alinhamento dos acordes sobre a letra ficam como vieram; linha
+     longa rola para o lado em vez de juntar/desorganizar. */
+  white-space: pre; overflow: auto; tab-size: 8;
 }
 .cifra-textarea:focus { border-color: var(--accent-primary); }
 .cifra-textarea::placeholder { color: rgba(255,255,255,0.2); font-family: -apple-system, 'Inter', BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 11px; }
@@ -8448,6 +8453,25 @@ body.theme-light .chat-global-status[data-tipo="permissao"] { color: #9f1239; ba
   font-size: 11px; font-family: 'Monaco', monospace;
   color: rgba(255,255,255,0.7); line-height: 1.5;
   white-space: pre-wrap; word-break: break-word;
+}
+.preview-pergunta {
+  margin-top: 8px; padding-top: 8px;
+  border-top: 1px solid rgba(255,255,255,0.08);
+  font-size: 11px; color: var(--text-secondary); line-height: 1.4;
+}
+.preview-pergunta strong { color: var(--text-primary, #fff); }
+.preview-pergunta-acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.preview-pergunta-btn {
+  min-height: 36px; padding: 7px 11px; border-radius: 999px;
+  border: 1px solid rgba(10,158,110,0.45); background: rgba(10,158,110,0.12);
+  color: var(--accent-primary); font: 800 11px inherit; cursor: pointer;
+  touch-action: manipulation; -webkit-user-select: none; user-select: none;
+}
+.preview-pergunta-btn:active { transform: scale(0.97); }
+.preview-pergunta select {
+  min-height: 36px; max-width: 100%; padding: 7px 9px; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06);
+  color: inherit; font: 700 11px inherit; outline: none;
 }
 
 /* VIEWER MODE: bloqueia edição */
@@ -10756,7 +10780,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
         <div style="flex:1; height:1px; background:rgba(255,255,255,0.07);"></div>
       </div>
 
-      <textarea class="cifra-textarea" autocorrect="off" autocapitalize="off" spellcheck="false" id="cifra-input" placeholder="Cole aqui a cifra completa...&#10;&#10;Exemplo:&#10;[Intro] C G Am F&#10;&#10;[Verso]&#10;C        G&#10;Algum dia eu vou...&#10;&#10;[Refrão]&#10;Am  F  C  G"></textarea>
+      <textarea class="cifra-textarea" autocorrect="off" autocapitalize="off" spellcheck="false" wrap="off" id="cifra-input" placeholder="Cole aqui a cifra completa...&#10;&#10;Exemplo:&#10;[Intro] C G Am F&#10;&#10;[Verso]&#10;C        G&#10;Algum dia eu vou...&#10;&#10;[Refrão]&#10;Am  F  C  G"></textarea>
 
       <div style="display:flex; gap:8px; margin-top:12px;">
         <button class="modal-btn primary" id="btn-analisar" onclick="analisarCifra()">Analisar</button>
@@ -21681,9 +21705,9 @@ async function lerArquivoCifra(input) {
   const ext = file.name.split('.').pop().toLowerCase();
 
   function limparTexto(t) {
-    return t.replace(/\r\n/g,'\n').replace(/\r/g,'\n')
-            .replace(/\t/g,'  ')
-            .trim();
+    // Mesma normalização da colagem: preserva quebras/espaços/
+    // marcadores; tab expande mantendo a coluna do alinhamento.
+    return _cifraNormalizarColado(t);
   }
 
   if (ext === 'pdf') {
@@ -21884,6 +21908,30 @@ async function lerArquivoCifra(input) {
 }
 
 let cifraMetadados = { bpm: null, tom: null, capotraste: null, titulo: '', artista: '' };
+// Normaliza só a cópia que vai para a análise — o texto colado no
+// campo fica intacto, com quebras, espaços e marcadores originais.
+// Zero-width (colagem do Cifra Club) sai; espaço não-quebrável vira
+// espaço comum; tab expande até a próxima parada de 8 colunas para
+// não deslocar o alinhamento. Nada de juntar linhas ou colapsar
+// espaços: a estrutura da cifra é a informação.
+function _cifraNormalizarColado(texto) {
+  const linhas = String(texto || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u00A0\u2007\u202F]/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map(linha => {
+      let saida = '';
+      for (const ch of linha) {
+        if (ch === '\t') saida += ' '.repeat(8 - (saida.length % 8));
+        else saida += ch;
+      }
+      return saida.replace(/\s+$/, '');
+    });
+  while (linhas.length && !linhas[0].trim()) linhas.shift();
+  while (linhas.length && !linhas[linhas.length - 1].trim()) linhas.pop();
+  return linhas.join('\n');
+}
 function _cifraExtrairMetadados(texto) {
   const limpo = String(texto || '').replace(/[\u200B-\u200D\uFEFF]/g, '');
   const linhas = limpo.split(/\r?\n/);
@@ -22002,12 +22050,35 @@ function _cifraTransporAcorde(acorde, delta) {
 }
 function _cifraAplicarCapo(secoes, capoOriginal, capoNovo) {
   const delta = (capoOriginal || 0) - (capoNovo || 0);
-  return (secoes || []).map(s => ({
-    titulo: s.titulo,
+  return (secoes || []).map(s => Object.assign({}, s, {
     conteudo: s.conteudo.split('\n').map(linha =>
       linha.split(/\s+/).filter(Boolean).map(tk => ehAcorde(tk) ? _cifraTransporAcorde(tk, delta) : tk).join('  ')
     ).join('\n')
   }));
+}
+function _cifraPerguntaAceitar(indice) {
+  [cifraSecoes, _cifraSecoesBase].forEach(lista => {
+    const secao = lista && lista[indice];
+    if (!secao) return;
+    if (secao.pergunta && secao.pergunta.aceitarTitulo) {
+      const inversao = /COM INVERSÃO$/.test(secao.titulo) &&
+        !/COM INVERSÃO$/.test(secao.pergunta.aceitarTitulo);
+      secao.titulo = secao.pergunta.aceitarTitulo + (inversao ? ' COM INVERSÃO' : '');
+    }
+    delete secao.pergunta;
+  });
+  _cifraRenderPreview();
+}
+function _cifraPerguntaCorrigir(indice, titulo) {
+  if (!titulo) return;
+  [cifraSecoes, _cifraSecoesBase].forEach(lista => {
+    const secao = lista && lista[indice];
+    if (!secao) return;
+    const inversao = /COM INVERSÃO$/.test(secao.titulo) && !/COM INVERSÃO$/.test(titulo);
+    secao.titulo = titulo + (inversao ? ' COM INVERSÃO' : '');
+    delete secao.pergunta;
+  });
+  _cifraRenderPreview();
 }
 function _cifraRenderPreview() {
   document.getElementById('cifra-preview-label').innerText =
@@ -22016,10 +22087,27 @@ function _cifraRenderPreview() {
   if (cifraMetadados.tom) metaCifra.push('Tom: ' + cifraMetadados.tom);
   if (cifraMetadados.bpm) metaCifra.push('BPM: ' + cifraMetadados.bpm);
   metaCifra.push(_cifraCapoAtual > 0 ? 'Capotraste: casa ' + _cifraCapoAtual : 'Sem capo');
-  document.getElementById('cifra-preview').innerHTML = `<div class="preview-section"><div class="preview-section-title">DADOS DA CIFRA</div><div class="preview-section-content">${escapeHtml(metaCifra.join(' · '))}</div></div>` + cifraSecoes.map(s => `
+  const duvidas = cifraSecoes.filter(s => s.pergunta).length;
+  if (duvidas) {
+    document.getElementById('cifra-preview-label').innerText +=
+      ' · ' + duvidas + ' dúvida(s) abaixo — responder é opcional';
+  }
+  document.getElementById('cifra-preview').innerHTML = `<div class="preview-section"><div class="preview-section-title">DADOS DA CIFRA</div><div class="preview-section-content">${escapeHtml(metaCifra.join(' · '))}</div></div>` + cifraSecoes.map((s, indice) => `
       <div class="preview-section">
         <div class="preview-section-title">${escapeHtml(s.titulo)}</div>
         <div class="preview-section-content">${escapeHtml(s.conteudo)}</div>
+        ${s.pergunta ? `<div class="preview-pergunta">
+          <strong>${escapeHtml(s.pergunta.texto)}</strong>
+          <div>${escapeHtml(s.pergunta.motivo || 'Se não responder, importo com essa sugestão.')}</div>
+          <div class="preview-pergunta-acoes">
+            <button type="button" class="preview-pergunta-btn" onclick="_cifraPerguntaAceitar(${indice})">Sim, é ${escapeHtml(s.pergunta.sugestao.toLocaleLowerCase('pt-BR'))}</button>
+            <select aria-label="Corrigir nome da seção" onchange="_cifraPerguntaCorrigir(${indice}, this.value)">
+              <option value="">Não, é…</option>
+              ${(s.pergunta.opcoes || []).filter(op => op !== s.pergunta.sugestao).map(op =>
+                `<option value="${escapeHtml(op)}">${escapeHtml(op)}</option>`).join('')}
+            </select>
+          </div>
+        </div>` : ''}
       </div>`).join('');
 }
 function _cifraCapoMudou() {
@@ -22030,7 +22118,8 @@ function _cifraCapoMudou() {
 }
 
 function analisarCifra() {
-  const texto = document.getElementById('cifra-input').value.replace(/\r\n/g,'\n').replace(/\r/g,'\n').trim();
+  // O campo guarda o original colado; a análise usa cópia normalizada.
+  const texto = _cifraNormalizarColado(document.getElementById('cifra-input').value);
   if (!texto) { showToast('Cola uma cifra ou abra um arquivo.'); return; }
 
   document.getElementById('cifra-step-1').style.display = 'none';
@@ -22215,16 +22304,93 @@ function _cifraExtrairAcordesLinha(linha) {
 
 // Linhas de progressão: na cifra, cada linha de letra traz 1-3 acordes;
 // guardar cada linha da fonte empilha um acorde embaixo do outro e a
-// sequência se perde. Agrupa os segmentos em linhas de até 4 acordes
-// (frase harmônica), preservando a ordem original: linha em branco e
-// progressão entre parênteses quebram a frase, e o ciclo que recomeça
-// na nota inicial abre linha nova (A D E / A D E, não A D E A / D E).
+// sequência se perde. Agrupa preservando a ordem original e, quando a
+// progressão termina e volta ao início, abre linha nova no recomeço do
+// ciclo — mesmo que o ciclo tenha 5-8 acordes e não caiba no corte de
+// 4 em 4 (D F#7 Bm7 A F#m7 D / D F#7 Bm7 A F#m7 D).
+function _cifraPeriodoProgressao(seq) {
+  // Menor ciclo que se repete: exige pelo menos um ciclo inteiro e o
+  // recomeço confirmado por 2 acordes (ou o segundo ciclo inteiro).
+  for (let periodo = 2; periodo <= 8; periodo++) {
+    // Ciclo longo pede confirmação maior: 2 acordes repetidos podem
+    // ser só o fim da frase voltando à nota inicial.
+    if (seq.length < periodo + (periodo <= 4 ? 2 : 3)) continue;
+    let igual = true;
+    const conferir = Math.min(seq.length, periodo * 2);
+    for (let i = periodo; i < conferir; i++) {
+      if (seq[i] !== seq[i - periodo]) { igual = false; break; }
+    }
+    if (!igual) continue;
+    // Um ciclo de 2 só vale se repetir de verdade (A D A D), não se
+    // for só a nota inicial voltando no meio da frase.
+    if (periodo === 2 && seq.length < 6) continue;
+    return periodo;
+  }
+  return 0;
+}
+function _cifraLinhasDoCiclo(seq, periodo) {
+  const linhas = [];
+  let resto = seq.slice();
+  while (resto.length) {
+    const ciclo = resto.slice(0, periodo);
+    if (ciclo.length <= 6) linhas.push(ciclo.join('  '));
+    else for (let j = 0; j < ciclo.length; j += 4) {
+      linhas.push(ciclo.slice(j, j + 4).join('  '));
+    }
+    resto = resto.slice(periodo);
+    // Ciclo seguinte mudou (nota diferente): reagrupa o restante.
+    if (resto.length >= 2 && resto.some((a, k) => k < periodo && a !== seq[k])) {
+      linhas.push(..._cifraLinhasDaSequencia(resto));
+      break;
+    }
+  }
+  return linhas;
+}
+function _cifraLinhasDaSequencia(seq) {
+  const periodo = _cifraPeriodoProgressao(seq);
+  if (periodo) return _cifraLinhasDoCiclo(seq, periodo);
+  const linhas = [];
+  for (let i = 0; i < seq.length; i += 4) {
+    linhas.push(seq.slice(i, i + 4).join('  '));
+  }
+  return linhas;
+}
 function _cifraAgruparLinhas(segmentos) {
   const linhas = [];
-  let atual = [];
+  let grupo = []; // segmentos contíguos da mesma frase
   const fechar = () => {
-    if (atual.length) linhas.push(atual.join('  '));
-    atual = [];
+    if (!grupo.length) return;
+    const seq = grupo.flatMap(seg => seg.acordes);
+    const periodo = _cifraPeriodoProgressao(seq);
+    if (periodo) {
+      linhas.push(..._cifraLinhasDoCiclo(seq, periodo));
+    } else {
+      // Sem ciclo: frases de até 4 respeitando os segmentos da fonte
+      // (cada linha de letra traz 1-3 acordes), sem empilhar.
+      let atual = [];
+      const fecharLinha = () => {
+        if (atual.length) linhas.push(atual.join('  '));
+        atual = [];
+      };
+      grupo.forEach(seg => {
+        const acordes = seg.acordes;
+        if (acordes.length > 4) {
+          fecharLinha();
+          for (let i = 0; i + 4 <= acordes.length; i += 4) {
+            linhas.push(acordes.slice(i, i + 4).join('  '));
+          }
+          atual = acordes.slice(Math.floor(acordes.length / 4) * 4);
+          return;
+        }
+        if (atual.length >= 3 && acordes[0] === atual[0] &&
+            atual.indexOf(acordes[0], 1) === -1) fecharLinha();
+        if (atual.length + acordes.length > 4) fecharLinha();
+        atual = atual.concat(acordes);
+        if (atual.length >= 4) fecharLinha();
+      });
+      fecharLinha();
+    }
+    grupo = [];
   };
   (segmentos || []).forEach(seg => {
     const acordes = seg.acordes || [];
@@ -22232,69 +22398,50 @@ function _cifraAgruparLinhas(segmentos) {
     if (seg.quebraAntes) fechar();
     if (seg.parenteses) {
       fechar();
-      for (let i = 0; i < acordes.length; i += 4) {
-        linhas.push(acordes.slice(i, i + 4).join('  '));
-      }
+      linhas.push(..._cifraLinhasDaSequencia(acordes));
       return;
     }
-    if (acordes.length > 4) {
-      fechar();
-      for (let i = 0; i + 4 <= acordes.length; i += 4) {
-        linhas.push(acordes.slice(i, i + 4).join('  '));
-      }
-      atual = acordes.slice(Math.floor(acordes.length / 4) * 4);
-      return;
-    }
-    // Ciclo recomeçando: linha com 3+ acordes e o próximo segmento
-    // volta à nota inicial sem ela ter se repetido na linha.
-    if (atual.length >= 3 && acordes[0] === atual[0] &&
-        atual.indexOf(acordes[0], 1) === -1) fechar();
-    if (atual.length + acordes.length > 4) fechar();
-    atual = atual.concat(acordes);
-    if (atual.length >= 4) fechar();
+    grupo.push(seg);
   });
   fechar();
   return linhas;
 }
 
 function parsearCifra(texto) {
-  const limpo = String(texto || '')
-    .replace(/[\u200B-\u200D\uFEFF]/g, '')
-    .replace(/\r\n?/g, '\n')
-    .trim();
+  const limpo = _cifraNormalizarColado(texto);
   cifraMetadados = _cifraExtrairMetadados(limpo);
 
   const linhas = limpo.split('\n');
-  const resultado = [];
-  let tituloAtual = 'PARTE 1';
-  let blocos = []; // segmentos de acordes da fonte, agrupados ao fechar
+  // Seções brutas guardam, só internamente, a letra de cada bloco:
+  // letra repetida denuncia refrão mesmo sem marcador. A letra nunca
+  // entra no resultado — importação continua só acordes.
+  const brutas = [];
+  let atual = null;
   let ignorarTab = false;
-  let quebraPendente = false; // linha em branco = frase nova
+  let quebraPendente = false; // linha em branco = frase/bloco novo
 
-  function finalizarSecao() {
-    if (!blocos.length) return;
-    // Ordem da música preservada, mas seção idêntica (mesmo título e
-    // mesmos acordes, ex.: dois refrões iguais) entra uma vez só.
-    // Mesmo título com acordes diferentes continua entrando.
-    const conteudo = _cifraAgruparLinhas(blocos).join('\n');
-    // Comparação por notas, não por quebra de linha: refrão idêntico
-    // entra uma vez; se acrescenta notas diferentes, mesmo 1-2, é
-    // outro refrão separado, na ordem em que aparece.
-    const _notas = c => c.split(/\s+/).filter(Boolean).join(' ');
-    // Vale para todas as seções (introdução, verso, parte, ponte,
-    // refrão, instrumental, solo, final): mesma família e mesmas
-    // notas entra uma vez; qualquer nota diferente separa nova
-    // seção, na ordem. Verso 2 idêntico ao Verso não repete.
-    const _familia = t => t.replace(/\s+COM INVERSÃO$/, '').replace(/\s+\d+$/, '').replace(/\s+FINAL$/, '');
-    // Inversão indicada no título para saber/aprender; o acorde
-    // invertido fica preservado e conta como diferença na dedupe.
-    const _temInversao = conteudo.split(/\s+/).some(tk => /\/[A-G][#b]?$/.test(tk));
-    const _tituloFinal = _temInversao && !/COM INVERSÃO$/.test(tituloAtual)
-      ? tituloAtual + ' COM INVERSÃO' : tituloAtual;
-    if (!resultado.some(s => _familia(s.titulo) === _familia(_tituloFinal) && _notas(s.conteudo) === _notas(conteudo))) {
-      resultado.push({ titulo: _tituloFinal, conteudo: conteudo });
+  function novaSecao(titulo, explicita) {
+    atual = {
+      titulo: titulo || 'PARTE 1', explicita: !!explicita,
+      blocos: [], letras: [], letrasDesdeBloco: 0,
+    };
+    brutas.push(atual);
+    return atual;
+  }
+  novaSecao('PARTE 1', false);
+  function marcarSecao(titulo) {
+    // Marcador logo após outro (seção vazia) só troca o nome dela.
+    if (atual && !atual.blocos.length && !atual.letras.length) {
+      atual.titulo = titulo || 'PARTE';
+      atual.explicita = true;
+    } else {
+      novaSecao(titulo || 'PARTE', true);
     }
-    blocos = [];
+    quebraPendente = false;
+  }
+  function assinaturaLetra(linha) {
+    return normStr(String(linha || '').replace(/\[[^\]]+\]/g, ' '))
+      .replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
   }
   function ehLinhaTab(t) {
     return /^[eEADGB]\s*\|/.test(t)
@@ -22310,8 +22457,9 @@ function parsearCifra(texto) {
   }
 
   for (let i = 0; i < linhas.length; i++) {
-    let t = linhas[i].trim();
-    if (!t) { if (blocos.length) quebraPendente = true; continue; }
+    const linhaOriginal = linhas[i];
+    let t = linhaOriginal.trim();
+    if (!t) { if (atual.blocos.length || atual.letras.length) quebraPendente = true; continue; }
 
     // Progressão entre parênteses quebrada em várias linhas.
     if (/^\(\s*[A-G]/.test(t) && !/\)\s*$/.test(t)) {
@@ -22332,9 +22480,8 @@ function parsearCifra(texto) {
       }
       if (marcadorInline && marcadorInline.tipo === 'ignorar') continue;
       if (marcadorInline && marcadorInline.tipo === 'secao') {
-        finalizarSecao();
         ignorarTab = false;
-        tituloAtual = marcadorInline.titulo || 'PARTE';
+        marcarSecao(marcadorInline.titulo);
         linhaAcordes = cabecalhoComConteudo[2].trim();
       }
     } else {
@@ -22343,9 +22490,8 @@ function parsearCifra(texto) {
         if (marcador.tipo === 'tab') { ignorarTab = true; continue; }
         if (marcador.tipo === 'ignorar') continue;
         if (marcador.tipo === 'secao') {
-          finalizarSecao();
           ignorarTab = false;
-          tituloAtual = marcador.titulo || 'PARTE';
+          marcarSecao(marcador.titulo);
           continue;
         }
       }
@@ -22360,15 +22506,167 @@ function parsearCifra(texto) {
     if (ehLinhaTab(linhaAcordes)) continue;
 
     const acordes = _cifraExtrairAcordesLinha(linhaAcordes);
-    if (!acordes.length) continue;
-    blocos.push({
+    if (!acordes.length) {
+      // Linha de letra: guarda só a assinatura interna (nunca exibida).
+      // Cabeçalho/metadado antes do primeiro acorde não é letra.
+      const cabecalho = !atual.blocos.length && brutas.length === 1 &&
+        (t === cifraMetadados.titulo || t === cifraMetadados.artista ||
+         /^(?:composi[çc][ãa]o|compositor|afina[çc][ãa]o|tuning)\b/i.test(t));
+      if (cabecalho) continue;
+      // Letra nova depois de solo/interlúdio, separada por linha em
+      // branco e sem marcador: bloco novo (candidata a ponte).
+      if (quebraPendente && atual.blocos.length &&
+          /^(?:SOLO|INTERLÚDIO|INSTRUMENTAL)/.test(atual.titulo)) {
+        novaSecao('PARTE 1', false);
+        quebraPendente = false;
+      }
+      if (atual.blocos.length || atual.explicita || atual.letras.length) {
+        const assinatura = assinaturaLetra(t);
+        if (assinatura.split(' ').filter(Boolean).length >= 2) {
+          atual.letras.push(assinatura);
+          atual.letrasDesdeBloco++;
+        }
+      }
+      continue;
+    }
+
+    // Notas juntinhas: muitos acordes separados por um espaço só, sem
+    // alinhamento sobre a letra — sequência assim costuma ser solo.
+    const espacos = linhaAcordes.trim().match(/\s+/g) || [];
+    const juntinhas = acordes.length >= 4 &&
+      espacos.every(e => e.length <= 2);
+    const parenteses = /^\(/.test(linhaAcordes.trim());
+    const denso = (parenteses && quebraPendente) || (juntinhas && acordes.length >= 8);
+
+    // Separação de bloco sem marcador: linha em branco separa bloco
+    // genérico; bloco denso/parênteses depois de letra separa solo
+    // mesmo dentro de seção marcada.
+    if (atual.blocos.length && quebraPendente &&
+        (!atual.explicita || /^(?:SOLO|INTERLÚDIO|INSTRUMENTAL)/.test(atual.titulo))) {
+      novaSecao('PARTE 1', false);
+      quebraPendente = false;
+    } else if (atual.blocos.length && denso && atual.letrasDesdeBloco > 0 &&
+        !/^(?:SOLO|INTERLÚDIO|INSTRUMENTAL|INTRODUÇÃO)/.test(atual.titulo)) {
+      novaSecao('PARTE 1', false);
+      quebraPendente = false;
+    }
+
+    atual.blocos.push({
       acordes: acordes,
       quebraAntes: quebraPendente,
-      parenteses: /^\(/.test(linhaAcordes.trim()),
+      parenteses: parenteses,
+      juntinhas: juntinhas,
     });
+    atual.letrasDesdeBloco = 0;
     quebraPendente = false;
+
+    // ChordPro: a letra da mesma linha também assina o bloco.
+    if (/\[[A-G]/.test(linhaAcordes)) {
+      const assinatura = assinaturaLetra(linhaAcordes);
+      if (assinatura.split(' ').filter(Boolean).length >= 2) atual.letras.push(assinatura);
+    }
   }
-  finalizarSecao();
+
+  // ── Inferência de seções sem marcador ─────────────────────────────
+  const secoes = brutas.filter(b => b.blocos.length);
+  const familia = t => String(t || '')
+    .replace(/\s+COM INVERSÃO$/, '').replace(/\s+\d+$/, '').replace(/\s+FINAL$/, '');
+  const generica = b => !b.explicita || /^PARTE( \d+)?$/.test(b.titulo);
+  const linhasSignificativas = b => [...new Set((b.letras || [])
+    .filter(l => l.split(' ').filter(Boolean).length >= 3 || l.length >= 14))];
+  // Letra que se repete em outro bloco denuncia refrão.
+  const forcaRefrao = secoes.map((b, indice) => {
+    const minhas = linhasSignificativas(b);
+    if (!minhas.length) return 0;
+    let melhor = 0;
+    secoes.forEach((outra, j) => {
+      if (j === indice) return;
+      const dela = new Set(linhasSignificativas(outra));
+      const comuns = minhas.filter(l => dela.has(l));
+      const longa = comuns.some(l => l.split(' ').filter(Boolean).length >= 5);
+      melhor = Math.max(melhor, comuns.length >= 2 ? 2 : (longa ? 1 : 0));
+    });
+    return melhor;
+  });
+  const ehRefrao = (b, indice) =>
+    familia(b.titulo) === 'REFRÃO' || (generica(b) && forcaRefrao[indice] > 0);
+  const OPCOES = ['INTRODUÇÃO','VERSO','PRÉ-REFRÃO','REFRÃO','PONTE','SOLO','INTERLÚDIO','INSTRUMENTAL','FINAL'];
+  const pergunta = (texto, sugestao, motivo, aceitarTitulo) => ({
+    texto: texto, sugestao: sugestao, motivo: motivo,
+    opcoes: OPCOES, aceitarTitulo: aceitarTitulo || sugestao,
+  });
+
+  let versos = 0;
+  secoes.forEach((b, indice) => {
+    const totalAcordes = b.blocos.reduce((n, seg) => n + seg.acordes.length, 0);
+    const denso = b.blocos.some(seg => seg.parenteses || seg.juntinhas);
+    if (!generica(b)) {
+      if (familia(b.titulo) === 'VERSO') versos++;
+      if (b.titulo === 'INTERLÚDIO') {
+        // Interlúdio costuma ser o solinho; notas entre parênteses
+        // fazem parte dele. Pergunta sem travar: sem resposta, fica
+        // INTERLÚDIO; aceitando, vira SOLO.
+        b.pergunta = pergunta('Esse interlúdio é o solinho?', 'SOLO',
+          'Interlúdio costuma ser solo de teclado/violão. Se não responder, importo como interlúdio.');
+      }
+      return;
+    }
+    if (forcaRefrao[indice] > 0) {
+      b.titulo = 'REFRÃO';
+      if (forcaRefrao[indice] === 1) {
+        b.pergunta = pergunta('Isso aqui é o refrão?', 'REFRÃO',
+          'A letra desse trecho se repete depois. Se não responder, importo como refrão.');
+      }
+      return;
+    }
+    if (!b.letras.length) {
+      if (indice === 0 && secoes.length > 1) {
+        b.titulo = 'INTRODUÇÃO';
+        if (denso) {
+          b.pergunta = pergunta('Isso aqui é a introdução?', 'INTRODUÇÃO',
+            'Começa sem letra, com notas juntinhas. Se não responder, importo como introdução.');
+        }
+      } else if (denso || totalAcordes >= 4) {
+        b.titulo = 'SOLO';
+        b.pergunta = pergunta('Isso aqui é solo?', 'SOLO',
+          'Sequência de notas juntinhas, sem letra. Se não responder, importo como solo.');
+      } else {
+        b.titulo = 'INSTRUMENTAL';
+        b.pergunta = pergunta('Isso aqui é instrumental?', 'INSTRUMENTAL',
+          'Trecho só de acordes, sem letra. Se não responder, importo como instrumental.');
+      }
+      return;
+    }
+    const anterior = secoes[indice - 1];
+    const depoisTemRefrao = secoes.some((outra, j) => j > indice && ehRefrao(outra, j));
+    if (anterior && /^(?:SOLO|INTERLÚDIO|INSTRUMENTAL)/.test(anterior.titulo) && depoisTemRefrao) {
+      // Trecho novo depois do solinho, antes do refrão voltar: ponte.
+      b.titulo = 'PONTE';
+      b.pergunta = pergunta('Isso aqui é a ponte?', 'PONTE',
+        'Trecho novo depois do solo/interlúdio, antes do refrão voltar. Se não responder, importo como ponte.');
+      return;
+    }
+    versos++;
+    b.titulo = versos === 1 ? 'VERSO' : 'VERSO ' + versos;
+  });
+
+  // Deduplicação em todas as seções: mesma família e mesmas notas
+  // entra uma vez; qualquer nota diferente, mesmo 1-2, separa outra
+  // seção na ordem. Inversão indicada no título para saber/aprender.
+  const resultado = [];
+  const notasDe = c => c.split(/\s+/).filter(Boolean).join(' ');
+  secoes.forEach(b => {
+    const conteudo = _cifraAgruparLinhas(b.blocos).join('\n');
+    if (!conteudo) return;
+    const temInversao = conteudo.split(/\s+/).some(tk => /\/[A-G][#b]?$/.test(tk));
+    const tituloFinal = temInversao && !/COM INVERSÃO$/.test(b.titulo)
+      ? b.titulo + ' COM INVERSÃO' : b.titulo;
+    if (resultado.some(s => familia(s.titulo) === familia(tituloFinal) &&
+        notasDe(s.conteudo) === notasDe(conteudo))) return;
+    const secao = { titulo: tituloFinal, conteudo: conteudo };
+    if (b.pergunta) secao.pergunta = b.pergunta;
+    resultado.push(secao);
+  });
 
   // Lista final de diagramas (Cifra Club): acordes únicos, maioria já
   // usada na música, em ordem de nota — não gruda na última seção.
@@ -22437,7 +22735,11 @@ function parsearCifra(texto) {
   }
   // Solo que fecha a música é o solo final.
   if (resultado.length && /^SOLO( COM INVERSÃO)?$/.test(resultado[resultado.length - 1].titulo)) {
-    resultado[resultado.length - 1].titulo = resultado[resultado.length - 1].titulo.replace(/^SOLO/, 'SOLO FINAL');
+    const ultimaSecao = resultado[resultado.length - 1];
+    ultimaSecao.titulo = ultimaSecao.titulo.replace(/^SOLO/, 'SOLO FINAL');
+    if (ultimaSecao.pergunta && ultimaSecao.pergunta.aceitarTitulo === 'SOLO') {
+      ultimaSecao.pergunta.aceitarTitulo = 'SOLO FINAL';
+    }
   }
   return resultado;
 }
