@@ -12919,6 +12919,7 @@ var _redeConviteRecebido = null; // {codigo, hostUid, hostNome}
 var _redeGuestSinal = null;      // {codigo, hostUid, respondido}
 var _redeGuestTimer = null;
 var _redeGuestErros = 0;
+var _redePedidosNotificados = {}; // pedidoId -> true (não ressuscita se limpar o sino)
 
 // [rede-puro-inicio] — funções puras (testáveis sem DOM)
 function _redeB64UrlCodificar(texto) {
@@ -13250,6 +13251,8 @@ async function _redeCriarRespostaDeConvite(texto) {
 
 // ── Conexão simples (anfitrião) ─────────────────────────────────────────────
 async function _redeIniciarSimplesHost() {
+  _redeRemoverNotifsPedido(null);
+  _redePedidosNotificados = {};
   _redeSimplesAtivo = false;
   _redeCodigoCurto = '';
   _redeSinaisHost = {};
@@ -13341,11 +13344,67 @@ async function _redePollSinaisHost() {
     : (pendente ? 4000 : 12000);
   _redeAgendarPollSinais(atraso);
 }
+function _redePedidoNotifId(codigo, guestUid, criadoEm) {
+  return 'pedido_sala_' + String(codigo || '').replace(/[^0-9]/g, '')
+    + '_' + String(guestUid || '').replace(/[^A-Za-z0-9_-]/g, '')
+    + '_' + String(Number(criadoEm || 0) || 0);
+}
+function _redeRemoverNotifsPedido(filtro) {
+  if (typeof notificacoes === 'undefined' || !Array.isArray(notificacoes)) return;
+  var antes = notificacoes.length;
+  notificacoes = notificacoes.filter(function(n) {
+    if (!n || n.tipo !== 'pedido_sala') return true;
+    return filtro ? !filtro(n) : false;
+  });
+  if (notificacoes.length !== antes) {
+    if (typeof salvarNotifs === 'function') salvarNotifs();
+    if (typeof renderNotifPanel === 'function') renderNotifPanel();
+    if (typeof atualizarBadge === 'function') atualizarBadge();
+  }
+}
+// O pedido já chega ao anfitrião pelo polling de sinais da sala; virar
+// notificação aqui não gasta cota nova nem pede regra nova no Firestore
+// (quem grava é o próprio aparelho do anfitrião, só para ele).
+function _redeSincronizarNotifsPedidos(pedidos) {
+  if (!isHost || !_redeSimplesAtivo || !_redeCodigoCurto) return;
+  var atuais = {};
+  (pedidos || []).forEach(function(sinal) {
+    var guestUid = String(sinal.guestUid || sinal.id || '');
+    if (!guestUid) return;
+    atuais[_redePedidoNotifId(_redeCodigoCurto, guestUid, sinal.criadoEm)] = true;
+  });
+  // Pedido aceito/recusado/expirado (ou de outra sala) sai do sino.
+  _redeRemoverNotifsPedido(function(n) { return !atuais[n.id]; });
+  if (typeof adicionarNotif !== 'function') return;
+  (pedidos || []).forEach(function(sinal) {
+    var guestUid = String(sinal.guestUid || sinal.id || '').replace(/[^A-Za-z0-9_-]/g, '');
+    if (!guestUid) return;
+    var pedidoId = _redePedidoNotifId(_redeCodigoCurto, guestUid, sinal.criadoEm);
+    if (_redePedidosNotificados[pedidoId]) return;
+    _redePedidosNotificados[pedidoId] = true;
+    var nome = String(sinal.guestNome || 'Músico').slice(0, 80);
+    var criada = adicionarNotif('pedido_sala',
+      nome + ' quer entrar na sala',
+      'Sala via rede ' + _redeCodigoCurto + ' (mesmo Wi-Fi). Aceite ou recuse aqui mesmo.',
+      pedidoId,
+      {
+        label: 'Aceitar',
+        fn: "redeAceitarPedidoNotificacao('" + guestUid + "','" + _redeCodigoCurto + "')",
+        action2: {
+          label: 'Recusar',
+          fn: "redeRecusarPedidoNotificacao('" + guestUid + "','" + _redeCodigoCurto + "')"
+        }
+      },
+      { tipo: 'pedido_sala', codigo: _redeCodigoCurto, guestUid: guestUid });
+    if (criada) showToast(nome + ' quer entrar na sala. Aceite ou recuse na notificação.');
+  });
+}
 function _redeRenderPedidos() {
-  var lista = document.getElementById('rede-pedidos');
-  if (!lista) return;
   var pedidos = Object.keys(_redeSinaisHost).map(function(uid) { return _redeSinaisHost[uid]; })
     .filter(function(s) { return s.status === 'aguardando_host'; });
+  _redeSincronizarNotifsPedidos(pedidos);
+  var lista = document.getElementById('rede-pedidos');
+  if (!lista) return;
   if (!pedidos.length) { lista.innerHTML = '<div class="rede-vazio">Nenhum pedido agora.</div>'; return; }
   lista.innerHTML = pedidos.map(function(s) {
     var uid = String(s.guestUid || s.id || '').replace(/"/g, '');
@@ -13433,20 +13492,60 @@ async function redeConvidarAmigo(nome, amigoUid) {
 }
 async function redeAceitarPedido(guestUid) {
   var sinal = _redeSinaisHost[guestUid];
-  if (!sinal) return;
+  if (!sinal || sinal.status !== 'aguardando_host') return false;
   _redeStatus('rede-host-status', 'Aceitando ' + (sinal.guestNome || 'músico') + ' e conectando...');
-  try { await _redeEnviarOfertaSimples(guestUid, sinal.guestNome, 'codigo'); }
-  catch (e) { _redeStatus('rede-host-status', 'Não foi possível aceitar: ' + (e.message || e)); }
+  try {
+    var ok = await _redeEnviarOfertaSimples(guestUid, sinal.guestNome, 'codigo');
+    if (ok) _redeRemoverNotifsPedido(function(n) {
+      return n.destino && n.destino.guestUid === guestUid && n.destino.codigo === _redeCodigoCurto;
+    });
+    return !!ok;
+  } catch (e) {
+    _redeStatus('rede-host-status', 'Não foi possível aceitar: ' + (e.message || e));
+    return false;
+  }
 }
 async function redeRecusarPedido(guestUid) {
   var sinal = _redeSinaisHost[guestUid];
-  if (!_redeCodigoCurto || !guestUid) return;
+  if (!_redeCodigoCurto || !guestUid) return false;
   await window._fb.redeGravarSinal(_redeCodigoCurto, guestUid, {
     status: 'recusado', atualizadoEm: Date.now()
   }, false).catch(function() {});
   delete _redeSinaisHost[guestUid];
   _redeRenderPedidos();
   _redeStatus('rede-host-status', 'Pedido de ' + ((sinal && sinal.guestNome) || 'músico') + ' recusado.');
+  return true;
+}
+function _redePedidoNotificacaoValido(guestUid, codigo) {
+  var sinal = _redeSinaisHost[guestUid];
+  return !!(isHost && _redeSimplesAtivo && codigo && codigo === _redeCodigoCurto
+    && sinal && sinal.status === 'aguardando_host'
+    && !(Number(sinal.expiraEm || 0) && Number(sinal.expiraEm) < Date.now()));
+}
+async function redeAceitarPedidoNotificacao(guestUid, codigo) {
+  if (typeof fecharNotifPanel === 'function') fecharNotifPanel();
+  if (!_redePedidoNotificacaoValido(guestUid, codigo)) {
+    _redeRemoverNotifsPedido(function(n) {
+      return n.destino && n.destino.guestUid === guestUid && n.destino.codigo === codigo;
+    });
+    showToast('Este pedido expirou ou a sala foi encerrada.');
+    return;
+  }
+  var nome = (_redeSinaisHost[guestUid] || {}).guestNome || 'músico';
+  showToast('Aceitando ' + nome + ' e conectando... (mesmo Wi-Fi)');
+  await redeAceitarPedido(guestUid);
+}
+async function redeRecusarPedidoNotificacao(guestUid, codigo) {
+  if (typeof fecharNotifPanel === 'function') fecharNotifPanel();
+  if (!_redePedidoNotificacaoValido(guestUid, codigo)) {
+    _redeRemoverNotifsPedido(function(n) {
+      return n.destino && n.destino.guestUid === guestUid && n.destino.codigo === codigo;
+    });
+    showToast('Este pedido expirou ou a sala foi encerrada.');
+    return;
+  }
+  await redeRecusarPedido(guestUid);
+  showToast('Pedido recusado.');
 }
 
 // ── Conexão simples (músico) ────────────────────────────────────────────────
@@ -13621,6 +13720,8 @@ function _redePararSimples() {
     var meuUid = _getSalaUid();
     if (meuUid) window._fb.redeExcluirSinal(_redeGuestSinal.codigo, meuUid).catch(function() {});
   }
+  _redeRemoverNotifsPedido(null);
+  _redePedidosNotificados = {};
   _redeSimplesAtivo = false;
   _redeCodigoCurto = '';
   _redeSinaisHost = {};
@@ -23500,6 +23601,7 @@ async function abrirDestinoNotif(id) {
     abrirChatGlobal(d.msgId || '', d.responder || null);
     return;
   }
+  if (d.tipo === 'pedido_sala') return; // Aceitar/Recusar são os botões da notificação
   if (d.tipo === 'acao' && n.action && n.action.fn) {
     // Ação gravada pelo próprio app (convite/admin): executa o destino dela.
     try { new Function(n.action.fn)(); } catch(e) {}
@@ -23516,6 +23618,7 @@ function renderNotifPanel() {
     event:     '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
     update:    '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
     alert:     '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+    pedido_sala: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>',
     solicitacao_amizade: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>',
     chat: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     chat_resposta: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>',

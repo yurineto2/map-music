@@ -127,3 +127,26 @@ test('sala pela nuvem removida; convite de amigo é via Wi-Fi', () => {
   assert.match(html, /async function convidarAmigo\(nome, amigoUid\)/);
   assert.match(html, /redeConvidarAmigo\(nome, amigoUid\)/);
 });
+
+test('pedido de entrada vira notificação do anfitrião com Aceitar/Recusar', () => {
+  // Nasce do polling de sinais que o anfitrião já faz: sem escrita nova
+  // no Firestore e sem regra nova para republicar.
+  assert.match(html, /function _redeSincronizarNotifsPedidos\(pedidos\)/);
+  assert.match(html, /_redeSincronizarNotifsPedidos\(pedidos\);/);
+  assert.match(html, /adicionarNotif\('pedido_sala',/);
+  assert.match(html, /quer entrar na sala/);
+  assert.match(html, /label: 'Aceitar',\s*\n\s*fn: "redeAceitarPedidoNotificacao\(/);
+  assert.match(html, /label: 'Recusar',\s*\n\s*fn: "redeRecusarPedidoNotificacao\(/);
+  assert.match(html, /async function redeAceitarPedidoNotificacao\(guestUid, codigo\)/);
+  assert.match(html, /async function redeRecusarPedidoNotificacao\(guestUid, codigo\)/);
+  // Só o anfitrião da sala atual aceita/recusa pela notificação.
+  assert.match(html, /function _redePedidoNotificacaoValido\(guestUid, codigo\) \{\s*\n\s*var sinal = _redeSinaisHost\[guestUid\];\s*\n\s*return !!\(isHost && _redeSimplesAtivo && codigo && codigo === _redeCodigoCurto/);
+  // Sem duplicar a cada polling e sem ressuscitar depois de limpar o sino.
+  assert.match(html, /_redePedidosNotificados\[pedidoId\]/);
+  assert.match(html, /function _redePedidoNotifId\(codigo, guestUid, criadoEm\)/);
+  // Aceito/recusado/expirado/sala encerrada: sai do sino.
+  assert.match(html, /_redeRemoverNotifsPedido\(function\(n\) \{ return !atuais\[n\.id\]; \}\);/);
+  assert.match(html, /_redeRemoverNotifsPedido\(null\);/);
+  // Tocar no corpo não aceita sozinho: quem decide são os botões.
+  assert.match(html, /if \(d\.tipo === 'pedido_sala'\) return;/);
+});
