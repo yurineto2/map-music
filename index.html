@@ -6738,10 +6738,17 @@ body.theme-light .part-opcoes-btn { color: rgba(0,0,0,0.35); }
   letter-spacing: -0.3px; color: var(--text-primary);
   overflow-wrap: anywhere;
 }
+#cifra-subtitulo {
+  margin-top: 3px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px;
+}
 #cifra-artista {
-  margin-top: 3px; font-size: clamp(12px, 2.4vw, 15px); font-weight: 800;
+  font-size: clamp(12px, 2.4vw, 15px); font-weight: 800;
   letter-spacing: 1.6px; text-transform: uppercase; color: var(--accent-primary);
   overflow-wrap: anywhere;
+}
+#cifra-bpm {
+  font-size: clamp(12px, 2.4vw, 15px); font-weight: 800;
+  letter-spacing: 1.2px; color: var(--text-secondary); white-space: nowrap;
 }
 body.performance-mode #cifra-cabecalho { margin-bottom: 18px; padding-right: 64px; }
 body.theme-light #cifra-titulo { color: #1A1A1E; }
@@ -10891,7 +10898,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
         <span id="tom-original-val" style="font-size:14px; font-weight:900; color:var(--accent-primary); line-height:1;">—</span>
       </div>
     </div>
-    <div id="cifra-cabecalho"><div id="cifra-titulo"></div><div id="cifra-artista"></div></div>
+    <div id="cifra-cabecalho"><div id="cifra-titulo"></div><div id="cifra-subtitulo"><span id="cifra-artista"></span><span id="cifra-bpm"></span></div></div>
     <div class="section-grid" id="notes-grid"></div>
   </main>
 
@@ -14953,22 +14960,32 @@ function _atualizarProximaShow(nome, bpmProx) {
   var alertaBpm = document.getElementById('prox-bpm');
   if (alertaBpm) alertaBpm.innerText = bpmProx ? bpmProx + ' BPM' : '';
 }
-// Título + artista no topo da cifra, para qualquer música aberta
-// (biblioteca, evento, show, visitante). Sem música, cabeçalho some.
-function _atualizarCabecalhoCifra(nome, artista) {
+// Título + artista + BPM salvo no topo da cifra, para qualquer música
+// aberta (biblioteca, evento, show, visitante). Sem música, cabeçalho
+// some; sem BPM salvo/importado, nada é inventado ao lado do cantor.
+function _atualizarCabecalhoCifra(nome, artista, bpmSalvo) {
   var cab = document.getElementById('cifra-cabecalho');
   if (!cab) return;
   nome = (nome || '').trim(); artista = (artista || '').trim();
+  var bpmNum = Math.round(Number(bpmSalvo) || 0);
+  if (!(bpmNum > 0 && bpmNum <= 400)) bpmNum = 0;
   cab.classList.toggle('visivel', !!nome);
   var t = document.getElementById('cifra-titulo');
   var a = document.getElementById('cifra-artista');
+  var b = document.getElementById('cifra-bpm');
+  var sub = document.getElementById('cifra-subtitulo');
   if (t) t.textContent = nome;
   if (a) { a.textContent = artista; a.style.display = artista ? '' : 'none'; }
+  if (b) {
+    b.textContent = bpmNum ? (artista ? '· ' : '') + bpmNum + ' BPM' : '';
+    b.style.display = bpmNum ? '' : 'none';
+  }
+  if (sub) sub.style.display = (artista || bpmNum) ? 'flex' : 'none';
 }
 function atualizarIndicador() {
   const lista = _getShowSongs();
   const currentSong = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
-  if (!isViewer) _atualizarCabecalhoCifra(currentSong ? currentSong.name : '', currentSong ? currentSong.artista : '');
+  if (!isViewer) _atualizarCabecalhoCifra(currentSong ? currentSong.name : '', currentSong ? currentSong.artista : '', currentSong ? currentSong.bpm : null);
   const posLista = currentSong ? lista.findIndex(s => s.id === currentSong.id) : -1;
 
   if (lista.length === 0 || !currentSong || posLista === -1) {
@@ -16901,6 +16918,7 @@ function saveSong() {
     songs[currentSongIndex].bpm   = bpm;
     songs[currentSongIndex].parts = parts;
     updateStorage();
+    atualizarIndicador(); // cabeçalho reflete o BPM recém-salvo
     _markClean();
     showToast(_i18n('changesSaved'));
   } else {
@@ -22107,7 +22125,7 @@ function aplicarCifra() {
   currentSongIndex = -1;
   if (typeof atualizarBtnSalvar === 'function') atualizarBtnSalvar();
   if (typeof _atualizarCabecalhoCifra === 'function') {
-    _atualizarCabecalhoCifra(cifraMetadados.titulo || '', cifraMetadados.artista || '');
+    _atualizarCabecalhoCifra(cifraMetadados.titulo || '', cifraMetadados.artista || '', cifraMetadados.bpm || null);
   }
 
   // Usa a tonalidade declarada no texto quando existir; caso contrário, detecta pelos acordes.
@@ -23942,6 +23960,11 @@ function capturarEstado() {
         })
       : [],
     currentSongArtista: (currentSongIndex >= 0 && songs[currentSongIndex] && songs[currentSongIndex].artista) || '',
+    currentSongBpm: (function() {
+      var _cur = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
+      if (_cur) return _cur.bpm || null;
+      return (window._cifraImportadaMetadados && window._cifraImportadaMetadados.bpm) || null;
+    })(),
     currentSongTags: (currentSongIndex >= 0 && songs[currentSongIndex] && songs[currentSongIndex].tags) ? songs[currentSongIndex].tags.slice() : [],
     onlineCount: (typeof _redeTotalOnline === 'function' ? _redeTotalOnline() : 1),
     roomCode: myRoomCode,
@@ -24016,7 +24039,7 @@ function aplicarEstado(estado) {
       : (currentSongIndex >= 0 && songs[currentSongIndex] ? songs[currentSongIndex].name : null);
     currentSongIndex = estado.currentSongIndex;
     document.getElementById('perf-song-name').innerText = estado.currentSongName;
-    _atualizarCabecalhoCifra(estado.currentSongName, estado.currentSongArtista || '');
+    _atualizarCabecalhoCifra(estado.currentSongName, estado.currentSongArtista || '', estado.currentSongBpm || null);
     // FIX: usa setlistPos para exibir posição correta na setlist (ex: 2/5), não o índice do songs[]
     var _posDisplay = _setlistPosViewer >= 0 ? _setlistPosViewer : estado.currentSongIndex;
     var _totalDisplay = estado.setlistTotal
@@ -26549,6 +26572,7 @@ function _bpmMicAplicar(bpmVal, titulo) {
     songs[currentSongIndex].bpm = bpmVal;
     // Persistir no localStorage
     if (typeof updateStorage === 'function') updateStorage();
+    if (typeof atualizarIndicador === 'function') atualizarIndicador();
   }
 
   // 3. Reiniciar metrônomo se estiver tocando
