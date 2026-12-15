@@ -61,12 +61,12 @@ test('colado: título/artista colados, zero-width, repetições e acordes comple
     '[Refrão Final]', 'E B C#m A',
   ].join('\n').split('').join(zw).replaceAll(zw + '\n', '\n'));
   assert.equal(secoes.map(s => s.titulo).join('|'),
-    'INTRODUÇÃO|VERSO|PRÉ-REFRÃO|REFRÃO|VERSO 2|REFRÃO|SOLO|REFRÃO FINAL');
+    'INTRODUÇÃO|VERSO|PRÉ-REFRÃO|REFRÃO|VERSO 2|SOLO|REFRÃO FINAL');
   assert.match(secoes[0].conteudo, /C#m7\(9\)/);
   assert.match(secoes[0].conteudo, /Am\/E/);
   assert.match(secoes[1].conteudo, /F#m7\(11\)/);
   assert.match(secoes[1].conteudo, /C#m {2}F#m\/C#/);
-  assert.match(secoes[6].conteudo, /F#m\/C# {2}B/);
+  assert.match(secoes[5].conteudo, /F#m\/C# {2}B/);
   assert.equal(meta().titulo, 'Coração Valente');
   assert.equal(meta().artista, 'Anderson Freire');
   assert.equal(meta().tom, 'C#m');
@@ -84,4 +84,14 @@ test('solo no fim vira SOLO FINAL e ponte é identificada', () => {
   const { parsearCifra } = carregarParser();
   const secoes = parsearCifra('[Ponte]\nAm G\nlinha qualquer\n[Solo]\nC G Am\n[Tab - Solo]\nE|---0---|');
   assert.equal(secoes.map(s => s.titulo).join('|'), 'PONTE|SOLO FINAL');
+});
+
+test('refrão igual não repete; refrão diferente entra', () => {
+  const { parsearCifra } = carregarParser();
+  const secoes = parsearCifra([
+    '[Refrão]', 'E B C#m A', '[Verso]', 'C#m F#m',
+    '[Refrão]', 'E B C#m A', '[Refrão]', 'E B A B',
+  ].join('\n'));
+  assert.equal(secoes.map(s => s.titulo).join('|'), 'REFRÃO|VERSO|REFRÃO');
+  assert.match(secoes[2].conteudo, /E {2}B {2}A {2}B/);
 });
