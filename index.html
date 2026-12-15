@@ -10738,10 +10738,10 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
         </div>
         <div>
           <div id="cifra-file-name" style="font-size:11px; font-weight:700; color:#fff;">Buscar arquivo .txt</div>
-          <div style="font-size:10px; color:rgba(255,255,255,0.3); margin-top:2px;">TXT · PDF · DOC · DOCX</div>
+          <div style="font-size:10px; color:rgba(255,255,255,0.3); margin-top:2px;">TXT · PDF · DOCX</div>
         </div>
       </div>
-      <input type="file" id="cifra-file-input" accept=".txt,.pro,.chopro,.cho,.pdf,.doc,.docx" style="display:none;" onchange="lerArquivoCifra(this)">
+      <input type="file" id="cifra-file-input" accept=".txt,.pro,.chopro,.cho,.pdf,.docx" style="display:none;" onchange="lerArquivoCifra(this)">
 
       <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">
         <div style="flex:1; height:1px; background:rgba(255,255,255,0.07);"></div>
@@ -10767,6 +10767,10 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 
     <div id="cifra-step-2" style="display:none;">
       <p style="font-size:11px; color:var(--accent-primary); margin-bottom:10px;" id="cifra-preview-label"></p>
+      <div style="display:flex; gap:8px; margin-bottom:10px;">
+        <input id="cifra-titulo-input" type="text" placeholder="Nome da música" maxlength="80" style="flex:1; min-width:0; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); color:#fff; font-size:14px; font-family:inherit; outline:none; box-sizing:border-box;">
+        <input id="cifra-artista-input" type="text" placeholder="Artista" maxlength="80" style="flex:1; min-width:0; padding:10px 12px; border-radius:10px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); color:#fff; font-size:14px; font-family:inherit; outline:none; box-sizing:border-box;">
+      </div>
       <div class="cifra-preview show" id="cifra-preview"></div>
       <div style="display:flex; gap:8px; margin-top:14px;">
         <button class="modal-btn primary" onclick="aplicarCifra()">Carregar nas Seções</button>
@@ -16866,6 +16870,10 @@ function saveSong() {
     var inp = document.getElementById('_save-name-input');
     var inpArtista = document.getElementById('_save-artista-input');
     var inpBpm = document.getElementById('_save-bpm-input');
+    if (window._cifraImportadaMetadados) {
+      if (window._cifraImportadaMetadados.titulo) inp.value = window._cifraImportadaMetadados.titulo;
+      if (window._cifraImportadaMetadados.artista) inpArtista.value = window._cifraImportadaMetadados.artista;
+    }
     setTimeout(function(){ inp.focus(); }, 100);
     var _doSave = function() {
       var name = inp.value.trim();
@@ -21349,7 +21357,7 @@ function abrirModalCifra() {
   document.getElementById('cifra-file-name').innerText = 'Buscar arquivo .txt';
   document.getElementById('cifra-file-input').value = '';
   cifraSecoes = [];
-  cifraMetadados = { bpm: null, tom: null, capotraste: null };
+  cifraMetadados = { bpm: null, tom: null, capotraste: null, titulo: '', artista: '' };
 }
 function fecharModalCifra() {
   _unlockScroll();
@@ -21382,8 +21390,7 @@ async function lerArquivoCifra(input) {
 
   function limparTexto(t) {
     return t.replace(/\r\n/g,'\n').replace(/\r/g,'\n')
-            .replace(/\t/g,' ')
-            .replace(/ {3,}/g,'  ')  // colapsa espaços excessivos
+            .replace(/\t/g,'  ')
             .trim();
   }
 
@@ -21455,7 +21462,7 @@ async function lerArquivoCifra(input) {
               const textoLinha = linha.tokens.map(s => s.str).join(' ').trim();
 
               // Filtra metadados e afinação
-              if (/^(Afina[\u00E7c]|Tunin|Tom[: ]|Compos)/i.test(textoLinha)) { prevY = linha.y; continue; }
+              if (/^(Afina[\u00E7c]|Tunin|Compos)/i.test(textoLinha)) { prevY = linha.y; continue; }
               if (/^[EADGB]( [EADGB]){4,}$/.test(textoLinha)) { prevY = linha.y; continue; }
 
               // Gap Y > 25px = parágrafo novo → linha vazia
@@ -21512,7 +21519,7 @@ async function lerArquivoCifra(input) {
               if (soAfinacao && tokens.length <= 8) continue;
 
               // Filtra metadados do PDF
-              if (/^(Afina[\u00E7c]|Tunin|Tom:|Compos)/i.test(linha)) continue;
+              if (/^(Afina[\u00E7c]|Tunin|Compos)/i.test(linha)) continue;
 
               const acordes = tokens.filter(ehAcordeTk);
               const naoAcordes = tokens.filter(t => !ehAcordeTk(t) && t.length > 2 && /[aeiou\u00E1\u00E9\u00ED\u00F3\u00FA]/i.test(t));
@@ -21535,7 +21542,10 @@ async function lerArquivoCifra(input) {
     };
     reader.readAsArrayBuffer(file);
 
-  } else if (ext === 'docx' || ext === 'doc') {
+  } else if (ext === 'doc') {
+    showToast('Arquivo .doc antigo não é suportado. Salve como .docx ou .txt e tente de novo.');
+    return;
+  } else if (ext === 'docx') {
     const reader = new FileReader();
     reader.onload = async e => {
       try {
@@ -21560,12 +21570,15 @@ async function lerArquivoCifra(input) {
   }
 }
 
-let cifraMetadados = { bpm: null, tom: null, capotraste: null };
+let cifraMetadados = { bpm: null, tom: null, capotraste: null, titulo: '', artista: '' };
 function _cifraExtrairMetadados(texto) {
-  const linhas = String(texto || '').replace(/[\u200B-\u200D\uFEFF]/g, '').split(/\r?\n/);
+  const limpo = String(texto || '').replace(/[\u200B-\u200D\uFEFF]/g, '');
+  const linhas = limpo.split(/\r?\n/);
   let bpmDetectado = null;
   let tomDetectado = null;
   let capotrasteDetectado = null;
+  let tituloDetectado = '';
+  let artistaDetectado = '';
 
   for (const linha of linhas) {
     const linhaMeta = linha.trim().replace(/^\[/, '').replace(/\]$/, '');
@@ -21589,10 +21602,60 @@ function _cifraExtrairMetadados(texto) {
         if (valor >= 0 && valor <= 24) capotrasteDetectado = valor;
       }
     }
+    if (!tituloDetectado) {
+      const t = linha.match(/^\s*(?:\{title\s*:|t[ií]tulo\s*:|m[uú]sica\s*:)\s*([^}]+?)\s*\}?\s*$/i);
+      if (t) tituloDetectado = t[1].trim();
+    }
+    if (!artistaDetectado) {
+      const a = linha.match(/^\s*(?:\{artist\s*:|artista\s*:)\s*([^}]+?)\s*\}?\s*$/i);
+      if (a) artistaDetectado = a[1].trim();
+    }
   }
-  return { bpm: bpmDetectado, tom: tomDetectado, capotraste: capotrasteDetectado };
-}
 
+  // Cabeçalho típico (PDF/colado): título e artista nas primeiras linhas,
+  // antes de marcador, metadado ou linha de acordes.
+  if (!tituloDetectado || !artistaDetectado) {
+    const candidatos = [];
+    for (const linha of linhas) {
+      const t = linha.trim().replace(/^#+\s*/, '').replace(/\*\*/g, '').trim();
+      if (!t) continue;
+      if (/^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|tempo|afina[çc][ãa]o|tuning)\s*[:=]/i.test(t)) break;
+      if (/^(?:composi[çc][ãa]o|compositor)\b/i.test(t)) break;
+      if (/^\[(?:tab|tablatura|ritmo)\b/i.test(t)) break;
+      if (typeof _cifraIdentificarMarcador === 'function' && _cifraIdentificarMarcador(t)) break;
+      if (typeof _cifraExtrairAcordesLinha === 'function' && _cifraExtrairAcordesLinha(t).length) break;
+      if (t.length > 80 || /https?:\/\//i.test(t)) break;
+      candidatos.push(t);
+      if (candidatos.length >= 2) break;
+    }
+    if (candidatos.length >= 2) {
+      if (!tituloDetectado) tituloDetectado = candidatos[0];
+      if (!artistaDetectado) artistaDetectado = candidatos[1];
+    } else if (candidatos.length === 1 && !tituloDetectado) {
+      const unica = candidatos[0];
+      const traco = unica.split(/\s+[–—-]\s+/);
+      if (traco.length === 2 && traco[0] && traco[1]) {
+        tituloDetectado = traco[0].trim();
+        if (!artistaDetectado) artistaDetectado = traco[1].trim();
+      } else {
+        // Colado sem espaço: "TituloArtista Sobrenome" — separa na
+        // fronteira minúscula→Maiúscula; a prévia continua editável.
+        const palavras = unica.split(/\s+/);
+        let separou = false;
+        for (let i = 0; i < palavras.length && !separou; i++) {
+          const m = palavras[i].match(/^(.+?[a-zà-ÿ]{2,})([A-ZÀ-Þ][a-zà-ÿ]+)$/);
+          if (m && (i > 0 || palavras.length > 1)) {
+            tituloDetectado = palavras.slice(0, i).concat(m[1]).join(' ');
+            if (!artistaDetectado) artistaDetectado = [m[2]].concat(palavras.slice(i + 1)).join(' ');
+            separou = true;
+          }
+        }
+        if (!separou) tituloDetectado = unica;
+      }
+    }
+  }
+  return { bpm: bpmDetectado, tom: tomDetectado, capotraste: capotrasteDetectado, titulo: tituloDetectado, artista: artistaDetectado };
+}
 
 function analisarCifra() {
   const texto = document.getElementById('cifra-input').value.replace(/\r\n/g,'\n').replace(/\r/g,'\n').trim();
@@ -21613,6 +21676,8 @@ function analisarCifra() {
 
     document.getElementById('cifra-preview-label').innerText =
       cifraSecoes.length + ' seção(ões) detectada(s)';
+    document.getElementById('cifra-titulo-input').value = cifraMetadados.titulo || '';
+    document.getElementById('cifra-artista-input').value = cifraMetadados.artista || '';
     const metaCifra = [];
     if (cifraMetadados.tom) metaCifra.push('Tom: ' + cifraMetadados.tom);
     if (cifraMetadados.bpm) metaCifra.push('BPM: ' + cifraMetadados.bpm);
@@ -21628,31 +21693,6 @@ function analisarCifra() {
 
 function normStr(s) {
   return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim();
-}
-
-function identificarSecao(linha) {
-  const t = linha.trim();
-  if (!t || t.length > 50) return null;
-  const colchete = t.match(/^\[(.+?)\]/);
-  if (colchete) {
-    const chave = normStr(colchete[1].replace(/\d+/g,'').trim());
-    for (const [k,v] of Object.entries(SECAO_MAP)) {
-      if (normStr(k) === chave || chave.startsWith(normStr(k))) return v;
-    }
-    return colchete[1].replace(/\d+/g,'').trim().toUpperCase();
-  }
-  // ( G#m D#m F# C# ) — bloco instrumental entre parênteses
-  if (t.match(/^\(\s*[A-G].+\)$/)) return 'INSTRUMENTAL';
-  // Linha curta terminada em ":"
-  const semPont = t.replace(/[\s:.#\-\u2013\u20140-9]+$/g,'').trim();
-  if (semPont.length >= 2 && semPont.length <= 25) {
-    const chave = normStr(semPont);
-    for (const [k,v] of Object.entries(SECAO_MAP)) {
-      if (normStr(k) === chave || chave.startsWith(normStr(k))) return v;
-    }
-    if (t.endsWith(':') && !ehLinhaDeAcordes(linha)) return semPont.toUpperCase();
-  }
-  return null;
 }
 
 function ehAcorde(tk) {
@@ -21697,7 +21737,7 @@ function ehLinhaDeAcordes(linha) {
 function _cifraTituloNormalizado(nome) {
   const chave = normStr(String(nome || '').replace(/\s+/g, ' ').trim());
   const mapa = {
-    'intro':'INTRO','introduction':'INTRO','abertura':'INTRO',
+    'intro':'INTRODUÇÃO','introduction':'INTRODUÇÃO','abertura':'INTRODUÇÃO','introducao':'INTRODUÇÃO','introdução':'INTRODUÇÃO',
     'primeira parte':'VERSO','first part':'VERSO','primeiro verso':'VERSO',
     'segunda parte':'VERSO 2','second part':'VERSO 2','segundo verso':'VERSO 2',
     'terceira parte':'VERSO 3','third part':'VERSO 3','terceiro verso':'VERSO 3',
@@ -21733,7 +21773,7 @@ function _cifraIdentificarMarcador(linha) {
   if (colchete) {
     const nome = colchete[1].trim();
     if (/^(?:tab|tablatura)\b/i.test(nome)) return { tipo: 'tab' };
-    if (/^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|tempo)\b/i.test(nome)) return { tipo: 'ignorar' };
+    if (/^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|tempo|ritmo|strumming)\b/i.test(nome)) return { tipo: 'ignorar' };
     if (ehAcorde(nome)) return null;
     if (/^parte\s+\d+\s+de\s+\d+$/i.test(nome)) return { tipo: 'ignorar' };
     return { tipo: 'secao', titulo: _cifraTituloNormalizado(nome) };
@@ -21791,7 +21831,10 @@ function _cifraExtrairAcordesLinha(linha) {
     .split(/\s+/)
     .map(x => x.replace(/^[.,:]+|[.,:]+$/g, ''))
     .filter(Boolean);
-  if (!tokens.length || !tokens.every(ehAcorde)) return [];
+  const ignoravel = tk => /^\(?(?:stop|pausa|passagem|intro|repete|bis)\)?$/i.test(tk) || /^\d+x$/i.test(tk) || /^x\d+$/i.test(tk);
+  const soAcordes = tokens.filter(tk => !ignoravel(tk));
+  if (!soAcordes.length || !soAcordes.every(ehAcorde)) return [];
+  tokens.length = 0; tokens.push(...soAcordes);
 
   // Ignora a afinação padrão da guitarra, sem descartar acordes A ou E isolados.
   if (/^(?:E\s+A\s+D\s+G\s+B(?:\s+E)?|EADGBE)$/i.test(tokens.join(' '))) return [];
@@ -21808,108 +21851,163 @@ function parsearCifra(texto) {
   const linhas = limpo.split('\n');
   const resultado = [];
   let tituloAtual = 'PARTE 1';
-  let acordesAtuais = [];
+  let blocos = [];
   let ignorarTab = false;
+
   function finalizarSecao() {
-    if (!acordesAtuais.length) return;
-    // Remove repetições consecutivas de uma sequência inteira idêntica.
-    // Preserva progressões diferentes e acordes repetidos dentro da sequência.
-    let acordesLimpos = acordesAtuais.slice();
-    for (let tamanho = 1; tamanho <= Math.floor(acordesLimpos.length / 2); tamanho++) {
-      if (acordesLimpos.length % tamanho !== 0) continue;
-      const base = acordesLimpos.slice(0, tamanho);
-      let repetido = true;
-      for (let i = tamanho; i < acordesLimpos.length && repetido; i++) {
-        if (acordesLimpos[i] !== base[i % tamanho]) repetido = false;
-      }
-      if (repetido) { acordesLimpos = base; break; }
+    if (!blocos.length) return;
+    // Ordem da música preservada, mas seção idêntica (mesmo título e
+    // mesmos acordes, ex.: dois refrões iguais) entra uma vez só.
+    // Mesmo título com acordes diferentes continua entrando.
+    const conteudo = blocos.join('\n');
+    if (!resultado.some(s => s.titulo === tituloAtual && s.conteudo === conteudo)) {
+      resultado.push({ titulo: tituloAtual, conteudo: conteudo });
     }
-    const conteudo = acordesLimpos.join('  ');
-    acordesAtuais = [];
-
-    // Cada título aparece uma única vez. Repetições da mesma seção são
-    // reunidas no conteúdo, preservando a ordem das progressões distintas.
-    let existente = resultado.find(s => s._tituloBase === tituloAtual);
-    if (existente) {
-      if (existente._blocos.indexOf(conteudo) !== -1) return;
-      existente._blocos.push(conteudo);
-      existente.conteudo += '\n' + conteudo;
-      return;
+    blocos = [];
+  }
+  function ehLinhaTab(t) {
+    return /^[eEADGB]\s*\|/.test(t)
+      || /(?:^|\s)[eEADGB]\s*\|[-\dXxohp\/\\|]+/i.test(t)
+      || /^(?:H\.?N\.?|P\.?M\.?)\b/i.test(t)
+      || /^[-=]{8,}$/.test(t);
+  }
+  function proximaNaoVazia(idx) {
+    for (let j = idx + 1; j < linhas.length; j++) {
+      if (linhas[j].trim()) return linhas[j].trim();
     }
-
-    resultado.push({
-      titulo: tituloAtual,
-      conteudo: conteudo,
-      _tituloBase: tituloAtual,
-      _blocos: [conteudo]
-    });
+    return '';
   }
 
-  for (const linha of linhas) {
-    const t = linha.trim();
+  for (let i = 0; i < linhas.length; i++) {
+    let t = linhas[i].trim();
     if (!t) continue;
 
-    // Também aceita cabeçalho e acordes na mesma linha: [Intro] G Em7 D.
+    // Progressão entre parênteses quebrada em várias linhas.
+    if (/^\(\s*[A-G]/.test(t) && !/\)\s*$/.test(t)) {
+      while (i + 1 < linhas.length && !/\)\s*$/.test(t)) {
+        i++;
+        t += ' ' + linhas[i].trim();
+      }
+    }
+
     let linhaAcordes = t;
     const cabecalhoComConteudo = t.match(/^\[([^\]]+)\]\s+(.+)$/);
     if (cabecalhoComConteudo) {
       const marcadorInline = _cifraIdentificarMarcador('[' + cabecalhoComConteudo[1] + ']');
       if (marcadorInline && marcadorInline.tipo === 'tab') {
-        finalizarSecao();
+        // Tablatura não se lê e não fecha a seção: o que vem depois volta.
         ignorarTab = true;
         continue;
       }
+      if (marcadorInline && marcadorInline.tipo === 'ignorar') continue;
       if (marcadorInline && marcadorInline.tipo === 'secao') {
         finalizarSecao();
         ignorarTab = false;
         tituloAtual = marcadorInline.titulo || 'PARTE';
         linhaAcordes = cabecalhoComConteudo[2].trim();
       }
-    }
-
-    const marcador = _cifraIdentificarMarcador(t);
-    if (marcador) {
-      if (marcador.tipo === 'tab') {
-        finalizarSecao();
-        ignorarTab = true;
-        continue;
-      }
-      if (marcador.tipo === 'ignorar') continue;
-      if (marcador.tipo === 'secao') {
-        finalizarSecao();
-        ignorarTab = false;
-        tituloAtual = marcador.titulo || 'PARTE';
-        continue;
+    } else {
+      const marcador = _cifraIdentificarMarcador(t);
+      if (marcador) {
+        if (marcador.tipo === 'tab') { ignorarTab = true; continue; }
+        if (marcador.tipo === 'ignorar') continue;
+        if (marcador.tipo === 'secao') {
+          finalizarSecao();
+          ignorarTab = false;
+          tituloAtual = marcador.titulo || 'PARTE';
+          continue;
+        }
       }
     }
 
-    if (ignorarTab) continue;
-    if (/^[eEADGB]\s*\|/.test(linhaAcordes) || /(?:^|\s)[eEADGB]\s*\|[-\dXxohp/\\|]+/i.test(linhaAcordes)) continue;
+    if (ignorarTab) {
+      if (ehLinhaTab(t)) continue;
+      const prox = proximaNaoVazia(i);
+      if (prox && ehLinhaTab(prox) && t.length <= 40) continue;
+      ignorarTab = false;
+    }
+    if (ehLinhaTab(linhaAcordes)) continue;
 
-    const progressaoEntreParenteses = /^\(\s*[\s\S]+\s*\)$/.test(linhaAcordes);
     const acordes = _cifraExtrairAcordesLinha(linhaAcordes);
     if (!acordes.length) continue;
-
-    if (progressaoEntreParenteses) {
-      finalizarSecao();
-      tituloAtual = 'INSTRUMENTAL';
-    }
-    acordesAtuais.push(...acordes);
+    blocos.push(acordes.join('  '));
   }
-
   finalizarSecao();
-  return resultado.map(({ titulo, conteudo }) => ({ titulo, conteudo }));
-}
 
+  // Lista final de diagramas (Cifra Club): acordes únicos, maioria já
+  // usada na música, em ordem de nota — não gruda na última seção.
+  if (resultado.length) {
+    const raiz = a => {
+      const m = String(a).match(/^([A-G])([#b])?/);
+      if (!m) return -1;
+      const base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1]];
+      return (base + (m[2] === '#' ? 1 : m[2] === 'b' ? 11 : 0)) % 12;
+    };
+    const pareceListaDiagramas = (lista, anteriores) => {
+      if (lista.length < 5) return false;
+      if (new Set(lista).size !== lista.length) return false;
+      if (lista.filter(a => anteriores.has(a)).length < Math.ceil(lista.length * 0.6)) return false;
+      let descidas = 0;
+      for (let k = 1; k < lista.length; k++) if (raiz(lista[k]) < raiz(lista[k - 1])) descidas++;
+      return descidas <= 1;
+    };
+    const ultima = resultado[resultado.length - 1];
+    const linhasUltima = ultima.conteudo.split('\n');
+    const anteriores = new Set();
+    resultado.forEach((s, si) => s.conteudo.split('\n').forEach((l, li) => {
+      if (si === resultado.length - 1 && li === linhasUltima.length - 1) return;
+      l.split(/\s+/).filter(Boolean).forEach(a => anteriores.add(a));
+    }));
+    const ultimaLinha = linhasUltima[linhasUltima.length - 1].split(/\s+/).filter(Boolean);
+    if (pareceListaDiagramas(ultimaLinha, anteriores)) {
+      linhasUltima.pop();
+      if (linhasUltima.length) ultima.conteudo = linhasUltima.join('\n');
+      else resultado.pop();
+    } else {
+      let corte = linhasUltima.length;
+      const cauda = [];
+      while (corte > 0) {
+        const tk = linhasUltima[corte - 1].split(/\s+/).filter(Boolean);
+        if (tk.length !== 1) break;
+        cauda.unshift(tk[0]);
+        corte--;
+      }
+      if (cauda.length >= 5) {
+        const antes = new Set();
+        resultado.forEach((s, si) => s.conteudo.split('\n').forEach((l, li) => {
+          if (si === resultado.length - 1 && li >= corte) return;
+          l.split(/\s+/).filter(Boolean).forEach(a => antes.add(a));
+        }));
+        if (pareceListaDiagramas(cauda, antes)) {
+          const resto = linhasUltima.slice(0, corte);
+          if (resto.length) ultima.conteudo = resto.join('\n');
+          else resultado.pop();
+        }
+      }
+    }
+  }
+  // Solo que fecha a música é o solo final.
+  if (resultado.length && resultado[resultado.length - 1].titulo === 'SOLO') {
+    resultado[resultado.length - 1].titulo = 'SOLO FINAL';
+  }
+  return resultado;
+}
 function aplicarCifra() {
   if (!cifraSecoes.length) return;
   document.getElementById('notes-grid').innerHTML = '';
   cifraSecoes.forEach(s => addPart(s.titulo, s.conteudo.trim()));
   _animarEntradaSecoes('musica');
 
+  const _titImp = document.getElementById('cifra-titulo-input');
+  const _artImp = document.getElementById('cifra-artista-input');
+  if (_titImp) cifraMetadados.titulo = _titImp.value.trim();
+  if (_artImp) cifraMetadados.artista = _artImp.value.trim();
   window._cifraImportadaMetadados = Object.assign({}, cifraMetadados);
-
-  window._cifraImportadaMetadados = Object.assign({}, cifraMetadados);
+  currentSongIndex = -1;
+  if (typeof atualizarBtnSalvar === 'function') atualizarBtnSalvar();
+  if (typeof _atualizarCabecalhoCifra === 'function') {
+    _atualizarCabecalhoCifra(cifraMetadados.titulo || '', cifraMetadados.artista || '');
+  }
 
   // Usa a tonalidade declarada no texto quando existir; caso contrário, detecta pelos acordes.
   const todosAcordes = cifraSecoes.flatMap(s =>
