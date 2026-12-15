@@ -668,8 +668,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       const r = await _ftFirestore(_url(path), {}, !(options && options.auth === false));
       if (r.status === 404) return null;
       if (!r.ok) {
+        const errBody = await r.json().catch(() => ({}));
         const httpErr = new Error('HTTP ' + r.status);
         httpErr.status = r.status;
+        httpErr.codigoFirestore = (errBody.error && errBody.error.status) || '';
         throw httpErr;
       }
       const d = await r.json();
@@ -704,15 +706,20 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       try {
         var r = await _ftFirestore(_url(path));
         if (r.status === 404) return { encontrado: false, data: null };
-        if (r.status === 403 || r.status === 401 || r.status === 429) {
-          // 429 = cota diária do Firestore esgotada (RESOURCE_EXHAUSTED).
-          // Não é falha de rede e repetir só piora: lança na hora com o
-          // status real para a interface mostrar o motivo certo.
-          var e403 = new Error('HTTP ' + r.status); e403.status = r.status; throw e403;
-        }
         if (!r.ok) {
+          var errBody = await r.json().catch(function() { return {}; });
+          var codigoFs = (errBody.error && errBody.error.status) || '';
+          if (r.status === 403 || r.status === 401 || r.status === 429) {
+            // 429 = cota diária do Firestore esgotada (RESOURCE_EXHAUSTED);
+            // 403 = permissão negada; 401 = sessão. Nenhum é falha de rede
+            // e repetir só piora: lança na hora com status e código reais
+            // para a interface mostrar um motivo só, e certo.
+            var e403 = new Error('HTTP ' + r.status);
+            e403.status = r.status; e403.codigoFirestore = codigoFs; throw e403;
+          }
           if (t < maxT - 1) { await new Promise(function(res){ setTimeout(res, 1200*(t+1)); }); continue; }
-          var eHttp = new Error('HTTP ' + r.status); eHttp.status = r.status; throw eHttp;
+          var eHttp = new Error('HTTP ' + r.status);
+          eHttp.status = r.status; eHttp.codigoFirestore = codigoFs; throw eHttp;
         }
         var d = await r.json();
         var data = d.fields ? _fromFirestore(d.fields) : {};
@@ -742,11 +749,19 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         });
         if (r.ok) return true;
         const err = await r.json().catch(() => ({}));
-        const code = err.error && err.error.code;
-        // 403 = regras bloqueiam, não adianta tentar novamente
-        if (code === 403 || code === 401) {
-          if (window._DEBUG) console.error('Firebase 403: operação negada pelas regras atuais do Firestore. Revise a regra específica sem ampliar permissões globalmente.');
-          if (!silencioso && typeof showToast === 'function') showToast('Firestore bloqueado (403). Verifique as Regras no Firebase Console.');
+        const code = (err.error && err.error.code) || r.status;
+        // 403/401/429: permissão, sessão ou cota — repetir não resolve e
+        // só gasta cota. Sem toast genérico aqui: gravação de fundo
+        // recusada não pode assustar quem está na tela de acesso, e quem
+        // chamou por ação do usuário mostra a própria mensagem. O erro
+        // real fica registrado para diagnóstico/backoff de quem chamou.
+        if (code === 403 || code === 401 || code === 429) {
+          window._ultimoErroFirestore = {
+            status: code,
+            codigoFirestore: (err.error && err.error.status) || '',
+            em: Date.now()
+          };
+          if (window._DEBUG) console.error('Firestore ' + code + ' em ' + path + ': operação recusada sem retry.');
           return false;
         }
         if (attempt < retries) await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
@@ -830,8 +845,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       });
       if (!r.ok) {
         if (strict) {
+          const errBody = await r.json().catch(() => ({}));
           const err = new Error('Firestore query failed: HTTP ' + r.status);
           err.status = r.status;
+          err.codigoFirestore = (errBody.error && errBody.error.status) || '';
           throw err;
         }
         return [];
@@ -853,37 +870,6 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   document.addEventListener('visibilitychange', function() {
     window._appPaused = document.visibilityState === 'hidden';
   });
-
-  function _poll(path, callback, intervalMs) {
-    intervalMs = intervalMs || 3000;
-    let last = null;
-    let stopped = false;
-    let errCount = 0;
-    let _nextTimer = null;
-    function _schedule(delay) {
-      if (stopped) return;
-      _nextTimer = setTimeout(check, delay);
-    }
-    async function check() {
-      if (stopped) return;
-      // Pausa quando app está em background — resgenda para verificar novamente
-      if (window._appPaused) { _schedule(2000); return; }
-      // Agenda próximo ciclo ANTES de esperar a resposta — elimina latência acumulada
-      var maxDelay = window._emSala ? 30000 : 300000;
-      var nextDelay = errCount > 3 ? Math.min(intervalMs * Math.pow(2, errCount - 3), maxDelay) : intervalMs;
-      _schedule(nextDelay);
-      try {
-        const data = await _get(path);
-        errCount = 0;
-        const str = JSON.stringify(data);
-        if (str !== last) { last = str; if (data) callback(data); }
-      } catch(e) {
-        errCount++;
-      }
-    }
-    check();
-    return function() { stopped = true; if (_nextTimer) { clearTimeout(_nextTimer); _nextTimer = null; } };
-  }
 
   function _pollQuery(col, filters, callback, intervalMs, limitN, opcoes) {
     intervalMs = intervalMs || 4000;
@@ -918,7 +904,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) {
         // Cota esgotada (429): recua direto para o intervalo máximo em vez
         // de continuar batendo no servidor a cada poucos segundos.
-        errCount = (e && e.status === 429) ? 10 : errCount + 1;
+        errCount = (e && e.status === 429) ? 10 : (e && e.status === 403) ? 8 : errCount + 1;
         if (opcoes && typeof opcoes.onError === 'function') {
           try { opcoes.onError(e); } catch(err) {}
         }
@@ -1284,9 +1270,20 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       // Exibição vem do perfil público para qualquer pessoa, inclusive o
       // administrador: é lá que foto/banner sincronizam. Ler o documento
       // privado de um amigo abria o perfil sem banner.
-      const publico = await _getComRetry('perfis_publicos/' + uid);
-      const dadosPublicos = publico.encontrado ? publico.data : null;
       const ehDono = !!(_authSession && _authSession.uid === uid);
+      let dadosPublicos = null;
+      try {
+        const publico = await _getComRetry('perfis_publicos/' + uid);
+        dadosPublicos = publico.encontrado ? publico.data : null;
+      } catch(e) {
+        // Perfil público ainda inexistente responde 403 (a regra depende
+        // do conteúdo e não há documento para avaliar), não 404. Isso não
+        // pode travar o dono antes de ler o privado, que é quem manda no
+        // acesso; para terceiros, público ausente é só "não encontrado".
+        // Cota/sessão/rede continuam lançando com o motivo real.
+        if (!e || e.status !== 403) throw e;
+        if (!ehDono) return null;
+      }
       if (!ehDono) return dadosPublicos;
       // O dono completa com o privado (status, e-mail), sem apagar campos
       // de exibição que só existam no público (ex.: banner sincronizado).
@@ -2975,12 +2972,43 @@ function _statusAcessoEfetivo(perfil) {
 var _ACESSO_CACHE_KEY = 'map_acesso_confirmado_v1';
 var _ACESSO_GRACA_MS = 14 * 24 * 60 * 60 * 1000; // 14 dias
 
+// Trava das gravações/polling de fundo (presença, perfil público, backup,
+// solicitações, notificações, chat, cadastros do admin): nada disso começa
+// antes de o acesso estar confirmado NESTE boot — conta ativa pelo servidor,
+// carimbo do token ou graça de conta já confirmada neste aparelho. Antes, o
+// firebase-ready ligava tudo 400ms após restaurar a sessão, e uma escrita
+// recusada (403) assustava com toast por cima da tela de falha de acesso,
+// repetindo a cada heartbeat. Entrada provisória por cota NÃO confirma:
+// continua somente-local até a reconfirmação dizer ativo.
+var _acessoConfirmadoUid = null;
+function _marcarAcessoConfirmadoAgora(uid) {
+  if (!uid) return;
+  var novo = _acessoConfirmadoUid !== uid;
+  _acessoConfirmadoUid = uid;
+  window._acessoConfirmadoUid = uid;
+  if (novo) {
+    try { window.dispatchEvent(new Event('mm-acesso-confirmado')); } catch(e) {}
+  }
+}
+function _limparAcessoConfirmadoAgora(uid) {
+  if (!uid || _acessoConfirmadoUid === uid) {
+    _acessoConfirmadoUid = null;
+    window._acessoConfirmadoUid = null;
+  }
+}
+function _acessoConfirmadoPara(uid) {
+  return !!uid && _acessoConfirmadoUid === uid;
+}
+window._acessoConfirmadoPara = _acessoConfirmadoPara;
+
 function _registrarAcessoConfirmado(uid, status, admin) {
   if (!uid) return;
   try {
     if (status === 'ativo') {
       _lsSet(_ACESSO_CACHE_KEY, { uid: uid, status: 'ativo', admin: !!admin, confirmadoEm: Date.now() });
+      _marcarAcessoConfirmadoAgora(uid);
     } else {
+      _limparAcessoConfirmadoAgora(uid);
       // Servidor disse outra coisa (pendente/bloqueado/banido): a graça cai.
       var atual = _lsGet(_ACESSO_CACHE_KEY, null);
       if (atual && atual.uid === uid) _contaRawRemove(_ACESSO_CACHE_KEY);
@@ -3022,6 +3050,7 @@ function _erroAcessoTransitorio(e) {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
   var status = e.status;
   if (status === 0 || status === 403 || status === 429 || (typeof status === 'number' && status >= 500)) return true;
+  if (/PERMISSION_DENIED|RESOURCE_EXHAUSTED/.test(String(e.codigoFirestore || ''))) return true;
   var msg = String(e.message || e);
   return /network|timeout|failed to fetch|load failed|networkerror|network request failed|sem conexão|erro de rede/i.test(msg);
 }
@@ -3030,15 +3059,18 @@ function _erroAcessoTransitorio(e) {
 // aviso offline. Antes tudo virava "network", inclusive cota esgotada.
 function _motivoFalhaAcesso(e) {
   var status = e && e.status;
+  var codigo = String((e && e.codigoFirestore) || '');
   var msg = String((e && e.message) || e || '');
-  if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+  // Um motivo só, e certo: status/código do servidor mandam; "sem conexão"
+  // só aparece quando a falha foi mesmo de rede, nunca junto de um 403.
+  if (status === 429 || codigo === 'RESOURCE_EXHAUSTED' || /RESOURCE_EXHAUSTED|quota/i.test(msg)) {
     return 'O servidor atingiu o limite diário gratuito de uso (cota do Firestore). O acesso volta sozinho quando a cota renovar, no início da madrugada. Seus dados salvos neste aparelho continuam disponíveis.';
   }
   if (/INVALID_REFRESH_TOKEN|TOKEN_EXPIRED|USER_NOT_FOUND|USER_DISABLED/i.test(msg)) {
     return 'Sua sessão expirou ou a conta não está mais disponível. Saia e entre novamente.';
   }
-  if (status === 403) return 'O servidor recusou a leitura da sua conta (permissão negada). Saia e entre novamente; se persistir, avise o administrador.';
-  if (status === 401) return 'Sua sessão expirou. Saia e entre novamente.';
+  if (status === 403 || codigo === 'PERMISSION_DENIED') return 'O servidor recusou a leitura da sua conta (permissão negada). Saia e entre novamente; se persistir, avise o administrador.';
+  if (status === 401 || codigo === 'UNAUTHENTICATED') return 'Sua sessão expirou. Saia e entre novamente.';
   if (typeof status === 'number' && status >= 500) return 'O servidor está temporariamente indisponível. Tente novamente em alguns minutos.';
   if (/timeout/i.test(msg)) return 'A conexão demorou demais para responder. Verifique sua internet e tente novamente.';
   if (/network|failed to fetch|load failed|networkerror|sem conexão/i.test(msg) ||
@@ -3048,7 +3080,8 @@ function _motivoFalhaAcesso(e) {
   return msg && msg !== 'network' ? msg : 'Não foi possível falar com o servidor. Tente novamente em alguns minutos.';
 }
 function _ehCotaEsgotada(e) {
-  return !!e && (e.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(String(e.message || '')));
+  return !!e && (e.status === 429 || e.codigoFirestore === 'RESOURCE_EXHAUSTED' ||
+    /RESOURCE_EXHAUSTED|quota/i.test(String(e.message || '')));
 }
 
 // Sessão definitivamente inválida: conta excluída/desativada ou refresh
@@ -3133,6 +3166,8 @@ window.addEventListener('online', function() {
 // reconfirmação. Retorna false se não houver graça válida para este uid.
 function _entrarOfflineSePermitido(uid, erro) {
   if (!_acessoOfflineValido(uid)) return false;
+  // Conta já confirmada neste aparelho: fundo pode ligar (com backoff).
+  _marcarAcessoConfirmadoAgora(uid);
   document.body.classList.remove('auth-pending');
   _mostrarApp();
   _mostrarAvisoOffline(erro);
@@ -3200,6 +3235,8 @@ function _entrarComCarimbo(uid, email, admin) {
 // graça: no próximo boot a verificação tenta o servidor de novo.
 function _entrarProvisorioCota(uid, email, erro) {
   if (!_ehCotaEsgotada(erro)) return false;
+  // Provisório não é confirmação: sem gravações/polling de fundo.
+  _limparAcessoConfirmadoAgora(uid);
   try { sessionStorage.setItem(_PROVISORIO_KEY, uid); } catch(e) {}
   _perfilLocalMinimo(uid, email, 'provisorio');
   localStorage.setItem('map_uid_v1', uid);
@@ -3343,6 +3380,7 @@ function _pinVerificar() {
 // ── Init ─────────────────────────────────────────────────────────────────────
 
   function _mostrarTelaFalhaAcesso(motivo) {
+    _limparAcessoConfirmadoAgora(localStorage.getItem('map_uid_v1'));
     var existente = document.getElementById('mm-acesso-falha-overlay');
     if (existente) existente.remove();
     var overlay = document.createElement('div');
@@ -3373,6 +3411,7 @@ function _pinVerificar() {
   }
 
   function _mostrarTelaBloqueada(status) {
+    _limparAcessoConfirmadoAgora(localStorage.getItem('map_uid_v1'));
     var existente = document.getElementById('mm-conta-bloqueada-overlay');
     if (existente) existente.remove();
     var overlay = document.createElement('div');
@@ -3411,7 +3450,7 @@ function _pinVerificar() {
       if (estado.confirmado) { _mostrarTelaPendente(nomeUsuario); return; }
       _mostrarTelaConfirmarEmail(nomeUsuario, email || estado.email || '');
     } catch(e) {
-      _mostrarTelaFalhaAcesso(e && e.message ? e.message : 'Não foi possível confirmar o estado do e-mail.');
+      _mostrarTelaFalhaAcesso(e);
     }
   }
 
@@ -11666,6 +11705,11 @@ let perfilFotoBase64 = null; // foto atual em edição
     try {
       var uid = localStorage.getItem('map_uid_v1');
       if (!uid) return;
+      // Antes da decisão inicial do boot/login, quem confirma é esse fluxo;
+      // a checagem periódica só roda com acesso confirmado, provisório
+      // aguardando reconfirmação ou tela de falha aberta para recuperar.
+      if (!_acessoConfirmadoPara(uid) && !_emAcessoProvisorio(uid) &&
+          !document.getElementById('mm-acesso-falha-overlay')) return;
       if (!window._fb) throw new Error('Serviço de autenticação indisponível.');
       var pf = await window._fb.carregarPerfilPorUid(uid);
       var carimboWatch0 = await _carimboSessao();
@@ -11691,6 +11735,9 @@ let perfilFotoBase64 = null; // foto atual em edição
             }));
             if (typeof atualizarPreviewPerfil === 'function') atualizarPreviewPerfil();
           }
+          // Perfil completado agora (entrada pelo carimbo): publica o
+          // público que ficou aguardando nome na confirmação.
+          if (typeof _publicarPerfilAposAcesso === 'function') _publicarPerfilAposAcesso();
         }
         _ocultarAvisoOffline();
         var falhaAberta = document.getElementById('mm-acesso-falha-overlay');
@@ -21081,6 +21128,9 @@ function _chatGlobalT(msg) {
 async function _chatGlobalPodeUsar() {
   var uid = _chatGlobalSessaoUid();
   if (!uid || !window._fb) return null;
+  // Sem acesso confirmado neste boot, sem polling do chat.
+  if (typeof window._acessoConfirmadoPara !== 'function' ||
+      !window._acessoConfirmadoPara(uid)) return null;
   try {
     if (typeof window._fb.sessaoCarimbo === 'function') {
       var carimbo = await window._fb.sessaoCarimbo();
@@ -21341,6 +21391,8 @@ async function _chatGlobalIniciarPolling(forcarCompleta) {
 
   async function ciclo() {
     if (gen !== _chatGlobalPollGen) return;
+    if (typeof window._acessoConfirmadoPara === 'function' &&
+        !window._acessoConfirmadoPara(uid)) return; // acesso caiu: para
     if (_chatGlobalSessaoUid() !== uid) { _chatGlobalIniciarPolling(); return; }
     var intervalo = _chatGlobalAberto ? 3000 : 4000;
     // Limite diário: pausa sem consultar (não gasta cota à toa); tenta de
@@ -21851,6 +21903,7 @@ if (navigator.serviceWorker && navigator.serviceWorker.addEventListener) {
 
 // Polling só com sessão ativa; retoma ao voltar/ficar online e troca de conta.
 window.addEventListener('firebase-ready', function() { _chatGlobalIniciarPolling(); });
+window.addEventListener('mm-acesso-confirmado', function() { _chatGlobalIniciarPolling(); });
 document.addEventListener('visibilitychange', function() {
   if (document.visibilityState === 'visible') _chatGlobalIniciarPolling();
 });
@@ -23499,6 +23552,10 @@ async function _processarFilaSync() {
   const fila = _syncFilaLer();
   if (!fila) return true;
   if (!_isFbReady()) return false;
+  // Sem acesso confirmado, a fila espera (sem contar tentativa nem gastar
+  // cota); o evento de confirmação retoma a subida.
+  if (typeof window._acessoConfirmadoPara !== 'function' ||
+      !window._acessoConfirmadoPara(fila.uid)) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     _mostrarAvisoSync('Sem conexão — alterações salvas neste aparelho');
     return false;
@@ -23551,6 +23608,9 @@ async function _fbBackupEventos() { _agendarSyncBackup(); }
 
 window.addEventListener('online', function() {
   _ocultarAvisoOffline();
+  _processarFilaSync();
+});
+window.addEventListener('mm-acesso-confirmado', function() {
   _processarFilaSync();
 });
 window.addEventListener('offline', function() {
@@ -23627,6 +23687,8 @@ async function _fbAtualizarStats() {
 
   if (!_isFbReady()) return;
   const uid = _getUid();
+  if (typeof window._acessoConfirmadoPara !== 'function' ||
+      !window._acessoConfirmadoPara(uid)) return;
   const eventos = _lsGet('map_pro_eventos_v1', []);
   const bpms = songs.map(s => s.bpm).filter(Boolean);
   const bpmMedio = bpms.length ? Math.round(bpms.reduce((a,b) => a+b, 0) / bpms.length) : 0;
@@ -23654,23 +23716,44 @@ async function _fbAtualizarStats() {
 // que amigosOnline() aceita, mesmo com timer atrasado no mobile.
 let _presencaTimer = null;
 let _presencaUltima = { uid: null, em: 0 };
+let _presencaFalhas = 0;
+let _presencaProximaTentativa = 0;
 function _fbMarcarOnline(somentePresenca) {
   if (!_isFbReady()) return;
   const uid = window._fb && typeof window._fb.sessaoUid === 'function' ? window._fb.sessaoUid() : null;
   if (!uid) return; // sem sessão autenticada não há presença para marcar
+  // Sem acesso confirmado neste boot, presença não grava nada.
+  if (typeof window._acessoConfirmadoPara !== 'function' ||
+      !window._acessoConfirmadoPara(uid)) return;
   const agora = Date.now();
+  // Recusada (403/429/rede): recua com backoff em vez de repetir a cada
+  // heartbeat gastando cota e gerando erro atrás de erro.
+  if (agora < _presencaProximaTentativa) return;
   // Entrada dispara por vários caminhos (boot, login, pageshow): uma escrita só.
   if (_presencaUltima.uid === uid && agora - _presencaUltima.em < 10000) return;
   _presencaUltima = { uid: uid, em: agora };
   const perfil = _getPerfilLocal();
   const profileId = _getProfileId();
-  window._fb.marcarOnline(uid, perfil.nome || 'Músico', perfil.instrumento || null, profileId, !!somentePresenca);
+  Promise.resolve(window._fb.marcarOnline(uid, perfil.nome || 'Músico', perfil.instrumento || null, profileId, !!somentePresenca))
+    .then(function(ok) {
+      if (ok) { _presencaFalhas = 0; _presencaProximaTentativa = 0; return; }
+      _presencaFalhas++;
+      var espera = Math.min(2 * 60 * 1000 * Math.pow(2, _presencaFalhas - 1), 30 * 60 * 1000);
+      _presencaProximaTentativa = Date.now() + espera;
+    })
+    .catch(function() {
+      _presencaFalhas++;
+      _presencaProximaTentativa = Date.now() +
+        Math.min(2 * 60 * 1000 * Math.pow(2, _presencaFalhas - 1), 30 * 60 * 1000);
+    });
 }
 
 function _fbMarcarOffline() {
   if (!_isFbReady()) return;
   const uid = window._fb && typeof window._fb.sessaoUid === 'function' ? window._fb.sessaoUid() : null;
   if (!uid) return;
+  if (typeof window._acessoConfirmadoPara !== 'function' ||
+      !window._acessoConfirmadoPara(uid)) return;
   _presencaUltima = { uid: null, em: 0 };
   window._fb.marcarOffline(uid);
 }
@@ -23686,13 +23769,22 @@ function _iniciarPresencaOnline() {
 }
 
 // Marca online ao abrir, offline ao fechar
-window.addEventListener('firebase-ready', function() {
-  _iniciarPresencaOnline();
+var _backupInicialFeito = false;
+function _backupInicialAposAcesso() {
+  if (_backupInicialFeito) return;
+  var uidConfirmado = window._fb && typeof window._fb.sessaoUid === 'function'
+    ? window._fb.sessaoUid() : null;
+  // Backup/stats de fundo só depois do acesso confirmado neste boot.
+  if (!uidConfirmado || typeof window._acessoConfirmadoPara !== 'function' ||
+      !window._acessoConfirmadoPara(uidConfirmado)) return;
+  _backupInicialFeito = true;
   // Backup inicial silencioso + verificação de nuvem mais recente
   setTimeout(async function() {
     try {
       var uid = _getUid();
       if (!uid || uid === 'admin_local' || uid === 'admin' || String(uid).startsWith('u_')) return;
+      if (typeof window._acessoConfirmadoPara !== 'function' ||
+          !window._acessoConfirmadoPara(uid)) return;
       var localTs = parseInt(_contaRawGet('map_backup_ts_v1') || '0');
       if (_syncPendente()) { _processarFilaSync(); return; }
       var backup = await window._fb.restaurarMusicas(uid);
@@ -23732,6 +23824,14 @@ window.addEventListener('firebase-ready', function() {
     _fbBackupEventos();
     _fbAtualizarStats();
   }, 3000);
+}
+window.addEventListener('firebase-ready', function() {
+  _iniciarPresencaOnline();
+  _backupInicialAposAcesso();
+});
+window.addEventListener('mm-acesso-confirmado', function() {
+  _iniciarPresencaOnline();
+  _backupInicialAposAcesso();
 });
 window.addEventListener('beforeunload', _fbMarcarOffline);
 document.addEventListener('visibilitychange', function() {
@@ -24068,18 +24168,27 @@ function _getPerfilLocal() {
 }
 
 // Inicializa Firebase quando estiver pronto
-window.addEventListener('firebase-ready', function() {
-  _fbReady = true;
+var _perfilPublicoBootFeito = false;
+function _publicarPerfilAposAcesso() {
+  if (_perfilPublicoBootFeito || !window._fb) return;
+  const uid = _getUid();
+  // Perfil público de fundo só depois do acesso confirmado neste boot.
+  if (typeof window._acessoConfirmadoPara !== 'function' ||
+      !window._acessoConfirmadoPara(uid)) return;
   const perfil = _getPerfilLocal();
   const nomeFixo = perfil.nome || perfil.nomeUsuario || '';
-  if (nomeFixo) {
-    // Publica perfil no Firestore ao carregar, com o Nome fixo.
-    window._fb.salvarPerfil(_getUid(), {
-      nome: nomeFixo,
-      nomeUsuario: nomeFixo,
-      instrumento: perfil.instrumento || null
-    });
-  }
+  if (!nomeFixo) return;
+  _perfilPublicoBootFeito = true;
+  // Publica perfil no Firestore ao carregar, com o Nome fixo.
+  window._fb.salvarPerfil(uid, {
+    nome: nomeFixo,
+    nomeUsuario: nomeFixo,
+    instrumento: perfil.instrumento || null
+  });
+}
+window.addEventListener('firebase-ready', function() {
+  _fbReady = true;
+  _publicarPerfilAposAcesso();
   // Escuta solicitações e convites mesmo sem nome no perfil local:
   // depender do nome fazia a notificação de convite nunca aparecer.
   _iniciarListenerSolicitacoes();
@@ -24092,9 +24201,18 @@ window.addEventListener('firebase-ready', function() {
   }
   _iniciarListenerCadastrosPendentesAdmin();
 });
+window.addEventListener('mm-acesso-confirmado', function() {
+  _publicarPerfilAposAcesso();
+  _iniciarListenerSolicitacoes();
+  _iniciarListenerCadastrosPendentesAdmin();
+});
 
 let _admCadastrosWatchStarted = false;
 async function _iniciarListenerCadastrosPendentesAdmin() {
+  var _uidAdm = window._fb && typeof window._fb.sessaoUid === 'function'
+    ? window._fb.sessaoUid() : null;
+  if (typeof window._acessoConfirmadoPara !== 'function' ||
+      !window._acessoConfirmadoPara(_uidAdm)) return;
   if (_admCadastrosWatchStarted || !window._fb ||
       typeof window._fb.sessaoEhAdmin !== 'function' ||
       typeof window._fb.listarTodosUsuarios !== 'function') return;
@@ -24142,6 +24260,9 @@ function _iniciarListenerSolicitacoes() {
   const uid = _getUid();
   const sessaoUid = window._fb && typeof window._fb.sessaoUid === 'function' ? window._fb.sessaoUid() : null;
   if (!uid || !sessaoUid || uid !== sessaoUid) return; // tenta de novo ao abrir Amigos
+  // Polling social só depois do acesso confirmado neste boot.
+  if (typeof window._acessoConfirmadoPara !== 'function' ||
+      !window._acessoConfirmadoPara(uid)) return;
   if (_solicitacoesListener && _amigosListenerUid === uid) return;
   if (_solicitacoesListener) { try { _solicitacoesListener(); } catch(e) {} _solicitacoesListener = null; }
   if (_notificacoesListener) { try { _notificacoesListener(); } catch(e) {} _notificacoesListener = null; }

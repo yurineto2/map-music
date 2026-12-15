@@ -24,7 +24,10 @@ test('presença e perfil público normalizam nome, instrumento e profileId', () 
 
 test('mensagem de erro 403 nunca recomenda liberar leitura e gravação globalmente', () => {
   assert.doesNotMatch(source, /allow read, write: if true/);
-  assert.match(source, /Revise a regra específica sem ampliar permissões globalmente/);
+  // Sem toast genérico mandando mexer nas regras: erro real fica registrado
+  // para diagnóstico/backoff, sem assustar na tela de acesso.
+  assert.doesNotMatch(source, /Firestore bloqueado \(403\)\. Verifique as Regras/);
+  assert.match(source, /window\._ultimoErroFirestore/);
 });
 
 test('leituras públicas sem autenticação são limitadas a links por slug e reserva direta de username', () => {
