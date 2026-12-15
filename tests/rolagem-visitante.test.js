@@ -62,6 +62,7 @@ test('motor de rolagem: fora do show não roda; sair do show para na hora', () =
         if (id === 'scroll-speed-val') return val;
         return null;
       },
+      querySelector: () => null,
     },
     requestAnimationFrame(cb) { rafCb = cb; return 1; },
     cancelAnimationFrame() { rafCb = null; },

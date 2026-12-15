@@ -20,7 +20,7 @@ function carregar(noShow) {
     },
   };
   vm.createContext(ctx);
-  vm.runInContext(html.slice(inicio, fim), ctx);
+  vm.runInContext('let _scrollPos = null; let _scrollBaseAplicada = null;\n' + html.slice(inicio, fim), ctx);
   return { ctx, layout, janela };
 }
 
