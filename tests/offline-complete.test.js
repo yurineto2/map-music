@@ -21,7 +21,7 @@ test('app shell offline: cache versionado, abertura instantânea e limpeza', () 
 
 test('fila de sincronização offline persistente com backoff', () => {
   assert.match(html, /_SYNC_QUEUE_KEY = 'map_sync_queue_v1'/);
-  assert.match(html, /function _marcarSyncPendente\(\)/);
+  assert.match(html, /function _marcarSyncPendente\(opcoes\)/);
   assert.match(html, /function _processarFilaSync\(\)/);
   assert.match(html, /atrasos = \[30000, 60000, 120000, 300000, 900000, 1800000\]/);
   assert.match(html, /window\.addEventListener\('online', function\(\) \{\n  _ocultarAvisoOffline\(\);\n  _processarFilaSync\(\);/);

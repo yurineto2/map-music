@@ -94,8 +94,8 @@ test('excluir álbum: confirmação remove a música e grava local + backup', ()
       body: corpo,
       getElementById: () => ({ value: '' }),
     },
-    localStorage: { getItem: () => 'uid-teste' },
-    window: { _fb: { backupMusicas: (uid, songs) => { chamadas.backup = { uid, ids: songs.map(s => s.id) }; return Promise.resolve(); } } },
+    window: {},
+    _fbBackupMusicas: () => { chamadas.backup = ctx.songs.map(s => s.id); },
     updateStorage: () => { chamadas.storage++; },
     renderBiblioteca: f => { chamadas.render = f; },
     showToast: t => { chamadas.toast = t; },
@@ -125,7 +125,7 @@ test('excluir álbum: confirmação remove a música e grava local + backup', ()
   btnConfirm.onclick();
   assert.deepStrictEqual(ctx.songs.map(s => s.id), [1], 'música excluída da biblioteca');
   assert.strictEqual(chamadas.storage, 1, 'gravou no aparelho');
-  assert.deepStrictEqual(chamadas.backup, { uid: 'uid-teste', ids: [1] }, 'backup na nuvem sem a excluída');
+  assert.deepStrictEqual(chamadas.backup, [1], 'fila protegida sem a excluída');
   assert.strictEqual(chamadas.render, '', 'biblioteca redesenhada');
   assert.strictEqual(chamadas.toast, 'songDeleted');
 });

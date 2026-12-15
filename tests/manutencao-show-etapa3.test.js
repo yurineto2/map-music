@@ -59,10 +59,10 @@ test('gestos do show: painel/controle/título não troca música; cifra troca', 
 test('painéis exclusivos e sem vazamento ao entrar/sair do show', () => {
   assert.match(html, /function _ativarModoShow\(\) \{\s+_fecharPaineisShow\(\);/);
   assert.match(html, /try \{ _fecharPaineisShow\(\); \} catch\(e\) \{\} \/\/ config\/repertório\/frases\/sala não vazam/);
-  assert.match(html, /function toggleTeleprompter\(\) \{ if \(!_tpAberto\) _fecharPaineisShow\('config'\);/);
-  assert.match(html, /if \(!_frasesPainelAberto\) _fecharPaineisShow\('frases'\);/);
-  assert.match(html, /_fecharPaineisShow\('repertorio'\);/);
-  assert.match(html, /_fecharPaineisShow\('sala'\);/);
+  assert.match(html, /function toggleTeleprompter\(\) \{ if \(!_tpAberto\) _fecharOutrosPaineis\('teleprompter'\);/);
+  assert.match(html, /if \(!_frasesPainelAberto\) _fecharOutrosPaineis\('frases'\);/);
+  assert.match(html, /_fecharOutrosPaineis\('repertorio'\);/);
+  assert.match(html, /_fecharOutrosPaineis\('sala-painel'\);/);
 });
 
 test('repertório: biblioteca lista (leitura), evento move, tela atual vazia', () => {

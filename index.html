@@ -1013,6 +1013,209 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     }).join(' ');
   };
 
+  // ── Proteção do backup na nuvem ───────────────────────────────────────
+  // As regras publicadas só permitem musicas/eventos/total/totalEventos/
+  // updatedAt em backups/{uid}. Por isso a cópia anterior viaja dentro do
+  // próprio JSON de cada lista ({v:2, atual, anterior}) quando cabe no
+  // documento; quando não cabe, ela fica no snapshot local escopado por
+  // conta antes de qualquer sobrescrita. Backup vazio nunca sobrescreve
+  // backup com dados, e falha/invalidade na leitura também bloqueia a
+  // escrita: subir "no escuro" era o caminho para apagar a nuvem.
+  function _backupErroProtecao(codigo, opcoes, mensagem) {
+    window._ultimoErroBackupProtecao = { codigo: codigo, em: Date.now() };
+    if (!(opcoes && opcoes.silencioso) && mensagem && typeof showToast === 'function') {
+      showToast(mensagem, 'error');
+    }
+    return false;
+  }
+  function _backupParseEnvelope(valor) {
+    if (valor == null || valor === '') {
+      return { atual: [], anterior: null, anteriorUpdatedAt: null };
+    }
+    let parsed;
+    try { parsed = JSON.parse(valor); } catch(e) { return null; }
+    if (Array.isArray(parsed)) {
+      return { atual: parsed, anterior: null, anteriorUpdatedAt: null };
+    }
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.atual) &&
+        (parsed.anterior == null || Array.isArray(parsed.anterior))) {
+      return {
+        atual: parsed.atual,
+        anterior: parsed.anterior || null,
+        anteriorUpdatedAt: typeof parsed.anteriorUpdatedAt === 'number'
+          ? parsed.anteriorUpdatedAt : null
+      };
+    }
+    return null;
+  }
+  function _backupEnvelopeJson(atual, anterior, anteriorUpdatedAt) {
+    if (!Array.isArray(anterior) || !anterior.length) return JSON.stringify(atual);
+    return JSON.stringify({
+      v: 2, atual: atual, anterior: anterior,
+      anteriorUpdatedAt: anteriorUpdatedAt || null
+    });
+  }
+  function _backupBytes(texto) {
+    return new TextEncoder().encode(String(texto || '')).length;
+  }
+  async function _backupLerNuvem(uid) {
+    try {
+      const resultado = await _getComRetry('backups/' + uid);
+      if (!resultado.encontrado) {
+        return { status: 'empty', musicas: [], eventos: [], anterior: null, updatedAt: null };
+      }
+      const d = resultado.data || {};
+      const musicas = _backupParseEnvelope(d.musicas);
+      const eventos = _backupParseEnvelope(d.eventos);
+      if (!musicas || !eventos) {
+        return { status: 'invalid', raw: d, updatedAt: d.updatedAt || null };
+      }
+      const anteriorMusicas = musicas.anterior || [];
+      const anteriorEventos = eventos.anterior || [];
+      const anterior = (anteriorMusicas.length || anteriorEventos.length) ? {
+        musicas: anteriorMusicas,
+        eventos: anteriorEventos,
+        updatedAt: musicas.anteriorUpdatedAt || eventos.anteriorUpdatedAt || null
+      } : null;
+      return {
+        status: 'ok', musicas: musicas.atual, eventos: eventos.atual,
+        anterior: anterior, updatedAt: d.updatedAt || null, raw: d
+      };
+    } catch(e) {
+      return { status: 'error', erro: e };
+    }
+  }
+  function _backupSnapshotLocalSalvar(uid, musicas, eventos, updatedAt, origem, raw) {
+    try {
+      return typeof window._backupAnteriorLocalSalvar === 'function' &&
+        window._backupAnteriorLocalSalvar({
+          uid: uid, musicas: musicas || [], eventos: eventos || [],
+          updatedAt: updatedAt || null, origem: origem || 'nuvem', raw: raw || null
+        }) === true;
+    } catch(e) { return false; }
+  }
+  async function _backupSalvarProtegido(uid, musicas, eventos, opcoes) {
+    opcoes = opcoes || {};
+    if (!_authSession || uid !== _authSession.uid ||
+        !Array.isArray(musicas) || !Array.isArray(eventos)) return false;
+    const musicasAtualJson = JSON.stringify(musicas);
+    const eventosAtualJson = JSON.stringify(eventos);
+    if (_backupBytes(musicasAtualJson + eventosAtualJson) > 850000) {
+      return _backupErroProtecao('GRANDE', opcoes,
+        'Backup muito grande para um único documento. Reduza o conteúdo antes de tentar novamente.');
+    }
+    const nuvem = await _backupLerNuvem(uid);
+    if (nuvem.status === 'error') {
+      return _backupErroProtecao('LEITURA', opcoes,
+        'Não foi possível verificar o backup na nuvem. Nada foi sobrescrito.');
+    }
+    if (nuvem.status === 'invalid' && !opcoes.permitirSobrescreverInvalido) {
+      return _backupErroProtecao('INVALIDO', opcoes,
+        'O backup na nuvem está inválido. Nada foi sobrescrito.');
+    }
+    const nuvemTemDados = nuvem.status === 'ok' &&
+      (nuvem.musicas.length > 0 || nuvem.eventos.length > 0);
+    const novoVazio = musicas.length === 0 && eventos.length === 0;
+    if (novoVazio && nuvemTemDados) {
+      if (opcoes.protegerSemSobrescrever) {
+        window._ultimoErroBackupProtecao = { codigo: 'VAZIO_PROTEGIDO', em: Date.now() };
+        return true; // a nuvem já guarda os dados; sair sem sobrescrever
+      }
+      return _backupErroProtecao('VAZIO', opcoes,
+        'Backup vazio bloqueado: os dados da nuvem foram preservados.');
+    }
+    if (novoVazio && nuvem.status !== 'invalid') {
+      window._ultimoErroBackupProtecao = null;
+      return true; // nada local e nada na nuvem: nenhum documento vazio nasce
+    }
+    let anteriorMusicas = [], anteriorEventos = [], anteriorUpdatedAt = null;
+    let snapshotLocalOk = false;
+    if (nuvemTemDados) {
+      anteriorMusicas = nuvem.musicas;
+      anteriorEventos = nuvem.eventos;
+      anteriorUpdatedAt = nuvem.updatedAt;
+      snapshotLocalOk = _backupSnapshotLocalSalvar(
+        uid, anteriorMusicas, anteriorEventos, anteriorUpdatedAt, 'nuvem');
+    } else if (nuvem.status === 'invalid') {
+      snapshotLocalOk = _backupSnapshotLocalSalvar(
+        uid, [], [], nuvem.updatedAt, 'nuvem-invalida', nuvem.raw);
+      if (!snapshotLocalOk) {
+        return _backupErroProtecao('SNAPSHOT', opcoes,
+          'Não foi possível guardar a cópia anterior neste aparelho. Nada foi sobrescrito.');
+      }
+    }
+    let musicasJson = _backupEnvelopeJson(musicas, anteriorMusicas, anteriorUpdatedAt);
+    let eventosJson = _backupEnvelopeJson(eventos, anteriorEventos, anteriorUpdatedAt);
+    const envelopeCabe = _backupBytes(musicasJson) <= 850000 &&
+      _backupBytes(eventosJson) <= 850000 &&
+      _backupBytes(musicasJson + eventosJson) <= 950000;
+    if (!envelopeCabe) {
+      // Sem espaço para a cópia anterior na nuvem, ela precisa estar
+      // confirmada neste aparelho antes de o backup atual ser substituído.
+      if (nuvemTemDados && !snapshotLocalOk) {
+        return _backupErroProtecao('SNAPSHOT', opcoes,
+          'Não foi possível guardar a cópia anterior neste aparelho. Nada foi sobrescrito.');
+      }
+      musicasJson = musicasAtualJson;
+      eventosJson = eventosAtualJson;
+    }
+    const ok = await _set('backups/' + uid, {
+      musicas: musicasJson, eventos: eventosJson,
+      total: musicas.length, totalEventos: eventos.length,
+      updatedAt: Date.now()
+    }, true);
+    if (ok) window._ultimoErroBackupProtecao = null;
+    return ok;
+  }
+  async function _backupSalvarParcialProtegido(uid, campo, lista, opcoes) {
+    opcoes = opcoes || {};
+    if (!_authSession || uid !== _authSession.uid || !Array.isArray(lista) ||
+        (campo !== 'musicas' && campo !== 'eventos')) return false;
+    const atualJson = JSON.stringify(lista);
+    if (_backupBytes(atualJson) > 850000) {
+      return _backupErroProtecao('GRANDE', opcoes,
+        'Backup muito grande para um único documento. Reduza o conteúdo antes de tentar novamente.');
+    }
+    const nuvem = await _backupLerNuvem(uid);
+    if (nuvem.status === 'error') {
+      return _backupErroProtecao('LEITURA', opcoes,
+        'Não foi possível verificar o backup na nuvem. Nada foi sobrescrito.');
+    }
+    if (nuvem.status === 'invalid') {
+      return _backupErroProtecao('INVALIDO', opcoes,
+        'O backup na nuvem está inválido. Nada foi sobrescrito.');
+    }
+    const nuvemCampo = nuvem.status === 'ok' ? nuvem[campo] : [];
+    if (!lista.length && nuvemCampo.length) {
+      if (opcoes.protegerSemSobrescrever) return true;
+      return _backupErroProtecao('VAZIO', opcoes,
+        'Backup vazio bloqueado: os dados da nuvem foram preservados.');
+    }
+    if (!lista.length) return true;
+    const nuvemTemDados = nuvem.status === 'ok' &&
+      (nuvem.musicas.length > 0 || nuvem.eventos.length > 0);
+    const snapshotLocalOk = nuvemTemDados
+      ? _backupSnapshotLocalSalvar(uid, nuvem.musicas, nuvem.eventos, nuvem.updatedAt, 'nuvem')
+      : false;
+    let json = _backupEnvelopeJson(lista, nuvemCampo, nuvem.updatedAt);
+    const outroCampo = campo === 'musicas' ? 'eventos' : 'musicas';
+    const outroRaw = nuvem.raw && typeof nuvem.raw[outroCampo] === 'string'
+      ? nuvem.raw[outroCampo] : '[]';
+    if (_backupBytes(json) > 850000 || _backupBytes(json + outroRaw) > 950000) {
+      if (nuvemTemDados && !snapshotLocalOk) {
+        return _backupErroProtecao('SNAPSHOT', opcoes,
+          'Não foi possível guardar a cópia anterior neste aparelho. Nada foi sobrescrito.');
+      }
+      json = atualJson;
+    }
+    const campos = { updatedAt: Date.now() };
+    campos[campo] = json;
+    campos[campo === 'musicas' ? 'total' : 'totalEventos'] = lista.length;
+    const ok = await _set('backups/' + uid, campos, true);
+    if (ok) window._ultimoErroBackupProtecao = null;
+    return ok;
+  }
+
   window._fb = {
     sessaoIniciar: _sessionIniciar,
     enviarVerificacaoEmail: _enviarVerificacaoEmail,
@@ -1830,87 +2033,46 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       } catch(e) { return []; }
     },
 
-    async backupMusicas(uid, musicas) {
-      try {
-        if (!_authSession || uid !== _authSession.uid || !Array.isArray(musicas)) return false;
-        const json = JSON.stringify(musicas);
-        const bytes = new TextEncoder().encode(json).length;
-        if (bytes > 850000) {
-          if (typeof showToast === 'function') showToast('Backup muito grande para um único documento. Reduza o conteúdo antes de tentar novamente.');
-          return false;
-        }
-        return await _set('backups/' + uid, {
-          musicas: json, total: musicas.length, updatedAt: Date.now()
-        }, true);
-      } catch(e) { return false; }
+    async backupMusicas(uid, musicas, opcoes) {
+      try { return await _backupSalvarParcialProtegido(uid, 'musicas', musicas, opcoes); }
+      catch(e) { return false; }
     },
     async restaurarMusicas(uid) {
       try {
         if (!_authSession || uid !== _authSession.uid) return null;
-        const d = await _get('backups/' + uid);
-        if (!d) return null;
-        let musicas = [], eventos = [];
-        try {
-          musicas = JSON.parse(d.musicas || '[]');
-          eventos = JSON.parse(d.eventos || '[]');
-        } catch(e) {
+        const backup = await _backupLerNuvem(uid);
+        if (backup.status === 'empty' || backup.status === 'error') return null;
+        if (backup.status === 'invalid') {
           if (typeof showToast === 'function') showToast('Backup inválido: não foi possível ler os dados. Nada foi restaurado.');
           return null;
         }
-        if (!Array.isArray(musicas) || !Array.isArray(eventos)) {
-          if (typeof showToast === 'function') showToast('Backup inválido: estrutura inesperada. Nada foi restaurado.');
-          return null;
-        }
-        return { musicas, eventos, updatedAt: d.updatedAt || null, schemaVersion: d.schemaVersion || 1 };
+        return {
+          musicas: backup.musicas, eventos: backup.eventos,
+          anterior: backup.anterior, updatedAt: backup.updatedAt || null,
+          schemaVersion: 2
+        };
       } catch(e) { return null; }
     },
     async verificarBackup(uid) {
       if (!_authSession || uid !== _authSession.uid) return { status: 'error' };
-      try {
-        const resultado = await _getComRetry('backups/' + uid);
-        if (!resultado.encontrado) return { status: 'empty' };
-        const d = resultado.data || {};
-        const musicas = JSON.parse(d.musicas || '[]');
-        const eventos = JSON.parse(d.eventos || '[]');
-        if (!Array.isArray(musicas) || !Array.isArray(eventos)) return { status: 'invalid' };
-        return { status: 'ok', backup: { musicas, eventos, updatedAt: d.updatedAt || null } };
-      } catch(e) {
-        return { status: 'error' };
-      }
-    },
-    async salvarBackupCompleto(uid, musicas, eventos) {
-      try {
-        if (!_authSession || uid !== _authSession.uid ||
-            !Array.isArray(musicas || []) || !Array.isArray(eventos || [])) return false;
-        const musicasJson = JSON.stringify(musicas || []);
-        const eventosJson = JSON.stringify(eventos || []);
-        const bytes = new TextEncoder().encode(musicasJson + eventosJson).length;
-        if (bytes > 850000) {
-          if (typeof showToast === 'function') showToast('Backup muito grande para um único documento. Reduza o conteúdo antes de tentar novamente.');
-          return false;
+      const backup = await _backupLerNuvem(uid);
+      if (backup.status !== 'ok') return { status: backup.status };
+      return {
+        status: 'ok',
+        backup: {
+          musicas: backup.musicas, eventos: backup.eventos,
+          anterior: backup.anterior, updatedAt: backup.updatedAt || null
         }
-        return await _set('backups/' + uid, {
-          musicas: musicasJson, eventos: eventosJson,
-          total: (musicas || []).length, totalEventos: (eventos || []).length,
-          updatedAt: Date.now()
-        }, true);
-      } catch(e) { return false; }
+      };
     },
-    async backupEventos(uid, eventos) {
-      try {
-        if (!_authSession || uid !== _authSession.uid || !Array.isArray(eventos)) return false;
-        const json = JSON.stringify(eventos);
-        const bytes = new TextEncoder().encode(json).length;
-        if (bytes > 850000) {
-          if (typeof showToast === 'function') showToast('Backup de eventos muito grande para um único documento.');
-          return false;
-        }
-        return await _set('backups/' + uid, {
-          eventos: json, totalEventos: eventos.length, updatedAt: Date.now()
-        }, true);
-      } catch(e) { return false; }
+    async salvarBackupCompleto(uid, musicas, eventos, opcoes) {
+      try { return await _backupSalvarProtegido(uid, musicas, eventos, opcoes); }
+      catch(e) { return false; }
     },
-
+    async backupEventos(uid, eventos, opcoes) {
+      try { return await _backupSalvarParcialProtegido(uid, 'eventos', eventos, opcoes); }
+      catch(e) { return false; }
+    },
 
     // ── Sala via rede simples: Firebase só apresenta os aparelhos ──────
     // Documentos pequenos e temporários em salas_rede/{codigo}/sinais.
@@ -3897,69 +4059,29 @@ async function obFazerLogin() {
     _lsSet('map_perfil_v1', perfilCompleto);
     localStorage.setItem('map_uid_v1', uid);
 
-    // Restaurar backup da nuvem — só busca se local pode estar desatualizado
+    // Restaurar backup da nuvem sem nunca sobrescrever no escuro:
+    // fila pendente sobe primeiro (a fila vazia sobre nuvem cheia se
+    // resolve baixando, ver _processarFilaSync); local vazio baixa a
+    // nuvem; local com dados é conferido pela verificação inicial.
     try {
-      const localTs     = parseInt(_contaRawGet('map_backup_ts_v1') || '0');
       const localMusicas = JSON.parse(_contaRawGet('map_pro_elite_v1') || '[]');
       const localEventos = _lsGet('map_pro_eventos_v1', []);
       const semDadosLocais = localMusicas.length === 0 && localEventos.length === 0;
-      // Só vai à nuvem se: não há dados locais, OU não há timestamp (primeira vez)
-      // Caso contrário, confia no localStorage e sincroniza em background silenciosamente
       if (_syncPendente()) {
         // Edição offline ainda não subiu: o local manda; sobe antes de baixar.
         setTimeout(_processarFilaSync, 1500);
-      } else if (semDadosLocais || localTs === 0) {
+      } else if (semDadosLocais) {
         const backup = await window._fb.restaurarMusicas(uid);
-        if (backup) {
-          const backupTs = backup.updatedAt || 0;
-          if (backup.musicas && backup.musicas.length > 0) {
-            if (localMusicas.length === 0 || backupTs > localTs) {
-              try { _contaRawSet('map_pro_elite_v1', JSON.stringify(backup.musicas)); } catch(e) {}
-            }
+        if (backup && (backup.musicas.length || backup.eventos.length)) {
+          try { _contaRawSet('map_pro_elite_v1', JSON.stringify(backup.musicas)); } catch(e) {}
+          _lsSet('map_pro_eventos_v1', backup.eventos);
+          if (backup.updatedAt) {
+            _contaRawSet('map_backup_ts_v1', String(backup.updatedAt));
+            _contaRawSet('map_dados_locais_ts_v1', String(backup.updatedAt));
           }
-          if (backup.eventos && backup.eventos.length > 0) {
-            _lsSet('map_pro_eventos_v1', _mergeEventos(localEventos, backup.eventos));
-          }
-          if (backupTs) _contaRawSet('map_backup_ts_v1', String(backupTs));
         }
-      } else {
-        // Sync em background: verifica nuvem sem bloquear o login
-        setTimeout(async function() {
-          try {
-            const backup = await window._fb.restaurarMusicas(uid);
-            if (!backup) return;
-            const backupTs = backup.updatedAt || 0;
-            // Compara: nuvem mais recente OU nuvem tem mais músicas que o local
-            const nuvemMaisRecente = backupTs > localTs;
-            const nuvemTemMais = (backup.musicas || []).length > localMusicas.length;
-            if (nuvemMaisRecente || (nuvemTemMais && backupTs > 0)) {
-              var atualizou = false;
-              if (backup.musicas && backup.musicas.length > 0) {
-                _contaRawSet('map_pro_elite_v1', JSON.stringify(backup.musicas));
-                // Atualiza memória
-                if (typeof songs !== 'undefined') songs = backup.musicas;
-                atualizou = true;
-              }
-              if (backup.eventos && backup.eventos.length > 0) {
-                var merged2 = _mergeEventos(_lsGet('map_pro_eventos_v1', []), backup.eventos);
-                _lsSet('map_pro_eventos_v1', merged2);
-                if (typeof eventos !== 'undefined') eventos = merged2;
-                atualizou = true;
-              }
-              if (backupTs) _contaRawSet('map_backup_ts_v1', String(backupTs));
-              // Re-renderiza UI para refletir dados da nuvem
-              if (atualizou) {
-                if (typeof renderBiblioteca === 'function') renderBiblioteca();
-                if (typeof renderEventos    === 'function') renderEventos('');
-                var nM = (backup.musicas || []).length - localMusicas.length;
-                if (nM > 0) showToast(nM + (nM === 1 ? ' música nova' : ' músicas novas') + ' da nuvem');
-              }
-            }
-          } catch(e) {}
-        }, 4000);
       }
     } catch(e) {}
-
     _mostrarApp();
     const ov = document.getElementById('onboarding-overlay');
     if (ov) ov.classList.add('done');
@@ -11495,13 +11617,23 @@ if (typeof _ve !== 'function') {
 // do aparelho (tema, idioma, fonte, áudio) continuam compartilhadas.
 var _CHAVES_CONTA = {
   'map_pro_elite_v1': 1, 'map_pro_eventos_v1': 1, 'map_backup_ts_v1': 1,
-  'map_backup_hash_v1': 1, 'map_historico_shows_v1': 1, 'map_notifs_v1': 1,
+  'map_backup_hash_v1': 1, 'map_dados_locais_ts_v1': 1,
+  'map_backup_anterior_v1': 1, 'map_historico_shows_v1': 1, 'map_notifs_v1': 1,
   'map_cal_eventos_v1': 1, 'map_frases_prontas_v1': 1,
   'map_sync_queue_v1': 1, 'map_acesso_confirmado_v1': 1
 };
 var _uidAnteriorAparelho = null;
 try { _uidAnteriorAparelho = localStorage.getItem('map_uid_v1'); } catch(e) {}
 function _uidContaLocal() {
+  // A sessão autenticada é a fonte única do escopo local: perfil/map_uid
+  // podem estar limpos ou apontar para outra conta neste aparelho, e era
+  // assim que a biblioteca "sumia" (escopo vazio) sem ter sido apagada.
+  // Sem sessão restaurada ainda, o perfil local sustenta o modo offline.
+  try {
+    var sessaoUid = (typeof window !== 'undefined' && window._fb &&
+      typeof window._fb.sessaoUid === 'function') ? window._fb.sessaoUid() : null;
+    if (sessaoUid) return String(sessaoUid);
+  } catch(e) {}
   try {
     var perfil = JSON.parse(localStorage.getItem('map_perfil_v1') || '{}');
     if (perfil && perfil.uid) return String(perfil.uid);
@@ -11547,6 +11679,128 @@ function _lsGet(key, fallback) {
 function _lsSet(key, val) {
   try { return _contaRawSet(key, JSON.stringify(val)); }
   catch(e) { return false; }
+}
+
+// ── Snapshot anterior e recuperação de escopos locais ────────────────────
+// Antes de sobrescrever o backup da nuvem (ou substituir o local por uma
+// restauração/importação), a versão anterior fica guardada no escopo da
+// própria conta. Escopos órfãos/legados nunca são adotados sozinhos: o
+// scanner só lista contagens e a mesclagem exige confirmação na tela.
+function _backupAnteriorLocalSalvar(dados) {
+  try {
+    if (!dados || typeof dados !== 'object') return false;
+    var uidAtual = _uidContaLocal();
+    if (!uidAtual || (dados.uid && String(dados.uid) !== String(uidAtual))) return false;
+    var musicas = Array.isArray(dados.musicas) ? dados.musicas : [];
+    var eventos = Array.isArray(dados.eventos) ? dados.eventos : [];
+    if (!musicas.length && !eventos.length && !dados.raw) return false;
+    return _contaRawSet('map_backup_anterior_v1', JSON.stringify({
+      uid: String(uidAtual), musicas: musicas, eventos: eventos,
+      updatedAt: dados.updatedAt || null, salvoEm: Date.now(),
+      origem: dados.origem || 'local', raw: dados.raw || null
+    }));
+  } catch(e) { return false; }
+}
+function _backupAnteriorLocalLer() {
+  try {
+    var dados = JSON.parse(_contaRawGet('map_backup_anterior_v1') || 'null');
+    if (!dados || typeof dados !== 'object') return null;
+    var uidAtual = _uidContaLocal();
+    if (!uidAtual || String(dados.uid || '') !== String(uidAtual)) return null;
+    if (!Array.isArray(dados.musicas) || !Array.isArray(dados.eventos)) return null;
+    if (!dados.musicas.length && !dados.eventos.length) return null;
+    return dados;
+  } catch(e) { return null; }
+}
+if (typeof window !== 'undefined') {
+  window._backupAnteriorLocalSalvar = _backupAnteriorLocalSalvar;
+  window._backupAnteriorLocalLer = _backupAnteriorLocalLer;
+}
+function _recuperacaoChaveMusica(m) {
+  if (!m || typeof m !== 'object') return null;
+  if (m.id != null && m.id !== '') return 'id:' + String(m.id);
+  var nome = String(m.name || m.nome || '').trim().toLowerCase();
+  if (!nome) return null;
+  return 'nome:' + nome + '|' + String(m.artista || '').trim().toLowerCase();
+}
+function _recuperacaoChaveEvento(e) {
+  if (!e || typeof e !== 'object') return null;
+  if (e.id != null && e.id !== '') return 'id:' + String(e.id);
+  var nome = String(e.nome || e.name || '').trim().toLowerCase();
+  if (!nome) return null;
+  return 'nome:' + nome + '|' + String(e.data || '');
+}
+function _mesclarDadosRecuperados(atual, recuperado) {
+  atual = atual || {};
+  recuperado = recuperado || {};
+  function unir(listaAtual, listaRecuperada, chaveFn) {
+    var resultado = Array.isArray(listaAtual) ? listaAtual.slice() : [];
+    var vistos = {};
+    resultado.forEach(function(item) {
+      var chave = chaveFn(item);
+      if (chave) vistos[chave] = true;
+    });
+    (Array.isArray(listaRecuperada) ? listaRecuperada : []).forEach(function(item) {
+      var chave = chaveFn(item);
+      if (chave && vistos[chave]) return; // o atual manda; nada é sobrescrito
+      if (chave) vistos[chave] = true;
+      resultado.push(item);
+    });
+    return resultado;
+  }
+  return {
+    musicas: unir(atual.musicas, recuperado.musicas, _recuperacaoChaveMusica),
+    eventos: unir(atual.eventos, recuperado.eventos, _recuperacaoChaveEvento)
+  };
+}
+function _backupEscoposLocais() {
+  var grupos = {};
+  function grupo(id, tipo) {
+    if (!grupos[id]) grupos[id] = { id: id, tipo: tipo, musicas: [], eventos: [] };
+    return grupos[id];
+  }
+  function lerLista(raw) {
+    try {
+      var lista = JSON.parse(raw || '[]');
+      return Array.isArray(lista) ? lista : null;
+    } catch(e) { return null; }
+  }
+  try {
+    var totalChaves = typeof localStorage.length === 'number' ? localStorage.length : 0;
+    for (var i = 0; i < totalChaves; i++) {
+      var chave = localStorage.key(i);
+      if (!chave) continue;
+      var campo = null, escopo = null, tipo = null;
+      if (chave === 'map_pro_elite_v1' || chave === 'map_pro_eventos_v1') {
+        campo = chave === 'map_pro_elite_v1' ? 'musicas' : 'eventos';
+        escopo = 'legado'; tipo = 'legado';
+      } else if (chave.indexOf('map_pro_elite_v1::') === 0) {
+        campo = 'musicas'; escopo = chave.slice('map_pro_elite_v1::'.length);
+        tipo = escopo === 'sem-conta' ? 'sem-conta' : 'outro-escopo';
+      } else if (chave.indexOf('map_pro_eventos_v1::') === 0) {
+        campo = 'eventos'; escopo = chave.slice('map_pro_eventos_v1::'.length);
+        tipo = escopo === 'sem-conta' ? 'sem-conta' : 'outro-escopo';
+      }
+      if (!campo || !escopo) continue;
+      var lista = lerLista(localStorage.getItem(chave));
+      if (!lista) continue;
+      grupo(escopo, tipo)[campo] = lista;
+    }
+  } catch(e) { return []; }
+  var uidAtual = _uidContaLocal();
+  return Object.keys(grupos).map(function(id) { return grupos[id]; })
+    .filter(function(g) {
+      return g.id !== String(uidAtual || '') && (g.musicas.length || g.eventos.length);
+    })
+    .map(function(g) {
+      return {
+        id: g.id, tipo: g.tipo, musicas: g.musicas, eventos: g.eventos,
+        totalMusicas: g.musicas.length, totalEventos: g.eventos.length
+      };
+    })
+    .sort(function(a, b) {
+      return (b.totalMusicas + b.totalEventos) - (a.totalMusicas + a.totalEventos);
+    });
 }
 
 // ── Gerenciador global de camadas: qualquer diálogo novo fica acima do que já está aberto.
@@ -11710,6 +11964,7 @@ let perfilFotoBase64 = null; // foto atual em edição
 
 
 function abrirModalPerfil() {
+  _fecharOutrosPaineis('perfil');
   // Sliders de fonte foram movidos para os painéis individuais — nada a sincronizar aqui
   _renderHistoricoShow();
   const perfil = _lsGet('map_perfil_v1', {});
@@ -11855,9 +12110,11 @@ async function _executarSaida() {
       return;
     }
     const uid = _getUid();
-    let backupOk = false;
+    // Local vazio não sobe nada: a nuvem continua guardando os dados e a
+    // saída não fica presa nem sobrescreve o backup bom com vazio.
+    let backupOk = !temDadosLocais;
     try {
-      if (typeof window._fb.salvarBackupCompleto === 'function') {
+      if (temDadosLocais && typeof window._fb.salvarBackupCompleto === 'function') {
         backupOk = await window._fb.salvarBackupCompleto(uid, musicasLocais, eventosLocais);
       }
     } catch(e) {
@@ -12157,6 +12414,12 @@ async function confirmarFormalizarConta() {
   if (btn) { btn.disabled = true; btn.textContent = _i18n('creating'); }
   setMsg('', null);
 
+  // Captura os dados locais ANTES de a sessão trocar: depois do registro
+  // o escopo local passa a ser o da conta nova e ler daí viria vazio.
+  const _musicasLocaisAntes = (typeof songs !== 'undefined' && Array.isArray(songs))
+    ? songs.slice() : JSON.parse(_contaRawGet('map_pro_elite_v1') || '[]');
+  const _eventosLocaisAntes = _lsGet('map_pro_eventos_v1', []);
+
   // 1. Regista no Firebase Auth
   let authResult;
   try {
@@ -12213,15 +12476,16 @@ async function confirmarFormalizarConta() {
     });
   } catch(e) {}
 
+  // Os dados capturados migram para o escopo da conta nova e sobem pelo
+  // backup completo protegido (nunca vazio por cima de dados).
   try {
-    setMsg('Salvando músicas…', 'rgba(255,200,50,0.7)');
-    const _musParaBackup = typeof songs !== 'undefined' ? songs : JSON.parse(_contaRawGet('map_pro_elite_v1') || '[]');
-    await window._fb.backupMusicas(novoUid, _musParaBackup);
+    _contaRawSet('map_pro_elite_v1', JSON.stringify(_musicasLocaisAntes));
+    _lsSet('map_pro_eventos_v1', _eventosLocaisAntes);
+    _contaRawSet('map_dados_locais_ts_v1', String(Date.now()));
   } catch(e) {}
   try {
-    setMsg('Salvando eventos…', 'rgba(255,200,50,0.7)');
-    const _evParaBackup = _lsGet('map_pro_eventos_v1', []);
-    await window._fb.backupEventos(novoUid, _evParaBackup);
+    setMsg('Salvando músicas e eventos…', 'rgba(255,200,50,0.7)');
+    await window._fb.salvarBackupCompleto(novoUid, _musicasLocaisAntes, _eventosLocaisAntes);
   } catch(e) {}
 
   // Atualiza status local
@@ -12388,6 +12652,7 @@ function _histToggleNomes(btn) {
 function abrirHistoricoShows() {
   var modal = document.getElementById('modal-historico-shows');
   if (!modal) return;
+  _fecharOutrosPaineis(['historico', 'perfil']); // subpainel do perfil: pai fica
   _renderHistoricoShow();
   modal.style.display = 'flex';
   _mapElevarCamada(modal);
@@ -14831,7 +15096,7 @@ function _salaPainelToggle(abrir) {
   if (!painel || !isHost) { if (painel) painel.classList.remove('aberto'); return; } // painel só do anfitrião
   var deveAbrir = typeof abrir === 'boolean' ? abrir : !painel.classList.contains('aberto');
   if (deveAbrir) {
-    _fecharPaineisShow('sala'); // painéis do show não se sobrepõem
+    _fecharOutrosPaineis('sala-painel'); // abrir fecha o painel anterior
   }
   painel.classList.toggle('aberto', deveAbrir);
   if (deveAbrir) _salaFabAtualizar();
@@ -14867,6 +15132,48 @@ document.addEventListener('visibilitychange', function() {
   if (document.visibilityState === 'visible' && isHost) _redeBroadcast(capturarEstado());
 });
 var _showReentryGuardMs = 0; // protege APENAS re-entrada apos sair
+
+
+// Painéis exclusivos ao tocar (regra do Neto): abrir uma aba/painel/menu
+// fecha o anterior; tocar de novo no mesmo botão fecha o aberto (toggles).
+// Só nível superior: subpainel (editar música, formulário do calendário,
+// seletor, menu de qualidade) mantém o pai aberto atrás dele.
+function _fecharOutrosPaineis(exceto) {
+  var manter = Array.isArray(exceto) ? exceto : [exceto];
+  function fechar(chave, fn) { if (manter.indexOf(chave) === -1) { try { fn(); } catch(e) {} } }
+  function el(id) { return document.getElementById(id); }
+  function aberto(id) { var e = el(id); return !!(e && e.classList.contains('show')); }
+  function visivel(id) { var e = el(id); return !!(e && e.style.display && e.style.display !== 'none'); }
+  fechar('menu', function() { var m = el('m-drop'); if (m) m.classList.remove('show'); var b = el('main-menu-toggle'); if (b) b.setAttribute('aria-expanded', 'false'); });
+  fechar('notif', function() { if (typeof fecharNotifPanel === 'function') fecharNotifPanel(); });
+  fechar('sala', function() { if (aberto('modal-sala') && typeof fecharModal === 'function') fecharModal(); });
+  fechar('sala-painel', function() { var sp = el('sala-painel'); if (sp) sp.classList.remove('aberto'); });
+  fechar('biblioteca', function() { if (aberto('biblioteca-overlay') && typeof fecharBiblioteca === 'function') fecharBiblioteca(); });
+  fechar('amigos', function() { if (aberto('modal-amigos') && typeof fecharModalAmigos === 'function') fecharModalAmigos(); });
+  fechar('chat', function() { if (aberto('modal-chat-global') && typeof fecharChatGlobal === 'function') fecharChatGlobal(); });
+  fechar('perfil', function() { if (visivel('modal-perfil') && typeof fecharModalPerfil === 'function') fecharModalPerfil(); });
+  fechar('calendario', function() { if (visivel('cal-overlay') && typeof fecharCalendario === 'function') fecharCalendario(); });
+  fechar('importar', function() { if (aberto('modal-cifra') && typeof fecharModalCifra === 'function') fecharModalCifra(); });
+  fechar('dicionario', function() { if (aberto('chord-dictionary-overlay') && window.fecharDicionarioAcordes) window.fecharDicionarioAcordes(); });
+  fechar('mapa-nota', function() { if (aberto('mapa-nota-popup') && window.fecharMapaNota) window.fecharMapaNota(); });
+  fechar('pads', function() { if (aberto('pads-overlay') && typeof fecharPads === 'function') fecharPads(); });
+  fechar('tuner', function() { if (typeof _tunerAberto !== 'undefined' && _tunerAberto && typeof toggleTuner === 'function') toggleTuner(false); });
+  fechar('metro', function() { if (typeof _metroFabOpen !== 'undefined' && _metroFabOpen && typeof toggleMetroFab === 'function') toggleMetroFab(false); });
+  fechar('config-cifra', function() { if (typeof fecharConfigCifra === 'function') fecharConfigCifra(); });
+  fechar('teleprompter', function() { if (typeof fecharTeleprompter === 'function') fecharTeleprompter(); });
+  fechar('repertorio', function() { if (typeof fecharRepertorioShow === 'function') fecharRepertorioShow(); });
+  fechar('frases', function() { if (typeof _frasesPainelAberto !== 'undefined' && _frasesPainelAberto && typeof toggleFrasesProntas === 'function') toggleFrasesProntas(); var mf = el('modal-editar-frases'); if (mf) mf.style.display = 'none'; });
+  fechar('stats', function() { var ms = el('modal-stats'); if (ms) ms.remove(); var mr = el('modal-recuperacao-local'); if (mr) mr.remove(); });
+  fechar('admin', function() { var ap = el('admin-painel'); if (ap && ap.style.display === 'flex') { ap.style.display = 'none'; if (typeof admNavSel === 'function') admNavSel('usuarios'); } });
+  fechar('historico', function() { if (typeof fecharHistoricoShows === 'function') fecharHistoricoShows(); });
+  fechar('ctx-menu', function() { if (typeof fecharCtxMenu === 'function') fecharCtxMenu(); });
+  fechar('menu-evento', function() { if (typeof _fecharMenuEvento === 'function') _fecharMenuEvento(); var d = el('ev-more-drop'); if (d) d.classList.remove('show'); });
+  fechar('foto-menus', function() { if (typeof fecharTodosMenusFoto === 'function') fecharTodosMenusFoto(); });
+  fechar('picker', function() { if (typeof mmFecharSeletor === 'function') mmFecharSeletor(); });
+  fechar('bpm-mic', function() { if (visivel('modal-bpm-mic') && typeof fecharBpmMic === 'function') fecharBpmMic(); });
+  fechar('harmonic', function() { if (typeof fecharHarmonic === 'function') fecharHarmonic(); });
+}
+window._fecharOutrosPaineis = _fecharOutrosPaineis;
 
 // Painéis do show são exclusivos: abrir um fecha os outros, sair/entrar
 // no show não deixa painel vazado para a tela seguinte.
@@ -15555,7 +15862,7 @@ function toggleRepertorioShow() {
   var ov = document.getElementById('perf-repertorio-overlay');
   if (!ov) return;
   if (ov.classList.contains('show')) { fecharRepertorioShow(); return; }
-  _fecharPaineisShow('repertorio'); // painéis do show não se sobrepõem
+  _fecharOutrosPaineis('repertorio'); // abrir fecha o painel anterior
   _repertorioRender();
   ov.classList.add('show');
   var btn = document.getElementById('perf-repertorio-btn');
@@ -15642,11 +15949,7 @@ function abrirModalSala() {
     showToast('Não foi possível abrir a sala.');
     return;
   }
-  // Mantém apenas um modal principal aberto por vez.
-  var _amigos = document.getElementById('modal-amigos');
-  if (_amigos && _amigos.classList.contains('show')) fecharModalAmigos();
-  if (typeof fecharNotifPanel === 'function') fecharNotifPanel();
-  if (typeof fecharMenu === 'function') fecharMenu({target: document.body});
+  _fecharOutrosPaineis('sala'); // abrir fecha o painel anterior
   _lockScroll();
   _mso.style.pointerEvents = '';
   _mso.classList.add('show');
@@ -15737,6 +16040,7 @@ function toggleMenu(e) {
   var menu = document.getElementById('m-drop');
   var button = document.getElementById('main-menu-toggle');
   if (!menu) return;
+  if (!menu.classList.contains('show')) _fecharOutrosPaineis('menu');
   var isOpen = menu.classList.toggle('show');
   if (button) button.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
 }
@@ -15988,7 +16292,9 @@ function adj(v) {
 // ---- Metro controls ----
 var _metroFabOpen = false;
 function toggleMetroFab(forceState) {
-  _metroFabOpen = typeof forceState === 'boolean' ? forceState : !_metroFabOpen;
+  var _metroVaiAbrir = typeof forceState === 'boolean' ? forceState : !_metroFabOpen;
+  if (_metroVaiAbrir && !_metroFabOpen) _fecharOutrosPaineis('metro');
+  _metroFabOpen = _metroVaiAbrir;
   var panel = document.getElementById('metro-fab-panel');
   var chev  = document.getElementById('metro-toggler-chevron');
   if (!_metroFabOpen) {
@@ -16711,6 +17017,7 @@ function _cifraFontSincLabel() {
 
 var _configCifraAberto = false;
 function toggleConfigCifra() {
+  if (!_configCifraAberto) _fecharOutrosPaineis('config-cifra');
   _configCifraAberto = !_configCifraAberto;
   _aplicarConfigCifra();
 }
@@ -17520,7 +17827,7 @@ function _tpRender() {
   if (gear) { gear.classList.toggle('active', _tpAberto); gear.setAttribute('aria-expanded', String(_tpAberto)); }
   if (_tpAberto) { try { _salvarCifraSalaAtualizar(); } catch(e) {} _aplicarLayoutSecoes(); _tituloFontSincLabel(); var v=document.getElementById('perf-font-val-show'); if (v) v.textContent = _perfFontAtual() + 'px'; }
 }
-function toggleTeleprompter() { if (!_tpAberto) _fecharPaineisShow('config'); _tpAberto = !_tpAberto; _tpRender(); }
+function toggleTeleprompter() { if (!_tpAberto) _fecharOutrosPaineis('teleprompter'); _tpAberto = !_tpAberto; _tpRender(); }
 function fecharTeleprompter() { _tpAberto = false; _tpRender(); }
 document.addEventListener('pointerdown', function(e) {
   if (!_tpAberto) return;
@@ -17674,9 +17981,11 @@ function updateStorage() {
   // Invalida cache de renderização da biblioteca
   _bibLastSig = null;
   _evLastSig = null;
-  // Atualiza timestamp local do backup para controle de mesclagem
+  // Edição local tem timestamp próprio: map_backup_ts só muda quando a
+  // nuvem confirma, senão um local vazio pareceria "mais recente" que o
+  // backup bom e impediria baixar os dados.
   try {
-    _contaRawSet('map_backup_ts_v1', String(Date.now()));
+    _contaRawSet('map_dados_locais_ts_v1', String(Date.now()));
     songs.sort((a,b) => { if (a.favorite === b.favorite) return 0; return a.favorite ? -1 : 1; });
     _contaRawSet('map_pro_elite_v1', JSON.stringify(songs));
   } catch(e) { if (window._DEBUG) console.error('localStorage quota exceeded', e); }
@@ -17743,6 +18052,8 @@ let ctxModo = null; // 'biblioteca' | 'evento'
 
 function abrirCtxMenu(e, songId, modo) {
   e.stopPropagation();
+  if (typeof _fecharMenuEvento === 'function') _fecharMenuEvento();
+  var _evDropCtx = document.getElementById('ev-more-drop'); if (_evDropCtx) _evDropCtx.classList.remove('show');
   ctxSongId = Number(songId); // normaliza tipo: pode chegar como string via onclick
   songId = ctxSongId;
   ctxModo = modo;
@@ -18412,6 +18723,10 @@ function importData() {
         showToast('Arquivo inválido. Use um backup .json gerado pelo app. Nada foi alterado.', 'error');
         return;
       }
+      if (!valido.musicas.length && !(valido.eventos && valido.eventos.length)) {
+        showToast('Arquivo vazio bloqueado: nada foi alterado.', 'error');
+        return;
+      }
       const totalEv = valido.eventos ? valido.eventos.length : null;
       const msg = 'Importar ' + valido.musicas.length + ' músicas' +
         (totalEv === null ? '' : ' e ' + totalEv + ' eventos') +
@@ -18421,6 +18736,15 @@ function importData() {
         confirmado = await _modalConfirmar('Importar backup?', msg, 'Importar', true);
       }
       if (!confirmado) return;
+      // Cópia anterior local antes de substituir: dá para voltar um passo
+      // em Estatísticas → Restaurar anterior.
+      if (typeof _backupAnteriorLocalSalvar === 'function') {
+        _backupAnteriorLocalSalvar({
+          uid: _uidContaLocal(), musicas: songs,
+          eventos: _lsGet('map_pro_eventos_v1', []),
+          updatedAt: Date.now(), origem: 'antes-importar-arquivo'
+        });
+      }
       songs = valido.musicas;
       if (typeof currentSongIndex !== 'undefined') currentSongIndex = -1;
       try { _contaRawSet('map_pro_elite_v1', JSON.stringify(songs)); } catch(e) {}
@@ -18428,6 +18752,7 @@ function importData() {
         eventos = valido.eventos;
         try { _lsSet('map_pro_eventos_v1', eventos); } catch(e) {}
       }
+      try { _contaRawSet('map_dados_locais_ts_v1', String(Date.now())); } catch(e) {}
       _bibLastSig = null;
       _evLastSig = null;
       if (typeof renderBiblioteca === 'function') renderBiblioteca();
@@ -18528,6 +18853,7 @@ function acordeParaMidi(rootMidi, qualidade) {
 function abrirPads() {
   const overlay = document.getElementById('pads-overlay');
   if (!overlay) return;
+  _fecharOutrosPaineis('pads');
   const ctx = _getAudioCtx();
   if (!ctx) { showToast('Audio nao disponivel neste dispositivo.'); return; }
   if (ctx.state === 'suspended') ctx.resume();
@@ -19177,7 +19503,7 @@ let eventoAbertoId = null;
 
 function salvarEventos() {
   _lsSet('map_pro_eventos_v1', eventos);
-  _contaRawSet('map_backup_ts_v1', String(Date.now()));
+  _contaRawSet('map_dados_locais_ts_v1', String(Date.now()));
   _fbBackupEventos();
 }
 
@@ -19187,8 +19513,8 @@ function albumColor(id) {
 }
 
 function abrirBiblioteca() {
+  _fecharOutrosPaineis('biblioteca');
   _lockScroll();
-  fecharMenu();
   var _bo2 = document.getElementById('biblioteca-overlay');
   _bo2.style.pointerEvents = '';
   _bo2.classList.add('show');
@@ -19721,11 +20047,9 @@ function deleteSongBiblioteca(id, e) {
       currentSongIndex--;
     }
     updateStorage();
-    // Sincroniza com Firebase
-    var uid = localStorage.getItem('map_uid_v1');
-    if (uid && window._fb && typeof window._fb.backupMusicas === 'function') {
-      window._fb.backupMusicas(uid, songs).catch(function(){});
-    }
+    // Sincroniza pela fila completa protegida (músicas + eventos, com
+    // snapshot anterior); nada de subida parcial direta por cima da nuvem.
+    if (typeof _fbBackupMusicas === 'function') _fbBackupMusicas();
     var searchEl = document.getElementById('biblioteca-search');
     renderBiblioteca(searchEl ? searchEl.value : '');
     showToast(_i18n('songDeleted'), 'warning');
@@ -19798,6 +20122,8 @@ function abrirMenuEvento(evId, e) {
   e.stopPropagation();
   // Fecha qualquer menu aberto
   _fecharMenuEvento();
+  if (typeof fecharCtxMenu === 'function') fecharCtxMenu();
+  var _evDropMenu = document.getElementById('ev-more-drop'); if (_evDropMenu) _evDropMenu.classList.remove('show');
 
   var btn = e.currentTarget;
   var rect = btn.getBoundingClientRect();
@@ -19962,7 +20288,12 @@ function voltarEventos() {
 // ── Menu 3 pontinhos do detalhe de evento ────────────────────────────────────
 function _evMoreToggle() {
   var drop = document.getElementById('ev-more-drop');
-  if (drop) drop.classList.toggle('show');
+  if (!drop) return;
+  if (!drop.classList.contains('show')) {
+    if (typeof fecharCtxMenu === 'function') fecharCtxMenu();
+    if (typeof _fecharMenuEvento === 'function') _fecharMenuEvento();
+  }
+  drop.classList.toggle('show');
 }
 function _evMoreAcao(acao) {
   var drop = document.getElementById('ev-more-drop');
@@ -20334,7 +20665,7 @@ function _frasesRenderGrid() {
 }
 
 function toggleFrasesProntas() {
-  if (!_frasesPainelAberto) _fecharPaineisShow('frases'); // painéis exclusivos
+  if (!_frasesPainelAberto) _fecharOutrosPaineis('frases'); // abrir fecha o painel anterior
   _frasesPainelAberto = !_frasesPainelAberto;
   var painel = document.getElementById('frases-prontas-painel');
   var btn    = document.getElementById('frases-toggle-btn');
@@ -20504,7 +20835,9 @@ var _TUNER_STRINGS = {
 var _TUNER_TUNING_LABELS = { standard:'Padrão', dropD:'Drop D', openG:'Open G', DADGAD:'DADGAD', '6cordas':'6 Cordas', '6cordasDropB':'6C Drop B' };
 
 function toggleTuner(forceState) {
-  _tunerAberto = typeof forceState === 'boolean' ? forceState : !_tunerAberto;
+  var _tunerVaiAbrir = typeof forceState === 'boolean' ? forceState : !_tunerAberto;
+  if (_tunerVaiAbrir && !_tunerAberto) _fecharOutrosPaineis('tuner');
+  _tunerAberto = _tunerVaiAbrir;
   var panel = document.getElementById('tuner-panel');
   var btn = document.getElementById('tuner-btn');
   if (btn) {
@@ -20823,12 +21156,14 @@ document.addEventListener('keydown', function(e) {
     (document.getElementById('admin-painel') || {}).style?.display === 'flex';
   if (outroAberto) return; // quem está por cima fecha primeiro, no handler dele
   var fechar = null;
+  var recuperacao = document.getElementById('modal-recuperacao-local');
   var stats = document.getElementById('modal-stats');
   var hist = document.getElementById('modal-historico-shows');
   var bpmMic = document.getElementById('modal-bpm-mic');
   var pads = document.getElementById('pads-overlay');
   var menuSom = document.getElementById('metro-sound-menu');
-  if (stats) fechar = function() { stats.remove(); };
+  if (recuperacao) fechar = function() { recuperacao.remove(); };
+  else if (stats) fechar = function() { stats.remove(); };
   else if (hist && hist.style.display && hist.style.display !== 'none') fechar = fecharHistoricoShows;
   else if (bpmMic && bpmMic.style.display && bpmMic.style.display !== 'none') fechar = fecharBpmMic;
   else if (pads && pads.classList.contains('show')) fechar = fecharPads;
@@ -20995,6 +21330,7 @@ async function _chatGlobalPodeUsar() {
 function abrirChatGlobal(msgId, responderMsg) {
   var modal = document.getElementById('modal-chat-global');
   if (!modal) return;
+  _fecharOutrosPaineis('chat');
   modal.classList.add('show');
   _chatGlobalAberto = true;
   _chatGlobalNaoLidas = 0;
@@ -22149,6 +22485,7 @@ document.addEventListener('keydown', function(e) {
 let cifraSecoes = [];
 
 function abrirModalCifra() {
+  _fecharOutrosPaineis('importar');
   _lockScroll();
   var _mco=document.getElementById('modal-cifra'); _mco.style.pointerEvents=''; _mco.classList.add('show');
   document.getElementById('cifra-step-1').style.display = 'block';
@@ -23365,7 +23702,7 @@ function _syncPendente() {
   if (!fila) return false;
   // Fila de outra conta neste aparelho não bloqueia a conta atual.
   let uidAtual = null;
-  try { uidAtual = (_lsGet('map_perfil_v1', {}) || {}).uid || localStorage.getItem('map_uid_v1'); } catch(e) {}
+  try { uidAtual = (typeof _uidContaLocal === 'function') ? _uidContaLocal() : ((_lsGet('map_perfil_v1', {}) || {}).uid || localStorage.getItem('map_uid_v1')); } catch(e) {}
   return !uidAtual || fila.uid === uidAtual;
 }
 
@@ -23393,11 +23730,12 @@ function _ocultarAvisoSync() {
   _atualizarSeloConexao();
 }
 
-function _marcarSyncPendente() {
+function _marcarSyncPendente(opcoes) {
   const uid = (typeof _getUid === 'function') ? _getUid() : null;
   if (!uid || uid === 'admin_local' || uid === 'admin' || String(uid).startsWith('u_')) return;
   const fila = _syncFilaLer() || { pendente: true, uid: uid, desde: Date.now(), tentativas: 0, rev: 0 };
   fila.uid = uid;
+  if (opcoes && opcoes.forcar) fila.forcar = true;
   fila.rev = (fila.rev || 0) + 1; // edição nova durante a subida muda a revisão
   try { _contaRawSet(_SYNC_QUEUE_KEY, JSON.stringify(fila)); } catch(e) {}
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -23417,6 +23755,89 @@ function _hashBackupAtual() {
   return { hash: json.length + ':' + h, eventos: eventosAtuais };
 }
 
+function _dadosLocaisAtuais() {
+  return {
+    musicas: (typeof songs !== 'undefined' && Array.isArray(songs)) ? songs : [],
+    eventos: _lsGet('map_pro_eventos_v1', [])
+  };
+}
+function _aplicarDadosLocais(dados, opcoes) {
+  opcoes = opcoes || {};
+  dados = dados || {};
+  var novasMusicas = Array.isArray(dados.musicas) ? dados.musicas : [];
+  var novosEventos = Array.isArray(dados.eventos) ? dados.eventos : [];
+  if (opcoes.guardarAnterior && typeof _backupAnteriorLocalSalvar === 'function') {
+    var atuais = _dadosLocaisAtuais();
+    _backupAnteriorLocalSalvar({
+      uid: (typeof _uidContaLocal === 'function') ? _uidContaLocal() : null,
+      musicas: atuais.musicas, eventos: atuais.eventos,
+      updatedAt: Date.now(), origem: opcoes.origemAnterior || 'antes-substituir-local'
+    });
+  }
+  songs = novasMusicas;
+  eventos = novosEventos;
+  try { _contaRawSet('map_pro_elite_v1', JSON.stringify(songs)); } catch(e) {}
+  try { _lsSet('map_pro_eventos_v1', eventos); } catch(e) {}
+  if (typeof currentSongIndex !== 'undefined' &&
+      (currentSongIndex >= songs.length || currentSongIndex < 0)) {
+    currentSongIndex = -1;
+  }
+  try { _bibLastSig = null; } catch(e) {}
+  try { _evLastSig = null; } catch(e) {}
+  if (opcoes.backupTs) {
+    try { _contaRawSet('map_backup_ts_v1', String(opcoes.backupTs)); } catch(e) {}
+  }
+  try {
+    _contaRawSet('map_dados_locais_ts_v1', String(opcoes.dadosTs || Date.now()));
+  } catch(e) {}
+  if (opcoes.atualizarHash) {
+    try { _contaRawSet('map_backup_hash_v1', _hashBackupAtual().hash); } catch(e) {}
+  }
+  if (typeof renderBiblioteca === 'function') renderBiblioteca();
+  if (typeof renderEventos === 'function') renderEventos('');
+  if (typeof atualizarBtnSalvar === 'function') atualizarBtnSalvar();
+  return true;
+}
+function _aplicarBackupNuvemLocal(backup, opcoes) {
+  if (!backup || (!((backup.musicas || []).length) && !((backup.eventos || []).length))) {
+    return false;
+  }
+  opcoes = opcoes || {};
+  return _aplicarDadosLocais(
+    { musicas: backup.musicas || [], eventos: backup.eventos || [] },
+    {
+      guardarAnterior: !!opcoes.guardarAnterior,
+      origemAnterior: 'antes-baixar-nuvem',
+      backupTs: backup.updatedAt || null,
+      dadosTs: backup.updatedAt || Date.now(),
+      atualizarHash: true
+    });
+}
+function _backupAnteriorCandidato(backupNuvem) {
+  var candidatos = [];
+  if (backupNuvem && backupNuvem.anterior &&
+      ((backupNuvem.anterior.musicas || []).length ||
+       (backupNuvem.anterior.eventos || []).length)) {
+    candidatos.push({
+      musicas: backupNuvem.anterior.musicas || [],
+      eventos: backupNuvem.anterior.eventos || [],
+      updatedAt: backupNuvem.anterior.updatedAt || null,
+      origem: 'nuvem'
+    });
+  }
+  var local = (typeof _backupAnteriorLocalLer === 'function')
+    ? _backupAnteriorLocalLer() : null;
+  if (local) {
+    candidatos.push({
+      musicas: local.musicas || [], eventos: local.eventos || [],
+      updatedAt: local.updatedAt || local.salvoEm || null,
+      origem: 'aparelho'
+    });
+  }
+  candidatos.sort(function(a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
+  return candidatos[0] || null;
+}
+
 async function _processarFilaSync() {
   if (_syncEmAndamento) return false;
   const fila = _syncFilaLer();
@@ -23433,18 +23854,63 @@ async function _processarFilaSync() {
   const uid = _getUid();
   if (!uid || uid !== fila.uid) return false;
   const atual = _hashBackupAtual();
-  if (_contaRawGet('map_backup_hash_v1') === atual.hash) {
+  const localVazio = !(typeof songs !== 'undefined' && songs && songs.length) &&
+    !(atual.eventos && atual.eventos.length);
+  const revSubindo = fila.rev || 0;
+
+  function falharEAgendar() {
+    const filaAgora = _syncFilaLer() || fila;
+    filaAgora.tentativas = (filaAgora.tentativas || 0) + 1;
+    try { _contaRawSet(_SYNC_QUEUE_KEY, JSON.stringify(filaAgora)); } catch(e) {}
+    _mostrarAvisoSync('Alterações salvas neste aparelho — sincroniza quando a conexão voltar');
+    const atrasos = [30000, 60000, 120000, 300000, 900000, 1800000];
+    const atraso = atrasos[Math.min(filaAgora.tentativas - 1, atrasos.length - 1)];
+    clearTimeout(_syncTimer);
+    _syncTimer = setTimeout(_processarFilaSync, atraso);
+    return false;
+  }
+
+  // Local vazio nunca sobe: se a nuvem tem dados, eles voltam para este
+  // aparelho e a fila se resolve baixando; se a nuvem também está vazia,
+  // não há nada para enviar. Erro/invalidade mantém a fila sem tocar nada.
+  if (localVazio) {
+    _syncEmAndamento = true;
+    _mostrarAvisoSync('Sincronizando alterações…');
+    let resultado = null;
+    try { resultado = await window._fb.verificarBackup(uid); }
+    catch(e) { resultado = { status: 'error' }; }
+    _syncEmAndamento = false;
+    if (resultado && resultado.status === 'ok' &&
+        ((resultado.backup.musicas || []).length ||
+         (resultado.backup.eventos || []).length)) {
+      _aplicarBackupNuvemLocal(resultado.backup);
+      const filaAgora = _syncFilaLer();
+      if (filaAgora && (filaAgora.rev || 0) !== revSubindo) {
+        clearTimeout(_syncTimer);
+        _syncTimer = setTimeout(_processarFilaSync, 400);
+        return true;
+      }
+      _limparSyncPendente();
+      if (typeof showToast === 'function') showToast('Dados restaurados da nuvem');
+      return true;
+    }
+    if (resultado && (resultado.status === 'empty' || resultado.status === 'ok')) {
+      _limparSyncPendente();
+      return true;
+    }
+    return falharEAgendar();
+  }
+
+  if (!fila.forcar && _contaRawGet('map_backup_hash_v1') === atual.hash) {
     _limparSyncPendente();
     return true;
   }
-  const revSubindo = fila.rev || 0;
   _syncEmAndamento = true;
   _mostrarAvisoSync('Sincronizando alterações…');
   let ok = false;
   try {
-    ok = window._fb.salvarBackupCompleto
-      ? await window._fb.salvarBackupCompleto(uid, songs, atual.eventos)
-      : await window._fb.backupMusicas(uid, songs);
+    ok = await window._fb.salvarBackupCompleto(
+      uid, songs, atual.eventos, { silencioso: true });
   } catch(e) { ok = false; }
   _syncEmAndamento = false;
   if (ok) {
@@ -23465,29 +23931,22 @@ async function _processarFilaSync() {
     _fbAtualizarStats();
     return true;
   }
-  // Falhou (rede/cota/servidor): mantém a fila e tenta de novo com backoff.
-  fila.tentativas = (fila.tentativas || 0) + 1;
-  try { _contaRawSet(_SYNC_QUEUE_KEY, JSON.stringify(fila)); } catch(e) {}
-  _mostrarAvisoSync('Alterações salvas neste aparelho — sincroniza quando a conexão voltar');
-  const atrasos = [30000, 60000, 120000, 300000, 900000, 1800000];
-  const atraso = atrasos[Math.min(fila.tentativas - 1, atrasos.length - 1)];
-  clearTimeout(_syncTimer);
-  _syncTimer = setTimeout(_processarFilaSync, atraso);
-  return false;
+  // Falhou (rede/cota/servidor/proteção): mantém a fila e tenta de novo.
+  return falharEAgendar();
 }
-
 // Debounce: edição marca pendência na hora e agenda a subida em 2s.
-function _agendarSyncBackup() {
-  _marcarSyncPendente();
+function _agendarSyncBackup(opcoes) {
+  _marcarSyncPendente(opcoes);
   clearTimeout(_syncTimer);
   _syncTimer = setTimeout(_processarFilaSync, 2000);
 }
-async function _fbBackupMusicas() { _agendarSyncBackup(); }
-async function _fbBackupEventos() { _agendarSyncBackup(); }
+async function _fbBackupMusicas(opcoes) { _agendarSyncBackup(opcoes); }
+async function _fbBackupEventos(opcoes) { _agendarSyncBackup(opcoes); }
 
 window.addEventListener('online', function() {
   _ocultarAvisoOffline();
   _processarFilaSync();
+  if (typeof _backupInicialAposAcesso === 'function') _backupInicialAposAcesso();
 });
 window.addEventListener('mm-acesso-confirmado', function() {
   _processarFilaSync();
@@ -23515,6 +23974,11 @@ async function _fbRestaurarBackup() {
   let backup;
   try { backup = await window._fb.restaurarMusicas(uid); } catch(e) { backup = null; }
   if (!backup || (!backup.musicas?.length && !backup.eventos?.length)) {
+    // Atual vazio, mas pode existir a cópia anterior de um passo atrás.
+    if (backup && _backupAnteriorCandidato(backup)) {
+      await _fbRestaurarBackupAnterior(backup);
+      return;
+    }
     showToast('Nenhum backup encontrado');
     return;
   }
@@ -23545,30 +24009,152 @@ async function _fbRestaurarBackup() {
   document.getElementById('_rest-cancelar').onclick = function() { msgModal.remove(); };
   document.getElementById('_rest-confirmar').onclick = function() {
     msgModal.remove();
-    if (totalM > 0) {
-      songs = backup.musicas;
-      try { _contaRawSet('map_pro_elite_v1', JSON.stringify(songs)); } catch(e) {}
-      // Reseta índice da música atual — pode apontar para posição inexistente após restaurar
-      if (typeof currentSongIndex !== 'undefined') {
-        currentSongIndex = -1;
-        if (typeof atualizarBtnSalvar === 'function') atualizarBtnSalvar();
-      }
-      if (typeof renderBiblioteca === 'function') renderBiblioteca();
-    }
-    if (totalE > 0) {
-      eventos = backup.eventos;
-      _lsSet('map_pro_eventos_v1', eventos);
-      _evLastSig = null;
-    }
-    if (typeof renderEventos === 'function') renderEventos('');
-    _bibLastSig = null;
-    try { _contaRawSet('map_backup_ts_v1', String(backup.updatedAt || Date.now())); } catch(e) {}
+    // Substitui músicas E eventos pelo backup, guardando antes a cópia
+    // anterior local para poder voltar um passo.
+    _aplicarBackupNuvemLocal(backup, { guardarAnterior: true });
     if (typeof _limparSyncPendente === 'function') _limparSyncPendente();
     showToast(totalM + ' músicas e ' + totalE + ' eventos restaurados');
     if (typeof adicionarNotif === 'function') adicionarNotif('update', 'Backup restaurado', totalM + ' músicas e ' + totalE + ' eventos carregados.', 'restore_v1');
-    const ms = document.getElementById('modal-stats');
-    if (ms) { ms.remove(); setTimeout(function(){ if(typeof abrirModalStats==='function') abrirModalStats(); }, 300); }
+    _reabrirStatsAposRecuperacao();
   };
+}
+
+function _reabrirStatsAposRecuperacao() {
+  const ms = document.getElementById('modal-stats');
+  if (ms) { ms.remove(); setTimeout(function(){ if(typeof abrirModalStats==='function') abrirModalStats(); }, 300); }
+}
+
+async function _fbRestaurarBackupAnterior(backupConhecido) {
+  const uid = _getUid();
+  let backup = backupConhecido || null;
+  if (!backup && _isFbReady()) {
+    showToast('Buscando cópia anterior...');
+    try { backup = await window._fb.restaurarMusicas(uid); } catch(e) { backup = null; }
+  }
+  const candidato = _backupAnteriorCandidato(backup);
+  if (!candidato) {
+    showToast('Nenhuma cópia anterior encontrada');
+    return;
+  }
+  const totalM = (candidato.musicas || []).length;
+  const totalE = (candidato.eventos || []).length;
+  const dataStr = candidato.updatedAt
+    ? new Date(candidato.updatedAt).toLocaleString('pt-BR') : 'data não informada';
+  const origem = candidato.origem === 'nuvem' ? 'na nuvem' : 'neste aparelho';
+  const confirmado = await _modalConfirmar(
+    'Restaurar cópia anterior?',
+    'Cópia anterior ' + origem + ': ' + totalM + ' músicas e ' + totalE +
+      ' eventos, de ' + dataStr + '. Os dados atuais serão substituídos ' +
+      'e também ficarão guardados como cópia anterior.',
+    'Restaurar anterior', true);
+  if (!confirmado) return;
+  _aplicarDadosLocais(candidato, {
+    guardarAnterior: true,
+    origemAnterior: 'antes-restaurar-anterior',
+    dadosTs: Date.now()
+  });
+  _agendarSyncBackup({ forcar: true });
+  showToast(totalM + ' músicas e ' + totalE + ' eventos restaurados da cópia anterior');
+  _reabrirStatsAposRecuperacao();
+}
+
+function _fecharRecuperacaoLocal() {
+  const modal = document.getElementById('modal-recuperacao-local');
+  if (modal) modal.remove();
+}
+
+async function _mesclarEscopoRecuperado(escopo) {
+  if (!escopo) return;
+  const confirmado = await _modalConfirmar(
+    'Mesclar dados encontrados?',
+    'Foram encontrados ' + escopo.totalMusicas + ' músicas e ' +
+      escopo.totalEventos + ' eventos neste aparelho. Mesclar só adiciona ' +
+      'o que falta na sua conta, não apaga nada da origem e não substitui ' +
+      'o que você já tem. Confirme apenas se esses dados são seus.',
+    'Mesclar', false);
+  if (!confirmado) return;
+  const atuais = _dadosLocaisAtuais();
+  const mesclado = _mesclarDadosRecuperados(atuais, escopo);
+  const adicionadas = mesclado.musicas.length - atuais.musicas.length;
+  const adicionados = mesclado.eventos.length - atuais.eventos.length;
+  if (!adicionadas && !adicionados) {
+    showToast('Nada novo para mesclar: esses dados já estão na sua conta');
+    return;
+  }
+  _aplicarDadosLocais(mesclado, {
+    guardarAnterior: true,
+    origemAnterior: 'antes-mesclar-recuperacao',
+    dadosTs: Date.now()
+  });
+  _agendarSyncBackup({ forcar: true });
+  _fecharRecuperacaoLocal();
+  showToast(adicionadas + ' músicas e ' + adicionados + ' eventos recuperados');
+  _reabrirStatsAposRecuperacao();
+}
+
+function _abrirRecuperacaoLocal() {
+  const escopos = (typeof _backupEscoposLocais === 'function')
+    ? _backupEscoposLocais() : [];
+  if (!escopos.length) {
+    showToast('Nenhum dado antigo encontrado neste aparelho');
+    return;
+  }
+  _fecharRecuperacaoLocal();
+  const overlay = document.createElement('div');
+  overlay.id = 'modal-recuperacao-local';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:99999999;background:rgba(0,0,0,0.92);display:flex;align-items:flex-end;justify-content:center;';
+  overlay.addEventListener('click', function(e) { if (e.target === overlay) overlay.remove(); });
+
+  const sheet = document.createElement('div');
+  sheet.style.cssText = 'background:#0c0c14;border:1px solid rgba(255,255,255,0.08);border-radius:24px 24px 0 0;width:100%;max-width:480px;max-height:90vh;overflow-y:auto;padding:24px;';
+  overlay.appendChild(sheet);
+
+  const hdr = document.createElement('div');
+  hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;';
+  const title = document.createElement('span');
+  title.style.cssText = 'font-size:16px;font-weight:900;color:#fff;';
+  title.textContent = 'Dados neste aparelho';
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', 'Fechar recuperação');
+  closeBtn.style.cssText = 'background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.4);width:44px;height:44px;flex:0 0 44px;border-radius:50%;cursor:pointer;font-size:16px;display:flex;align-items:center;justify-content:center;touch-action:manipulation;';
+  closeBtn.innerHTML = '&times;';
+  closeBtn.onclick = _fecharRecuperacaoLocal;
+  hdr.appendChild(title); hdr.appendChild(closeBtn);
+  sheet.appendChild(hdr);
+
+  const aviso = document.createElement('div');
+  aviso.style.cssText = 'font-size:12px;color:rgba(255,255,255,0.45);line-height:1.5;margin-bottom:14px;';
+  aviso.textContent = 'Estes dados estão fora da conta atual neste aparelho. Nada foi apagado nem mesclado automaticamente.';
+  sheet.appendChild(aviso);
+
+  escopos.forEach(function(escopo) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:12px;padding:14px;border:1px solid rgba(255,255,255,0.08);border-radius:14px;margin-bottom:10px;background:rgba(255,255,255,0.03);';
+    const info = document.createElement('div');
+    info.style.cssText = 'flex:1;min-width:0;';
+    const nome = document.createElement('div');
+    nome.style.cssText = 'font-size:13px;font-weight:800;color:#fff;';
+    nome.textContent = escopo.tipo === 'legado'
+      ? 'Dados antigos sem conta'
+      : escopo.tipo === 'sem-conta'
+        ? 'Dados sem conta neste aparelho'
+        : 'Outro escopo neste aparelho (…' + String(escopo.id).slice(-4) + ')';
+    const contagem = document.createElement('div');
+    contagem.style.cssText = 'font-size:11px;color:rgba(255,255,255,0.45);margin-top:4px;';
+    contagem.textContent = escopo.totalMusicas + ' músicas · ' + escopo.totalEventos + ' eventos';
+    info.appendChild(nome); info.appendChild(contagem);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Mesclar';
+    btn.style.cssText = 'min-height:48px;padding:12px 16px;border-radius:10px;background:rgba(10,158,110,0.12);border:1px solid rgba(10,158,110,0.3);color:#0A9E6E;font-size:12px;font-weight:900;cursor:pointer;font-family:inherit;touch-action:manipulation;';
+    btn.onclick = function() { _mesclarEscopoRecuperado(escopo); };
+    row.appendChild(info); row.appendChild(btn);
+    sheet.appendChild(row);
+  });
+
+  document.body.appendChild(overlay);
+  if (typeof _mapElevarCamada === 'function') _mapElevarCamada(overlay);
 }
 
 // ── Estatísticas ─────────────────────────────────────────────────────────────
@@ -23668,50 +24254,71 @@ function _backupInicialAposAcesso() {
   if (!uidConfirmado || typeof window._acessoConfirmadoPara !== 'function' ||
       !window._acessoConfirmadoPara(uidConfirmado)) return;
   _backupInicialFeito = true;
-  // Backup inicial silencioso + verificação de nuvem mais recente
+  // Verificação inicial protegida: lê a nuvem uma vez e decide baixar,
+  // subir ou não fazer nada. Nunca sobe vazio nem sobe "por garantia"
+  // a cada abertura (era o caminho que podia apagar o backup bom).
   setTimeout(async function() {
     try {
       var uid = _getUid();
       if (!uid || uid === 'admin_local' || uid === 'admin' || String(uid).startsWith('u_')) return;
       if (typeof window._acessoConfirmadoPara !== 'function' ||
           !window._acessoConfirmadoPara(uid)) return;
-      var localTs = parseInt(_contaRawGet('map_backup_ts_v1') || '0');
       if (_syncPendente()) { _processarFilaSync(); return; }
-      var backup = await window._fb.restaurarMusicas(uid);
-      if (backup && backup.updatedAt && backup.updatedAt > localTs) {
-        var atualizou = false;
-        var localMusicas = JSON.parse(_contaRawGet('map_pro_elite_v1') || '[]');
-        // Nuvem mais recente: atualiza
-        if (backup.musicas && backup.musicas.length > 0) {
-          _contaRawSet('map_pro_elite_v1', JSON.stringify(backup.musicas));
-          if (typeof songs !== 'undefined') {
-            songs = backup.musicas;
-            // Garante que currentSongIndex não aponta para posição inválida
-            if (typeof currentSongIndex !== 'undefined' &&
-                (currentSongIndex >= songs.length || currentSongIndex < 0)) {
-              currentSongIndex = -1;
-            }
-          }
-          atualizou = true;
-        }
-        if (backup.eventos && backup.eventos.length > 0) {
-          _lsSet('map_pro_eventos_v1', backup.eventos);
-          if (typeof eventos !== 'undefined') eventos = backup.eventos;
-          atualizou = true;
-        }
-        _contaRawSet('map_backup_ts_v1', String(backup.updatedAt));
-        if (atualizou) {
-          if (typeof renderBiblioteca === 'function') renderBiblioteca();
-          if (typeof renderEventos    === 'function') renderEventos('');
-          var nM = (backup.musicas || []).length - localMusicas.length;
-          if (nM > 0) showToast(nM + (nM === 1 ? ' música nova' : ' músicas novas') + ' sincronizada' + (nM === 1 ? '' : 's') + ' da nuvem');
-        }
+
+      var locais = _dadosLocaisAtuais();
+      var localVazio = !locais.musicas.length && !locais.eventos.length;
+      var resultado = await window._fb.verificarBackup(uid);
+      if (!resultado || resultado.status === 'error') {
+        _backupInicialFeito = false; // tenta de novo quando a conexão voltar
+        return;
       }
-    } catch(e) {}
-    // Backup local para a nuvem (garante que nuvem está atualizada)
-    _fbBackupMusicas();
-    _fbBackupEventos();
-    _fbAtualizarStats();
+      if (resultado.status === 'invalid') return; // nada sobe por cima do inválido
+
+      if (resultado.status === 'empty') {
+        // Primeira subida só quando há dados locais de verdade.
+        if (!localVazio) _agendarSyncBackup({ forcar: true });
+        return;
+      }
+
+      var backup = resultado.backup;
+      var nuvemVazia = !(backup.musicas || []).length && !(backup.eventos || []).length;
+      if (localVazio) {
+        if (!nuvemVazia) {
+          _aplicarBackupNuvemLocal(backup);
+          showToast('Dados restaurados da nuvem');
+        }
+        return;
+      }
+      if (nuvemVazia) {
+        _agendarSyncBackup({ forcar: true });
+        return;
+      }
+
+      var backupTs = backup.updatedAt || 0;
+      var localTs = Math.max(
+        parseInt(_contaRawGet('map_backup_ts_v1') || '0') || 0,
+        parseInt(_contaRawGet('map_dados_locais_ts_v1') || '0') || 0);
+      if (backupTs > localTs) {
+        // Nuvem mais recente: baixa guardando a cópia anterior local.
+        var antes = locais.musicas.length;
+        _aplicarBackupNuvemLocal(backup, { guardarAnterior: true });
+        var novas = (backup.musicas || []).length - antes;
+        if (novas > 0) {
+          showToast(novas + (novas === 1 ? ' música nova' : ' músicas novas') +
+            ' sincronizada' + (novas === 1 ? '' : 's') + ' da nuvem');
+        }
+        return;
+      }
+      if (localTs > backupTs &&
+          _contaRawGet('map_backup_hash_v1') !== _hashBackupAtual().hash) {
+        _agendarSyncBackup({ forcar: true });
+      }
+      // Igual ou já sincronizado: nenhuma leitura/escrita extra.
+    } catch(e) {
+      _backupInicialFeito = false;
+    } finally {
+      _fbAtualizarStats();
+    }
   }, 3000);
 }
 window.addEventListener('firebase-ready', function() {
@@ -23796,12 +24403,7 @@ window.addEventListener('pageshow', function(e) {
 
 // ── Modal de Estatísticas ─────────────────────────────────────────────────────
 async function abrirModalStats() {
-  // Remove modal anterior se existir (evita duplicatas)
-  var existing = document.getElementById('modal-stats');
-  if (existing) existing.remove();
-
-  var drop = document.getElementById('m-drop');
-  if (drop) drop.classList.remove('show');
+  _fecharOutrosPaineis('stats'); // abrir fecha o painel anterior (e a própria anterior)
 
   // Dados locais — disponíveis imediatamente
   var uid        = _getUid();
@@ -23925,6 +24527,39 @@ async function abrirModalStats() {
   btnsArquivo.appendChild(btnExportar); btnsArquivo.appendChild(btnImportar);
   sheet.appendChild(btnsArquivo);
 
+  // Recuperação: cópia anterior de um passo + dados antigos neste aparelho.
+  // Nada aqui apaga ou mescla sozinho; toda ação pede confirmação.
+  sheet.appendChild(_statsSecao('RECUPERAÇÃO'));
+  var recuperacaoInfo = document.createElement('div');
+  recuperacaoInfo.style.cssText = 'font-size:10px;color:rgba(255,255,255,0.45);margin-bottom:12px;line-height:1.5;';
+  recuperacaoInfo.setAttribute('data-recuperacao-info', 'true');
+  var _escoposEncontrados = (typeof _backupEscoposLocais === 'function')
+    ? _backupEscoposLocais() : [];
+  var _anteriorLocal = (typeof _backupAnteriorLocalLer === 'function')
+    ? _backupAnteriorLocalLer() : null;
+  recuperacaoInfo.textContent = _anteriorLocal
+    ? 'Cópia anterior neste aparelho: ' + _anteriorLocal.musicas.length +
+      ' músicas e ' + _anteriorLocal.eventos.length + ' eventos.'
+    : 'Verificando cópia anterior…';
+  if (_escoposEncontrados.length) {
+    recuperacaoInfo.textContent += ' Há dados antigos neste aparelho para conferir.';
+  }
+  sheet.appendChild(recuperacaoInfo);
+  var btnsRecuperacao = document.createElement('div');
+  btnsRecuperacao.style.cssText = 'display:flex;gap:10px;margin-bottom:8px;';
+  var btnAnterior = document.createElement('button');
+  btnAnterior.type = 'button';
+  btnAnterior.style.cssText = 'flex:1;min-height:48px;padding:12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.65);font-size:11px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;';
+  btnAnterior.textContent = 'Restaurar anterior';
+  btnAnterior.onclick = function() { _fbRestaurarBackupAnterior(); };
+  var btnProcurar = document.createElement('button');
+  btnProcurar.type = 'button';
+  btnProcurar.style.cssText = 'flex:1;min-height:48px;padding:12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.65);font-size:11px;font-weight:800;cursor:pointer;font-family:inherit;touch-action:manipulation;';
+  btnProcurar.textContent = 'Procurar neste aparelho';
+  btnProcurar.onclick = function() { _abrirRecuperacaoLocal(); };
+  btnsRecuperacao.appendChild(btnAnterior); btnsRecuperacao.appendChild(btnProcurar);
+  sheet.appendChild(btnsRecuperacao);
+
   document.body.appendChild(overlay);
   // Mantém o painel de estatísticas acima de outros modais já abertos.
   if (typeof _mapElevarCamada === 'function') _mapElevarCamada(overlay);
@@ -23938,6 +24573,19 @@ async function abrirModalStats() {
         var backupData = backupCloud.updatedAt ? new Date(backupCloud.updatedAt).toLocaleString('pt-BR') : 'data não informada';
         backupInfo.textContent = 'Backup confirmado na nuvem: ' + backupData +
           ' | ' + backupCloud.musicas.length + ' músicas | ' + backupCloud.eventos.length + ' eventos';
+        var candidatoAnterior = _backupAnteriorCandidato(backupCloud);
+        if (candidatoAnterior) {
+          recuperacaoInfo.textContent = 'Cópia anterior ' +
+            (candidatoAnterior.origem === 'nuvem' ? 'na nuvem' : 'neste aparelho') +
+            ': ' + candidatoAnterior.musicas.length + ' músicas e ' +
+            candidatoAnterior.eventos.length + ' eventos' +
+            (candidatoAnterior.updatedAt
+              ? ', de ' + new Date(candidatoAnterior.updatedAt).toLocaleString('pt-BR') : '') + '.' +
+            (_escoposEncontrados.length ? ' Há dados antigos neste aparelho para conferir.' : '');
+        } else if (!_anteriorLocal) {
+          recuperacaoInfo.textContent = 'Nenhuma cópia anterior ainda.' +
+            (_escoposEncontrados.length ? ' Há dados antigos neste aparelho para conferir.' : '');
+        }
       } else if (document.getElementById('modal-stats')) {
         backupInfo.textContent = resultadoBackup.status === 'empty'
           ? 'Nenhum backup encontrado na nuvem para esta conta.'
@@ -24300,11 +24948,7 @@ async function abrirModalAmigos() {
     showToast('Não foi possível abrir amigos.');
     return;
   }
-  // Evita empilhar Amigos sobre Sala e fecha os painéis do cabeçalho.
-  var _sala = document.getElementById('modal-sala');
-  if (_sala && _sala.classList.contains('show')) fecharModal();
-  if (typeof fecharNotifPanel === 'function') fecharNotifPanel();
-  if (typeof fecharMenu === 'function') fecharMenu({target: document.body});
+  _fecharOutrosPaineis('amigos'); // abrir fecha o painel anterior
   _lockScroll();
   try {
     _mao.style.pointerEvents = '';
@@ -24840,6 +25484,7 @@ function toggleNotifPanel(e) {
   const button = document.getElementById('notif-btn');
   if (!panel) return;
   notifPanelOpen = !panel.classList.contains('show');
+  if (notifPanelOpen) _fecharOutrosPaineis('notif');
   panel.classList.toggle('show', notifPanelOpen);
   if (button) button.setAttribute('aria-expanded', notifPanelOpen ? 'true' : 'false');
   if (notifPanelOpen) {
@@ -28176,6 +28821,7 @@ async function adminMostrarAba(aba) {
       showToast('Acesso administrativo não autorizado.', 'error');
       return false;
     }
+    _fecharOutrosPaineis('admin');
     if (painel) painel.style.display = 'flex';
     admNavSel('usuarios');
     var agora = Date.now();
@@ -29061,17 +29707,31 @@ async function _fbFazerBackupAgora(btn) {
   try {
     const uid = _getUid();
     const eventosAtuais = _lsGet('map_pro_eventos_v1', []);
-    let ok;
-    if (window._fb.salvarBackupCompleto) {
-      ok = await window._fb.salvarBackupCompleto(uid, songs, eventosAtuais);
-    } else {
-      const okMusicas = await window._fb.backupMusicas(uid, songs);
-      const okEventos = await window._fb.backupEventos(uid, eventosAtuais);
-      ok = okMusicas && okEventos;
+    let ok = await window._fb.salvarBackupCompleto(uid, songs, eventosAtuais);
+    const erroProtecao = window._ultimoErroBackupProtecao;
+    if (!ok && erroProtecao && erroProtecao.codigo === 'INVALIDO' &&
+        (songs.length || eventosAtuais.length)) {
+      // Reparo manual e confirmado do backup inválido: a cópia bruta fica
+      // guardada neste aparelho antes de substituir.
+      const confirmado = await _modalConfirmar(
+        'Backup na nuvem inválido',
+        'O backup guardado na nuvem não pode ser lido. Substituir pelo ' +
+          'backup deste aparelho (' + songs.length + ' músicas e ' +
+          eventosAtuais.length + ' eventos)?',
+        'Substituir', true);
+      if (confirmado) {
+        ok = await window._fb.salvarBackupCompleto(uid, songs, eventosAtuais, {
+          permitirSobrescreverInvalido: true
+        });
+      }
     }
     if (ok) {
       const backupAgora = Date.now();
-      try { _contaRawSet('map_backup_ts_v1', String(backupAgora)); } catch(e) {}
+      try {
+        _contaRawSet('map_backup_ts_v1', String(backupAgora));
+        _contaRawSet('map_backup_hash_v1', _hashBackupAtual().hash);
+      } catch(e) {}
+      if (typeof _limparSyncPendente === 'function') _limparSyncPendente();
       const infoBackup = document.querySelector('#modal-stats [data-backup-info]');
       if (infoBackup) infoBackup.textContent = 'Backup confirmado na nuvem: ' + new Date(backupAgora).toLocaleString('pt-BR') +
         ' | ' + songs.length + ' músicas | ' + eventosAtuais.length + ' eventos';
@@ -29079,7 +29739,11 @@ async function _fbFazerBackupAgora(btn) {
       _fbAtualizarStats();
       if (btn) { btn.textContent = 'Salvo!'; setTimeout(function(){ if(btn){ btn.disabled=false; btn.textContent='Fazer Backup'; }}, 2000); }
     } else {
-      showToast('Erro ao fazer backup');
+      const codigo = window._ultimoErroBackupProtecao &&
+        window._ultimoErroBackupProtecao.codigo;
+      if (codigo !== 'VAZIO' && codigo !== 'INVALIDO' && codigo !== 'GRANDE') {
+        showToast('Erro ao fazer backup');
+      }
       if (btn) { btn.disabled = false; btn.textContent = 'Fazer Backup'; }
     }
   } catch(e) {
@@ -30111,6 +30775,7 @@ function _calSalvarLS() {
 }
 
 function abrirCalendario() {
+  _fecharOutrosPaineis('calendario');
   _calCarregar();
   if (typeof _calAplicarIdioma === 'function') _calAplicarIdioma();
   var el = document.getElementById('cal-overlay');
@@ -30994,7 +31659,7 @@ function syncModePills(){var ids={acordes:'chdict-mode-chords',triades:'chdict-m
 window.mapSetChordMode=function(m){if(!CATEGORIAS[m])return;mode=m;syncModePills();var available=list();if(!available.includes(quality))quality=available[0]||'major';bassRoot=null;renderQualities();renderResult();};
 
 window.mapChordSearch=function(value){var raw=String(value||'').trim().replace(/\s+/g,'').replace(/♯/g,'#').replace(/♭/g,'b');if(!raw)return false;var isMajSixNine=/maj6\/9$/i.test(raw),isSixNine=!isMajSixNine&&/6\/9$/.test(raw);if(isMajSixNine)raw=raw.replace(/maj6\/9$/i,'maj6-9');else if(isSixNine)raw=raw.replace(/6\/9$/,'6-9');var parts=raw.split('/');if(parts.length>2)return false;var m=parts[0].match(/^([A-Ga-g])([#b]?)(.*)$/);if(!m)return false;var aliases={Db:'C#',Eb:'D#',Gb:'F#',Ab:'G#',Bb:'A#',Cb:'B',Fb:'E','E#':'F','B#':'C'},r=m[1].toUpperCase()+m[2];r=aliases[r]||r;var ri=N.indexOf(r);if(ri<0)return false;var bass=null;if(parts.length===2){var bm=parts[1].match(/^([A-Ga-g])([#b]?)$/);if(!bm)return false;var br=bm[1].toUpperCase()+bm[2];br=aliases[br]||br;bass=N.indexOf(br);if(bass<0)return false;}var sufBruto=isMajSixNine?'maj6/9':(isSixNine?'6/9':m[3]);var suf=/^M(7|9|11|13)/.test(sufBruto)?('maj'+sufBruto.slice(1)).toLowerCase():sufBruto.toLowerCase(),map={'':'major',m:'minor',min:'minor',dim:'diminished','°':'diminished',aug:'augmented','+':'augmented',sus2:'sus2',sus4:'sus4','5':'power','7':'seven',maj7:'maj7',m7:'minor7',min7:'minor7',mmaj7:'mMaj7',m7b5:'m7b5','ø':'m7b5',dim7:'dim7',aug7:'aug7','6':'six',m6:'minor6',add9:'add9',madd9:'madd9','9':'nine',maj9:'maj9',m9:'minor9','11':'eleven','13':'thirteen','7sus4':'sevenSus','7b9':'sevenb9','7#9':'sevenSharp9','7b5':'sevenb5','7#5':'sevenSharp5','6/9':'sixNine',m11:'minor11',maj11:'maj11',maj13:'maj13',m13:'minor13','9sus4':'nineSus','7#11':'sevenSharp11','7b13':'sevenb13','7b9#5':'sevenb9Sharp5','7#9#5':'sevenSharp9Sharp5',add11:'add11',m7add11:'minor7add11',mmaj9:'mMaj9','maj6/9':'majSixNine','7sus2':'sevenSus2','m7(11)':'minor7add11','7m':'maj7','7m(2)':'maj7add2','7m(9)':'maj9','7m(11)':'maj11','7m(13)':'maj13','m7(9)':'minor9','m7(13)':'minor13','7(9)':'nine','7(11)':'eleven','7(13)':'thirteen','maj7(9)':'maj9','maj7(11)':'maj11','maj7(13)':'maj13','6(9)':'sixNine','maj6(9)':'majSixNine','m7(b5)':'m7b5','7(b9)':'sevenb9','7(#9)':'sevenSharp9','7(b5)':'sevenb5','7(#5)':'sevenSharp5','7(#11)':'sevenSharp11','7(b13)':'sevenb13','4':'sus4','2':'add9',sus:'sus4','ø':'m7b5','ø7':'m7b5','m-7':'minor7','m7-':'minor7'};if(!map[suf])return false;root=ri;quality=map[suf];bassRoot=bass;mode=categoriaDe(quality);syncModePills();renderRoots();renderQualities();renderResult();return true;};
-window.abrirDicionarioAcordes=function(){var e=document.getElementById('chord-dictionary-overlay');if(!e)return;if(window.fecharMapaNota)window.fecharMapaNota(true);mode='acordes';bassRoot=null;if(!list().includes(quality))quality='major';syncModePills();var busca=document.getElementById('chdict-search-input');if(busca)busca.value='';_lockScroll();e.classList.add('show');e.setAttribute('aria-hidden','false');renderRoots();renderQualities();renderResult();};
+window.abrirDicionarioAcordes=function(){var e=document.getElementById('chord-dictionary-overlay');if(!e)return;if(window._fecharOutrosPaineis)window._fecharOutrosPaineis(['dicionario','mapa-nota']);if(window.fecharMapaNota)window.fecharMapaNota(true);mode='acordes';bassRoot=null;if(!list().includes(quality))quality='major';syncModePills();var busca=document.getElementById('chdict-search-input');if(busca)busca.value='';_lockScroll();e.classList.add('show');e.setAttribute('aria-hidden','false');renderRoots();renderQualities();renderResult();};
 window.fecharDicionarioAcordes=function(){var e=document.getElementById('chord-dictionary-overlay');if(!e||!e.classList.contains('show'))return;e.classList.remove('show');e.setAttribute('aria-hidden','true');_unlockScroll();};
 /* Abazinha pequena: só o formato da nota sobre a tela atual, sem ir
    para a aba do Dicionário. O xizinho fecha só esta telinha. */
@@ -31059,7 +31724,7 @@ window.mapaNotaModo=function(m){
  if(n)n.textContent=m===categoriaDe(mapaNotaOriginal.quality)?mapaNotaOriginal.nome:pcName(root)+Q[quality].suffix;
  syncModePills();mapaNotaSyncModos();renderResult();
 };
-window.abrirMapaNota=function(nome,estado){var e=document.getElementById('mapa-nota-popup');if(!e||!nome)return;if(!mapaNotaAberto)mapaNotaEstado=estado||(window._estadoEdicaoCapturar?window._estadoEdicaoCapturar():null);mapaNotaAberto=true;var n=document.getElementById('mapa-nota-nome');if(n)n.textContent=nome;e.classList.add('show');e.setAttribute('aria-hidden','false');if(window.mapChordSearch(nome)){mapaNotaOriginal={root:root,quality:quality,bassRoot:bassRoot,nome:nome};}else{mapaNotaOriginal=null;var r=document.getElementById('mapa-nota-result');if(r)r.innerHTML='<div class="chdict-empty">Não reconheci este acorde para mostrar o formato. Confira a escrita da nota.</div>';}mapaNotaSyncModos();};
+window.abrirMapaNota=function(nome,estado){var e=document.getElementById('mapa-nota-popup');if(!e||!nome)return;if(!mapaNotaAberto&&window._fecharOutrosPaineis)window._fecharOutrosPaineis('mapa-nota');if(!mapaNotaAberto)mapaNotaEstado=estado||(window._estadoEdicaoCapturar?window._estadoEdicaoCapturar():null);mapaNotaAberto=true;var n=document.getElementById('mapa-nota-nome');if(n)n.textContent=nome;e.classList.add('show');e.setAttribute('aria-hidden','false');if(window.mapChordSearch(nome)){mapaNotaOriginal={root:root,quality:quality,bassRoot:bassRoot,nome:nome};}else{mapaNotaOriginal=null;var r=document.getElementById('mapa-nota-result');if(r)r.innerHTML='<div class="chdict-empty">Não reconheci este acorde para mostrar o formato. Confira a escrita da nota.</div>';}mapaNotaSyncModos();};
 window.fecharMapaNota=function(semRestaurar){var e=document.getElementById('mapa-nota-popup');if(!e)return;var estavaAberto=mapaNotaAberto;mapaNotaAberto=false;e.classList.remove('show');e.setAttribute('aria-hidden','true');if(mapaNotaOriginal){root=mapaNotaOriginal.root;quality=mapaNotaOriginal.quality;bassRoot=mapaNotaOriginal.bassRoot;mode=categoriaDe(quality);syncModePills();}var estado=mapaNotaEstado;mapaNotaEstado=null;if(estavaAberto&&!semRestaurar&&estado&&window._estadoEdicaoRestaurar)window._estadoEdicaoRestaurar(estado);};
 document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;var p=document.getElementById('mapa-nota-popup');if(p&&p.classList.contains('show')){fecharMapaNota();return;}var el=document.getElementById('chord-dictionary-overlay');if(el&&el.classList.contains('show'))fecharDicionarioAcordes();});
 /* Arrastar para o lado passa as posições, na abazinha e no dicionário */
