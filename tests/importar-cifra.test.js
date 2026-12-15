@@ -185,7 +185,7 @@ test('capotraste: casas transpoem formas mantendo o tom que soa', () => {
   assert.equal(ctx2.meta().tom, 'G');
   assert.match(html, /id="cifra-capo-select"/);
   assert.match(html, /Sem capo/);
-  assert.match(html, /Casa 12/);
+  assert.match(html, /'Casa ' \+ \(i \+ 1\)/);
 });
 
 test('linhas de progressão: não empilha acorde embaixo do outro', () => {
@@ -323,4 +323,20 @@ test('prévia pergunta sem travar e capo preserva a dúvida', () => {
   const transposta = ctx.aplicarCapo(base, 2, 0);
   assert.equal(transposta[0].conteudo, 'G  D');
   assert.equal(transposta[0].pergunta.texto, 'Isso aqui é solo?');
+});
+
+test('seletores são painéis do app, sem menu/data/hora do navegador', () => {
+  assert.doesNotMatch(html, /<select[\s>]/);
+  assert.doesNotMatch(html, /type="date"|type="time"|<datalist/);
+  assert.doesNotMatch(html, /(?:window\.)?confirm\(|window\.prompt\(/);
+  assert.match(html, /id="mm-picker-overlay"/);
+  assert.match(html, /mmAbrirSeletor\('cifra-capo-select'\)/);
+  assert.match(html, /mmAbrirSeletor\('adm-filtro'\)/);
+  assert.match(html, /mmAbrirSeletor\('adm-ordenar'\)/);
+  assert.match(html, /mmAbrirSeletor\('adm-msg-publico'\)/);
+  assert.match(html, /mmAbrirSeletor\('evento-data-input'\)/);
+  assert.match(html, /mmAbrirSeletor\('cal-inp-data'\)/);
+  assert.match(html, /mmAbrirSeletor\('cal-inp-hora'\)/);
+  assert.match(html, /class="mm-picker-close"[^>]*aria-label="Fechar"/);
+  assert.match(html, /\.mm-picker-opcao \{[^}]*min-height: 54px/s);
 });

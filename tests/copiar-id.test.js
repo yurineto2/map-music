@@ -24,13 +24,14 @@ function carregarHelpers({ clipboard, execCopy } = {}) {
     },
     execCommand: () => !!execCopy,
   };
-  const window = { prompt: (titulo, valor) => prompts.push([titulo, valor]) };
+  const window = {};
+  const _modalEntradaTexto = async (titulo, mensagem, valor) => { prompts.push([titulo, valor]); return valor; };
   const _getProfileId = () => '12345678';
   const fabrica = new Function(
-    'navigator', 'document', 'window', 'showToast', '_getProfileId',
+    'navigator', 'document', 'window', 'showToast', '_getProfileId', '_modalEntradaTexto',
     codigo + '\nreturn { _formatarProfileId, copiarIdUsuario, copiarProfileId };'
   );
-  return { helpers: fabrica(navigator, document, window, showToast, _getProfileId), toasts, prompts };
+  return { helpers: fabrica(navigator, document, window, showToast, _getProfileId, _modalEntradaTexto), toasts, prompts };
 }
 
 test('botão de dois papelzinhos só no perfil próprio e no perfil aberto, não nos cards', () => {
@@ -65,7 +66,7 @@ test('sem Clipboard API usa a reserva e, se ela falhar, mostra o ID para copiar 
 
   const manual = carregarHelpers({ execCopy: false });
   assert.equal(await manual.helpers.copiarIdUsuario('87654321'), false);
-  assert.deepEqual(manual.prompts, [['Copie o ID:', '87654321']]);
+  assert.deepEqual(manual.prompts, [['Copie o ID', '87654321']]);
 
   const semId = carregarHelpers({ execCopy: true });
   assert.equal(await semId.helpers.copiarIdUsuario(''), false);

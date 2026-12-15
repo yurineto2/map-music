@@ -8,7 +8,7 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 test('segurar não abre menu do navegador fora de campo editável', () => {
   assert.match(html, /html, body \{ -webkit-touch-callout: none; \}/);
   assert.match(html, /img, a \{ -webkit-user-drag: none; -webkit-touch-callout: none; \}/);
-  assert.match(html, /document\.addEventListener\('contextmenu', function\(e\) \{\s+if \(!_alvoEditavel\(e\)\) e\.preventDefault\(\);\s+\}, true\);/);
+  assert.match(html, /document\.addEventListener\('contextmenu', function\(e\) \{\s+if \(!_alvoEditavel\(e\)\) e\.preventDefault\(\);[\s\S]*?_cifraSegurandoAbrir\(_cifraSegurando\);/);
   assert.match(html, /document\.addEventListener\('selectstart', function\(e\) \{\s+if \(!_alvoEditavel\(e\)\) e\.preventDefault\(\);\s+\}, true\);/);
   assert.match(html, /document\.addEventListener\('dragstart', function\(e\) \{[\s\S]{0,200}closest\('\[draggable="true"\]'\)\)\) e\.preventDefault\(\);/);
   // campo editável mantém menu/seleção (colar na cifra, copiar ID por botão)

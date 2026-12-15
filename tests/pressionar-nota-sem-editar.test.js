@@ -86,18 +86,22 @@ test('gesto: dedo manda, show/visitante alcança, mover cancela, toque curto edi
   // show/visitante: toque cai na seção (pointer-events:none) e acha a cifra
   assert.match(html, /var part = e\.target\.closest\('#notes-grid \.song-part'\);/);
   assert.match(html, /if \(part\) ta = part\.querySelector\('\.chord-area'\);/);
-  // segurar ~600ms; mover >12px cancela (rolagem/swipe continuam)
-  assert.match(html, /\}, 600\);/);
+  // segurar 450ms (antes do menu do sistema); mover >12px cancela
+  assert.match(html, /_cifraSegurandoAbrir\(seg\); \}, 450\);/);
   assert.match(html, /Math\.hypot\(e\.clientX - seg\.x, e\.clientY - seg\.y\) > 12/);
   // segurar a nota não arrasta a seção
   assert.match(html, /_partGesto\.semArrastar = true;/);
-  // sem editar: não entra em edição/teclado; toque curto foca no ponto
-  assert.match(html, /if \(!editandoEsta && e\.pointerType !== 'mouse'\) \{\s*e\.preventDefault\(\);/);
+  // nota sob o dedo: preventDefault sempre (sem seleção/menu do
+  // navegador), inclusive importada/editando; toque curto foca no ponto
+  assert.match(html, /e\.preventDefault\(\);\s*seg\.preveniu = true;/);
+  assert.match(html, /\.song-part \.chord-area \{[^}]*-webkit-touch-callout: none;[^}]*user-select: none;/s);
+  assert.match(html, /el\.classList\.contains\('chord-area'\)\) return false;/);
+  assert.match(html, /if \(_cifraSegurando\) _cifraSegurandoAbrir\(_cifraSegurando\);/);
   assert.match(html, /seg\.ta\.focus\(\{ preventScroll: true \}\);/);
   assert.match(html, /seg\.ta\.setSelectionRange\(seg\.indice, seg\.indice\)/);
   // show/visitante nunca edita no toque curto
   assert.match(html, /if \(seg\.preveniu && !seg\.emShow && !isViewer &&/);
   // estado capturado antes do toque e restaurado ao fechar (sem teclado)
   assert.match(html, /estado: \(typeof _estadoEdicaoCapturar === 'function' \? _estadoEdicaoCapturar\(\) : null\)/);
-  assert.match(html, /if \(!seg\.editandoEsta && document\.activeElement === ta\) ta\.blur\(\);/);
+  assert.match(html, /if \(!seg\.editandoEsta && document\.activeElement === seg\.ta\) seg\.ta\.blur\(\);/);
 });
