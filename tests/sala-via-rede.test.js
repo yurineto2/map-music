@@ -85,6 +85,11 @@ test('UI só Wi-Fi: sem seletor Firebase, descrição e ajuda ?', () => {
   assert.match(html, /Sala via Wi-Fi \(rede local\)/);
   assert.match(html, /mesmo Wi-Fi\/roteador/);
   assert.match(html, /onclick="_salaAjudaToggle\(\)"[^>]*>\?<\/button>/);
+  // ? cinza e discreto, afastado do X vermelho em destaque (44px)
+  assert.match(html, /display:flex;gap:16px;align-items:center/);
+  assert.match(html, /onclick="_salaAjudaToggle\(\)"[^>]*color:#94a3b8/);
+  assert.doesNotMatch(html, /onclick="_salaAjudaToggle\(\)"[^>]*color:#55d6a8/);
+  assert.match(html, /onclick="fecharModal\(\)" aria-label="Fechar" style="width:44px;height:44px[^"]*background:rgba\(220,53,69,\.16\)[^"]*border-radius:12px/);
   assert.match(html, /id="sala-ajuda"/);
   assert.match(html, /Precisa de um <strong>roteador\/Wi-Fi<\/strong>/);
   assert.match(html, /Todo mundo conectado no mesmo Wi-Fi/);
