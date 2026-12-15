@@ -19,10 +19,10 @@ function trecho(inicio, fim) {
   return html.slice(i, j);
 }
 
-test('toolbar principal: alvos de 44px, type e rótulos', () => {
+test('toolbar principal: TOM compacto, vizinhos de 44px, type e rótulos', () => {
   assert.match(html, /<button type="button" class="tom-btn" onclick="transposeAll\(-1\)" aria-label="Diminuir tom"/);
   assert.match(html, /<button type="button" class="tom-btn" onclick="transposeAll\(1\)" aria-label="Aumentar tom"/);
-  assert.match(html, /\.tom-btn \{ width:44px; height:44px;/);
+  assert.match(html, /\.tom-btn \{ width:40px; height:40px; min-width:40px;/);
   assert.match(html, /id="btn-adicionar-parte"[^>]*min-height:44px/);
   assert.match(html, /id="metro-fab-btn"[^>]*width:44px;height:44px;min-width:44px/);
   assert.match(html, /<button type="button" class="btn-save-vitro" id="btn-save-vitro" onclick="saveSong\(\)">/);
