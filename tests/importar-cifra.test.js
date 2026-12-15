@@ -1,0 +1,87 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+
+function carregarParser() {
+  const inicio = html.indexOf('let cifraMetadados =');
+  const fim = html.indexOf('\nfunction aplicarCifra()', inicio);
+  assert.ok(inicio > 0 && fim > inicio, 'parser de importação encontrado');
+  const ctx = {};
+  vm.createContext(ctx);
+  const norm = html.slice(html.indexOf('function normStr'), html.indexOf('function ehAcorde'));
+  vm.runInContext(norm + '\n' + html.slice(inicio, fim) +
+    '\nthis.parsearCifra = parsearCifra; this.meta = () => cifraMetadados;', ctx);
+  return ctx;
+}
+
+test('PDF Cifra Club: tab não apaga a primeira parte e lista final não gruda', () => {
+  const { parsearCifra, meta } = carregarParser();
+  const secoes = parsearCifra([
+    'Tempo Perdido', 'Legião Urbana', 'Composição de: Alguém',
+    'Tom : Em', 'Afinação: E A D G B E', '[Ritmo Padrão] 93 bpm',
+    '[Intro] C7M Am7 Bm7 Em', 'C Am7 Bm7 Em',
+    '[Tab - Intro]', 'C7M', 'E|---0---|', 'B|---1---|',
+    '[Primeira Parte]', '[Tab - Estrofes]', 'C Am7', 'E|---0---|', 'B|---1---|',
+    'C          Am7', 'linha de letra qualquer', 'Bm        Em', 'outra linha qualquer',
+    '[Segunda Parte]', 'C Am7 Bm', 'linha qualquer', 'Em C Am7',
+    '[Terceira Parte]', 'C Am7 Bm', 'linha qualquer', 'Em C Am7 Bm Em',
+    'Am7 Bm Bm7 C C7M D5 E5 Em',
+  ].join('\n'));
+  assert.equal(secoes.map(s => s.titulo).join('|'), 'INTRODUÇÃO|VERSO|VERSO 2|VERSO 3');
+  assert.match(secoes[1].conteudo, /C {2}Am7/);
+  assert.match(secoes[1].conteudo, /Bm {2}Em/);
+  assert.doesNotMatch(secoes[3].conteudo, /D5/);
+  assert.equal(meta().titulo, 'Tempo Perdido');
+  assert.equal(meta().artista, 'Legião Urbana');
+  assert.equal(meta().tom, 'Em');
+  assert.equal(meta().bpm, 93);
+});
+
+test('colado: título/artista colados, zero-width, repetições e acordes complexos', () => {
+  const { parsearCifra, meta } = carregarParser();
+  const zw = '​';
+  const secoes = parsearCifra([
+    'Coração ValenteAnderson Freire', 'Tom: C#m', '',
+    '[Intro] C#m7(9) F#m/C#', '        B/D# B/A E/G# Am/E',
+    '[Tab - Intro]', 'E|---0---|', 'B|---2---|',
+    '[Primeira Parte]', 'C#m7(9)          F#m7(11)', 'linha qualquer aqui',
+    '( C#m F#m/C# )',
+    '[Pré-Refrão]', 'A B C#m', 'linha qualquer',
+    '[Refrão]', 'E B/D# C#m A', 'linha qualquer',
+    '[Segunda Parte]', 'C#m F#m', 'linha qualquer',
+    '[Refrão]', 'E B/D# C#m A', 'linha qualquer',
+    '[Solo] C#m F#m (stop)', '[Tab - Solo]', 'E|---4---|', 'B|---5---|',
+    'palavra', '( C#m', '  F#m/C# B )',
+    '[Refrão Final]', 'E B C#m A',
+  ].join('\n').split('').join(zw).replaceAll(zw + '\n', '\n'));
+  assert.equal(secoes.map(s => s.titulo).join('|'),
+    'INTRODUÇÃO|VERSO|PRÉ-REFRÃO|REFRÃO|VERSO 2|REFRÃO|SOLO|REFRÃO FINAL');
+  assert.match(secoes[0].conteudo, /C#m7\(9\)/);
+  assert.match(secoes[0].conteudo, /Am\/E/);
+  assert.match(secoes[1].conteudo, /F#m7\(11\)/);
+  assert.match(secoes[1].conteudo, /C#m {2}F#m\/C#/);
+  assert.match(secoes[6].conteudo, /F#m\/C# {2}B/);
+  assert.equal(meta().titulo, 'Coração Valente');
+  assert.equal(meta().artista, 'Anderson Freire');
+  assert.equal(meta().tom, 'C#m');
+});
+
+test('importador promete só formatos que lê e prévia tem título/artista editáveis', () => {
+  assert.match(html, /TXT · PDF · DOCX/);
+  assert.doesNotMatch(html, /accept="[^"]*\.doc,/);
+  assert.match(html, /id="cifra-titulo-input"/);
+  assert.match(html, /id="cifra-artista-input"/);
+  assert.doesNotMatch(html, /SECAO_MAP/);
+});
+
+test('solo no fim vira SOLO FINAL e ponte é identificada', () => {
+  const { parsearCifra } = carregarParser();
+  const secoes = parsearCifra('[Ponte]\nAm G\nlinha qualquer\n[Solo]\nC G Am\n[Tab - Solo]\nE|---0---|');
+  assert.equal(secoes.map(s => s.titulo).join('|'), 'PONTE|SOLO FINAL');
+});
