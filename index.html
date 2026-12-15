@@ -1917,6 +1917,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         const musicas = dados.musicas.map(m => ({
           pos: Number(m.pos) || 0,
           nome: String(m.nome || '').slice(0, 160),
+          artista: String(m.artista || '').slice(0, 160),
           bpm: Math.max(0, Math.min(400, Number(m.bpm) || 0)),
           tags: String(m.tags || '').slice(0, 300)
         }));
@@ -6540,8 +6541,9 @@ body.theme-light #sala-painel button.sp-acao{background:rgba(0,0,0,.04);color:#1
 }
 .modal-addmusica-item:hover { background: rgba(255,255,255,0.04); }
 .modal-addmusica-item.added { opacity: 0.35; pointer-events: none; }
-.modal-addmusica-item span { font-size: 12px; font-weight: 700; color: #fff; }
-.modal-addmusica-item small { font-size: 10px; color: rgba(255,255,255,0.3); }
+.modal-addmusica-item > div { min-width: 0; }
+.modal-addmusica-item span { display: block; font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.modal-addmusica-item small { display: block; font-size: 10px; color: rgba(255,255,255,0.3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .modal-addmusica-plus {
   background: rgba(10,158,110,0.15); border: 1px solid rgba(10,158,110,0.3);
   color: var(--accent-primary); padding: 5px 12px; border-radius: 20px;
@@ -18290,7 +18292,7 @@ async function compartilharSetlist() {
       ? new Date(ev.data + 'T12:00:00').toLocaleDateString(locale, {day:'2-digit',month:'long',year:'numeric'})
       : '';
     var linhas = lista.map(function(s, i) {
-      return (i + 1) + '. ' + s.name + (s.bpm ? ' — ' + s.bpm + ' BPM' : '');
+      return (i + 1) + '. ' + s.name + (s.artista ? ' — ' + s.artista : '') + (s.bpm ? ' — ' + s.bpm + ' BPM' : '');
     });
     var textoShare = _i18n('setlistTitle') + ': ' + ev.nome
       + (dataStr ? '\n ' + dataStr : '')
@@ -18305,7 +18307,7 @@ async function compartilharSetlist() {
         var dados = {
           uid: _getUid(), nome: ev.nome, data: ev.data || '', criadoEm: Date.now(),
           musicas: lista.map(function(s, i) {
-            return { pos: i+1, nome: s.name, bpm: s.bpm || 0, tags: (s.tags||[]).join(', ') };
+            return { pos: i+1, nome: s.name, artista: s.artista || '', bpm: s.bpm || 0, tags: (s.tags||[]).join(', ') };
           })
         };
         var ok = await window._fb.criarSetlistPublico(slug, dados);
@@ -18342,7 +18344,9 @@ async function compartilharSetlist() {
       return '<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:9px;">'
         + '<span style="font-size:11px;font-weight:800;color:rgba(255,255,255,0.25);min-width:18px;text-align:center;">' + (i+1) + '</span>'
         + '<div style="flex:1;min-width:0;"><div style="font-size:13px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'
-        + (s.name||'').replace(/</g,'&lt;') + tags + '</div></div>'
+        + (s.name||'').replace(/</g,'&lt;') + tags + '</div>'
+        + (s.artista ? '<div style="font-size:11px;color:rgba(255,255,255,0.45);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(String(s.artista)) + '</div>' : '')
+        + '</div>'
         + '<span style="font-size:11px;font-weight:700;color:rgba(255,62,62,0.7);white-space:nowrap;">' + (s.bpm||'—') + ' BPM</span>'
         + '</div>';
     }).join('');
@@ -18573,7 +18577,8 @@ async function _verificarSetlistPublico() {
     return '<div style="display:flex;align-items:center;gap:12px;padding:12px 14px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);border-radius:10px;">'
       + '<span style="font-size:12px;font-weight:800;color:rgba(255,255,255,0.25);min-width:22px;text-align:center;">' + (Number(m.pos) || '') + '</span>'
       + '<div style="flex:1;min-width:0;">'
-      +   '<div style="font-size:15px;font-weight:800;color:#fff;">' + escapeHtml(String(m.nome || '')) + '</div>'
+      +   '<div style="font-size:15px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(String(m.nome || '')) + '</div>'
+      +   (m.artista ? '<div style="font-size:12px;color:rgba(255,255,255,0.45);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(String(m.artista)) + '</div>' : '')
       +   tags
       + '</div>'
       + '<span style="font-size:12px;font-weight:700;color:rgba(255,62,62,0.65);white-space:nowrap;">' + (Number(m.bpm) || '—') + ' BPM</span>'
@@ -18606,6 +18611,7 @@ function exportarSetlistPDF() {
       + '<td style="padding:10px 14px;font-size:13px;font-weight:700;color:#111;border-bottom:1px solid #e8e8e8;width:28px;text-align:center;color:#888;">' + (i + 1) + '</td>'
       + '<td style="padding:10px 14px;font-size:14px;font-weight:700;color:#111;border-bottom:1px solid #e8e8e8;">'
       +   s.name
+      +   (s.artista ? '<br><span style="font-size:11px;font-weight:600;color:#777;">' + escapeHtml(String(s.artista)) + '</span>' : '')
       +   (tags ? '<br><span style="font-size:10px;font-weight:600;color:#0A9E6E;">' + tags + '</span>' : '')
       + '</td>'
       + '<td style="padding:10px 14px;font-size:13px;color:#555;border-bottom:1px solid #e8e8e8;text-align:center;white-space:nowrap;">' + (s.bpm || '—') + ' BPM</td>'
@@ -20393,6 +20399,7 @@ function renderEventoDetalhe() {
       + '</div>'
       + '<div class="album-info">'
       +   '<div class="album-name" title="' + (s.name||'').replace(/"/g,'&quot;') + '">' + (s.name||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + '</div>'
+      +   (s.artista ? '<div class="album-meta" style="color:rgba(255,255,255,0.6);font-weight:600;">' + escapeHtml(String(s.artista)) + '</div>' : '')
       +   '<div class="album-meta">' + (partes > 0 ? partes + ' parte' + (partes !== 1 ? 's' : '') : 'sem partes') + ' · ' + bpm + ' BPM</div>'
       + '</div>'
       + '</div>';
@@ -20645,7 +20652,7 @@ function _renderAddMusica(termo) {
       : filtradas.map(s => {
           const added = (ev.musicIds || []).includes(s.id);
           return `<div class="modal-addmusica-item ${added ? 'added' : ''}" onclick="adicionarAoEvento(${s.id})">
-          <div><span>${s.name}</span><br><small>${s.bpm} BPM</small></div>
+          <div><span>${s.name}</span><small>${s.artista ? escapeHtml(String(s.artista)) + ' · ' : ''}${s.bpm} BPM</small></div>
           ${added ? '<small style="color:rgba(255,255,255,0.25)">' + _i18n('alreadyAdded') + '</small>' : '<button class="modal-addmusica-plus">+</button>'}
         </div>`;
         }).join('');
