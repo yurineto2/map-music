@@ -76,8 +76,8 @@ test('admin: busca Nome/ID/instrumento sem e-mail, ordenação e paginação', (
 
 test('admin: comunicado com público, anti-duplo e resultado real sem perder texto', () => {
   assert.match(html, /id="adm-msg-publico"/);
-  assert.match(html, /value="pendentes">Usuários pendentes/);
-  assert.match(html, /value="todos">Todos, exceto banidos/);
+  assert.match(html, /valor: 'pendentes', rotulo: 'Usuários pendentes'/);
+  assert.match(html, /valor: 'todos', rotulo: 'Todos, exceto banidos'/);
   const fn = html.slice(html.indexOf('async function admEnviarMsgInline()'), html.indexOf('async function adminMostrarAba'));
   assert.match(fn, /if \(_admEnviandoComunicado\) return;/);
   assert.match(fn, /if \(ok\) enviados\+\+; else erros\+\+;/);

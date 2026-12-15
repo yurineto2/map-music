@@ -185,7 +185,7 @@ test('capotraste: casas transpoem formas mantendo o tom que soa', () => {
   assert.equal(ctx2.meta().tom, 'G');
   assert.match(html, /id="cifra-capo-select"/);
   assert.match(html, /Sem capo/);
-  assert.match(html, /Casa 12/);
+  assert.match(html, /'Casa ' \+ \(i \+ 1\)/);
 });
 
 test('linhas de progressão: não empilha acorde embaixo do outro', () => {
@@ -232,4 +232,111 @@ test('inversão indicada no título de qualquer seção e conta na dedupe', () =
   assert.equal(secoes.map(s => s.titulo).join('|'),
     'REFRÃO|REFRÃO COM INVERSÃO|VERSO|PONTE COM INVERSÃO|SOLO FINAL COM INVERSÃO');
   assert.match(secoes[1].conteudo, /B\/D#/);
+});
+
+test('sem marcadores: letra repetida denuncia refrão e ciclo quebra na volta', () => {
+  const { parsearCifra } = carregarParser();
+  const refrao = [
+    'D          F#7', 'frase cantada numero um aqui',
+    'Bm7        A', 'frase cantada numero dois aqui',
+    'F#m7       D', 'frase cantada numero tres aqui',
+    'D          F#7', 'frase cantada numero um aqui',
+    'Bm7        A', 'frase cantada numero dois aqui',
+    'F#m7       D', 'frase cantada numero tres aqui',
+  ];
+  const secoes = parsearCifra([
+    'Musica Teste', 'Cantor Teste', 'Tom: B', '',
+    'B F# Bm A', '',
+    'B          F#', 'verso com palavras diferentes aqui',
+    'Bm         A', 'outra linha do verso cantado', '',
+    ...refrao, '',
+    'B          F#', 'segundo verso com outras palavras',
+    'Bm         E', 'linha seguinte do segundo verso', '',
+    ...refrao,
+  ].join('\n'));
+  assert.equal(secoes.map(s => s.titulo).join('|'),
+    'INTRODUÇÃO|VERSO|REFRÃO|VERSO 2');
+  // Ciclo de 6: linha por volta da progressão, sem atravessar o recomeço.
+  assert.equal(secoes[2].conteudo,
+    'D  F#7  Bm7  A  F#m7  D\nD  F#7  Bm7  A  F#m7  D');
+  // Letra só assina internamente: nunca aparece no resultado.
+  assert.doesNotMatch(JSON.stringify(secoes), /frase cantada|verso com palavras/);
+});
+
+test('interlúdio solinho, ponte sem marcador e solo juntinho perguntam', () => {
+  const { parsearCifra } = carregarParser();
+  const secoes = parsearCifra([
+    '[Verso]', 'B F#', 'linha do verso cantado aqui',
+    '[Refrão]', 'D A Bm G', 'frase do refrao repetida aqui',
+    'outra frase do refrao aqui',
+    '[Interlúdio]', '( B F# Bm A )', '',
+    'E          B', 'trecho novo depois do solinho',
+    'F#         B', 'segunda linha desse trecho novo', '',
+    '[Refrão]', 'D A Bm G', 'frase do refrao repetida aqui',
+    'outra frase do refrao aqui', '',
+    'B F# Bm A E B F# B',
+  ].join('\n'));
+  assert.equal(secoes.map(s => s.titulo).join('|'),
+    'VERSO|REFRÃO|INTERLÚDIO|PONTE|SOLO FINAL');
+  assert.equal(secoes[2].pergunta.texto, 'Esse interlúdio é o solinho?');
+  assert.equal(secoes[2].pergunta.aceitarTitulo, 'SOLO');
+  assert.equal(secoes[3].pergunta.texto, 'Isso aqui é a ponte?');
+  assert.equal(secoes[4].pergunta.texto, 'Isso aqui é solo?');
+  assert.ok(secoes[4].pergunta.opcoes.includes('PONTE'));
+});
+
+test('colar preserva original: wrap desligado e normalização sem juntar', () => {
+  assert.match(html, /id="cifra-input"[^>]*wrap="off"|wrap="off"[^>]*id="cifra-input"/);
+  assert.match(html, /\.cifra-textarea \{[^}]*white-space: pre; overflow: auto;/s);
+  // Normalização acessível pelo mesmo trecho do parser.
+  const inicio = html.indexOf('let cifraMetadados =');
+  const fim = html.indexOf('\nfunction aplicarCifra()', inicio);
+  const vm2 = require('node:vm');
+  const ctx2 = {};
+  vm2.createContext(ctx2);
+  const norm = html.slice(html.indexOf('function normStr'), html.indexOf('function ehAcorde'));
+  vm2.runInContext(norm + '\n' + html.slice(inicio, fim) +
+    '\nthis.normalizar = _cifraNormalizarColado; this.parsear = parsearCifra;', ctx2);
+  const zw = '​';
+  const colado = '[Intro]\tB' + zw + '   F#\r\n\r\n[Verso]\nB         F#\nlinha qualquer cantada';
+  const normalizado = ctx2.normalizar(colado);
+  assert.match(normalizado, /\[Intro\] B {3}F#/);
+  assert.match(normalizado, /\n\n\[Verso\]\nB {9}F#/);
+  assert.doesNotMatch(normalizado, /​/);
+  const secoes = ctx2.parsear(colado);
+  assert.equal(secoes.map(s => s.titulo).join('|'), 'INTRODUÇÃO|VERSO');
+});
+
+test('prévia pergunta sem travar e capo preserva a dúvida', () => {
+  assert.match(html, /responder é opcional/);
+  assert.match(html, /_cifraPerguntaAceitar/);
+  assert.match(html, /_cifraPerguntaCorrigir/);
+  assert.match(html, /Não, é…/);
+  const inicio = html.indexOf('let cifraMetadados =');
+  const fim = html.indexOf('\nfunction aplicarCifra()', inicio);
+  const ctx = {};
+  require('node:vm').createContext(ctx);
+  const norm = html.slice(html.indexOf('function normStr'), html.indexOf('function ehAcorde'));
+  require('node:vm').runInContext(norm + '\n' + html.slice(inicio, fim) +
+    '\nthis.aplicarCapo = _cifraAplicarCapo;', ctx);
+  const base = [{ titulo: 'SOLO', conteudo: 'F  C', pergunta: { texto: 'Isso aqui é solo?', sugestao: 'SOLO' } }];
+  const transposta = ctx.aplicarCapo(base, 2, 0);
+  assert.equal(transposta[0].conteudo, 'G  D');
+  assert.equal(transposta[0].pergunta.texto, 'Isso aqui é solo?');
+});
+
+test('seletores são painéis do app, sem menu/data/hora do navegador', () => {
+  assert.doesNotMatch(html, /<select[\s>]/);
+  assert.doesNotMatch(html, /type="date"|type="time"|<datalist/);
+  assert.doesNotMatch(html, /(?:window\.)?confirm\(|window\.prompt\(/);
+  assert.match(html, /id="mm-picker-overlay"/);
+  assert.match(html, /mmAbrirSeletor\('cifra-capo-select'\)/);
+  assert.match(html, /mmAbrirSeletor\('adm-filtro'\)/);
+  assert.match(html, /mmAbrirSeletor\('adm-ordenar'\)/);
+  assert.match(html, /mmAbrirSeletor\('adm-msg-publico'\)/);
+  assert.match(html, /mmAbrirSeletor\('evento-data-input'\)/);
+  assert.match(html, /mmAbrirSeletor\('cal-inp-data'\)/);
+  assert.match(html, /mmAbrirSeletor\('cal-inp-hora'\)/);
+  assert.match(html, /class="mm-picker-close"[^>]*aria-label="Fechar"/);
+  assert.match(html, /\.mm-picker-opcao \{[^}]*min-height: 54px/s);
 });
