@@ -15084,17 +15084,22 @@ function _ativarModoShow() {
   // ou swipe/setas no título).
   var _showTelaAtual = !!window._showFonteTelaAtual || currentSongIndex < 0 || !songs[currentSongIndex];
   if (_showTelaAtual) window._showFonteTelaAtual = true;
-  // Restaura evento anterior se o usuário re-entrar no show sem ter escolhido um novo evento
-  if (!_showTelaAtual && window._lastShowEventoId != null && showSetlist == null) {
-    var _ev = eventos.find(function(e) { return e.id === window._lastShowEventoId; });
-    if (_ev && _ev.musicIds && _ev.musicIds.length > 0) {
+  // Restaura o evento ao re-entrar no show SOMENTE se a música aberta
+  // veio desse evento. Música aberta pela biblioteca passa a biblioteca
+  // toda — evento antigo nunca sequestra o show dela.
+  if (!_showTelaAtual && window._lastShowEventoId != null && showSetlist == null &&
+      window._showFonteEventoId != null &&
+      Number(window._showFonteEventoId) === Number(window._lastShowEventoId)) {
+    var _ev = eventos.find(function(e) { return Number(e.id) === Number(window._lastShowEventoId); });
+    var _cur = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
+    if (_ev && _ev.musicIds && _ev.musicIds.length > 0 && _cur &&
+        _ev.musicIds.map(Number).includes(_cur.id)) {
       var _ids = _ev.musicIds.map(Number).filter(function(id) { return songs.find(function(s) { return s.id === id; }); });
       if (_ids.length > 0) {
         showSetlist = _ids;
         showSetlistEventoId = _ev.id;
         showSetlistEventoNome = _ev.nome;
-        var _cur = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
-        showSetlistPos = (_cur && _ids.includes(_cur.id)) ? _ids.indexOf(_cur.id) : 0;
+        showSetlistPos = _ids.indexOf(_cur.id);
       }
     }
   }
@@ -15242,7 +15247,7 @@ function _atualizarProximaShow(nome, bpmProx) {
 // Título + artista + BPM salvo no topo da cifra, para qualquer música
 // aberta (biblioteca, evento, show, visitante). Sem música, cabeçalho
 // some; sem BPM salvo/importado, nada é inventado ao lado do cantor.
-function _atualizarCabecalhoCifra(nome, artista, bpmSalvo, capoSalvo) {
+function _atualizarCabecalhoCifra(nome, artista, bpmSalvo, capoSalvo, tomSalvo) {
   var cab = document.getElementById('cifra-cabecalho');
   if (!cab) return;
   nome = (nome || '').trim(); artista = (artista || '').trim();
@@ -15258,12 +15263,14 @@ function _atualizarCabecalhoCifra(nome, artista, bpmSalvo, capoSalvo) {
   var capoNum = Math.max(0, Math.min(12, Math.round(Number(capoSalvo) || 0)));
   if (b) {
     var _extras = [];
+    var _tom = String(tomSalvo || '').trim();
+    if (_tom) _extras.push('Tom ' + _tom);
     if (bpmNum) _extras.push(bpmNum + ' BPM');
     if (capoNum) _extras.push('Capo ' + capoNum);
     b.textContent = _extras.length ? (artista ? '· ' : '') + _extras.join(' · ') : '';
     b.style.display = _extras.length ? '' : 'none';
   }
-  if (sub) sub.style.display = (artista || bpmNum || capoNum) ? 'flex' : 'none';
+  if (sub) sub.style.display = (artista || bpmNum || capoNum || String(tomSalvo || '').trim()) ? 'flex' : 'none';
   // Setas do título (modo editar): desligadas nas pontas, sem música
   // salva aberta, para visitante e no show (CSS também esconde lá).
   var _listaNav = (typeof _getShowSongs === 'function') ? _getShowSongs() : [];
@@ -15283,7 +15290,7 @@ function atualizarIndicador() {
   const currentSong = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
   if (!isViewer) {
     var _impMeta = (!currentSong && window._cifraImportadaMetadados) ? window._cifraImportadaMetadados : null;
-    _atualizarCabecalhoCifra(currentSong ? currentSong.name : (_impMeta ? _impMeta.titulo : ''), currentSong ? currentSong.artista : (_impMeta ? _impMeta.artista : ''), currentSong ? currentSong.bpm : (_impMeta ? _impMeta.bpm : null), currentSong ? currentSong.capo : (_impMeta ? _impMeta.capotraste : 0));
+    _atualizarCabecalhoCifra(currentSong ? currentSong.name : (_impMeta ? _impMeta.titulo : ''), currentSong ? currentSong.artista : (_impMeta ? _impMeta.artista : ''), currentSong ? currentSong.bpm : (_impMeta ? _impMeta.bpm : null), currentSong ? currentSong.capo : (_impMeta ? _impMeta.capotraste : 0), currentSong ? (currentSong.tom || currentSong.tonalidade) : (_impMeta ? _impMeta.tom : ''));
   }
   const posLista = currentSong ? lista.findIndex(s => s.id === currentSong.id) : -1;
 
@@ -15341,28 +15348,23 @@ function ativarShowEvento(eventoId, startSongId) {
   }
 
   window._showFonteTelaAtual = false; // evento acionado/escolhido
+  window._showFonteEventoId = ev.id; // fonte amarrada: show só do evento
   window._cifraImportadaMetadados = null;
   showSetlist = idsValidos;
   showSetlistEventoId   = ev.id;
   showSetlistEventoNome = ev.nome;
-  window._lastShowEventoId = null; // novo evento ativo — descarta restauração automática
+  window._lastShowEventoId = ev.id;
 
   // Se veio uma música específica, começa por ela; senão começa pela primeira
   const startId = startSongN && idsValidos.includes(startSongN) ? startSongN : idsValidos[0];
   showSetlistPos = idsValidos.indexOf(startId);
 
-  const musicaInicial = songs.find(s => s.id === startId);
-  if (musicaInicial) {
-    currentSongIndex = songs.findIndex(s => s.id === startId);
-    bpm = musicaInicial.bpm || 120;
-    document.getElementById('bpm-display').innerText = bpm;
-    const grid = document.getElementById('notes-grid');
-    grid.innerHTML = '';
-    (musicaInicial.parts || []).forEach(p => addPart(p.title || '', p.content || ''));
-    grid.dataset.lastParts = JSON.stringify(musicaInicial.parts || []);
-    window.scrollTo(0, 0);
-    atualizarBtnSalvar();
-  }
+  // Mesmo caminho da biblioteca: seções + nome/artista/tom/BPM/capo no
+  // cabeçalho e indicador do show (posição/próxima) na hora, sem esperar
+  // o modo show ligar.
+  loadSong(startId);
+  atualizarIndicador();
+  window.scrollTo(0, 0);
 
   // Memoriza o evento de origem para restaurar a pasta ao encerrar o show.
   window._showReturnToEventoLibrary = { eventoId: ev.id };
@@ -15418,7 +15420,12 @@ function navegarSetlist(dir, opcoes) {
   // Acha posição atual na lista ativa
   const currentSong = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
   let posAtual = currentSong ? lista.findIndex(s => s.id === currentSong.id) : -1;
-  if (posAtual === -1) posAtual = dir > 0 ? -1 : 0;
+  if (posAtual === -1) {
+    // Show do evento só anda nas músicas do evento; fora da lista ativa
+    // não pula para outra fonte. Editar (swipe no título) escolhe a ponta.
+    if (!(opcoes && opcoes.editar)) { flashSwipe(dir < 0 ? 'INICIO' : 'FIM'); return; }
+    posAtual = dir > 0 ? -1 : 0;
+  }
 
   const novaPosLista = posAtual + dir;
   if (novaPosLista < 0 || novaPosLista >= lista.length) {
@@ -15903,6 +15910,7 @@ function resetSection() {
       // música anterior nem metadados da importada ressuscitando ele.
       window._cifraImportadaMetadados = null;
       window._showFonteTelaAtual = true;
+      window._showFonteEventoId = null;
       window._lastShowEventoId = null;
       if (typeof limparShowEvento === 'function') limparShowEvento();
       _atualizarCabecalhoCifra('', '');
@@ -17687,6 +17695,20 @@ function loadSong(id) {
   updateStorage();
   window._showFonteTelaAtual = false; // música acionada/escolhida na biblioteca
   window._cifraImportadaMetadados = null;
+  // Música fora da lista do evento ativo: fonte volta a ser biblioteca
+  // toda, sem evento antigo sequestrando o próximo show.
+  if (showSetlist && showSetlist.length && !showSetlist.map(Number).includes(id)) {
+    limparShowEvento();
+    window._showFonteEventoId = null;
+    window._lastShowEventoId = null;
+  } else if (!showSetlist && window._showFonteEventoId != null) {
+    var _evFonteLoad = (typeof eventos !== 'undefined')
+      ? eventos.find(function(e) { return Number(e.id) === Number(window._showFonteEventoId); }) : null;
+    if (!_evFonteLoad || !(_evFonteLoad.musicIds || []).map(Number).includes(id)) {
+      window._showFonteEventoId = null;
+      window._lastShowEventoId = null;
+    }
+  }
   currentSongIndex = idx;
   atualizarLetreiroDrumCam();
   const s = songs[idx];
@@ -17719,6 +17741,8 @@ function deleteSong(id, e) {
         currentSongIndex = -1;
         window._cifraImportadaMetadados = null;
         window._showFonteTelaAtual = true;
+        window._showFonteEventoId = null;
+        window._lastShowEventoId = null;
         document.getElementById('notes-grid').innerHTML = '';
         _atualizarCabecalhoCifra('', '');
         if (typeof atualizarBtnSalvar === 'function') atualizarBtnSalvar();
@@ -19653,8 +19677,12 @@ function loadSongBiblioteca(id) {
       showSetlistEventoId = _evFonte.id;
       showSetlistEventoNome = _evFonte.nome;
       showSetlistPos = _idsFonte.indexOf(Number(id));
+      window._showFonteEventoId = _evFonte.id;
+      window._lastShowEventoId = _evFonte.id;
     } else {
       limparShowEvento();
+      window._showFonteEventoId = null;
+      window._lastShowEventoId = null;
     }
     loadSong(id);
     fecharBiblioteca();
@@ -23424,6 +23452,7 @@ function aplicarCifra() {
   // Carregar nas seções faz desta cifra a sessão atual: o Modo Show
   // roda ela, não o álbum da biblioteca nem evento antigo.
   window._showFonteTelaAtual = true;
+  window._showFonteEventoId = null;
   window._lastShowEventoId = null;
   if (typeof limparShowEvento === 'function') limparShowEvento();
   delete document.getElementById('notes-grid').dataset.lastParts;
