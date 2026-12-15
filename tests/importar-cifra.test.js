@@ -149,3 +149,17 @@ test('refrão: idêntico uma vez; 1-2 notas diferentes vira outro na ordem', () 
   assert.match(secoes[3].conteudo, /F#m/);
   assert.match(secoes[4].conteudo, /A {2}B/);
 });
+
+test('deduplicação vale todas seções; nota diferente separa na ordem', () => {
+  const { parsearCifra } = carregarParser();
+  const secoes = parsearCifra([
+    '[Intro] C Am7', '[Primeira Parte]', 'C Am7 Bm Em',
+    '[Segunda Parte]', 'C Am7', 'Bm Em',
+    '[Ponte]', 'F G Am', '[Ponte]', 'F G Am Em',
+    '[Instrumental]', 'C Am7', '[Instrumental]', 'C Am7',
+    '[Solo]', 'Am G F', '[Final]', 'C Am7 Bm Em',
+    '[Terceira Parte]', 'C Am7 Bm Em',
+  ].join('\n'));
+  assert.equal(secoes.map(s => s.titulo).join('|'),
+    'INTRODUÇÃO|VERSO|PONTE|PONTE|INSTRUMENTAL|SOLO|FINAL');
+});
