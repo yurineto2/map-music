@@ -6580,7 +6580,7 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
 
   /* Preview cifra */
   .preview-section { padding: 8px 10px; }
-  .cifra-textarea { font-size: 11px; min-height: 140px; }
+  .cifra-textarea { font-size: 12px; line-height: 1.85; min-height: 180px; max-height: 42dvh; padding: 12px 14px; }
 }
 
 /* SETLIST */
@@ -8454,16 +8454,20 @@ body.theme-light .chat-global-status[data-tipo="permissao"] { color: #9f1239; ba
 
 /* MODAL IMPORTAR CIFRA */
 .cifra-textarea {
-  width: 100%; min-height: 180px; max-height: 280px; box-sizing: border-box;
+  width: 100%; min-height: 220px; max-height: min(46dvh, 340px); box-sizing: border-box;
   background: var(--bg-tertiary); border: 1px solid var(--border-color);
   border-radius: 10px; color: #fff;
   font-family: ui-monospace, 'SF Mono', 'Monaco', Menlo, Consolas, monospace;
-  font-size: 12px; line-height: 1.6; padding: 12px; outline: none;
+  /* Respiro entre as linhas: cifra colada/do PDF se lê linha a linha,
+     sem tudo grudado; a fonte monoespaçada mantém o alinhamento. */
+  font-size: 13px; line-height: 1.9; letter-spacing: 0.2px;
+  padding: 14px 16px; outline: none;
   resize: vertical; transition: border-color 0.2s;
   /* Colar preserva o original: sem quebra visual de linha, espaços e
      alinhamento dos acordes sobre a letra ficam como vieram; linha
      longa rola para o lado em vez de juntar/desorganizar. */
   white-space: pre; overflow: auto; tab-size: 8;
+  -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y;
 }
 .cifra-textarea:focus { border-color: var(--accent-primary); }
 .cifra-textarea::placeholder { color: rgba(255,255,255,0.2); font-family: -apple-system, 'Inter', BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 11px; }
@@ -10879,7 +10883,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 
 <!-- MODAL IMPORTAR CIFRA -->
 <div class="modal-overlay" id="modal-cifra" ontouchend="if(event.target===this){event.preventDefault();_bloquearFantasma();fecharModalCifra();}" onclick="if(event.target===this)fecharModalCifra()">
-  <div class="modal-box" style="max-width:540px;">
+  <div class="modal-box" style="max-width:min(560px,94vw);max-height:92dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;">
     <h2>Importar Cifra</h2>
 
     <div id="cifra-step-1">
@@ -22309,10 +22313,12 @@ async function lerArquivoCifra(input) {
               if (/^(Afina[\u00E7c]|Tunin|Compos)/i.test(textoLinha)) { prevY = linha.y; continue; }
               if (/^[EADGB]( [EADGB]){4,}$/.test(textoLinha)) { prevY = linha.y; continue; }
 
-              // Gap Y > 25px = parágrafo novo → linha vazia
-              if (prevY !== null && (prevY - linha.y) > 25) {
+              // Gap Y > 20px = parágrafo novo → linha vazia
+              if (prevY !== null && (prevY - linha.y) > 20 && !textoTotal.endsWith('\n\n')) {
                 textoTotal += '\n';
               }
+              // Seção nova respira: linha em branco antes do marcador.
+              if (/^\[/.test(textoLinha) && textoTotal && !textoTotal.endsWith('\n\n')) textoTotal += '\n';
 
               if (/^\[/.test(textoLinha) || /^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|ritmo)\b/i.test(textoLinha)) {
                 textoTotal += textoLinha + '\n'; prevY = linha.y; continue;
@@ -22351,13 +22357,33 @@ async function lerArquivoCifra(input) {
               }
             }
             const linhasOrdenadas = linhasAgrupadas
-              .map(l => l.tokens.sort((a,b) => a.x - b.x).map(t => t.str).join(' ').trim())
-              .filter(l => l.length > 0);
+              .map(l => ({ y: l.y, texto: l.tokens.sort((a,b) => a.x - b.x).map(t => t.str).join(' ').trim() }))
+              .filter(l => l.texto.length > 0);
+
+            // Respiro do original: salto vertical bem maior que o
+            // espaçamento típico entre linhas é linha em branco no
+            // PDF (fim de bloco/seção) — sem isso o texto extraído
+            // chegava todo grudado, sem espaçamento nenhum.
+            const _gaps = [];
+            for (let gi = 1; gi < linhasOrdenadas.length; gi++) {
+              const g = linhasOrdenadas[gi - 1].y - linhasOrdenadas[gi].y;
+              if (g > 0) _gaps.push(g);
+            }
+            _gaps.sort((a, b) => a - b);
+            const _gapTipico = _gaps.length ? _gaps[Math.floor(_gaps.length / 2)] : 0;
+            const _gapParagrafo = _gapTipico ? Math.max(_gapTipico * 1.55, _gapTipico + 6) : Infinity;
 
             // Fallback: separa linhas mistas e filtra ruído de diagramas/afinação
             const NOTAS_AFINACAO = new Set(['E','A','D','G','B']);
             const linhasFinal = [];
-            for (const linha of linhasOrdenadas) {
+            let _prevYLinha = null;
+            for (const _itemLinha of linhasOrdenadas) {
+              const linha = _itemLinha.texto;
+              if (_prevYLinha !== null && (_prevYLinha - _itemLinha.y) > _gapParagrafo &&
+                  linhasFinal.length && linhasFinal[linhasFinal.length - 1] !== '') {
+                linhasFinal.push('');
+              }
+              _prevYLinha = _itemLinha.y;
               const tokens = linha.split(/\s+/).filter(Boolean);
               const ehAcordeTk = tk => typeof ehAcorde === 'function' ? ehAcorde(tk) : /^[A-G][#b]?(m(?:aj)?7?|min7?|sus[24]?|dim7?|aug|add\d{1,2}|M7?|\d+)?(\/[A-G][#b]?)?$/.test(tk);
 
@@ -22372,6 +22398,8 @@ async function lerArquivoCifra(input) {
               // "[Intro] C G" ou "Tom : Em" criava seção falsa e
               // apagava tom/título/BPM.
               if (/^\[/.test(linha) || /^(?:tom|tonalidade|key|capo|capotraste|bpm|andamento|ritmo|composi)/i.test(linha)) {
+                // Seção nova respira: linha em branco antes do marcador.
+                if (/^\[/.test(linha) && linhasFinal.length && linhasFinal[linhasFinal.length - 1] !== '') linhasFinal.push('');
                 linhasFinal.push(linha); continue;
               }
               const acordes = tokens.filter(ehAcordeTk);

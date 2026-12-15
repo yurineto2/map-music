@@ -340,3 +340,18 @@ test('seletores são painéis do app, sem menu/data/hora do navegador', () => {
   assert.match(html, /class="mm-picker-close"[^>]*aria-label="Fechar"/);
   assert.match(html, /\.mm-picker-opcao \{[^}]*min-height: 54px/s);
 });
+
+test('espaçamento importar: campo respira e PDF preserva linhas em branco', () => {
+  // Campo legível: respiro entre linhas, fonte mono (alinhamento),
+  // altura confortável com rolagem própria.
+  assert.match(html, /\.cifra-textarea \{[^}]*line-height: 1\.9;[^}]*padding: 14px 16px;/s);
+  assert.match(html, /\.cifra-textarea \{[^}]*font-family: ui-monospace[^}]*white-space: pre; overflow: auto;/s);
+  assert.match(html, /\.cifra-textarea \{[^}]*max-height: min\(46dvh, 340px\)/s);
+  // Painel não estoura tablet/celular.
+  assert.match(html, /id="modal-cifra"[\s\S]{0,300}max-width:min\(560px,94vw\);max-height:92dvh;overflow-y:auto;/);
+  // PDF genérico: salto vertical grande vira linha em branco e
+  // marcador de seção ganha respiro antes.
+  assert.match(html, /_gapParagrafo = _gapTipico \? Math\.max\(_gapTipico \* 1\.55, _gapTipico \+ 6\)/);
+  assert.match(html, /linhasFinal\.push\(''\)/);
+  assert.match(html, /Seção nova respira: linha em branco antes do marcador/);
+});
