@@ -1,17 +1,16 @@
 /* Map Music Pro — PWA service worker
  *
- * Estratégia de cache: network-first para navegação/HTML e para os arquivos
- * da própria PWA (manifest e ícones). O app publica correções com frequência,
- * então a versão nova sempre vem da rede quando há conexão; o cache é só
- * reserva offline e nunca prende o usuário numa versão antiga.
+ * Estratégia de cache: navegação/HTML sai do cache na hora (a abertura
+ * não pode esperar a rede nem mostrar o branco do sistema) e atualiza em
+ * segundo plano; se o HTML mudou, a página recarrega uma vez ainda no
+ * splash. Manifest e ícones seguem network-first.
  * Dados e APIs do Firebase não passam por aqui (só GET da mesma origem).
  */
-const CACHE_NAME = 'map-music-shell-v6';
+const CACHE_NAME = 'map-music-shell-v7';
 const RUNTIME_CACHE = 'map-music-runtime-v1';
-// Rede lenta (igreja/palco) não pode prender a abertura nem deixar a tela
-// de abertura do sistema esperando: passado o prazo curto, serve o shell
-// em cache (splash escuro pinta na hora) e atualiza em segundo plano.
-const NETWORK_TIMEOUT_MS = 1200;
+// Esperar a rede antes de pintar era a piscada branca restante: mesmo
+// com prazo curto, o sistema segurava a tela branca até o HTML chegar.
+// Com shell em cache, ele pinta imediatamente e a rede só atualiza atrás.
 const APP_SHELL = '/';
 const PWA_ASSETS = [
   '/',
@@ -61,47 +60,55 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(isCdnLib ? RUNTIME_CACHE : CACHE_NAME);
     const cacheKey = isNavigation ? APP_SHELL : request;
+    const cached = await cache.match(cacheKey);
+    const assinatura = (res) => res && (
+      res.headers.get('etag')
+      || ((res.headers.get('last-modified') || '') + '/' + (res.headers.get('content-length') || ''))
+    );
     const network = fetch(request, isNavigation ? { cache: 'no-store' } : undefined).then(async (fresh) => {
       if (fresh && (fresh.ok || fresh.type === 'opaque')) {
+        const antes = assinatura(cached);
+        const depois = assinatura(fresh);
         try { await cache.put(cacheKey, fresh.clone()); } catch (_) {}
+        // HTML novo já gravado: avisa a página para recarregar uma vez
+        // ainda no splash, sem prender ninguém na versão anterior.
+        if (isNavigation && cached && antes && depois && antes !== depois) {
+          const clientId = event.resultingClientId || event.clientId;
+          const client = clientId ? await self.clients.get(clientId) : null;
+          if (client) client.postMessage({ type: 'SHELL_ATUALIZADO' });
+        }
       }
       return fresh;
     });
+    if (isNavigation && cached) {
+      // Abertura instantânea do cache; rede atualiza em segundo plano.
+      event.waitUntil(network.catch(() => {}));
+      return cached;
+    }
     if (isCdnLib) {
       // Stale-while-revalidate: responde do cache e atualiza atrás.
-      const cachedLib = await cache.match(request);
-      if (cachedLib) {
+      if (cached) {
         event.waitUntil(network.catch(() => {}));
-        return cachedLib;
+        return cached;
       }
       return network;
     }
     try {
-      // Network-first com prazo: versão nova quando a rede responde;
-      // shell em cache quando a rede está lenta ou caiu.
-      return await Promise.race([
-        network,
-        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), NETWORK_TIMEOUT_MS))
-      ]);
+      return await network;
     } catch (_) {
-      const cached = await cache.match(cacheKey);
-      if (cached) {
-        // Atualiza o cache em segundo plano para a próxima abertura.
-        event.waitUntil(network.catch(() => {}));
-        return cached;
+      if (cached) return cached;
+      if (isNavigation) {
+        // Nem offline sem cache pode nascer branco.
+        return new Response(
+          '<!DOCTYPE html><html lang="pt-BR" style="background:#06060c;color:#fff">'
+          + '<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+          + '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;'
+          + 'background:#06060c;font-family:-apple-system,sans-serif;text-align:center;padding:32px">'
+          + '<p>Você está offline. Conecte-se à internet para abrir o Map Music Pro.</p></body></html>',
+          { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
       }
-      // Sem cache: espera a rede de verdade antes de desistir.
-      try {
-        return await network;
-      } catch (__) {
-        if (isNavigation) {
-          return new Response(
-            'Você está offline. Conecte-se à internet para abrir o Map Music Pro.',
-            { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }
-          );
-        }
-        throw __;
-      }
+      throw _;
     }
   })());
 });
