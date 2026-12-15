@@ -44,8 +44,8 @@ function contexto() {
       body: corpo,
       getElementById: id => (id === 'notes-grid' ? grid : { value: '' }),
     },
-    localStorage: { getItem: () => 'uid-teste' },
-    window: { _fb: { backupMusicas: (uid, songs) => { chamadas.backup = songs.map(s => s.id); return Promise.resolve(); } } },
+    window: {},
+    _fbBackupMusicas: () => { chamadas.backup = ctx.songs.map(s => s.id); },
     updateStorage: () => { chamadas.storage++; },
     salvarEventos: () => { chamadas.salvarEv++; },
     renderBiblioteca: f => { chamadas.render = f; },
@@ -82,7 +82,7 @@ test('excluir álbum: confirmação aparece (helpers reais) e confirmar exclui',
   assert.strictEqual(chamadas.salvarEv, 1, 'eventos gravados');
   assert.strictEqual(ctx.currentSongIndex, -1, 'carregada excluída limpa o índice');
   assert.strictEqual(chamadas.storage, 1, 'gravou no aparelho');
-  assert.deepStrictEqual(chamadas.backup, [1], 'backup sem a excluída');
+  assert.deepStrictEqual(chamadas.backup, [1], 'fila protegida sem a excluída');
   assert.strictEqual(chamadas.toast, 'songDeleted');
 
   // Cancelar/backdrop não quebra (ghost blocker real).
