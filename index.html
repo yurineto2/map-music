@@ -2810,6 +2810,11 @@ function _i18nAplicarInterface() {
   if (songSearch) songSearch.placeholder = _i18n((_tabEv && _tabEv.classList.contains('active')) ? 'eventSearch' : 'searchSong');
   var eventSearch = document.getElementById('evento-search');
   if (eventSearch) eventSearch.placeholder = _i18n('searchList');
+  var addMusicaSearch = document.getElementById('modal-addmusica-search');
+  if (addMusicaSearch) {
+    addMusicaSearch.placeholder = _i18n('searchSong');
+    addMusicaSearch.setAttribute('aria-label', _i18n('searchSong').replace(/\.\.\.$/, ''));
+  }
   var sortRecent = document.getElementById('sort-btn-criacao');
   if (sortRecent) sortRecent.childNodes[0].nodeValue = _i18n('recent') + ' ';
   var sortPlayed = document.getElementById('sort-btn-tocadas');
@@ -4987,6 +4992,12 @@ body.theme-light .modal-addmusica-item {
   color: #1A1A1E !important;
 }
 body.theme-light .modal-addmusica-item:hover { background: rgba(10,143,98,0.05) !important; border-color: rgba(10,143,98,0.2) !important; }
+body.theme-light .modal-addmusica-search input {
+  background: #F8F8F6 !important; border-color: rgba(0,0,0,0.1) !important; color: #1A1A1E !important;
+}
+body.theme-light .modal-addmusica-search input::placeholder { color: rgba(24,24,27,0.35) !important; }
+body.theme-light .modal-addmusica-search-clear { color: rgba(24,24,27,0.45) !important; }
+body.theme-light .modal-addmusica-empty { color: rgba(24,24,27,0.45) !important; }
 /* Modal sala */
 body.theme-light .modal-sala-box,
 body.theme-light [id="modal-sala"] .modal-box {
@@ -6507,6 +6518,21 @@ body.theme-light #sala-painel button.sp-acao{background:rgba(0,0,0,.04);color:#1
   padding: 0 20px 14px; border-bottom: 1px solid rgba(255,255,255,0.06);
   flex-shrink: 0;
 }
+.modal-addmusica-search { position: relative; padding: 12px 20px 4px; flex-shrink: 0; }
+.modal-addmusica-search input {
+  width: 100%; height: 44px; box-sizing: border-box; padding: 0 44px 0 16px;
+  background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 12px; color: #fff; font-size: 16px; font-family: inherit; outline: none;
+}
+.modal-addmusica-search input:focus { border-color: rgba(10,158,110,0.45); }
+.modal-addmusica-search input::placeholder { color: rgba(255,255,255,0.28); }
+.modal-addmusica-search-clear {
+  position: absolute; top: 12px; right: 20px; width: 44px; height: 44px;
+  background: none; border: none; color: rgba(255,255,255,0.45);
+  font-size: 20px; cursor: pointer; touch-action: manipulation;
+}
+.modal-addmusica-search-clear[hidden] { display: none; }
+.modal-addmusica-empty { padding: 20px; text-align: center; color: rgba(255,255,255,0.35); font-size: 12px; }
 .modal-addmusica-list { overflow-y: auto; flex: 1; padding: 10px 0; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 .modal-addmusica-item {
   display: flex; align-items: center; justify-content: space-between;
@@ -11417,6 +11443,12 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
     <div class="modal-addmusica-header">
       <span id="modal-addmusica-title" style="font-size:13px;font-weight:900;color:#fff;">Adicionar ao Evento</span>
       <button onclick="fecharAddMusica()" style="background:none;border:none;color:rgba(255,255,255,0.4);font-size:18px;cursor:pointer;">&times;</button>
+    </div>
+    <div class="modal-addmusica-search">
+      <input type="text" id="modal-addmusica-search" placeholder="Buscar música..." aria-label="Buscar música"
+        autocomplete="off" inputmode="search" enterkeyhint="search" oninput="_filtrarAddMusica(this.value)">
+      <button type="button" id="modal-addmusica-search-clear" class="modal-addmusica-search-clear"
+        onclick="_limparBuscaAddMusica()" aria-label="Limpar procura" hidden>&times;</button>
     </div>
     <div class="modal-addmusica-list" id="modal-addmusica-list"></div>
   </div>
@@ -20586,20 +20618,58 @@ function _initEventoDragDrop(grid) {
 }
 
 // ── ADICIONAR MÚSICA AO EVENTO ──
+// Só a lista de escolha: ordem alfabética visual (sem reordenar a
+// biblioteca nem as músicas salvas no evento) e procura pelo nome.
+function _addMusicaOrdenadas() {
+  return songs
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => {
+      const cmp = normStr(String(a.s.name || ''))
+        .localeCompare(normStr(String(b.s.name || '')), 'pt-BR', { numeric: true, sensitivity: 'base' });
+      return cmp || a.i - b.i;
+    })
+    .map(x => x.s);
+}
+
+function _renderAddMusica(termo) {
+  const ev = eventos.find(e => e.id === eventoAbertoId);
+  if (!ev) return;
+  const lista = document.getElementById('modal-addmusica-list');
+  const busca = normStr(String(termo || ''));
+  const filtradas = _addMusicaOrdenadas()
+    .filter(s => !busca || normStr(String(s.name || '')).includes(busca));
+  lista.innerHTML = songs.length === 0
+    ? `<div style="padding:20px;text-align:center;color:rgba(255,255,255,0.3);font-size:12px;">${_i18n('noSongs')}</div>`
+    : filtradas.length === 0
+      ? `<div class="modal-addmusica-empty">${_i18n('noResults')}</div>`
+      : filtradas.map(s => {
+          const added = (ev.musicIds || []).includes(s.id);
+          return `<div class="modal-addmusica-item ${added ? 'added' : ''}" onclick="adicionarAoEvento(${s.id})">
+          <div><span>${s.name}</span><br><small>${s.bpm} BPM</small></div>
+          ${added ? '<small style="color:rgba(255,255,255,0.25)">' + _i18n('alreadyAdded') + '</small>' : '<button class="modal-addmusica-plus">+</button>'}
+        </div>`;
+        }).join('');
+  const limpar = document.getElementById('modal-addmusica-search-clear');
+  if (limpar) limpar.hidden = !String(termo || '');
+}
+
+function _filtrarAddMusica(termo) {
+  _renderAddMusica(termo);
+}
+
+function _limparBuscaAddMusica() {
+  const busca = document.getElementById('modal-addmusica-search');
+  if (busca) { busca.value = ''; busca.focus(); }
+  _renderAddMusica('');
+}
+
 function abrirAddMusica() {
   _lockScroll();
   const ev = eventos.find(e => e.id === eventoAbertoId);
   if (!ev) return;
-  const lista = document.getElementById('modal-addmusica-list');
-  lista.innerHTML = songs.length === 0
-    ? `<div style="padding:20px;text-align:center;color:rgba(255,255,255,0.3);font-size:12px;">${_i18n('noSongs')}</div>`
-    : songs.map(s => {
-        const added = (ev.musicIds || []).includes(s.id);
-        return `<div class="modal-addmusica-item ${added ? 'added' : ''}" onclick="adicionarAoEvento(${s.id})">
-          <div><span>${s.name}</span><br><small>${s.bpm} BPM</small></div>
-          ${added ? '<small style="color:rgba(255,255,255,0.25)">' + _i18n('alreadyAdded') + '</small>' : '<button class="modal-addmusica-plus">+</button>'}
-        </div>`;
-      }).join('');
+  const busca = document.getElementById('modal-addmusica-search');
+  if (busca) busca.value = '';
+  _renderAddMusica('');
   document.getElementById('modal-addmusica').classList.add('show');
 }
 
