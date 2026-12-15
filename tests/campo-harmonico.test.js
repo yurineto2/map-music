@@ -282,5 +282,5 @@ test('fechar a abazinha restaura edição: seção, foco, cursor, harmônico e r
   assert.match(html, /window\._estadoEdicaoRestaurar\(estado\)/);
   assert.match(html, /window\.fecharMapaNota\(true\);mode='acordes'/);
   assert.match(html, /estado: \(typeof _estadoEdicaoCapturar === 'function' \? _estadoEdicaoCapturar\(\) : null\)/);
-  assert.match(html, /abrirMapaAcorde\(nome, seg\.estado\)/);
+  assert.match(html, /abrirMapaAcorde\(seg\.nome, seg\.estado\)/);
 });

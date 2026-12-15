@@ -16112,14 +16112,116 @@ function abrirMapaAcorde(nome, estado) {
     window.abrirMapaNota(nome, estado || _estadoEdicaoCapturar());
   }
 }
-function _acordeNoCursor(ta) {
-  if (!ta || ta.selectionStart == null) return null;
-  const val = ta.value || '';
-  let ini = ta.selectionStart, fim = ta.selectionStart;
+function _acordeNoIndice(val, indice) {
+  val = String(val || '');
+  if (indice == null || indice < 0 || indice > val.length) return null;
+  let ini = Math.min(indice, val.length), fim = ini;
   while (ini > 0 && !/[\s|]/.test(val[ini - 1])) ini--;
   while (fim < val.length && !/[\s|]/.test(val[fim])) fim++;
-  const token = val.substring(ini, fim).replace(/^[([{]+|[)\]}.,;:]+$/g, '');
+  if (ini === fim) return null;
+  // C-G / Am-F: vale o acorde sob o dedo, não a progressão inteira.
+  let bruto = val.substring(ini, fim);
+  const desloc = indice - ini;
+  const partes = bruto.split('-');
+  if (partes.length > 1) {
+    let acumulado = 0;
+    for (const parte of partes) {
+      if (desloc <= acumulado + parte.length) { bruto = parte; break; }
+      acumulado += parte.length + 1;
+    }
+  }
+  const token = bruto.replace(/^[([{]+|[)\]}.,;:]+$/g, '');
+  if (!token) return null;
+  if (typeof ehAcorde === 'function') return ehAcorde(token) ? token : null;
   return /^[A-G][#b]?/.test(token) ? token : null;
+}
+function _acordeNoCursor(ta) {
+  if (!ta || ta.selectionStart == null) return null;
+  return _acordeNoIndice(ta.value || '', ta.selectionStart);
+}
+// Acorde sob o DEDO (não sob o cursor de edição): a cifra é monoespaçada,
+// então linha/coluna do toque viram índice no texto, respeitando a quebra
+// de linha visual da textarea. Assim pressionar a nota abre o catálogo em
+// qualquer estado — sem precisar clicar para editar antes.
+function _acordeNaPosicao(ta, clientX, clientY) {
+  if (!ta || !ta.getBoundingClientRect) return null;
+  const rect = ta.getBoundingClientRect();
+  if (clientX < rect.left || clientX > rect.right ||
+      clientY < rect.top || clientY > rect.bottom) return null;
+  let estilo = {};
+  try {
+    if (typeof getComputedStyle === 'function') estilo = getComputedStyle(ta) || {};
+  } catch (e) { estilo = {}; }
+  const fontePx = parseFloat(estilo.fontSize) || 19;
+  let linhaPx = parseFloat(estilo.lineHeight);
+  if (!linhaPx || isNaN(linhaPx)) linhaPx = fontePx * 1.4;
+  else if (linhaPx < 4) linhaPx = fontePx * linhaPx; // line-height sem unidade
+  const num = (v) => { const n = parseFloat(v); return isNaN(n) ? 0 : n; };
+  const padE = num(estilo.paddingLeft), padD = num(estilo.paddingRight);
+  const padT = num(estilo.paddingTop);
+  const bordaE = num(estilo.borderLeftWidth), bordaD = num(estilo.borderRightWidth);
+  const bordaT = num(estilo.borderTopWidth);
+  // Largura real do caractere monoespaçado (canvas), com reserva 0.6em.
+  let charPx = fontePx * 0.6;
+  try {
+    const canvas = document.createElement('canvas');
+    const ctx2d = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+    if (ctx2d) {
+      ctx2d.font = (estilo.fontWeight || '700') + ' ' + fontePx + 'px ' +
+        (estilo.fontFamily || 'Monaco, monospace');
+      const medido = ctx2d.measureText('MMMMMMMMMM').width / 10;
+      if (medido > 0) charPx = medido;
+    }
+  } catch (e) {}
+  const larguraUtil = Math.max(charPx,
+    rect.width - padE - padD - bordaE - bordaD);
+  const charsPorLinha = Math.max(1, Math.floor((larguraUtil + 0.5) / charPx));
+  const val = ta.value || '';
+  // Linhas visuais: quebra lógica (\n) + quebra suave por largura,
+  // preferindo quebrar no espaço (como a textarea).
+  const segmentos = [];
+  let inicioLogico = 0;
+  const linhasLogicas = val.split('\n');
+  linhasLogicas.forEach((linha, i) => {
+    const fimLogico = inicioLogico + linha.length;
+    if (!linha.length) {
+      segmentos.push({ ini: inicioLogico, fim: inicioLogico });
+    } else {
+      let pos = inicioLogico;
+      while (pos < fimLogico) {
+        if (fimLogico - pos <= charsPorLinha) {
+          segmentos.push({ ini: pos, fim: fimLogico });
+          break;
+        }
+        const limite = pos + charsPorLinha;
+        let quebra = -1;
+        for (let j = limite; j > pos; j--) {
+          if (val[j] === ' ' || val[j] === '\t') { quebra = j; break; }
+        }
+        if (quebra > pos) {
+          segmentos.push({ ini: pos, fim: quebra });
+          pos = quebra + 1;
+          while (pos < fimLogico && val[pos] === ' ') pos++;
+        } else {
+          segmentos.push({ ini: pos, fim: limite });
+          pos = limite;
+        }
+      }
+    }
+    inicioLogico = fimLogico + (i < linhasLogicas.length - 1 ? 1 : 0);
+  });
+  const linhaIdx = Math.floor(
+    (clientY - rect.top - bordaT - padT + (ta.scrollTop || 0)) / linhaPx);
+  if (linhaIdx < 0 || linhaIdx >= segmentos.length) return null;
+  const seg = segmentos[linhaIdx];
+  const coluna = Math.floor(
+    (clientX - rect.left - bordaE - padE + (ta.scrollLeft || 0)) / charPx);
+  if (coluna < 0 || coluna > seg.fim - seg.ini) return null;
+  const indice = seg.ini + Math.min(coluna, seg.fim - seg.ini);
+  let nome = _acordeNoIndice(val, indice);
+  // Dedo na borda direita do acorde (célula do espaço seguinte): vale ele.
+  if (!nome && indice > seg.ini) nome = _acordeNoIndice(val, indice - 1);
+  return nome ? { nome: nome, indice: indice } : null;
 }
 // Toque curto na sugestão insere; segurar (~450ms) abre o mapa sem inserir.
 function _harmonicToqueInicio(acorde, e) {
@@ -16528,6 +16630,11 @@ document.addEventListener('pointerdown', function(e) {
     (ativo.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|range|file)$/.test(ativo.type || 'text'));
   if (!editavel) return;
   if (e.target.closest && (e.target.closest('#harmonic-popup') || e.target.closest('#mapa-nota-popup'))) return;
+  // Pressionar uma nota abre o catálogo e restaura esta edição ao fechar:
+  // não dar blur agora, senão o estado capturado já nasce sem edição.
+  if (e.target.closest && e.target.closest('#notes-grid .chord-area')) return;
+  if ((document.body.classList.contains('performance-mode') || isViewer) &&
+      e.target.closest && e.target.closest('#notes-grid .song-part')) return;
   var rotulo = e.target.closest ? e.target.closest('label') : null;
   if (rotulo && ((ativo.id && rotulo.htmlFor === ativo.id) || rotulo.contains(ativo))) return;
   ativo.blur();
@@ -16726,36 +16833,86 @@ function _partGestoFim(e, cancelar) {
   _partGestoLimpar();
 }
 document.addEventListener('pointerup', function(e) { _partGestoFim(e, false); }, true);
-// Segurar numa nota da cifra (sem mover) abre o mapa da guitarra dela.
-// Mover continua sendo rolagem/arrastar seção; no show, só rola ou mapa.
+// Segurar numa nota da cifra (sem mover) abre o mapa da guitarra dela,
+// em qualquer estado: aba principal sem editar, Modo Show e visitante.
+// A nota é a que está sob o DEDO, não a do cursor de edição — não precisa
+// clicar para editar antes. Mover continua sendo rolagem/swipe/arrastar
+// seção (segurar fora de uma nota); no show, só rola ou mapa.
 var _cifraSegurando = null;
 document.addEventListener('pointerdown', function(e) {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
   var ta = e.target && e.target.classList && e.target.classList.contains('chord-area') ? e.target : null;
-  if (!ta || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  var seg = _cifraSegurando = { ta: ta, id: e.pointerId, x: e.clientX, y: e.clientY, timer: null, estado: (typeof _estadoEdicaoCapturar === 'function' ? _estadoEdicaoCapturar() : null) };
+  if (!ta && e.target && e.target.closest &&
+      !e.target.closest('button, input, .part-acoes, .part-opcoes-btn')) {
+    // Show/visitante: a cifra tem pointer-events:none (não é edição),
+    // então o toque cai na seção — localizar a cifra dela pelo ponto.
+    var part = e.target.closest('#notes-grid .song-part');
+    if (part) ta = part.querySelector('.chord-area');
+  }
+  if (!ta) return;
+  var hit = _acordeNaPosicao(ta, e.clientX, e.clientY);
+  if (!hit) return; // fora de uma nota: gestos normais (arrastar/rolar)
+  var emShow = typeof _emModoShow === 'function' && _emModoShow();
+  var editandoEsta = !emShow && !isViewer && document.activeElement === ta;
+  var seg = _cifraSegurando = {
+    ta: ta, id: e.pointerId, x: e.clientX, y: e.clientY, timer: null,
+    nome: hit.nome, indice: hit.indice, editandoEsta: editandoEsta,
+    emShow: emShow, preveniu: false,
+    estado: (typeof _estadoEdicaoCapturar === 'function' ? _estadoEdicaoCapturar() : null)
+  };
+  // Segurar a nota não arrasta a seção (arrastar é segurar fora da nota);
+  // o gesto continua vivo para o swipe lateral e a rolagem.
+  if (_partGesto && _partGesto.part === ta.closest('.song-part')) {
+    clearTimeout(_partGesto.timer);
+    _partGesto.semArrastar = true;
+  }
+  // Sem estar editando, o toque não entra em edição nem abre teclado:
+  // toque curto foca manualmente ao soltar; segurar abre o catálogo.
+  if (!editandoEsta && e.pointerType !== 'mouse') {
+    e.preventDefault();
+    seg.preveniu = true;
+  } else if (emShow || isViewer) {
+    e.preventDefault();
+    seg.preveniu = true;
+  }
   seg.timer = setTimeout(function() {
     if (_cifraSegurando !== seg) return;
     _cifraSegurando = null;
-    var nome = _acordeNoCursor(ta);
-    if (!nome) return;
     if (_partGesto && _partGesto.arrastando) { _partArrastarTerminar(_partGesto, true); _partGestoLimpar(); }
-    abrirMapaAcorde(nome, seg.estado);
+    // Mouse pode ter focado a cifra ao pressionar: sem edição prévia,
+    // fechar o catálogo não pode deixar teclado/cursor para trás.
+    if (!seg.editandoEsta && document.activeElement === ta) ta.blur();
+    // Engole o clique do soltar, para não focar/abrir nada atrás do mapa.
+    var engolir = function(ev) { ev.stopPropagation(); ev.preventDefault(); };
+    document.addEventListener('click', engolir, { capture: true, once: true });
+    setTimeout(function() { document.removeEventListener('click', engolir, true); }, 350);
+    abrirMapaAcorde(seg.nome, seg.estado);
   }, 600);
 }, true);
 document.addEventListener('pointermove', function(e) {
   var seg = _cifraSegurando;
   if (seg && e.pointerId === seg.id &&
       Math.hypot(e.clientX - seg.x, e.clientY - seg.y) > 12) {
-    clearTimeout(seg.timer); _cifraSegurando = null;
+    clearTimeout(seg.timer); _cifraSegurando = null; // mover: rolagem/swipe
   }
 }, true);
-['pointerup', 'pointercancel'].forEach(function(tipo) {
-  document.addEventListener(tipo, function(e) {
-    if (_cifraSegurando && e.pointerId === _cifraSegurando.id) {
-      clearTimeout(_cifraSegurando.timer); _cifraSegurando = null;
-    }
-  }, true);
-});
+document.addEventListener('pointerup', function(e) {
+  var seg = _cifraSegurando;
+  if (!seg || e.pointerId !== seg.id) return;
+  clearTimeout(seg.timer); _cifraSegurando = null;
+  // Toque curto fora de edição continua editando como antes: foca a
+  // cifra com o cursor onde o dedo tocou. Show/visitante nunca edita.
+  if (seg.preveniu && !seg.emShow && !isViewer &&
+      Math.hypot(e.clientX - seg.x, e.clientY - seg.y) <= 12) {
+    seg.ta.focus({ preventScroll: true });
+    try { seg.ta.setSelectionRange(seg.indice, seg.indice); } catch (err) {}
+  }
+}, true);
+document.addEventListener('pointercancel', function(e) {
+  if (_cifraSegurando && e.pointerId === _cifraSegurando.id) {
+    clearTimeout(_cifraSegurando.timer); _cifraSegurando = null;
+  }
+}, true);
 document.addEventListener('pointercancel', function(e) { _partGestoFim(e, true); }, true);
 // Durante o arrasto (e só nele), impede a rolagem nativa: sem isto o
 // navegador rouba o puxar em linha reta para cima/baixo como rolagem e
@@ -22056,6 +22213,50 @@ function _cifraExtrairAcordesLinha(linha) {
   return tokens;
 }
 
+// Linhas de progressão: na cifra, cada linha de letra traz 1-3 acordes;
+// guardar cada linha da fonte empilha um acorde embaixo do outro e a
+// sequência se perde. Agrupa os segmentos em linhas de até 4 acordes
+// (frase harmônica), preservando a ordem original: linha em branco e
+// progressão entre parênteses quebram a frase, e o ciclo que recomeça
+// na nota inicial abre linha nova (A D E / A D E, não A D E A / D E).
+function _cifraAgruparLinhas(segmentos) {
+  const linhas = [];
+  let atual = [];
+  const fechar = () => {
+    if (atual.length) linhas.push(atual.join('  '));
+    atual = [];
+  };
+  (segmentos || []).forEach(seg => {
+    const acordes = seg.acordes || [];
+    if (!acordes.length) return;
+    if (seg.quebraAntes) fechar();
+    if (seg.parenteses) {
+      fechar();
+      for (let i = 0; i < acordes.length; i += 4) {
+        linhas.push(acordes.slice(i, i + 4).join('  '));
+      }
+      return;
+    }
+    if (acordes.length > 4) {
+      fechar();
+      for (let i = 0; i + 4 <= acordes.length; i += 4) {
+        linhas.push(acordes.slice(i, i + 4).join('  '));
+      }
+      atual = acordes.slice(Math.floor(acordes.length / 4) * 4);
+      return;
+    }
+    // Ciclo recomeçando: linha com 3+ acordes e o próximo segmento
+    // volta à nota inicial sem ela ter se repetido na linha.
+    if (atual.length >= 3 && acordes[0] === atual[0] &&
+        atual.indexOf(acordes[0], 1) === -1) fechar();
+    if (atual.length + acordes.length > 4) fechar();
+    atual = atual.concat(acordes);
+    if (atual.length >= 4) fechar();
+  });
+  fechar();
+  return linhas;
+}
+
 function parsearCifra(texto) {
   const limpo = String(texto || '')
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
@@ -22066,15 +22267,16 @@ function parsearCifra(texto) {
   const linhas = limpo.split('\n');
   const resultado = [];
   let tituloAtual = 'PARTE 1';
-  let blocos = [];
+  let blocos = []; // segmentos de acordes da fonte, agrupados ao fechar
   let ignorarTab = false;
+  let quebraPendente = false; // linha em branco = frase nova
 
   function finalizarSecao() {
     if (!blocos.length) return;
     // Ordem da música preservada, mas seção idêntica (mesmo título e
     // mesmos acordes, ex.: dois refrões iguais) entra uma vez só.
     // Mesmo título com acordes diferentes continua entrando.
-    const conteudo = blocos.join('\n');
+    const conteudo = _cifraAgruparLinhas(blocos).join('\n');
     // Comparação por notas, não por quebra de linha: refrão idêntico
     // entra uma vez; se acrescenta notas diferentes, mesmo 1-2, é
     // outro refrão separado, na ordem em que aparece.
@@ -22109,7 +22311,7 @@ function parsearCifra(texto) {
 
   for (let i = 0; i < linhas.length; i++) {
     let t = linhas[i].trim();
-    if (!t) continue;
+    if (!t) { if (blocos.length) quebraPendente = true; continue; }
 
     // Progressão entre parênteses quebrada em várias linhas.
     if (/^\(\s*[A-G]/.test(t) && !/\)\s*$/.test(t)) {
@@ -22159,7 +22361,12 @@ function parsearCifra(texto) {
 
     const acordes = _cifraExtrairAcordesLinha(linhaAcordes);
     if (!acordes.length) continue;
-    blocos.push(acordes.join('  '));
+    blocos.push({
+      acordes: acordes,
+      quebraAntes: quebraPendente,
+      parenteses: /^\(/.test(linhaAcordes.trim()),
+    });
+    quebraPendente = false;
   }
   finalizarSecao();
 

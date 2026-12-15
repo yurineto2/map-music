@@ -147,7 +147,7 @@ test('refrão: idêntico uma vez; 1-2 notas diferentes vira outro na ordem', () 
   ].join('\n'));
   assert.equal(secoes.map(s => s.titulo).join('|'), 'VERSO|REFRÃO|VERSO 2|REFRÃO|REFRÃO');
   assert.match(secoes[3].conteudo, /F#m/);
-  assert.match(secoes[4].conteudo, /A {2}B/);
+  assert.equal(secoes[4].conteudo, 'E  B  C#m  A\nB');
 });
 
 test('deduplicação vale todas seções; nota diferente separa na ordem', () => {
@@ -186,6 +186,38 @@ test('capotraste: casas transpoem formas mantendo o tom que soa', () => {
   assert.match(html, /id="cifra-capo-select"/);
   assert.match(html, /Sem capo/);
   assert.match(html, /Casa 12/);
+});
+
+test('linhas de progressão: não empilha acorde embaixo do outro', () => {
+  const { parsearCifra } = carregarParser();
+  // Cada linha de letra traz poucos acordes; a seção sai em frases
+  // harmônicas na sequência original, não um acorde por linha.
+  const secoes = parsearCifra([
+    '[Verso]',
+    'A          D', 'linha de letra qualquer',
+    'A/C#', 'outra linha qualquer',
+    'F#m7       D', 'mais uma linha qualquer',
+    'A          D', 'última linha qualquer',
+    '[Refrão]',
+    'A', 'D', 'E', 'A', 'D', 'E',
+  ].join('\n'));
+  assert.equal(secoes[0].conteudo, 'A  D  A/C#\nF#m7  D  A  D');
+  // ciclo de 3 recomeçando abre linha nova, sem atravessar a frase
+  assert.equal(secoes[1].conteudo, 'A  D  E\nA  D  E');
+});
+
+test('agrupamento respeita frase, parênteses e linha longa', () => {
+  const { parsearCifra } = carregarParser();
+  const secoes = parsearCifra([
+    '[Intro] C G Am F C G Am F',
+    '[Verso]', 'C Am7', 'linha qualquer', 'Bm Em', 'outra linha',
+    '', 'F G', 'linha qualquer',
+    '( Am G F E )',
+    '[Refrão]', 'C', 'Am7', 'Bm', 'Em', 'C', 'Am7', 'Bm', 'Em',
+  ].join('\n'));
+  assert.equal(secoes[0].conteudo, 'C  G  Am  F\nC  G  Am  F');
+  assert.equal(secoes[1].conteudo, 'C  Am7  Bm  Em\nF  G\nAm  G  F  E');
+  assert.equal(secoes[2].conteudo, 'C  Am7  Bm  Em\nC  Am7  Bm  Em');
 });
 
 test('inversão indicada no título de qualquer seção e conta na dedupe', () => {
