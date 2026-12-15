@@ -59,7 +59,7 @@ function contexto() {
   // Helpers REAIS do app (sem mock): é aqui que o defeito morava.
   vm.runInContext(
     trecho('function _overlayBg()', 'function _admMsgFechar()') +
-    trecho('function _bloquearFantasma()', 'renderSetlist();').replace('renderSetlist();', '') +
+    trecho('function _bloquearFantasma()', '["INTRO"') +
     trecho('function deleteSongBiblioteca', '// ── ABA EVENTOS') +
     trecho('function deletarEvento', '// ── DETALHE DO EVENTO'),
     ctx);

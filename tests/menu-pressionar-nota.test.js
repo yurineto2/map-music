@@ -42,7 +42,7 @@ test('seleção/menu do sistema barrados durante o segurar', () => {
   assert.match(html, /document\.addEventListener\('touchstart', function\(e\) \{\s*if \(_cifraSegurando && _cifraSegurando\.travado\) e\.preventDefault\(\);/);
   // contextmenu na cifra: prevenido e catálogo abre na hora
   assert.match(html, /el\.classList\.contains\('chord-area'\)\) return false;/);
-  assert.match(html, /if \(_cifraSegurando\) _cifraSegurandoAbrir\(_cifraSegurando\);/);
+  assert.match(html, /if \(_cifraSegurando && _cifraSegurando\.nome\) \{[\s\S]*?_cifraSegurandoAbrir\(_cifraSegurando\);/);
   assert.match(html, /document\.addEventListener\('selectstart', function\(e\) \{\s*if \(!_alvoEditavel\(e\)\) e\.preventDefault\(\);/);
 });
 
