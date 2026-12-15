@@ -15,7 +15,7 @@ const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 test('sala vira botão flutuante com painel, sem barra no topo', () => {
-  assert.match(html, /\.sync-bar\.visible \{ display: none !important; \}/);
+  assert.doesNotMatch(html, /id="sync-bar"|\.sync-bar/); // barra antiga removida na etapa 4
   assert.match(html, /id="sala-fab"[^>]*onclick="_salaPainelToggle\(\)"/);
   assert.match(html, /id="sala-fab-texto">SALA</);
   assert.match(html, /id="sala-painel"/);
