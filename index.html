@@ -25090,6 +25090,7 @@ let _wakeLock = null;        // lock nativo ativo
 let _wakeLockPedido = false; // pedido nativo em andamento (evita duplicar)
 let _noSleepVideo = null;    // fallback Safari/iOS
 let _wakeLockReativacao = null;
+let _wakeLockVigia = null;   // confere de tempos em tempos se a tela segue segurada
 
 function _wakeLockVisivel() { return document.visibilityState === 'visible'; }
 
@@ -25102,6 +25103,8 @@ function _agendarReativacaoWakeLock() {
 }
 
 function ativarWakeLock() {
+  // Lock que o sistema soltou sem avisar (released) não conta como ativo.
+  if (_wakeLock && _wakeLock.released) _wakeLock = null;
   if (!_wakeLockVisivel() || _wakeLock || _wakeLockPedido) return;
   if (_noSleepVideo) {
     if (_noSleepVideo.paused) _noSleepVideo.play().catch(function() {});
@@ -25165,6 +25168,22 @@ document.addEventListener('visibilitychange', function() {
   else _suspenderWakeLock();
 });
 window.addEventListener('pagehide', _suspenderWakeLock);
+window.addEventListener('pageshow', ativarWakeLock);
+window.addEventListener('focus', ativarWakeLock);
+window.addEventListener('online', ativarWakeLock);
+
+// O pedido feito na abertura pode ser recusado sem gesto do usuário (iOS/PWA)
+// ou revogado depois pelo sistema; em sala o aparelho fica parado sem toque
+// e ninguém pedia de novo — a tela apagava no anfitrião e no visitante.
+// Qualquer gesto renova o pedido e uma vigia leve confere enquanto visível.
+document.addEventListener('pointerdown', ativarWakeLock, { passive: true });
+document.addEventListener('touchstart', ativarWakeLock, { passive: true });
+document.addEventListener('keydown', ativarWakeLock);
+if (!_wakeLockVigia) {
+  _wakeLockVigia = setInterval(function() {
+    if (_wakeLockVisivel()) ativarWakeLock();
+  }, 15000);
+}
 
 window.addEventListener('load', function() {
   // Tela sempre ligada enquanto o app estiver aberto e visível.
