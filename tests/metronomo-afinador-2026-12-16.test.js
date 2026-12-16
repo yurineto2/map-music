@@ -193,3 +193,10 @@ test('afinador: detecção reconhece graves e agudos sem oitava errada', () => {
   ctx._buf = silencio;
   assert.equal(vm.runInContext('_tunerACF(_buf, 48000)', ctx), -1);
 });
+
+test('metrônomo: show fecha painel, sem rajada atrasada, PARAR vermelho no claro', () => {
+  assert.match(html, /function _fecharPaineisShow\(exceto\) \{[\s\S]{0,400}?toggleMetroFab\(false\)/);
+  assert.match(html, /while \(nextNoteTime < actx\.currentTime - 0\.08/);
+  assert.match(html, /body\.theme-light #play-btn\[aria-pressed="true"\] \{\s+background: #d95f57 !important;/);
+  assert.match(html, /isFinite\(window\._metroVol\)/);
+});

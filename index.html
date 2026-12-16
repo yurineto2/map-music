@@ -4745,6 +4745,10 @@ body.theme-light #play-btn {
   color: #fff !important;
   box-shadow: 0 4px 16px rgba(10,143,98,0.25) !important;
 }
+body.theme-light #play-btn[aria-pressed="true"] {
+  background: #d95f57 !important;
+  box-shadow: 0 4px 16px rgba(217,95,87,0.3) !important;
+}
 body.theme-light #play-btn:active {
   background: #087a53 !important;
   box-shadow: 0 2px 8px rgba(10,143,98,0.2) !important;
@@ -15000,6 +15004,10 @@ document.addEventListener('wheel', function(e) {
 // Painéis do show são exclusivos: abrir um fecha os outros, sair/entrar
 // no show não deixa painel vazado para a tela seguinte.
 function _fecharPaineisShow(exceto) {
+  // Metrônomo aberto não pode virar painel invisível dentro do show
+  // (engolia o primeiro toque e reaparecia ao sair). Fecha o painel;
+  // se estava tocando, continua tocando para o show.
+  if (typeof toggleMetroFab === 'function') toggleMetroFab(false);
   if (exceto !== 'config' && typeof fecharTeleprompter === 'function') fecharTeleprompter();
   if (exceto !== 'repertorio' && typeof fecharRepertorioShow === 'function') fecharRepertorioShow();
   if (exceto !== 'sala') {
@@ -16081,7 +16089,7 @@ function playClick(time, isAccent, isSub) {
     }, atraso);
     _metroFlashTimers.push(timer);
   }
-  var _mvol = (typeof window._metroVol === 'number') ? window._metroVol : 0.8;
+  var _mvol = (typeof window._metroVol === 'number' && isFinite(window._metroVol)) ? Math.min(Math.max(window._metroVol, 0), 1) : 0.8;
   var out = _getAudioChain(ctx);
   if (!out) return;
   // Ganho próprio por clique: parar/trocar compasso cancela o que já
@@ -16110,10 +16118,22 @@ function scheduler() {
   // o clique não parar só porque a tela apagou/trocou de app.
   var horizonte = document.hidden ? 1.2 : 0.12;
   var secondsPerSub = _metroSegundosPorTempo() / metroSubdivision;
+  // Travamento da tela não pode virar rajada de cliques atrasados:
+  // notas já passadas são descartadas e a grade retoma da próxima.
+  var _descartes = 0;
+  while (nextNoteTime < actx.currentTime - 0.08 && _descartes < 1000) {
+    metroSubIndex++;
+    if (metroSubIndex >= metroSubdivision) {
+      metroSubIndex = 0;
+      metroBeatIndex = (metroBeatIndex + 1) % metroBeatsPerBar;
+    }
+    nextNoteTime += secondsPerSub;
+    _descartes++;
+  }
   while (nextNoteTime < actx.currentTime + horizonte) {
     var isAccent = (metroBeatIndex === 0 && metroSubIndex === 0);
     var isSub    = (metroSubIndex > 0);
-    playClick(nextNoteTime, isAccent, isSub);
+    try { playClick(nextNoteTime, isAccent, isSub); } catch(e) {} // preset falhando não mata o scheduler
     metroSubIndex++;
     if (metroSubIndex >= metroSubdivision) {
       metroSubIndex = 0;
@@ -16311,7 +16331,7 @@ function metroSetSound(val) {
       if (ctx.state === 'suspended') ctx.resume();
       var ganho = ctx.createGain(); ganho.gain.value = 1; ganho.connect(_getAudioChain(ctx));
       _metroSounds[val].play(ctx, ctx.currentTime + 0.05, true, false,
-        (typeof window._metroVol === 'number' ? window._metroVol : 0.8), ganho);
+        (typeof window._metroVol === 'number' && isFinite(window._metroVol) ? Math.min(Math.max(window._metroVol, 0), 1) : 0.8), ganho);
     }
   } catch(e) {}
 }
