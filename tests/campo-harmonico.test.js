@@ -145,7 +145,7 @@ test('inserir não parte acorde, marca salvar e atualiza sugestões', () => {
   // cursor no meio de "Am" existente
   ta.value = 'C Am G'; ta.selectionStart = ta.selectionEnd = 3;
   ctx.inserirAcorde('F', { stopPropagation() {} });
-  assert.equal(ta.value, 'C Am F G');
+  assert.equal(ta.value, 'C · Am · F · G');
   assert.equal(estado.dirty, 3, 'digitar e inserir marcam alteração para salvar');
 });
 
@@ -189,19 +189,19 @@ test('toque na sugestão insere a nota sem fechar; clique duplicado não repete'
     preventDefault() { preveniu = true; }, stopPropagation() {} });
   ctx._harmonicToqueFim('C', { type: 'pointerup', preventDefault() {}, stopPropagation() {} });
   assert.equal(preveniu, true, 'pointerdown mantém foco/teclado');
-  assert.equal(ta.value, 'Am F G C ');
+  assert.equal(ta.value, 'Am · F · G · C · ');
   assert.ok(estado.dirty >= 1, 'Salvar acende');
   assert.ok(popup.classes.has('visible'), 'popup continua aberto');
   // o clique do mesmo toque não insere de novo
   ctx.inserirAcorde('C', { type: 'click', preventDefault() {}, stopPropagation() {} });
-  assert.equal(ta.value, 'Am F G C ');
+  assert.equal(ta.value, 'Am · F · G · C · ');
   // sugestões atualizam após inserir
   while (timers.length) timers.shift()();
   assert.ok(popup.classes.has('visible'), 'popup atualizado continua aberto');
   // inversão pelo toque curto também insere
   ctx._harmonicToqueInicio('Am/C', { type: 'pointerdown', preventDefault() {}, stopPropagation() {} });
   ctx._harmonicToqueFim('Am/C', { type: 'pointerup', preventDefault() {}, stopPropagation() {} });
-  assert.equal(ta.value, 'Am F G C Am/C ');
+  assert.equal(ta.value, 'Am · F · G · C · Am/C · ');
   assert.ok(estado.dirty >= 2);
 });
 
@@ -216,7 +216,7 @@ test('segurar na sugestão abre a abazinha do mapa sem inserir nem trocar de tel
   timers.shift()(); // ~450ms segurando
   assert.equal(mapa, 'C', 'mapa daquela nota abriu');
   ctx._harmonicToqueFim('C', { type: 'pointerup', preventDefault() {}, stopPropagation() {} });
-  assert.equal(ta.value, 'Am F G ', 'segurar não insere');
+  assert.equal(ta.value, 'Am · F · G · ', 'segurar não insere');
   // nota sob o cursor na cifra
   ta.value = 'Am F G C/E'; ta.selectionStart = ta.selectionEnd = 9;
   assert.equal(ctx._acordeNoCursor(ta), 'C/E');
@@ -250,7 +250,7 @@ test('fechar a abazinha restaura edição: seção, foco, cursor, harmônico e r
   timers.shift()(); // ~450ms segurando
   assert.equal(mapa.nome, 'F');
   assert.equal(mapa.est.el, ta, 'seção em edição capturada');
-  assert.equal(mapa.est.ini, 7, 'cursor capturado');
+  assert.equal(mapa.est.ini, 13, 'cursor capturado');
   assert.equal(mapa.est.harmonicVisivel, true, 'harmônico capturado');
   // efeitos colaterais de abrir/fechar: blur, cursor perdido, harmônico fechado
   ctx.document.activeElement = null;
@@ -260,9 +260,9 @@ test('fechar a abazinha restaura edição: seção, foco, cursor, harmônico e r
   // fechar a abazinha restaura exatamente a ação anterior, sem mexer no texto
   ctx.window._estadoEdicaoRestaurar(mapa.est);
   assert.equal(ctx.document.activeElement, ta, 'foco/teclado de volta na seção');
-  assert.equal(ta.selectionStart, 7, 'cursor de volta');
-  assert.equal(ta.selectionEnd, 7);
-  assert.equal(ta.value, 'Am F G ', 'texto intacto');
+  assert.equal(ta.selectionStart, 13, 'cursor de volta');
+  assert.equal(ta.selectionEnd, 13);
+  assert.equal(ta.value, 'Am · F · G · ', 'texto intacto');
   assert.ok(popup.classes.has('visible'), 'popup harmônico de volta');
   // tocar dentro da abazinha (X/botões) não fecha o harmônico nem dá blur
   const xizinho = { closest: (sel) => (sel.includes('#mapa-nota-popup') ? {} : null),

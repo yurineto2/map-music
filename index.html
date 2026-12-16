@@ -8246,6 +8246,17 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
 }
 .tuner-start-btn.ativo { background:rgba(10,158,110,.12); color:var(--accent-primary); }
 .tuner-start-btn:disabled { opacity:.65; cursor:wait; }
+.tuner-fonte { margin-top:16px; padding:14px; border:1px solid var(--border-color); border-radius:16px; background:var(--glass-bg); }
+.tuner-fonte[hidden] { display:none; }
+.tuner-fonte-titulo { font-size:11px; font-weight:800; letter-spacing:1.5px; color:var(--text-secondary); opacity:.78; text-transform:uppercase; margin-bottom:7px; }
+.tuner-fonte-atual { font-size:14px; font-weight:800; color:var(--text-primary); line-height:1.35; overflow-wrap:anywhere; }
+.tuner-fonte-ajuda { font-size:12px; font-weight:600; color:var(--text-secondary); line-height:1.45; margin-top:5px; }
+.tuner-fonte-acoes { display:grid; grid-template-columns:1fr; gap:8px; margin-top:12px; }
+.tuner-fonte-btn { min-height:52px; padding:11px 14px; border-radius:14px; border:1px solid var(--border-color); background:var(--bg-tertiary); color:var(--text-primary); font-family:inherit; font-size:14px; font-weight:800; cursor:pointer; touch-action:manipulation; overflow-wrap:anywhere; }
+.tuner-fonte-btn.principal { background:rgba(10,158,110,.14); border-color:var(--accent-primary); color:var(--accent-primary); }
+.tuner-fonte-btn:active { transform:scale(.98); }
+.tuner-fonte-btn:focus-visible { outline:2px solid var(--accent-primary); outline-offset:2px; }
+@media (min-width:768px) { .tuner-fonte-acoes { grid-template-columns:1fr 1fr; } }
 
 /* ── Chat Global ── */
 #modal-chat-global {
@@ -10482,6 +10493,12 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
   <div class="tuner-section">
     <div class="tuner-section-label">Cordas</div>
     <div class="tuner-strings" id="tuner-strings"></div>
+  </div>
+  <div class="tuner-fonte" id="tuner-fonte" aria-live="polite">
+    <div class="tuner-fonte-titulo">Fonte de áudio</div>
+    <div class="tuner-fonte-atual" id="tuner-fonte-atual">Microfone do aparelho</div>
+    <div class="tuner-fonte-ajuda" id="tuner-fonte-ajuda">Se uma placa de áudio for identificada, você escolhe qual usar.</div>
+    <div class="tuner-fonte-acoes" id="tuner-fonte-acoes" hidden></div>
   </div>
   <button type="button" class="tuner-start-btn" id="tuner-start-btn" onclick="toggleTunerMic()" aria-pressed="false">Iniciar afinação</button>
 </div>
@@ -16869,14 +16886,15 @@ function inserirAcorde(acorde, e) {
   }
   const before = val.substring(0, ini);
   const after = val.substring(fim);
-  const sepAntes = before.length && !/[\s|]$/.test(before) ? ' ' : '';
-  const jaTemEspaco = /^ /.test(after);
-  const sepDepois = jaTemEspaco ? '' : ' ';
+  const sepAntes = before.length && !/[\s|·•]$/.test(before) ? ' · ' : '';
+  const sepDepois = /^\s*[·•]\s*/.test(after) ? '' : ' · ';
   ta.value = before + sepAntes + acorde + sepDepois + after;
+  _cifraAplicarPontinhos(ta);
   ta.style.height = ''; ta.style.height = ta.scrollHeight + 'px';
   _markDirty();
   ta.focus();
-  const pos = before.length + sepAntes.length + acorde.length + 1;
+  const pos = Math.min(ta.value.length,
+    before.length + sepAntes.length + acorde.length + sepDepois.length);
   ta.setSelectionRange(pos, pos);
   onChordInput(ta); // sincroniza a sala e atualiza as sugestões
 }
@@ -17082,7 +17100,7 @@ function addPart(title = "PARTE", content = "") {
     + '<div class="part-editar-fundo" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>Editar</div>'
     + '<div class="part-conteudo">'
     + '<input type="text" autocorrect="off" autocapitalize="off" spellcheck="false" value="' + _esc(title) + '" class="part-title-input" aria-label="Nome da seção" style="background:none;border:none;color:var(--accent-primary);font-weight:900;width:calc(100% - 52px);outline:none;text-transform:uppercase;" oninput="_markDirty();broadcastEstado()">'
-    + '<textarea class="chord-area" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Acordes da seção" oninput="onChordInput(this)" placeholder="C G Am F">' + _esc(content) + '</textarea>'
+    + '<textarea class="chord-area" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Acordes da seção" onbeforeinput="_cifraAntesInput(event,this)" oninput="onChordInput(this)" placeholder="C · G · Am · F">' + _esc(_cifraComPontinhos(content)) + '</textarea>'
     + '<button type="button" class="part-duplicar-btn" onclick="_partDuplicar(this)" title="Duplicar seção" aria-label="Duplicar seção">'
     +   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Duplicar</button>'
     + '<button type="button" class="part-opcoes-btn" onclick="_partAlternarAcoes(this)" title="Opções da seção" aria-label="Opções da seção" aria-expanded="false">'
@@ -17751,6 +17769,7 @@ document.addEventListener('dragstart', function(e) {
 
 
 function onChordInput(ta) {
+  _cifraAplicarPontinhos(ta);
   ta.style.height = ''; ta.style.height = ta.scrollHeight + 'px';
   if (!isViewer) _markDirty(); // digitar é rascunho até Salvar
   broadcastEstado();
@@ -17783,6 +17802,77 @@ function onChordInput(ta) {
       fecharHarmonic();
     }
   }, 450);
+}
+
+// Pontinho discreto entre acordes: o separador real é " · " no texto.
+// Assim edição, sala, Show, transposição/capo e músicas salvas enxergam
+// o mesmo formato, e os parsers ignoram o token "·" sem corromper dados.
+function _cifraTokenEhAcorde(token) {
+  var limpo = String(token || '').trim()
+    .replace(/^[([{]+/, '').replace(/[)\]},;:]+$/, '');
+  return !!limpo && typeof ehAcorde === 'function' && ehAcorde(limpo);
+}
+function _cifraComPontinhos(texto) {
+  return String(texto || '').split('\n').map(function(linha) {
+    var resultado = linha.replace(/([^\s·•]+)(?:[ \t]*[·•][ \t]*|[ \t]+)(?=[^\s·•]+)/g,
+      function(trecho, acorde, deslocamento, linhaInteira) {
+        var resto = linhaInteira.slice(deslocamento + trecho.length);
+        var proximo = (resto.match(/^[^\s·•]+/) || [''])[0];
+        return (_cifraTokenEhAcorde(acorde) && _cifraTokenEhAcorde(proximo))
+          ? acorde + ' · ' : trecho;
+      });
+    // Apertou espaço logo depois do acorde: o pontinho já aparece,
+    // esperando a próxima nota (sem pontinho depois de palavra comum).
+    resultado = resultado.replace(/([^\s·•]+)[ \t]+$/g, function(trecho, acorde) {
+      return _cifraTokenEhAcorde(acorde) ? acorde + ' · ' : trecho;
+    });
+    return resultado;
+  }).join('\n');
+}
+function _cifraAplicarPontinhos(ta) {
+  if (!ta || typeof ta.value !== 'string') return false;
+  var antes = ta.value;
+  var depois = _cifraComPontinhos(antes);
+  if (depois === antes) return false;
+  var ini = ta.selectionStart, fim = ta.selectionEnd;
+  var direcao = ta.selectionDirection || undefined;
+  ta.value = depois;
+  if (ini != null && ta.setSelectionRange) {
+    var novoIni = _cifraComPontinhos(antes.slice(0, ini)).length;
+    var novoFim = _cifraComPontinhos(antes.slice(0, fim)).length;
+    try { ta.setSelectionRange(novoIni, novoFim, direcao); }
+    catch (e) { try { ta.setSelectionRange(novoIni, novoFim); } catch (e2) {} }
+  }
+  return true;
+}
+// Apagar sobre o separador apaga o conjunto: no fim some tudo; entre
+// acordes volta a ser só espaço, sem colar uma nota na outra.
+function _cifraAntesInput(e, ta) {
+  if (!e || !ta || ta.selectionStart == null ||
+      ta.selectionStart !== ta.selectionEnd) return;
+  var pos = ta.selectionStart, val = ta.value || '';
+  var antes = val.slice(0, pos), depois = val.slice(pos);
+  var novo = null, novoPos = pos;
+  if (e.inputType === 'deleteContentBackward') {
+    var m = antes.match(/^(.*?)([ \t]*[·•][ \t]*)$/);
+    if (!m || !_cifraTokenEhAcorde((m[1].match(/([^\s·•]+)$/) || [])[1])) return;
+    var proximo = (depois.match(/^([^\s·•]+)/) || [''])[0];
+    var reposicao = _cifraTokenEhAcorde(proximo) ? ' ' : '';
+    novo = m[1] + reposicao + depois;
+    novoPos = m[1].length + reposicao.length;
+  } else if (e.inputType === 'deleteContentForward') {
+    var mf = depois.match(/^([ \t]*[·•][ \t]*)(.*)$/s);
+    if (!mf) return;
+    var anterior = (antes.match(/([^\s·•]+)[ \t]*$/) || [])[1];
+    var seguinte = (mf[2].match(/^([^\s·•]+)/) || [''])[0];
+    if (!_cifraTokenEhAcorde(anterior) || !_cifraTokenEhAcorde(seguinte)) return;
+    novo = antes.replace(/[ \t]+$/, '') + ' ' + mf[2];
+    novoPos = antes.replace(/[ \t]+$/, '').length + 1;
+  } else return;
+  e.preventDefault();
+  ta.value = novo;
+  try { ta.setSelectionRange(novoPos, novoPos); } catch (err) {}
+  if (typeof onChordInput === 'function') onChordInput(ta);
 }
 
 // ─── TRANSPOSIÇÃO ─────────────────────────────────────────────────────────
@@ -20795,6 +20885,13 @@ var _tunerFreqBuf    = [];   // buffer para média móvel
 var _tunerFreqBufSz  = 8;    // quantidade de leituras para suavizar
 var _tunerLastNote   = '';   // última nota exibida (evita redesenho desnecessário)
 var _tunerLastCents  = null; // últimos cents exibidos
+var _tunerFonteEscolha = null;   // null | {tipo:'aparelho'} | {tipo:'placa',id,label}
+var _tunerFonteAtiva = null;     // fonte realmente aberta agora
+var _tunerFontesExternas = [];   // placas/interfaces identificadas
+var _tunerFonteRecusadaId = null;
+var _tunerFonteQuerIniciar = false;
+var _tunerDeviceChangeInstalado = false;
+var _tunerFonteVerificacao = 0;
 
 // Definições de instrumentos e afinações
 var _TUNER_INSTS = {
@@ -20849,9 +20946,13 @@ function toggleTuner(forceState) {
   if (_tunerAberto) {
     panel.classList.add('open');
     _tunerRenderUI();
+    _tunerFonteRender();
+    _tunerInstalarDeviceChange();
+    _tunerVerificarFontes();
     _tunerStatus(_tunerAtivo ? 'Ouvindo…' : 'Escolha a corda e inicie');
   } else {
     panel.classList.remove('open');
+    _tunerFonteQuerIniciar = false;
     _tunerPararMic();
     if (panel.contains(document.activeElement) && btn) btn.focus({ preventScroll: true });
   }
@@ -20948,7 +21049,126 @@ function tunerSetString(idx) {
   _tunerStatus(_tunerAtivo ? 'Ouvindo ' + strings[idx].n + '…' : 'Corda ' + strings[idx].n + ' selecionada');
 }
 var _tunerAbrindoMic = false;
+function _tunerFonteNome(dev) {
+  return String((dev && dev.label) || '').replace(/\s+/g, ' ').trim();
+}
+function _tunerEhFonteExterna(dev) {
+  if (!dev || dev.kind !== 'audioinput') return false;
+  if (dev.deviceId === 'default' || dev.deviceId === 'communications') return false;
+  var nome = _tunerFonteNome(dev).toLowerCase();
+  if (!nome) return false; // sem permissão o navegador esconde os nomes
+  var placa = /(matribox|sonicake|usb|interface|placa de [áa]udio|audio interface|line in|entrada de linha|focusrite|scarlett|behringer|presonus|steinberg|roland|zoom|tascam|m-audio|audient|motu|universal audio|apollo|arturia|komplete|guitar link|irig)/.test(nome);
+  if (placa) return true;
+  var interno = /(built-?in|internal|interno|iphone microphone|ipad microphone|macbook.*microphone|microfone do (iphone|ipad|macbook|tablet|celular|computador)|realtek|conexant|intel.*smart sound|default|padrão|padrao)/.test(nome);
+  return !interno;
+}
+function _tunerFonteRender(perguntar) {
+  var atual = document.getElementById('tuner-fonte-atual');
+  var ajuda = document.getElementById('tuner-fonte-ajuda');
+  var acoes = document.getElementById('tuner-fonte-acoes');
+  if (!atual || !ajuda || !acoes) return;
+  var externa = _tunerFontesExternas[0] || null;
+  var devePerguntar = !!perguntar && !!externa;
+  if (_tunerFonteAtiva) {
+    atual.textContent = 'Ouvindo: ' + _tunerFonteAtiva.label;
+  } else if (_tunerFonteEscolha && _tunerFonteEscolha.tipo === 'placa') {
+    atual.textContent = 'Placa escolhida: ' + _tunerFonteEscolha.label;
+  } else {
+    atual.textContent = 'Microfone do aparelho';
+  }
+  ajuda.textContent = devePerguntar
+    ? 'Placa de áudio identificada: ' + _tunerFonteNome(externa) + '. Qual fonte você quer usar?'
+    : (externa
+      ? 'Placa identificada: ' + _tunerFonteNome(externa) + '. Você pode trocar quando quiser.'
+      : 'Se uma placa de áudio for identificada, você escolhe qual usar. O nome dela pode só aparecer depois da permissão do microfone.');
+  acoes.innerHTML = '';
+  var mostrarAcoes = devePerguntar || !!externa;
+  acoes.hidden = !mostrarAcoes;
+  if (!mostrarAcoes) return;
+  _tunerFontesExternas.forEach(function(dev) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tuner-fonte-btn principal';
+    btn.textContent = 'Usar ' + _tunerFonteNome(dev);
+    btn.setAttribute('aria-pressed', String(!!(_tunerFonteEscolha &&
+      _tunerFonteEscolha.tipo === 'placa' && _tunerFonteEscolha.id === dev.deviceId)));
+    btn.addEventListener('click', function() { tunerEscolherFonte(dev.deviceId); });
+    acoes.appendChild(btn);
+  });
+  var btnMic = document.createElement('button');
+  btnMic.type = 'button';
+  btnMic.className = 'tuner-fonte-btn';
+  btnMic.textContent = 'Usar microfone do aparelho';
+  btnMic.setAttribute('aria-pressed', String(!!(_tunerFonteEscolha &&
+    _tunerFonteEscolha.tipo === 'aparelho')));
+  btnMic.addEventListener('click', function() { tunerEscolherFonte('aparelho'); });
+  acoes.appendChild(btnMic);
+}
+async function _tunerVerificarFontes() {
+  if (!_tunerAberto || !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.enumerateDevices !== 'function') {
+    _tunerFonteRender();
+    return [];
+  }
+  var gen = ++_tunerFonteVerificacao;
+  var dispositivos = [];
+  try { dispositivos = await navigator.mediaDevices.enumerateDevices(); }
+  catch (e) { _tunerFonteRender(); return []; }
+  if (gen !== _tunerFonteVerificacao || !_tunerAberto) return dispositivos;
+  var entradas = (dispositivos || []).filter(function(d) { return d && d.kind === 'audioinput'; });
+  _tunerFontesExternas = entradas.filter(_tunerEhFonteExterna).sort(function(a, b) {
+    var peso = function(d) { return /(matribox|sonicake)/i.test(_tunerFonteNome(d)) ? 0 : 1; };
+    return peso(a) - peso(b);
+  });
+  if (_tunerFonteEscolha && _tunerFonteEscolha.tipo === 'placa' &&
+      entradas.length && entradas.some(function(d) { return _tunerFonteNome(d); }) &&
+      !entradas.some(function(d) { return d.deviceId === _tunerFonteEscolha.id; })) {
+    _tunerFonteEscolha = null;
+    if (!_tunerAtivo) _tunerStatus('Placa de áudio desconectada');
+  }
+  var externa = _tunerFontesExternas[0] || null;
+  var perguntar = !!externa && !_tunerFonteEscolha &&
+    _tunerFonteRecusadaId !== externa.deviceId;
+  _tunerFonteRender(perguntar);
+  return entradas;
+}
+function _tunerInstalarDeviceChange() {
+  if (_tunerDeviceChangeInstalado || !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.addEventListener !== 'function') return;
+  _tunerDeviceChangeInstalado = true;
+  navigator.mediaDevices.addEventListener('devicechange', function() {
+    if (_tunerAberto) _tunerVerificarFontes();
+  });
+}
+async function tunerEscolherFonte(escolha) {
+  if (escolha === 'aparelho') {
+    _tunerFonteEscolha = { tipo: 'aparelho' };
+    var externa = _tunerFontesExternas[0];
+    _tunerFonteRecusadaId = externa ? externa.deviceId : null;
+  } else {
+    var dev = _tunerFontesExternas.filter(function(d) { return d.deviceId === escolha; })[0];
+    if (!dev) { _tunerStatus('Placa de áudio não encontrada'); _tunerVerificarFontes(); return; }
+    _tunerFonteEscolha = { tipo: 'placa', id: dev.deviceId, label: _tunerFonteNome(dev) };
+    _tunerFonteRecusadaId = null;
+  }
+  _tunerFonteRender();
+  var querIniciar = _tunerFonteQuerIniciar;
+  _tunerFonteQuerIniciar = false;
+  if (_tunerAtivo || _tunerAbrindoMic) {
+    _tunerPararMic();
+    if (_tunerAberto) await _tunerIniciarMic();
+  } else if (querIniciar && _tunerAberto) {
+    await _tunerIniciarMic();
+  } else {
+    _tunerStatus(_tunerFonteEscolha.tipo === 'placa'
+      ? 'Placa escolhida — inicie a afinação' : 'Microfone do aparelho escolhido');
+  }
+}
 async function toggleTunerMic() {
+  if (_tunerAtivo || _tunerAbrindoMic) { _tunerFonteQuerIniciar = false; _tunerPararMic(); return; }
+  await _tunerIniciarMic();
+}
+async function _tunerIniciarMic() {
   if (_tunerAtivo || _tunerAbrindoMic) { _tunerPararMic(); return; }
   if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     _tunerStatus('Microfone indisponível neste navegador');
@@ -20958,12 +21178,29 @@ async function toggleTunerMic() {
   _tunerAbrindoMic = true;
   var gen = ++_tunerMicGen;
   var btn = document.getElementById('tuner-start-btn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Abrindo microfone…'; }
-  _tunerStatus('Aguardando permissão do microfone…');
+  if (btn) { btn.disabled = true; btn.textContent = 'Abrindo fonte de áudio…'; }
+  _tunerStatus('Verificando a fonte de áudio…');
   var stream = null, ctx = null;
   try {
+    await _tunerVerificarFontes();
+    if (gen !== _tunerMicGen || !_tunerAberto) return;
+    if (_tunerFontesExternas.length && !_tunerFonteEscolha) {
+      _tunerFonteQuerIniciar = true;
+      _tunerFonteRender(true);
+      _tunerStatus('Placa de áudio identificada — escolha a fonte');
+      return;
+    }
+    _tunerStatus(_tunerFonteEscolha && _tunerFonteEscolha.tipo === 'placa'
+      ? 'Abrindo ' + _tunerFonteEscolha.label + '…'
+      : 'Aguardando permissão do microfone…');
+    var audioConstraints = {
+      echoCancellation: false, noiseSuppression: false, autoGainControl: false
+    };
+    if (_tunerFonteEscolha && _tunerFonteEscolha.tipo === 'placa') {
+      audioConstraints.deviceId = { exact: _tunerFonteEscolha.id };
+    }
     stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      audio: audioConstraints,
       video: false
     });
     if (gen !== _tunerMicGen || !_tunerAberto) {
@@ -20984,11 +21221,24 @@ async function toggleTunerMic() {
     _tunerAnalyser.fftSize = 8192;
     var src = ctx.createMediaStreamSource(stream);
     src.connect(_tunerAnalyser);
+    var trackPrincipal = stream.getAudioTracks()[0] || null;
+    var settings = trackPrincipal && trackPrincipal.getSettings
+      ? trackPrincipal.getSettings() : {};
+    _tunerFonteAtiva = {
+      id: settings.deviceId || (_tunerFonteEscolha && _tunerFonteEscolha.id) || '',
+      label: (_tunerFonteEscolha && _tunerFonteEscolha.tipo === 'placa')
+        ? _tunerFonteEscolha.label
+        : ((trackPrincipal && trackPrincipal.label) || 'Microfone do aparelho'),
+      tipo: (_tunerFonteEscolha && _tunerFonteEscolha.tipo) || 'aparelho'
+    };
     stream.getAudioTracks().forEach(function(track) {
       track.onended = function() {
         if (_tunerStream === stream) {
+          var eraPlaca = _tunerFonteAtiva && _tunerFonteAtiva.tipo === 'placa';
+          if (eraPlaca) _tunerFonteEscolha = null;
           _tunerPararMic();
-          _tunerStatus('Microfone desconectado');
+          _tunerStatus(eraPlaca ? 'Placa de áudio desconectada' : 'Microfone desconectado');
+          _tunerVerificarFontes();
         }
       };
     });
@@ -20997,15 +21247,25 @@ async function toggleTunerMic() {
     if (btn) { btn.disabled = false; btn.textContent = 'Parar'; btn.classList.add('ativo'); btn.setAttribute('aria-pressed', 'true'); }
     var aba = document.getElementById('tuner-btn');
     if (aba) aba.classList.add('ouvindo');
-    _tunerStatus('Ouvindo… toque a corda selecionada');
+    _tunerFonteRender();
+    _tunerStatus('Ouvindo ' + _tunerFonteAtiva.label + ' — toque a corda');
     _tunerLoop();
+    // Com a permissão concedida os nomes aparecem: se surgiu uma placa
+    // ainda sem escolha, pergunta sem desligar a fonte atual.
+    _tunerVerificarFontes();
   } catch(e) {
     if (stream) stream.getTracks().forEach(function(t){ t.stop(); });
     if (ctx) { try { await ctx.close(); } catch(e2) {} }
     if (gen === _tunerMicGen) {
       var msg = 'Não consegui abrir o microfone';
       if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) msg = 'Permissão do microfone negada';
-      else if (e && (e.name === 'NotFoundError' || e.name === 'OverconstrainedError')) msg = 'Nenhum microfone encontrado';
+      else if (e && (e.name === 'NotFoundError' || e.name === 'OverconstrainedError')) {
+        msg = (_tunerFonteEscolha && _tunerFonteEscolha.tipo === 'placa')
+          ? 'Placa de áudio desconectada — escolha outra fonte'
+          : 'Nenhum microfone encontrado';
+        if (_tunerFonteEscolha && _tunerFonteEscolha.tipo === 'placa') _tunerFonteEscolha = null;
+        _tunerFonteRender(true);
+      }
       else if (e && e.name === 'NotReadableError') msg = 'Microfone ocupado por outro app';
       _tunerStatus(msg);
       showToast && showToast(msg, 'error');
@@ -21037,7 +21297,9 @@ function _tunerPararMic() {
   if (_tunerStream) { _tunerStream.getTracks().forEach(function(t){ t.stop(); }); _tunerStream = null; }
   if (_tunerCtx) { try { _tunerCtx.close(); } catch(e) {} _tunerCtx = null; }
   _tunerAnalyser = null;
+  _tunerFonteAtiva = null;
   _tunerLimparLeitura(true);
+  _tunerFonteRender();
   var btn = document.getElementById('tuner-start-btn');
   if (btn) { btn.disabled = false; btn.textContent = 'Iniciar afinação'; btn.classList.remove('ativo'); btn.setAttribute('aria-pressed', 'false'); }
   var aba = document.getElementById('tuner-btn');
