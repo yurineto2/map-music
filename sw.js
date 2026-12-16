@@ -6,7 +6,7 @@
  * splash. Manifest e ícones seguem network-first.
  * Dados e APIs do Firebase não passam por aqui (só GET da mesma origem).
  */
-const CACHE_NAME = 'map-music-shell-v8';
+const CACHE_NAME = 'map-music-shell-v9';
 const RUNTIME_CACHE = 'map-music-runtime-v1';
 // Esperar a rede antes de pintar era a piscada branca restante: mesmo
 // com prazo curto, o sistema segurava a tela branca até o HTML chegar.
@@ -163,8 +163,36 @@ self.addEventListener('notificationclick', (event) => {
 
 // Timers locais são best-effort: o sistema pode suspender o worker antes do horário.
 // Para garantia de entrega em segundo plano é necessário push agendado por servidor.
+// O app instalado pode ficar aberto/resumido por horas sem nova
+// navegação: reg.update() sozinho não detecta HTML novo quando o
+// sw.js não mudou. A página pede esta verificação ao abrir, voltar,
+// ficar online e periodicamente; se o HTML do servidor mudou, o
+// cache é atualizado e as janelas são avisadas (cada uma só recarrega
+// quando é seguro: fora de show/sala/rascunho).
+async function verificarShell() {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(APP_SHELL);
+  const assinatura = (res) => res && (
+    res.headers.get('etag')
+    || ((res.headers.get('last-modified') || '') + '/' + (res.headers.get('content-length') || ''))
+  );
+  const fresh = await fetch(APP_SHELL, { cache: 'no-store' });
+  if (!fresh || !fresh.ok) return;
+  const antes = assinatura(cached);
+  const depois = assinatura(fresh);
+  await cache.put(APP_SHELL, fresh.clone());
+  if (cached && antes && depois && antes !== depois) {
+    const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const janela of janelas) janela.postMessage({ type: 'SHELL_ATUALIZADO' });
+  }
+}
+
 self.addEventListener('message', (event) => {
   const message = event.data || {};
+  if (message.type === 'VERIFICAR_SHELL') {
+    event.waitUntil(verificarShell().catch(() => {}));
+    return;
+  }
   if (message.type !== 'AGENDAR_NOTIF') return;
   const delay = Number(message.timestamp) - Date.now();
   const options = {

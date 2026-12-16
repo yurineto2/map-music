@@ -245,24 +245,36 @@ try {
 // versão nova entra na próxima abertura.
 (function() {
   if (!('serviceWorker' in navigator)) return;
-  navigator.serviceWorker.addEventListener('message', function(e) {
-    if (!e.data || e.data.type !== 'SHELL_ATUALIZADO') return;
-    // Splash já saiu mas a abertura foi agora (HTML grande pode demorar
-    // mais que o splash): ainda recarrega na versão nova. Depois disso,
-    // só na próxima abertura — nunca interrompe o uso.
-    var aberturaRecente = false;
-    try { aberturaRecente = performance.now() < 20000; } catch(_) {}
-    if (!document.getElementById('ob-splash') && !aberturaRecente) return;
-    if (document.body.classList.contains('performance-mode') || window._emSala) return;
+  // Atualização segura: recarrega na versão nova só fora do Modo
+  // Show, fora de sala, sem rascunho pendente e sem campo em edição.
+  // Se não for seguro agora, fica pendente e entra sozinha quando
+  // ficar seguro (salvou, saiu do show/sala) — sem loop de reload.
+  function _mmSeguroRecarregar() {
+    if (document.body && document.body.classList.contains('performance-mode')) return false;
+    if (window._emSala) return false;
+    var salvar = document.getElementById('btn-save-vitro');
+    if (salvar && salvar.classList.contains('dirty')) return false;
     var focado = document.activeElement;
-    if (focado && (focado.tagName === 'TEXTAREA' || focado.tagName === 'INPUT' || focado.isContentEditable)) return;
+    if (focado && (focado.tagName === 'TEXTAREA' || focado.tagName === 'INPUT' || focado.isContentEditable)) return false;
+    return true;
+  }
+  window._mmTentarRecarregarAtualizacao = function() {
+    if (!window._mmAtualizacaoPendente) return;
+    if (!_mmSeguroRecarregar()) return;
     try {
       var ultimo = Number(sessionStorage.getItem('map_shell_reload_v1') || 0);
       if (Date.now() - ultimo < 30000) return;
       sessionStorage.setItem('map_shell_reload_v1', String(Date.now()));
     } catch(_) {}
+    window._mmAtualizacaoPendente = false;
     window.location.reload();
+  };
+  navigator.serviceWorker.addEventListener('message', function(e) {
+    if (!e.data || e.data.type !== 'SHELL_ATUALIZADO') return;
+    window._mmAtualizacaoPendente = true;
+    window._mmTentarRecarregarAtualizacao();
   });
+  setInterval(function() { window._mmTentarRecarregarAtualizacao(); }, 15000);
 })();
 </script>
 <!-- Google Fonts removed — using system fonts -->
@@ -22041,29 +22053,36 @@ setTimeout(_chatGlobalIniciarPolling, 3000);
     var _mmRecarregou = false;
     navigator.serviceWorker.addEventListener('controllerchange', function() {
       if (!_mmTinhaController || _mmRecarregou) return;
-      if (document.body && document.body.classList.contains('performance-mode')) return;
-      // Nunca recarregar com sala ativa: o reload derruba a conexão
-      // direta da sala via rede (visitante caía "do nada" segundos
-      // depois de uma publicação). A versão nova entra na próxima
-      // abertura do app.
-      if (window._emSala) return;
+      // Nunca recarregar em show, com sala ativa (o reload derruba a
+      // conexão direta), com rascunho pendente ou editando um campo.
+      // Fica pendente e entra sozinha quando ficar seguro.
+      window._mmAtualizacaoPendente = true;
+      if (window._mmTentarRecarregarAtualizacao) window._mmTentarRecarregarAtualizacao();
       _mmRecarregou = true;
-      window.location.reload();
     });
     navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' })
       .then(function(reg) {
         if (!reg || !reg.update) return;
-        var checar = function() { reg.update().catch(function() {}); };
+        var checar = function() {
+          reg.update().catch(function() {});
+          // reg.update() só vê sw.js novo; HTML novo com o mesmo
+          // sw.js passava despercebido no app instalado resumido.
+          // O worker compara o HTML do servidor com o cache.
+          var controlador = navigator.serviceWorker.controller;
+          if (controlador) controlador.postMessage({ type: 'VERIFICAR_SHELL' });
+        };
         checar();
         // App aberto por horas (tablet no palco) também recebe a versão
-        // nova: checa ao voltar para o app e a cada 5 minutos visível.
-        // O reload em si continua barrado em show/sala (controllerchange).
+        // nova: checa ao abrir, voltar, ficar online e a cada 2 minutos
+        // visível. O reload em si só acontece quando é seguro.
         document.addEventListener('visibilitychange', function() {
           if (document.visibilityState === 'visible') checar();
         });
+        window.addEventListener('online', checar);
+        window.addEventListener('pageshow', checar);
         setInterval(function() {
           if (document.visibilityState === 'visible') checar();
-        }, 5 * 60 * 1000);
+        }, 2 * 60 * 1000);
       })
       .catch(function() {});
   }

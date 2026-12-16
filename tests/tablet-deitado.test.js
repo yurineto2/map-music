@@ -53,13 +53,14 @@ test('grade das seções ocupa a largura: sem coluna implícita do conteúdo', (
 
 test('versão nova chega ao tablet: aviso a todas as janelas e checagem periódica', () => {
   // resultingClientId vazio deixava o tablet na versão antiga espremida.
-  assert.match(sw, /map-music-shell-v8/);
+  assert.match(sw, /map-music-shell-v9/);
   assert.match(sw, /clients\.matchAll\(\{ type: 'window', includeUncontrolled: true \}\)/);
   assert.doesNotMatch(sw, /resultingClientId/);
-  // Página recarrega na abertura recente, nunca editando/show/sala.
-  assert.match(html, /performance\.now\(\) < 20000/);
+  // Página recarrega só quando seguro, nunca editando/show/sala/rascunho.
+  assert.match(html, /function _mmSeguroRecarregar\(\)/);
   assert.match(html, /focado\.tagName === 'TEXTAREA'/);
-  // App aberto por horas checa atualização ao voltar e a cada 5 min.
+  // App aberto por horas checa HTML ao voltar/online e a cada 2 min.
   assert.match(html, /visibilitychange[\s\S]{0,200}checar\(\)/);
-  assert.match(html, /5 \* 60 \* 1000/);
+  assert.match(html, /VERIFICAR_SHELL/);
+  assert.match(html, /2 \* 60 \* 1000/);
 });
