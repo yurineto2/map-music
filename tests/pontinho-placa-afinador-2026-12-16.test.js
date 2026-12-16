@@ -148,15 +148,14 @@ test('afinador: identifica Matribox, pergunta e só abre a fonte escolhida', asy
 
   vm.runInContext('toggleTuner(true)', ctx);
   await new Promise(r => setTimeout(r, 0));
-  assert.equal(pedidos.length, 0, 'abrir o painel não liga microfone escondido');
+  assert.equal(pedidos.length, 0, 'abrir pergunta a placa antes de capturar');
   assert.ok(ouvinteDeviceChange, 'devicechange instalado');
   let botoes = els['tuner-fonte-acoes'].children;
   assert.deepEqual(botoes.map(b => b.textContent),
     ['Usar Matribox II Pro USB Audio', 'Usar microfone do aparelho']);
   assert.match(els['tuner-fonte-ajuda'].textContent, /Placa de áudio identificada/);
 
-  // Iniciar sem escolher: pergunta de novo, sem abrir fonte nenhuma.
-  await vm.runInContext('toggleTunerMic()', ctx);
+  // Abrir já tentou iniciar e parou na pergunta, sem abrir fonte nenhuma.
   assert.equal(pedidos.length, 0);
   assert.equal(ctx._tunerFonteQuerIniciar, true);
 
@@ -180,8 +179,8 @@ test('afinador: identifica Matribox, pergunta e só abre a fonte escolhida', asy
   assert.ok(tracksParadas > 0, 'fonte liberada');
 
   // Escolher o microfone do aparelho abre sem deviceId forçado.
-  vm.runInContext("tunerEscolherFonte('aparelho')", ctx);
-  await vm.runInContext('toggleTunerMic()', ctx);
+  vm.runInContext("tunerEscolherFonte('aparelho')", ctx); // escolher já inicia
+  await new Promise(r => setTimeout(r, 0));
   assert.equal(pedidos.length, 2);
   assert.equal(pedidos[1].audio.deviceId, undefined);
   assert.equal(ctx._tunerFonteAtiva.label, 'Microfone do tablet');

@@ -8235,15 +8235,6 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
 .tuner-string.active .tuner-string-led { color:var(--accent-primary); }
 .tuner-string.tuned { background:var(--accent-primary); border-color:var(--accent-primary); }
 .tuner-string.tuned .tuner-string-led,.tuner-string.tuned .tuner-string-name { color:#fff; }
-.tuner-start-btn {
-  display:flex; align-items:center; justify-content:center; gap:9px;
-  width:100%; margin-top:20px; min-height:56px; padding:14px 18px;
-  background:var(--accent-primary); border:1px solid var(--accent-primary);
-  color:#fff; font-size:15px; font-weight:800; letter-spacing:.01em;
-  border-radius:16px; cursor:pointer; font-family:inherit; touch-action:manipulation;
-}
-.tuner-start-btn.ativo { background:rgba(10,158,110,.12); color:var(--accent-primary); }
-.tuner-start-btn:disabled { opacity:.65; cursor:wait; }
 .tuner-fonte { margin-top:16px; padding:14px; border:1px solid var(--border-color); border-radius:16px; background:var(--glass-bg); }
 .tuner-fonte[hidden] { display:none; }
 .tuner-fonte-titulo { font-size:11px; font-weight:800; letter-spacing:1.5px; color:var(--text-secondary); opacity:.78; text-transform:uppercase; margin-bottom:7px; }
@@ -10472,7 +10463,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
   </div>
   <div class="tuner-display" id="tuner-display">
     <div class="tuner-note-display" id="tuner-note">--</div>
-    <div class="tuner-status" id="tuner-status" aria-live="polite">Escolha a corda e inicie</div>
+    <div class="tuner-status" id="tuner-status" aria-live="polite">Abrindo fonte de áudio…</div>
     <div class="tuner-cents-row">
       <span class="tuner-cents-val" id="tuner-cents">+00</span>
       <span class="tuner-cents-label">cents</span>
@@ -10498,7 +10489,6 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
     <div class="tuner-fonte-ajuda" id="tuner-fonte-ajuda">Se uma placa de áudio for identificada, você escolhe qual usar.</div>
     <div class="tuner-fonte-acoes" id="tuner-fonte-acoes" hidden></div>
   </div>
-  <button type="button" class="tuner-start-btn" id="tuner-start-btn" onclick="toggleTunerMic()" aria-pressed="false">Iniciar afinação</button>
 </div>
 
 <!-- CHAT GLOBAL -->
@@ -21091,14 +21081,21 @@ function toggleTuner(forceState) {
     _tunerRenderUI();
     _tunerFonteRender();
     _tunerInstalarDeviceChange();
-    _tunerVerificarFontes();
-    _tunerStatus(_tunerAtivo ? 'Ouvindo…' : 'Escolha a corda e inicie');
+    // Abriu, já afina: sem botão "Iniciar". Se houver placa sem escolha,
+    // _tunerIniciarMic pergunta a fonte antes de capturar qualquer áudio.
+    if (!_tunerAtivo && !_tunerAbrindoMic) _tunerIniciarMic();
+    else _tunerVerificarFontes();
   } else {
     panel.classList.remove('open');
     _tunerFonteQuerIniciar = false;
     _tunerPararMic();
     if (panel.contains(document.activeElement) && btn) btn.focus({ preventScroll: true });
   }
+}
+function _tunerStatusParado() {
+  if (_tunerFontesExternas.length && !_tunerFonteEscolha)
+    return 'Placa de áudio identificada — escolha a fonte';
+  return 'Feche e abra o afinador para tentar de novo';
 }
 function _tunerStatus(texto) {
   var el = document.getElementById('tuner-status');
@@ -21172,7 +21169,7 @@ function tunerSetInst(inst) {
   _tunerTuning = _TUNER_INSTS[inst].tunings[0];
   _tunerLimparLeitura(false);
   _tunerRenderUI();
-  _tunerStatus(_tunerAtivo ? 'Ouvindo…' : 'Escolha a corda e inicie');
+  _tunerStatus(_tunerAtivo ? 'Ouvindo…' : _tunerStatusParado());
 }
 function tunerSetTuning(t) {
   if (_TUNER_INSTS[_tunerInst].tunings.indexOf(t) === -1) return;
@@ -21181,7 +21178,7 @@ function tunerSetTuning(t) {
   _tunerLimparLeitura(false);
   _tunerRenderTuningChips();
   _tunerRenderStrings();
-  _tunerStatus(_tunerAtivo ? 'Ouvindo…' : 'Escolha a corda e inicie');
+  _tunerStatus(_tunerAtivo ? 'Ouvindo…' : _tunerStatusParado());
 }
 function tunerSetString(idx) {
   var strings = (_TUNER_STRINGS[_tunerInst] || {})[_tunerTuning] || [];
@@ -21295,21 +21292,10 @@ async function tunerEscolherFonte(escolha) {
     _tunerFonteRecusadaId = null;
   }
   _tunerFonteRender();
-  var querIniciar = _tunerFonteQuerIniciar;
   _tunerFonteQuerIniciar = false;
-  if (_tunerAtivo || _tunerAbrindoMic) {
-    _tunerPararMic();
-    if (_tunerAberto) await _tunerIniciarMic();
-  } else if (querIniciar && _tunerAberto) {
-    await _tunerIniciarMic();
-  } else {
-    _tunerStatus(_tunerFonteEscolha.tipo === 'placa'
-      ? 'Placa escolhida — inicie a afinação' : 'Microfone do aparelho escolhido');
-  }
-}
-async function toggleTunerMic() {
-  if (_tunerAtivo || _tunerAbrindoMic) { _tunerFonteQuerIniciar = false; _tunerPararMic(); return; }
-  await _tunerIniciarMic();
+  // Escolheu a fonte com o painel aberto, já começa a afinar.
+  if (_tunerAtivo || _tunerAbrindoMic) _tunerPararMic();
+  if (_tunerAberto) await _tunerIniciarMic();
 }
 async function _tunerIniciarMic() {
   if (_tunerAtivo || _tunerAbrindoMic) { _tunerPararMic(); return; }
@@ -21320,8 +21306,6 @@ async function _tunerIniciarMic() {
   }
   _tunerAbrindoMic = true;
   var gen = ++_tunerMicGen;
-  var btn = document.getElementById('tuner-start-btn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Abrindo fonte de áudio…'; }
   _tunerStatus('Verificando a fonte de áudio…');
   var stream = null, ctx = null;
   try {
@@ -21387,7 +21371,6 @@ async function _tunerIniciarMic() {
     });
     _tunerAtivo = true;
     _tunerUltimoSinal = performance.now();
-    if (btn) { btn.disabled = false; btn.textContent = 'Parar'; btn.classList.add('ativo'); btn.setAttribute('aria-pressed', 'true'); }
     var aba = document.getElementById('tuner-btn');
     if (aba) aba.classList.add('ouvindo');
     _tunerFonteRender();
@@ -21414,14 +21397,7 @@ async function _tunerIniciarMic() {
       showToast && showToast(msg, 'error');
     }
   } finally {
-    if (gen === _tunerMicGen) {
-      _tunerAbrindoMic = false;
-      var b = document.getElementById('tuner-start-btn');
-      if (b && !_tunerAtivo) {
-        b.disabled = false; b.textContent = 'Iniciar afinação';
-        b.classList.remove('ativo'); b.setAttribute('aria-pressed', 'false');
-      }
-    }
+    if (gen === _tunerMicGen) _tunerAbrindoMic = false;
   }
 }
 function _tunerCancelarAutoNext() {
@@ -21443,11 +21419,9 @@ function _tunerPararMic() {
   _tunerFonteAtiva = null;
   _tunerLimparLeitura(true);
   _tunerFonteRender();
-  var btn = document.getElementById('tuner-start-btn');
-  if (btn) { btn.disabled = false; btn.textContent = 'Iniciar afinação'; btn.classList.remove('ativo'); btn.setAttribute('aria-pressed', 'false'); }
   var aba = document.getElementById('tuner-btn');
   if (aba) aba.classList.remove('ouvindo');
-  if (_tunerAberto) _tunerStatus('Escolha a corda e inicie');
+  if (_tunerAberto) _tunerStatus(_tunerStatusParado());
 }
 var _tunerLastLoopTime = 0;
 var _TUNER_INTERVAL_MS = 66;

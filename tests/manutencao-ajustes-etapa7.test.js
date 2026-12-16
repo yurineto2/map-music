@@ -221,7 +221,7 @@ test('ajustes/menu/Escape: teclado no menu e um painel por Escape', () => {
 
 test('handlers da etapa apontam para funções existentes', () => {
   for (const fn of ['setAppTheme', 'exportData', 'importData', 'toggleTuner',
-    'toggleTunerMic', 'tunerSetInst', 'tunerSetTuning', 'tunerSetString',
+    'tunerSetInst', 'tunerSetTuning', 'tunerSetString',
     'abrirPads', 'fecharPads', 'setPadType', 'iniciarPad', 'padsOitavaStep',
     'atualizarVolumePads', 'atualizarMedidorAudio', 'toggleMetroFab',
     'togglePlay', 'adj', 'metroSetCompasso', 'metroSetSub', 'metroSetSound',
