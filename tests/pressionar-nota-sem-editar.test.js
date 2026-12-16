@@ -78,7 +78,7 @@ test('progressão com hífen vale o acorde sob o dedo', () => {
   assert.equal(ctx._acordeNaPosicao(ta, xCol(7), yLin(0)).nome, 'F');
 });
 
-test('gesto: dedo manda, show/visitante alcança, mover cancela, toque curto edita', () => {
+test('gesto: dedo manda, show/visitante alcança, mover cancela, toque não edita', () => {
   // nota calculada pela posição do toque, nunca pelo cursor
   assert.match(html, /var hit = _acordeNaPosicao\(ta, e\.clientX, e\.clientY, !emShow && !isViewer\);/);
   assert.match(html, /abrirMapaAcorde\(seg\.nome, seg\.estado\);/);
@@ -94,7 +94,7 @@ test('gesto: dedo manda, show/visitante alcança, mover cancela, toque curto edi
   assert.match(html, /_partGesto\.semArrastar = true;/);
   // nota sob o dedo: fora de edição a cifra nem recebe o toque
   // (pointer-events:none), editando preventDefault + trava aos 280ms
-  // desarmam seleção/menu do sistema; toque curto foca no ponto.
+  // desarmam seleção/menu do sistema; toque só foca já editando.
   // Show/visitante NÃO previne: cancelava o arrastar vertical dele.
   assert.match(html, /body:not\(\.performance-mode\):not\(\.viewer-mode\) \.song-part \.chord-area:not\(:focus\) \{\s*pointer-events: none;/);
   assert.match(html, /if \(editandoEsta\) e\.preventDefault\(\);/);
@@ -104,8 +104,8 @@ test('gesto: dedo manda, show/visitante alcança, mover cancela, toque curto edi
   assert.match(html, /if \(_cifraSegurando && _cifraSegurando\.nome\) \{[\s\S]*?_cifraSegurandoAbrir\(_cifraSegurando\);/);
   assert.match(html, /seg\.ta\.focus\(\{ preventScroll: true \}\);/);
   assert.match(html, /seg\.ta\.setSelectionRange\(seg\.indice, seg\.indice\)/);
-  // show/visitante nunca edita no toque curto
-  assert.match(html, /if \(seg\.preveniu && !seg\.emShow && !isViewer &&/);
+  // show/visitante nunca edita no toque
+  assert.match(html, /if \(seg\.preveniu && seg\.secaoEditando && !seg\.emShow && !isViewer &&/);
   // estado capturado antes do toque e restaurado ao fechar (sem teclado)
   assert.match(html, /estado: \(typeof _estadoEdicaoCapturar === 'function' \? _estadoEdicaoCapturar\(\) : null\)/);
   assert.match(html, /if \(!seg\.editandoEsta && document\.activeElement === seg\.ta\) seg\.ta\.blur\(\);/);

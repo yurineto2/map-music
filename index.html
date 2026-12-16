@@ -5564,7 +5564,7 @@ body.viewer-mode .chord-area, body.viewer-mode input[type="text"] {
 }
 /* Segurar a nota é gesto do app (catálogo), nunca menu do navegador:
    na cifra, sem callout nem seleção do sistema — inclusive sessão não salva
-   e mesmo editando. Editar continua: toque curto põe o cursor.
+   e mesmo editando. Editar é arrastar p/ direita; dentro da edição, toque põe o cursor.
    !important porque a regra genérica de textarea (selecionável) não
    pode vencer aqui: era ela que deixava selecionar e abrir o menu
    copiar/colar/recortar/traduzir ao pressionar a nota. */
@@ -5577,7 +5577,7 @@ body.viewer-mode .chord-area, body.viewer-mode input[type="text"] {
 /* Fora de edição a cifra não recebe o toque direto: quem recebe é a
    seção. Assim o toque longo do sistema não tem textarea para
    selecionar nem menu para abrir — segurar a nota é só do app
-   (catálogo), toque curto foca e edita, arrastar rola/desliza.
+   (catálogo), toque simples não edita, arrastar rola/desliza.
    Editando (focada), a cifra volta a receber o toque normalmente. */
 body:not(.performance-mode):not(.viewer-mode) .song-part .chord-area:not(:focus) {
   pointer-events: none;
@@ -6806,9 +6806,8 @@ body.theme-light #metro-flash-toggle,body.theme-light #metro-accel-toggle{backgr
   box-shadow: 0 6px 20px rgba(10,158,110,0.4) !important;
   transition: margin-bottom 0.15s ease, border 0.08s ease !important; 
 }
-/* Gestos das seções: puxar p/ esquerda revela Excluir; segurar e
-   arrastar reordena. Sem setinhas nem xzinho — só o botão discreto de opções
-   como caminho acessível equivalente. */
+/* Gestos das seções: puxar p/ direita edita; puxar p/ esquerda revela
+   Excluir; segurar e arrastar reordena. Toque simples não edita. */
 .part-conteudo {
   position: relative; z-index: 1; background: var(--bg-secondary);
   margin: calc(-1 * var(--part-pad)); padding: var(--part-pad);
@@ -6819,6 +6818,27 @@ body.theme-light #metro-flash-toggle,body.theme-light #metro-accel-toggle{backgr
 body.theme-light .part-conteudo { background: #FFFFFF; }
 .song-part.acoes-abertas .part-conteudo { transform: translateX(-84px); }
 .song-part.gesto-ativo .part-conteudo { transition: none; }
+.part-editar-fundo {
+  position: absolute; top: 0; left: 0; bottom: 0; width: 96px; z-index: 0;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  background: rgba(10,158,110,0.82); color: #fff; font-size: 12px;
+  font-weight: 900; letter-spacing: 0.4px; visibility: hidden;
+  user-select: none; -webkit-user-select: none;
+}
+.song-part.gesto-ativo .part-editar-fundo { visibility: visible; }
+.song-part.editando-secao { box-shadow: 0 0 0 2px var(--accent-primary), 0 8px 32px rgba(0,0,0,0.35); }
+.part-duplicar-btn {
+  position: absolute; top: 8px; right: 50px; z-index: 2; height: 36px;
+  display: none; align-items: center; gap: 6px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid rgba(10,158,110,0.45);
+  background: rgba(10,158,110,0.16); color: var(--accent-primary);
+  font-family: inherit; font-size: 12px; font-weight: 900; cursor: pointer;
+  touch-action: manipulation; -webkit-touch-callout: none;
+}
+.song-part.editando-secao .part-duplicar-btn { display: inline-flex; }
+.song-part.editando-secao .part-title-input { width: calc(100% - 190px) !important; }
+body.viewer-mode .part-duplicar-btn, body.performance-mode .part-duplicar-btn,
+body.viewer-mode .part-editar-fundo, body.performance-mode .part-editar-fundo { display: none !important; }
 .part-acoes {
   position: absolute; top: 0; right: 0; bottom: 0; width: 84px; z-index: 0;
   display: flex; visibility: hidden;
@@ -16884,6 +16904,7 @@ document.addEventListener('focusin', e => {
   // fechar só no X ou tocando fora de verdade.
   if (_restaurandoEstadoEdicao) return;
   if (e.target.closest && (e.target.closest('#harmonic-popup') || e.target.closest('#mapa-nota-popup'))) return;
+  if (e.target.closest && e.target.closest('.part-duplicar-btn')) return; // duplicar não perde a edição antes do clique
   if (!e.target.classList || !e.target.classList.contains('chord-area')) {
     fecharHarmonic();
     return;
@@ -17058,9 +17079,12 @@ function addPart(title = "PARTE", content = "") {
     + '<button type="button" class="part-acao-btn part-acao-excluir" tabindex="-1" onclick="_partExcluir(this)">'
     +   '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>Excluir</button>'
     + '</div>'
+    + '<div class="part-editar-fundo" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>Editar</div>'
     + '<div class="part-conteudo">'
     + '<input type="text" autocorrect="off" autocapitalize="off" spellcheck="false" value="' + _esc(title) + '" class="part-title-input" aria-label="Nome da seção" style="background:none;border:none;color:var(--accent-primary);font-weight:900;width:calc(100% - 52px);outline:none;text-transform:uppercase;" oninput="_markDirty();broadcastEstado()">'
     + '<textarea class="chord-area" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Acordes da seção" oninput="onChordInput(this)" placeholder="C G Am F">' + _esc(content) + '</textarea>'
+    + '<button type="button" class="part-duplicar-btn" onclick="_partDuplicar(this)" title="Duplicar seção" aria-label="Duplicar seção">'
+    +   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Duplicar</button>'
     + '<button type="button" class="part-opcoes-btn" onclick="_partAlternarAcoes(this)" title="Opções da seção" aria-label="Opções da seção" aria-expanded="false">'
     +   '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>'
     + '</button>'
@@ -17151,6 +17175,77 @@ function _partAlternarAcoes(btn) {
   _partDefinirAcoes(part, !(part && part.classList.contains('acoes-abertas')));
 }
 
+// Edição de seção é intencional: arrastar p/ direita (ou foco por
+// teclado) entra; toque simples nunca foca título/cifra. Só uma seção
+// fica selecionada/editando por vez, com Duplicar visível nela.
+function _partEntrarEdicao(part) {
+  if (!part || isViewer || _emModoShow()) return false;
+  document.querySelectorAll('#notes-grid .song-part.editando-secao').forEach(function(p) {
+    if (p !== part) p.classList.remove('editando-secao');
+  });
+  _partDefinirAcoes(part, false);
+  part.classList.add('editando-secao');
+  var ta = part.querySelector('.chord-area');
+  if (ta) {
+    var indice = (ta.value || '').length;
+    ta.focus({ preventScroll: true });
+    try { ta.setSelectionRange(indice, indice); } catch (err) {}
+    _cifraToqueCurto = { ta: ta, indice: indice, em: Date.now() };
+  }
+  return true;
+}
+
+function _partDuplicar(btn) {
+  if (isViewer || _emModoShow()) return;
+  var part = btn.closest('.song-part');
+  var grid = document.getElementById('notes-grid');
+  if (!part || !grid) return;
+  var dados = {
+    title: (part.querySelector('.part-title-input') || {}).value || '',
+    content: (part.querySelector('.chord-area') || {}).value || ''
+  };
+  var totalAntes = grid.querySelectorAll('.song-part').length;
+  addPart(dados.title, dados.content);
+  var copia = grid.querySelectorAll('.song-part')[totalAntes];
+  if (!copia) return;
+  grid.insertBefore(copia, part.nextSibling);
+  _partesRascunho();
+  _partEntrarEdicao(copia);
+  if (copia.scrollIntoView) {
+    var reduzido = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    requestAnimationFrame(function() {
+      copia.scrollIntoView({ block: 'end', behavior: reduzido ? 'auto' : 'smooth' });
+    });
+  }
+  showToast('Seção duplicada!', 'success');
+}
+
+document.addEventListener('focusin', function(e) {
+  var part = e.target && e.target.closest ? e.target.closest('#notes-grid .song-part') : null;
+  if (!part || isViewer || _emModoShow()) return;
+  if (!e.target.closest('.part-title-input, .chord-area, .part-duplicar-btn')) return;
+  document.querySelectorAll('#notes-grid .song-part.editando-secao').forEach(function(p) {
+    if (p !== part) p.classList.remove('editando-secao');
+  });
+  part.classList.add('editando-secao');
+}, true);
+document.addEventListener('focusout', function(e) {
+  var part = e.target && e.target.closest ? e.target.closest('#notes-grid .song-part') : null;
+  if (!part) return;
+  if (e.relatedTarget && part.contains(e.relatedTarget)) return;
+  setTimeout(function() {
+    if (!part.contains(document.activeElement)) part.classList.remove('editando-secao');
+  }, 0);
+}, true);
+document.addEventListener('pointerdown', function(e) {
+  var titulo = e.target && e.target.closest ? e.target.closest('#notes-grid .part-title-input') : null;
+  if (!titulo || isViewer || _emModoShow()) return;
+  var part = titulo.closest('.song-part');
+  if (part && part.classList.contains('editando-secao')) return;
+  e.preventDefault();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+}, true);
+
 var _partUndoTimer = null;
 function _partMostrarDesfazer(nome, restaurar) {
   var toast = document.getElementById('part-undo-toast');
@@ -17226,11 +17321,11 @@ document.addEventListener('pointerdown', function(e) {
   // Pressionar uma nota abre o catálogo e restaura esta edição ao fechar:
   // não dar blur agora, senão o estado capturado já nasce sem edição.
   if (e.target.closest && e.target.closest('#notes-grid .chord-area')) return;
-  // Fora de edição a cifra não recebe o toque (pointer-events:none):
-  // ele cai na seção. Não dar blur agora — toque curto foca a nova
-  // cifra e pressionar a nota restaura esta edição ao fechar.
-  if (e.target.closest && e.target.closest('#notes-grid .song-part') &&
-      !e.target.closest('button, input, .part-acoes, .part-opcoes-btn')) return;
+  // Toque simples não troca de edição: só dentro da seção já editando
+  // ele posiciona o cursor; em outra seção, encerra a edição atual.
+  var _partToque = e.target.closest ? e.target.closest('#notes-grid .song-part') : null;
+  if (_partToque && _partToque.classList.contains('editando-secao') &&
+      !e.target.closest('button, .part-acoes, .part-opcoes-btn')) return;
   if ((document.body.classList.contains('performance-mode') || isViewer) &&
       e.target.closest && e.target.closest('#notes-grid .song-part')) return;
   var rotulo = e.target.closest ? e.target.closest('label') : null;
@@ -17239,7 +17334,7 @@ document.addEventListener('pointerdown', function(e) {
 }, true);
 
 // ── Gestos das seções (delegação no #notes-grid) ──────────────────────────
-// Toque rápido e rolagem vertical continuam normais: o swipe só assume com
+// Toque simples não edita e rolagem vertical continua normal: o swipe só assume com
 // movimento horizontal dominante, e o arrastar só depois de segurar ~450ms
 // sem mover. Visitante da sala não edita nem reordena.
 var _partGesto = null;
@@ -17385,7 +17480,7 @@ document.addEventListener('pointermove', function(e) {
     e.preventDefault();
     var base = g.aberta ? -84 : 0;
     var limiteTotal = _partSwipeExcluirLimite(g.part);
-    var tx = Math.max(-(limiteTotal + 48), Math.min(0, base + dx));
+    var tx = Math.max(-(limiteTotal + 48), Math.min(g.aberta ? 0 : 96, base + dx));
     var conteudo = g.part.querySelector('.part-conteudo');
     if (conteudo) conteudo.style.transform = 'translateX(' + tx + 'px)';
     var acoes = g.part.querySelector('.part-acoes');
@@ -17424,15 +17519,17 @@ function _partGestoFim(e, cancelar) {
     document.addEventListener('click', engolir3, { capture: true, once: true });
     setTimeout(function() { document.removeEventListener('click', engolir3, true); }, 350);
   } else if (g.modo === 'swipe' && !cancelar) {
-    // Posição final decide: pouco p/ esquerda revela Excluir, direita
-    // fecha, e puxar até o fim exclui direto (com Desfazer).
+    // Posição final decide: direita edita, pouco p/ esquerda revela
+    // Excluir, e puxar até o fim exclui direto (com Desfazer).
     var posicaoFinal = (g.aberta ? -84 : 0) + dx;
     var conteudo = g.part.querySelector('.part-conteudo');
     if (conteudo) conteudo.style.transform = '';
     var acoesFim = g.part.querySelector('.part-acoes');
     if (acoesFim) acoesFim.style.width = '';
     g.part.classList.remove('swipe-excluir-total');
-    if (posicaoFinal <= -_partSwipeExcluirLimite(g.part)) {
+    if (!g.aberta && dx >= 56) {
+      _partEntrarEdicao(g.part);
+    } else if (posicaoFinal <= -_partSwipeExcluirLimite(g.part)) {
       var btnExcluir = g.part.querySelector('.part-acao-excluir');
       _partDefinirAcoes(g.part, false);
       if (btnExcluir) _partExcluir(btnExcluir, true);
@@ -17490,13 +17587,12 @@ document.addEventListener('pointerdown', function(e) {
   }
   if (!ta) return;
   var emShow = typeof _emModoShow === 'function' && _emModoShow();
-  // Fora de nota, toque curto ainda edita (índice do dedo); segurar
-  // fora de nota continua arrastando a seção. Show/visitante: só nota.
+  // Toque curto não edita; segurar fora de nota continua arrastando
+  // a seção. Show/visitante: só nota.
   var hit = _acordeNaPosicao(ta, e.clientX, e.clientY, !emShow && !isViewer);
   if (!hit && !emShow && !isViewer) {
-    // Toque na área vazia da seção (abaixo/ao lado dos acordes, comum
-    // no celular com a seção estreita): toque curto edita no fim da
-    // cifra para botar nota; segurar continua arrastando a seção.
+    // Toque na área vazia da seção não edita; o índice só serve se esta seção
+    // já estiver em edição. Segurar continua arrastando a seção.
     var _r = ta.getBoundingClientRect();
     hit = { nome: null, indice: e.clientY < _r.top ? 0 : (ta.value || '').length };
   }
@@ -17504,7 +17600,7 @@ document.addEventListener('pointerdown', function(e) {
   var editandoEsta = !emShow && !isViewer && document.activeElement === ta;
   var seg = _cifraSegurando = {
     ta: ta, id: e.pointerId, x: e.clientX, y: e.clientY, timer: null,
-    nome: hit.nome, indice: hit.indice, editandoEsta: editandoEsta,
+    nome: hit.nome, indice: hit.indice, editandoEsta: editandoEsta, secaoEditando: !!(ta.closest('.song-part') && ta.closest('.song-part').classList.contains('editando-secao')),
     emShow: emShow, preveniu: false, travaTimer: null, travouReadonly: false,
     inicio: Date.now(), acoesAbertas: !!(ta.closest('.song-part') &&
       ta.closest('.song-part').classList.contains('acoes-abertas')),
@@ -17516,8 +17612,8 @@ document.addEventListener('pointerdown', function(e) {
     clearTimeout(_partGesto.timer);
     _partGesto.semArrastar = true;
   }
-  // Regra do gesto: apertar uma vez edita (toque curto põe o cursor
-  // ao soltar; deslizar exclui); pressionar a nota abre o catálogo.
+  // Regra do gesto: toque simples não edita; arrastar p/ direita
+  // edita, p/ esquerda exclui e pressionar a nota abre o catálogo.
   // Fora de edição a cifra nem recebe o toque (pointer-events:none),
   // então o sistema não seleciona nem abre menu. Editando, o
   // preventDefault + a trava aos 280ms (desfoca, colapsa a seleção e
@@ -17529,7 +17625,7 @@ document.addEventListener('pointerdown', function(e) {
     if (editandoEsta) e.preventDefault();
     seg.preveniu = true;
   }
-  if (!hit.nome) return; // sem nota: só o toque curto para editar
+  if (!hit.nome && !seg.secaoEditando) return; // sem nota e sem edição: toque não faz nada
   seg.travaTimer = setTimeout(function() {
     if (_cifraSegurando !== seg) return;
     seg.travado = true;
@@ -17557,9 +17653,9 @@ document.addEventListener('pointerup', function(e) {
   if (!seg || e.pointerId !== seg.id) return;
   clearTimeout(seg.timer); _cifraSegurandoDestravar(seg);
   _cifraSegurando = null;
-  // Toque curto continua editando como antes: foca a
-  // cifra com o cursor onde o dedo tocou. Show/visitante nunca edita.
-  if (seg.preveniu && !seg.emShow && !isViewer && !seg.acoesAbertas &&
+  // Só dentro da seção já em edição o toque posiciona o cursor.
+  // Show/visitante nunca edita.
+  if (seg.preveniu && seg.secaoEditando && !seg.emShow && !isViewer && !seg.acoesAbertas &&
       Date.now() - seg.inicio < 450 &&
       Math.hypot(e.clientX - seg.x, e.clientY - seg.y) <= 22) {
     seg.ta.focus({ preventScroll: true });
@@ -17622,7 +17718,7 @@ function _alvoEditavel(e) {
 }
 // Com o segurar já travado (280ms), o toque não vira seleção/menu do
 // sistema nem rolagem: é o catálogo que abre. Antes da trava, nada é
-// prevenido — toque curto edita e arrastar rola/desliza normalmente.
+// prevenido — toque simples não edita e arrastar rola/desliza.
 document.addEventListener('touchstart', function(e) {
   if (_cifraSegurando && _cifraSegurando.travado) e.preventDefault();
 }, { passive: false, capture: true });

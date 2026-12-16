@@ -18,13 +18,13 @@ function fn(nome) {
   throw new Error(nome);
 }
 
-test('excluir/desfazer/mover seção é rascunho: dirty + sala, sem gravar', () => {
+test('excluir/desfazer/mover/duplicar seção é rascunho: dirty + sala, sem gravar', () => {
   let dirty = 0, sala = 0;
   const f = new Function('isViewer', '_markDirty', 'broadcastEstado',
     fn('_partesRascunho') + '; return _partesRascunho;')(false, () => dirty++, () => sala++);
   f(); assert.strictEqual(dirty, 1); assert.strictEqual(sala, 1);
   assert.doesNotMatch(fn('_partesRascunho'), /updateStorage|songs\[|_markClean|_fbBackup/);
-  assert.strictEqual((html.match(/^\s+_partesRascunho\(\);/gm) || []).length, 3);
+  assert.strictEqual((html.match(/^\s+_partesRascunho\(\);/gm) || []).length, 4);
   assert.match(html, /btn\.textContent = 'Desfazer'/);
 });
 
