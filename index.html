@@ -6616,6 +6616,12 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
 .section-grid, .song-part { touch-action: pan-y; }
 #mapa-nota-popup,#sala-painel .sp-pessoas,.notif-panel,#m-drop,.teleprompter-panel,#metro-fab-panel,#harmonic-popup{overscroll-behavior:contain}
 .song-part { scroll-margin-bottom: calc(154px + env(safe-area-inset-bottom, 0px)); }
+/* Editando: a seção/cursor ficam acima do teclado (altura medida via
+   visualViewport) e abaixo do cabeçalho, em celular/tablet/PC. */
+.song-part.editando-secao {
+  scroll-margin-top: calc(84px + env(safe-area-inset-top, 0px));
+  scroll-margin-bottom: calc(170px + var(--teclado-altura, 0px) + env(safe-area-inset-bottom, 0px));
+}
 
 /* ── TABLET (até 1100px) ── */
 @media (max-width: 1100px) {
@@ -17193,6 +17199,73 @@ function _partAlternarAcoes(btn) {
   _partDefinirAcoes(part, !(part && part.classList.contains('acoes-abertas')));
 }
 
+
+// Teclado sobe e cobre a seção: mede a área realmente visível
+// (visualViewport) e rola só o necessário para campo/cursor ficarem
+// acima do teclado. Rolar manualmente não sai da edição (ver blur abaixo).
+var _partRolagemEdicaoTimers = [];
+function _partTecladoAlturaAtual() {
+  var vv = window.visualViewport;
+  if (!vv) return 0;
+  return Math.max(0, Math.round(window.innerHeight - vv.height - (vv.offsetTop || 0)));
+}
+function _partAtualizarTecladoVar() {
+  var altura = _partTecladoAlturaAtual();
+  if (document.documentElement && document.documentElement.style) {
+    document.documentElement.style.setProperty('--teclado-altura', altura + 'px');
+  }
+  return altura;
+}
+function _partRolarEdicaoVisivel(part, campo) {
+  if (!part || isViewer || _emModoShow()) return false;
+  campo = campo || (part.contains(document.activeElement) ? document.activeElement : null) ||
+    part.querySelector('.chord-area');
+  if (!campo || !part.getBoundingClientRect || !campo.getBoundingClientRect) return false;
+  _partAtualizarTecladoVar();
+  var vv = window.visualViewport;
+  var topoVisivel = (vv ? (vv.offsetTop || 0) : 0) + 84;
+  var fundoVisivel = (vv ? (vv.offsetTop || 0) + vv.height : window.innerHeight) - 18;
+  if (fundoVisivel <= topoVisivel + 80) fundoVisivel = topoVisivel + 80;
+  var rp = part.getBoundingClientRect();
+  var rc = campo.getBoundingClientRect();
+  var delta = 0;
+  if (rc.bottom > fundoVisivel) delta = rc.bottom - fundoVisivel;
+  else if (rc.top < topoVisivel) delta = rc.top - topoVisivel;
+  else if (rp.height <= fundoVisivel - topoVisivel && rp.bottom > fundoVisivel) delta = rp.bottom - fundoVisivel;
+  else if (rp.height <= fundoVisivel - topoVisivel && rp.top < topoVisivel) delta = rp.top - topoVisivel;
+  if (Math.abs(delta) > 2) window.scrollBy({ top: delta, left: 0, behavior: 'auto' });
+  return Math.abs(delta) > 2;
+}
+function _partAgendarRolagemEdicao(part, campo) {
+  _partRolagemEdicaoTimers.forEach(clearTimeout);
+  _partRolagemEdicaoTimers = [0, 120, 320].map(function(atraso) {
+    return setTimeout(function() {
+      if (part && part.isConnected !== false && part.classList.contains('editando-secao') &&
+          part.contains(document.activeElement)) {
+        _partRolarEdicaoVisivel(part, campo);
+      }
+    }, atraso);
+  });
+}
+function _partCampoEditandoAtual() {
+  var ativo = document.activeElement;
+  if (!ativo || !ativo.closest) return null;
+  var part = ativo.closest('#notes-grid .song-part.editando-secao');
+  return part ? { part: part, campo: ativo } : null;
+}
+if (window.visualViewport && window.visualViewport.addEventListener) {
+  window.visualViewport.addEventListener('resize', function() {
+    var altura = _partAtualizarTecladoVar();
+    var atual = _partCampoEditandoAtual();
+    if (atual && altura > 80) _partAgendarRolagemEdicao(atual.part, atual.campo);
+  });
+}
+window.addEventListener('resize', function() {
+  _partAtualizarTecladoVar();
+  var atual = _partCampoEditandoAtual();
+  if (atual && _partTecladoAlturaAtual() > 80) _partAgendarRolagemEdicao(atual.part, atual.campo);
+});
+
 // Edição de seção é intencional: arrastar p/ direita (ou foco por
 // teclado) entra; toque simples nunca foca título/cifra. Só uma seção
 // fica selecionada/editando por vez, com Duplicar visível nela.
@@ -17209,6 +17282,7 @@ function _partEntrarEdicao(part) {
     ta.focus({ preventScroll: true });
     try { ta.setSelectionRange(indice, indice); } catch (err) {}
     _cifraToqueCurto = { ta: ta, indice: indice, em: Date.now() };
+    _partAgendarRolagemEdicao(part, ta);
   }
   return true;
 }
@@ -17233,6 +17307,7 @@ function _partDuplicar(btn) {
     var reduzido = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     requestAnimationFrame(function() {
       copia.scrollIntoView({ block: 'end', behavior: reduzido ? 'auto' : 'smooth' });
+      _partAgendarRolagemEdicao(copia, copia.querySelector('.chord-area'));
     });
   }
   showToast('Seção duplicada!', 'success');
@@ -17246,6 +17321,7 @@ document.addEventListener('focusin', function(e) {
     if (p !== part) p.classList.remove('editando-secao');
   });
   part.classList.add('editando-secao');
+  if (e.target.closest('.part-title-input, .chord-area')) _partAgendarRolagemEdicao(part, e.target);
 }, true);
 document.addEventListener('focusout', function(e) {
   var part = e.target && e.target.closest ? e.target.closest('#notes-grid .song-part') : null;
@@ -17327,6 +17403,39 @@ async function _partExcluir(btn, direto) {
   });
 }
 
+
+// Tocar fora encerra a edição, mas começar a ROLAR fora não: o blur só
+// acontece ao soltar sem mover. Arrastou para rolar, mantém foco/rascunho.
+var _partBlurPendente = null;
+function _partBlurCancelar() {
+  if (!_partBlurPendente) return;
+  document.removeEventListener('pointermove', _partBlurPendente.mover, true);
+  document.removeEventListener('pointerup', _partBlurPendente.soltar, true);
+  document.removeEventListener('pointercancel', _partBlurPendente.cancelar, true);
+  _partBlurPendente = null;
+}
+function _partBlurSeToque(e, ativo) {
+  if (!e || e.pointerId === undefined || e.clientX === undefined) { ativo.blur(); return; }
+  _partBlurCancelar();
+  var estado = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  estado.mover = function(ev) {
+    if (ev.pointerId === estado.id &&
+        Math.hypot(ev.clientX - estado.x, ev.clientY - estado.y) > 10) _partBlurCancelar();
+  };
+  estado.soltar = function(ev) {
+    if (ev.pointerId !== estado.id) return;
+    _partBlurCancelar();
+    if (document.activeElement === ativo) ativo.blur();
+  };
+  estado.cancelar = function(ev) {
+    if (ev.pointerId === estado.id) _partBlurCancelar();
+  };
+  _partBlurPendente = estado;
+  document.addEventListener('pointermove', estado.mover, true);
+  document.addEventListener('pointerup', estado.soltar, true);
+  document.addEventListener('pointercancel', estado.cancelar, true);
+}
+
 // Apertar fora de um campo editável encerra a edição: o caret some em vez
 // de ficar piscando sobre parte em branco, números, nomes ou botões.
 document.addEventListener('pointerdown', function(e) {
@@ -17348,7 +17457,7 @@ document.addEventListener('pointerdown', function(e) {
       e.target.closest && e.target.closest('#notes-grid .song-part')) return;
   var rotulo = e.target.closest ? e.target.closest('label') : null;
   if (rotulo && ((ativo.id && rotulo.htmlFor === ativo.id) || rotulo.contains(ativo))) return;
-  ativo.blur();
+  _partBlurSeToque(e, ativo);
 }, true);
 
 // ── Gestos das seções (delegação no #notes-grid) ──────────────────────────
