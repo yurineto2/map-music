@@ -66,7 +66,7 @@ function contexto() {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  vm.runInContext(trecho('const _mmSeletores = {', '// ─── IMPORTAR CIFRA'), ctx);
+  vm.runInContext(trecho('const _mmSeletores = {', 'function normStr('), ctx);
   return { ctx, els, ouvintes };
 }
 function toque(x, y, alvo) {

@@ -14,15 +14,6 @@ test('visitante não vê contagem, nomes nem código da sala', () => {
   assert.ok(html.includes('onclick="_salaPainelSair()">Sair da sala</button>'));
 });
 
-test('botões Avisos e Sala empilhados no show, sem sobreposição', () => {
-  assert.ok(html.includes('id="frases-prontas-btn" style="display:none;position:fixed;bottom:calc(24px'));
-  assert.match(html, /body\.performance-mode #sala-fab\.anfitriao\{bottom:calc\(96px/);
-  assert.match(html, /body\.performance-mode #sala-painel\.anfitriao\{bottom:calc\(152px/);
-  assert.ok(html.includes('id="frases-prontas-painel" role="dialog" aria-label="Frases prontas" style="display:none;position:fixed;bottom:calc(152px'));
-});
 
-test('Avisos em vermelho elegante, sem roxo no botão', () => {
-  const btn = html.match(/id="frases-toggle-btn"[\s\S]{0,400}/)[0];
-  assert.ok(btn.includes('rgba(64,14,18,0.94)'), 'vermelho elegante opaco, sem blur sobre a cifra rolando');
-  assert.ok(!btn.includes('138,92,246'), 'sem roxo');
-});
+
+

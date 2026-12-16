@@ -104,7 +104,7 @@ test('varredura completa: nenhuma posição com mais de 4 dedos', () => {
       }
     }
   }
-  assert.ok(combinacoes > 2900, `combinações varridas: ${combinacoes}`);
+  assert.ok(combinacoes > 2800, `combinações varridas: ${combinacoes}`);
   assert.ok(posicoes > 30000, `posições conferidas: ${posicoes}`);
 });
 

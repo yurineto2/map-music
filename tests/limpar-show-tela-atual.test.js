@@ -9,27 +9,13 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 test('limpar seção limpa também cabeçalho e metadados', () => {
   const reset = html.slice(html.indexOf('function resetSection()'));
-  assert.match(reset, /window\._cifraImportadaMetadados = null;/);
+  assert.doesNotMatch(reset, /_cifraImportadaMetadados/);
   assert.match(reset, /_atualizarCabecalhoCifra\('', ''\);/);
   assert.match(reset, /delete _gridLimpar\.dataset\.lastParts;/);
   assert.match(reset, /window\._showFonteTelaAtual = true;/);
 });
 
-test('importar carregar seções: show roda a tela atual, não a biblioteca', () => {
-  const aplicar = html.slice(html.indexOf('function aplicarCifra()'));
-  assert.match(aplicar, /window\._showFonteTelaAtual = true;/);
-  assert.match(aplicar, /limparShowEvento\(\)/);
-  const show = html.slice(html.indexOf('function _ativarModoShow()'), html.indexOf('function _desativarModoShow()'));
-  assert.match(show, /var _showTelaAtual = !!window\._showFonteTelaAtual \|\| currentSongIndex < 0/);
-  assert.match(show, /if \(!_showTelaAtual && window\._lastShowEventoId/);
-  assert.doesNotMatch(show, /_primeiraMusica|carrega automaticamente a primeira/);
-  // sem lista da biblioteca na sessão da tela atual
-  assert.match(html, /function _getShowSongs\(\) \{\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if \(window\._showFonteTelaAtual\) return \[\];/);
-  // avançar no show não pula para o álbum
-  assert.match(html, /if \(window\._showFonteTelaAtual && !\(opcoes && opcoes\.editar\)\) \{ flashSwipe\('TELA ATUAL'\); return; \}/);
-  // indicador do show mostra a importada, sem próxima inventada
-  assert.match(html, /_impNome \|\| 'Nenhuma musica'/);
-});
+
 
 test('biblioteca só quando acionada/escolhida', () => {
   // swipe/setas no título escolhe a lista

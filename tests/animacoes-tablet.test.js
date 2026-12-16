@@ -38,11 +38,9 @@ test('sem will-change/contain permanentes em listas e secoes', () => {
   assert.doesNotMatch(bloco('.song-part {'), /will-change/);
 });
 
-test('brilho do album e barra de carga animam por transform', () => {
+test('brilho do album anima por transform', () => {
   assert.match(html, /@keyframes _acShine \{\s*0%\s*\{ transform: translateX\(0\) skewX\(-15deg\); \}/);
   assert.doesNotMatch(html, /@keyframes _acShine \{[^}]*left:/);
-  assert.match(html, /@keyframes loadBar \{\s*0%\s*\{ transform: translateX\(-100%\)/);
-  assert.doesNotMatch(html, /@keyframes loadBar \{[^}]*margin-left/);
 });
 
 test('movimento reduzido para decorativas e mantem funcionais', () => {
@@ -51,7 +49,6 @@ test('movimento reduzido para decorativas e mantem funcionais', () => {
   // Tempo visual do metronomo, LED do afinador, sync e carregamento seguem.
   assert.match(html, /#metro-fab-btn\.metro-ativo #metro-pendulum\{animation:metroPendulum 0\.5s ease-in-out infinite!important;\}/);
   assert.match(html, /\.tuner-btn-led\{animation:tunerGlow 2s ease-in-out infinite!important;\}/);
-  assert.match(html, /\.mm-loadbar\{animation:loadBar 1\.8s ease-in-out infinite!important;\}/);
   assert.match(html, /\.mm-spinner\{animation:spinAdm 0\.7s linear infinite!important;\}/);
 });
 

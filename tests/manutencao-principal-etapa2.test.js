@@ -31,7 +31,7 @@ test('toolbar principal: TOM compacto, vizinhos de 44px, type e rótulos', () =>
 });
 
 test('visitante: sem TOM nem +PARTE mortos na tela', () => {
-  assert.match(html, /body\.viewer-mode \.toolbar-central \.tool-group,\s+body\.viewer-mode #btn-adicionar-parte \{ display:none !important; \}/);
+  assert.match(html, /body\.viewer-mode \.toolbar-central \.tool-group,\s+body\.viewer-mode #btn-adicionar-parte,[\s\S]{0,60}?display:none !important; \}/);
   assert.doesNotMatch(html, /button\[onclick="addPart\(\)"\]/);
 });
 
@@ -113,7 +113,7 @@ test('auditoria: handlers da tela principal apontam para funções existentes', 
     'transposeAll', 'adicionarParte', 'toggleMetroFab', 'navegarMusicaTitulo',
     'saveSong', 'toggleConfigCifra', 'fecharConfigCifra', '_tituloFontAjustar',
     '_cifraFontAjustar', 'definirLayoutSecoes', 'salvarCifraDaSala',
-    'abrirModalCifra', 'resetSection', 'togglePerf', '_partExcluir',
+    'resetSection', 'togglePerf', '_partExcluir',
     '_partAlternarAcoes', 'onChordInput', 'adj', 'metroSetCompasso',
     'metroSetSub', 'metroToggleSoundMenu', 'metroSetSound',
     'metroToggleFlash', 'metroToggleAccel', 'togglePlay', 'bpmMicSearch',

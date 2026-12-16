@@ -20,7 +20,7 @@ test('Salvar e Modo Show usam a mesma altura e distância do fundo', () => {
 
 test('celular: mesma margem lateral e respiro para a última seção', () => {
   assert.ok(html.includes('--acoes-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); --acoes-margem: 12px'));
-  assert.ok(html.includes('padding: 10px 10px calc(var(--acoes-bottom) + var(--acoes-altura) + 28px)'));
+  assert.ok(html.includes('padding: 10px 10px calc(154px + env(safe-area-inset-bottom, 0px))'));
   assert.ok(html.includes('left: max(var(--acoes-margem), env(safe-area-inset-left, 0px))'));
   assert.ok(html.includes('right: max(var(--acoes-margem), env(safe-area-inset-right, 0px)) !important'));
 });

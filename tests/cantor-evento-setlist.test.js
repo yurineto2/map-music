@@ -67,7 +67,7 @@ test('cartões do evento e lista do + mostram cantor junto de nome/BPM', () => {
   ctx._initEventoDragDrop = () => {};
   vm.runInContext(trecho('function normStr(', 'function ehAcorde('), ctx);
   vm.runInContext(trecho('function renderEventoDetalhe()', 'function removerDoEvento('), ctx);
-  vm.runInContext(trecho('// ── ADICIONAR MÚSICA AO EVENTO ──', '// ─── Frases Prontas'), ctx);
+  vm.runInContext(trecho('// ── ADICIONAR MÚSICA AO EVENTO ──', '// ── Scroll Lock'), ctx);
 
   vm.runInContext('renderEventoDetalhe()', ctx);
   const grid = els['evento-grid'].innerHTML;

@@ -27,5 +27,5 @@ test('TOM funciona e vizinhos intactos', () => {
   assert.match(html, /id="metro-fab-btn"[^>]*width:44px;height:44px;min-width:44px/);
   assert.match(html, /id="cifra-cabecalho"/);
   // Visitante continua sem TOM/+PARTE mortos.
-  assert.match(html, /body\.viewer-mode \.toolbar-central \.tool-group,\s+body\.viewer-mode #btn-adicionar-parte \{ display:none !important; \}/);
+  assert.match(html, /body\.viewer-mode \.toolbar-central \.tool-group,\s+body\.viewer-mode #btn-adicionar-parte,[\s\S]{0,60}?display:none !important; \}/);
 });
