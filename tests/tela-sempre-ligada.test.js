@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const bloco = html.slice(html.indexOf('// ─── TELA SEMPRE LIGADA'),
@@ -35,4 +36,117 @@ test('implementação única, sem código morto do fallback antigo', () => {
   assert.match(bloco, /addEventListener\('touchstart', unlock, \{ once: true \}\)/);
   // sem pedido duplicado
   assert.match(bloco, /if \(!_wakeLockVisivel\(\) \|\| _wakeLock \|\| _wakeLockPedido\) return;/);
+});
+
+// ── Comportamento real do bloco (solo, sala parada, retorno) ────────────────
+function montarWakeLock(pedidos) {
+  const ouvintesDoc = {};
+  const ouvintesWin = {};
+  const timers = [];
+  const intervalos = [];
+  const video = {
+    paused: true, loop: false, muted: false, style: {},
+    setAttribute() {},
+    play() { this.paused = false; return Promise.resolve(); },
+    pause() { this.paused = true; },
+  };
+  const contexto = {
+    console,
+    navigator: { wakeLock: { request: () => pedidos.shift()() } },
+    document: {
+      visibilityState: 'visible',
+      body: { appendChild() {} },
+      createElement: () => video,
+      addEventListener: (nome, fn) => { (ouvintesDoc[nome] = ouvintesDoc[nome] || []).push(fn); },
+    },
+    window: { addEventListener: (nome, fn) => { (ouvintesWin[nome] = ouvintesWin[nome] || []).push(fn); } },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: () => {},
+    setInterval: (fn, ms) => { intervalos.push({ fn, ms }); return intervalos.length; },
+  };
+  vm.createContext(contexto);
+  vm.runInContext(bloco, contexto);
+  const disparar = (mapa, nome) => (mapa[nome] || []).forEach((fn) => fn());
+  return { contexto, video, timers, intervalos, dispararDoc: (n) => disparar(ouvintesDoc, n), dispararWin: (n) => disparar(ouvintesWin, n) };
+}
+const tick = () => new Promise((r) => setImmediate(r));
+function novoLock() {
+  const lock = { released: false, ouvintes: {},
+    addEventListener(nome, fn) { this.ouvintes[nome] = fn; },
+    release() { this.released = true; return Promise.resolve(); } };
+  return lock;
+}
+
+test('pedido recusado na abertura renova no gesto e na vigia (sala parada)', async () => {
+  const lock = novoLock();
+  const { contexto, video, intervalos, dispararDoc } = montarWakeLock([
+    () => Promise.reject(new Error('sem gesto')),
+    () => Promise.resolve(lock),
+  ]);
+  contexto.ativarWakeLock();
+  await tick(); await tick();
+  // recusado: caiu no vídeo de reserva
+  assert.equal(video.paused, false);
+  // sistema pausou o vídeo com a sala parada: vigia de 15s retoma
+  video.paused = true;
+  assert.equal(intervalos.length, 1);
+  assert.equal(intervalos[0].ms, 15000);
+  intervalos[0].fn();
+  assert.equal(video.paused, false);
+  // gesto também renova (entrar na sala, tocar em Editar etc.)
+  video.paused = true;
+  dispararDoc('pointerdown');
+  assert.equal(video.paused, false);
+});
+
+test('revogação do sistema e lock released readquirem sozinhos', async () => {
+  const lock1 = novoLock();
+  const lock2 = novoLock();
+  const lock3 = novoLock();
+  const { contexto, timers, intervalos } = montarWakeLock([
+    () => Promise.resolve(lock1),
+    () => Promise.resolve(lock2),
+    () => Promise.resolve(lock3),
+  ]);
+  contexto.ativarWakeLock();
+  await tick(); await tick();
+  // sistema revogou: evento release agenda reativação
+  lock1.released = true;
+  lock1.ouvintes.release();
+  assert.equal(timers.length, 1);
+  timers[0].fn();
+  await tick(); await tick();
+  // lock2 ativo: vigia não pede de novo
+  intervalos[0].fn();
+  await tick();
+  // soltou sem avisar: released é detectado e pede outra vez
+  lock2.released = true;
+  intervalos[0].fn();
+  await tick(); await tick();
+});
+
+test('ocultar solta, voltar/foco/pageshow readquirem', async () => {
+  const lock1 = novoLock();
+  const lock2 = novoLock();
+  const lock3 = novoLock();
+  const montado = montarWakeLock([
+    () => Promise.resolve(lock1),
+    () => Promise.resolve(lock2),
+    () => Promise.resolve(lock3),
+  ]);
+  const { contexto, dispararDoc, dispararWin } = montado;
+  contexto.ativarWakeLock();
+  await tick(); await tick();
+  contexto.document.visibilityState = 'hidden';
+  dispararDoc('visibilitychange');
+  assert.equal(lock1.released, true);
+  contexto.document.visibilityState = 'visible';
+  dispararWin('pageshow');
+  await tick(); await tick();
+  contexto.document.visibilityState = 'hidden';
+  dispararWin('pagehide');
+  assert.equal(lock2.released, true);
+  contexto.document.visibilityState = 'visible';
+  dispararWin('focus');
+  await tick(); await tick();
 });
