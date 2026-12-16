@@ -1,5 +1,6 @@
 // Ponto entre notas maior, grosso e cinza — 2026-12-16.
-// Autorização do Neto: só o visual do separador.
+// Autorização do Neto: só o visual do separador. Depois ele pediu notas
+// mais juntas e ponto mais transparente, sem mudar o texto salvo.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -8,8 +9,12 @@ const vm = require('vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 test('ponto: espelho cinza maior sem mudar texto nem deslocar cursor', () => {
-  // Visual: cinza discreto, maior/grosso, largura de 1 caractere.
-  assert.match(html, /\.cifra-ponto \{[^}]*width: 1ch[^}]*color: #8a8f98[^}]*font-size: 1\.35em[^}]*font-weight: 900/s);
+  // Visual: cinza bem transparente, maior/grosso, largura de 1 caractere.
+  assert.match(html, /\.cifra-ponto \{[^}]*width: 1ch[^}]*color: rgba\(138,143,152,\.42\)[^}]*font-size: 1\.35em[^}]*font-weight: 900/s);
+  // Notas mais juntas: mesmo letter-spacing negativo na cifra e no
+  // espelho, para aproximar sem desalinhar cursor/seleção/quebra.
+  assert.match(html, /\.chord-area \{[^}]*letter-spacing: -0\.07em/s);
+  assert.match(html, /\.cifra-espelho \{[^}]*letter-spacing: -0\.07em/s);
   assert.doesNotMatch(html, /\.cifra-ponto \{[^}]*color: (#fff|#ffffff|white|var\(--note-color\))/s);
   // Textarea transparente por cima do espelho, cursor visível nos temas.
   assert.match(html, /\.cifra-wrap \.chord-area \{[^}]*color: transparent[^}]*caret-color: var\(--note-color\)/s);
