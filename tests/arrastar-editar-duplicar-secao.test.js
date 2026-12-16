@@ -6,13 +6,15 @@ const path = require('node:path');
 const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
-test('toque simples não edita; arrastar p/ direita entra na edição', () => {
+test('toque simples não edita; arrastar p/ direita revela Editar e Duplicar', () => {
   assert.match(html, /toque simples não edita; arrastar p\/ direita/);
   assert.match(html, /if \(seg\.preveniu && seg\.secaoEditando && !seg\.emShow && !isViewer/);
   assert.match(html, /closest\('#notes-grid \.part-title-input'\)[\s\S]*?part\.classList\.contains\('editando-secao'\)\) return;\s+e\.preventDefault\(\);/);
-  assert.match(html, /Math\.min\(g\.aberta \? 0 : 96, base \+ dx\)/);
-  assert.match(html, /if \(!g\.aberta && dx >= 56\) \{\s+_partEntrarEdicao\(g\.part\);/);
-  assert.match(html, /class="part-editar-fundo"[^>]*>[\s\S]*?Editar<\/div>/);
+  assert.match(html, /Math\.min\(168, base \+ dx\)/);
+  assert.match(html, /posicaoFinal >= 56[\s\S]*?_partDefinirAcoesEsquerda\(g\.part, true\)/);
+  assert.match(html, /class="part-acao-btn part-acao-editar"[^>]*onclick="_partEditarAcao\(this\)"[\s\S]*?Editar<\/button>/);
+  assert.match(html, /class="part-acao-btn part-acao-duplicar"[^>]*onclick="_partDuplicar\(this\)"[\s\S]*?Duplicar<\/button>/);
+  assert.doesNotMatch(html, /part-duplicar-btn|part-editar-fundo/);
 });
 
 test('gestos vizinhos preservados: esquerda exclui, segurar nota/reordenar, pinça/rolagem', () => {
@@ -23,7 +25,7 @@ test('gestos vizinhos preservados: esquerda exclui, segurar nota/reordenar, pin�
   assert.match(html, /Segundo dedo \(pinça\): cancela gesto em curso sem excluir\/mover/);
   assert.match(html, /Math\.abs\(dy\) > 12 && Math\.abs\(dy\) >= Math\.abs\(dx\)[\s\S]*?_partGestoLimpar\(\); \/\/ rolagem vertical/);
   assert.match(html, /if \(!grid \|\| isViewer \|\| _partGesto \|\| _emModoShow\(\)\) return;/);
-  assert.match(html, /body\.viewer-mode \.part-duplicar-btn, body\.performance-mode \.part-duplicar-btn/);
+  assert.match(html, /body\.viewer-mode \.part-acoes-esquerda, body\.performance-mode \.part-acoes-esquerda/);
 });
 
 test('duplicar copia título/notas logo após a original, como rascunho', () => {
@@ -64,7 +66,7 @@ test('duplicar copia título/notas logo após a original, como rascunho', () => 
   const ctx = {
     isViewer: false,
     _emModoShow: () => false,
-    _partDefinirAcoes() {}, _partAgendarRolagemEdicao() {},
+    _partDefinirAcoes() {}, _partDefinirAcoesEsquerda() {}, _partAgendarRolagemEdicao() {},
     _partesRascunho() { rascunhos++; },
     showToast() {},
     requestAnimationFrame: fn => fn(),
