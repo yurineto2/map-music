@@ -58,7 +58,8 @@ function contexto() {
     salvarNotifs() {}, atualizarBadge() {}, renderNotifPanel() {},
     _tunerAberto: false, _tunerAtivo: false, _metroFabOpen: false, _configCifraAberto: false,
     _tpAberto: false, notifPanelOpen: false,
-    _tunerRenderUI() {}, _tunerPararMic() {}, _tunerStatus() {}, _metroSyncUI() {}, _metroFecharMenuSom() {},
+    _tunerRenderUI() {}, _tunerPararMic() {}, _tunerStatus() {}, _tunerFonteRender() {},
+    _tunerInstalarDeviceChange() {}, _tunerVerificarFontes() {}, _tunerFonteQuerIniciar: false, _metroSyncUI() {}, _metroFecharMenuSom() {},
     _aplicarConfigCifra() {
       els['cifra-config-panel'].style.display = ctx._configCifraAberto ? 'block' : 'none';
     },

@@ -25,7 +25,7 @@ function elemento() {
       toggle(c, v) { v ? classes.add(c) : classes.delete(c); return !!v; }
     },
     setAttribute() {}, getBoundingClientRect: () => ({ left: 10, top: 10, bottom: 54, width: 220 }),
-    contains: () => false, focus() {}, addEventListener() {}
+    contains: () => false, focus() {}, addEventListener() {}, appendChild() {}, hidden: false
   };
 }
 
@@ -130,12 +130,16 @@ test('afinador: fechar durante a permissão não liga o microfone depois', async
     _tunerFreqBuf: [], _tunerLastNote: '', _tunerLastCents: null,
     _tunerInst: 'guitar', _tunerTuning: 'standard', _tunerStringIdx: 0,
     _tunerMicGen: 0, _tunerCordasAfinadas: {}, _tunerUltimoSinal: 0, _tunerAutoNextCorda: null,
+    _tunerFonteEscolha: null, _tunerFonteAtiva: null, _tunerFontesExternas: [],
+    _tunerFonteRecusadaId: null, _tunerFonteQuerIniciar: false,
+    _tunerDeviceChangeInstalado: false, _tunerFonteVerificacao: 0,
     _fecharOutrosPaineis() {}, _tunerRenderUI() {}
   };
   ctx.window.AudioContext = function() { throw new Error('não deve criar contexto'); };
   vm.createContext(ctx);
   vm.runInContext(trecho('function toggleTuner(forceState)', '// ── Fim Afinador'), ctx);
   const abertura = vm.runInContext('toggleTunerMic()', ctx);
+  await Promise.resolve(); await Promise.resolve(); // verificação de fontes, depois permissão
   vm.runInContext('toggleTuner(false)', ctx); // fecha com o prompt aberto
   resolverPermissao();
   await abertura;
@@ -157,6 +161,9 @@ test('afinador: cents são da corda-alvo e auto-avanço agenda uma vez', async (
     _tunerFreqBuf: [], _tunerLastNote: '', _tunerLastCents: null,
     _tunerInst: 'guitar', _tunerTuning: 'standard', _tunerStringIdx: 0,
     _tunerMicGen: 0, _tunerCordasAfinadas: {}, _tunerUltimoSinal: 0, _tunerAutoNextCorda: null,
+    _tunerFonteEscolha: null, _tunerFonteAtiva: null, _tunerFontesExternas: [],
+    _tunerFonteRecusadaId: null, _tunerFonteQuerIniciar: false,
+    _tunerDeviceChangeInstalado: false, _tunerFonteVerificacao: 0,
     _TUNER_INSTS: { guitar: { label: 'Guitarra', tunings: ['standard'] } },
     _TUNER_TUNING_LABELS: { standard: 'Padrão' },
     _TUNER_STRINGS: { guitar: { standard: [
