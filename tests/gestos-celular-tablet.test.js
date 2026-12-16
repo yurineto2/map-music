@@ -10,11 +10,11 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const seg = html.slice(html.indexOf('var _cifraSegurando = null;'),
   html.indexOf('function onChordInput(ta)'));
 
-test('celular: toque curto edita com foco também no click (teclado iPhone)', () => {
+test('celular: arrastar p/ direita edita com foco também no click (teclado iPhone)', () => {
   // focus() no pointerup não abre teclado no iOS; o click logo depois foca
   assert.match(seg, /_cifraToqueCurto = \{ ta: seg\.ta, indice: seg\.indice, em: Date\.now\(\) \};/);
   assert.match(seg, /document\.addEventListener\('click', function\(e\) \{[\s\S]*?toque\.ta\.focus\(\{ preventScroll: true \}\);/);
-  // toque na área vazia da seção edita no fim da cifra (botar nota)
+  // toque na área vazia não edita; índice só vale já editando
   assert.match(seg, /Toque na área vazia da seção/);
   assert.match(seg, /indice: e\.clientY < _r\.top \? 0 : \(ta\.value \|\| ''\)\.length/);
   // ações abertas: toque só fecha, não foca atrás
@@ -32,7 +32,7 @@ test('tablet: long-press Android não mata o catálogo', () => {
 });
 
 test('regra do gesto intacta nos dois aparelhos', () => {
-  // apertar uma vez edita; pressionar a nota abre o catálogo aos 450ms
+  // toque simples não edita; pressionar a nota abre o catálogo aos 450ms
   assert.match(seg, /seg\.timer = setTimeout\(function\(\) \{ _cifraSegurandoAbrir\(seg\); \}, 450\);/);
   assert.match(seg, /Date\.now\(\) - seg\.inicio < 450/);
   // show/visitante nunca edita pelo toque curto

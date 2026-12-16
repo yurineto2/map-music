@@ -1,8 +1,8 @@
 'use strict';
 // Regressão 2026-12-15: pressionar a nota selecionava o texto e abria
 // o menu do sistema (copiar/colar/recortar/traduzir/selecionar tudo)
-// em vez do catálogo. Regra: apertar uma vez edita/exclui a cifra da
-// sessão (toque curto foca, deslizar exclui); pressionar a nota abre
+// em vez do catálogo. Regra atual: toque simples não edita,
+// arrastar p/ direita edita e p/ esquerda exclui; pressionar a nota abre
 // o catálogo, sem seleção nem menu — principal, importada, show e
 // visitante, com rolagem preservada.
 const test = require('node:test');
@@ -46,10 +46,10 @@ test('seleção/menu do sistema barrados durante o segurar', () => {
   assert.match(html, /document\.addEventListener\('selectstart', function\(e\) \{\s*if \(!_alvoEditavel\(e\)\) e\.preventDefault\(\);/);
 });
 
-test('toque curto edita, deslizar exclui, segurar fora de nota arrasta', () => {
-  // toque curto (na nota ou fora dela) foca com cursor no dedo
+test('toque não edita, deslizar edita/exclui, segurar fora de nota arrasta', () => {
+  // toque só posiciona cursor dentro da seção já em edição
   assert.match(html, /var hit = _acordeNaPosicao\(ta, e\.clientX, e\.clientY, !emShow && !isViewer\);/);
-  assert.match(html, /if \(!hit\.nome\) return; \/\/ sem nota: só o toque curto para editar/);
+  assert.match(html, /if \(!hit\.nome && !seg\.secaoEditando\) return;/);
   assert.match(html, /seg\.ta\.focus\(\{ preventScroll: true \}\);/);
   assert.match(html, /seg\.ta\.setSelectionRange\(seg\.indice, seg\.indice\)/);
   // segurar a nota não arrasta a seção; fora de nota, arrastar segue
@@ -63,7 +63,7 @@ test('toque curto edita, deslizar exclui, segurar fora de nota arrasta', () => {
 
 test('show/visitante: sem prevenir, sem editar, catálogo abre', () => {
   assert.match(html, /if \(!emShow && !isViewer\) \{\s*if \(editandoEsta\) e\.preventDefault\(\);\s*seg\.preveniu = true;\s*\}/);
-  assert.match(html, /if \(seg\.preveniu && !seg\.emShow && !isViewer &&/);
+  assert.match(html, /if \(seg\.preveniu && seg\.secaoEditando && !seg\.emShow && !isViewer &&/);
   assert.match(html, /body\.performance-mode \.chord-area \{ pointer-events: none;/);
   assert.match(html, /body\.viewer-mode \.chord-area \{ pointer-events: none; \}/);
 });
