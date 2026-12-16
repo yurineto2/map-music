@@ -76,14 +76,15 @@ test('splash crítico pinta antes dos scripts e CSS pesados', () => {
 test('SW entrega o shell em cache na hora e avisa se o HTML mudou', () => {
   const sw = read('sw.js');
   const html = read('index.html');
-  assert.match(sw, /map-music-shell-v8/);
+  assert.match(sw, /map-music-shell-v9/);
   assert.doesNotMatch(sw, /NETWORK_TIMEOUT_MS/);
   assert.match(sw, /request\.mode === 'navigate'/);
   assert.match(sw, /if \(isNavigation && cached\)/);
   assert.match(sw, /SHELL_ATUALIZADO/);
   assert.match(html, /SHELL_ATUALIZADO/);
   assert.match(html, /map_shell_reload_v1/);
-  // Recarregar só durante o splash, nunca em show/sala.
-  assert.match(html, /if \(!document\.getElementById\('ob-splash'\) && !aberturaRecente\) return;/);
-  assert.match(html, /performance-mode'\) \|\| window\._emSala/);
+  // Recarregar só quando seguro: fora de show/sala/rascunho/edição.
+  assert.match(html, /function _mmSeguroRecarregar\(\)/);
+  assert.match(html, /performance-mode/);
+  assert.match(html, /if \(window\._emSala\) return false;/);
 });

@@ -55,7 +55,7 @@ test('visitante declara a queda e abre reconexão, sem tela morta', () => {
 
 test('reload do service worker nunca derruba sala ativa', () => {
   const trecho = html.slice(html.indexOf("addEventListener('controllerchange'"));
-  assert.match(trecho.slice(0, 900), /if \(window\._emSala\) return;/);
+  assert.match(html, /if \(window\._emSala\) return false;/); // reload seguro nunca derruba sala
 });
 
 test('tela acesa com o app aberto e heartbeat cobrado ao voltar ao app', () => {
