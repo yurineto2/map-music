@@ -11,7 +11,7 @@ function carregar() {
   const fim = html.indexOf('// ─── FONTE POR MÚSICA (MODO SHOW) ─', ini);
   assert.ok(ini > 0 && fim > ini, 'bloco do campo harmônico encontrado');
   const iniEh = html.indexOf('function ehAcorde(tk)');
-  const fimEh = html.indexOf('const CORDAS_GUITARRA', iniEh);
+  const fimEh = html.indexOf('function escapeHtml(', iniEh);
   const iniOn = html.indexOf('function onChordInput(ta)');
   const fimOn = html.indexOf('// ─── TRANSPOSIÇÃO ─', iniOn);
   assert.ok(iniEh > 0 && iniOn > 0, 'ehAcorde e onChordInput encontrados');

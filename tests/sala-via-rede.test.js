@@ -113,11 +113,11 @@ test('transporte via rede é direto, sem STUN e sem gravar estado no Firestore',
   assert.doesNotMatch(broadcast, /setTimeout/);
 });
 
-test('estado e avisos pelo payload direto da rede', () => {
+test('estado pelo payload direto da rede, sem avisos', () => {
   assert.match(html, /function _redeBroadcast\(estado\)/);
   assert.match(html, /\{ tipo: 'estado', estado: estado \}/);
   assert.match(html, /aplicarEstado\(msg\.estado\)/);
-  assert.match(html, /_mostrarAvisoBanner\(msg\.aviso\.nome/);
+  assert.doesNotMatch(html, /_mostrarAvisoBanner|tipo: 'aviso'|tipo === 'aviso'/);
   assert.match(html, /\{ tipo: 'presenca', total:/);
   assert.match(html, /\{ tipo: 'encerrada' \}/);
 });

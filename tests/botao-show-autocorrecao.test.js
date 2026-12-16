@@ -18,6 +18,5 @@ test('sem correção automática nos campos de cifra/notas/código', () => {
   const attrs = 'autocorrect="off" autocapitalize="off" spellcheck="false"';
   assert.ok(html.includes('class="part-title-input"') && html.includes(attrs + ' value='));
   assert.ok(html.includes('<textarea class="chord-area" ' + attrs));
-  assert.ok(html.includes('<textarea class="cifra-textarea" ' + attrs));
-  assert.strictEqual((html.match(/autocorrect="off"/g) || []).length, 5);
+  assert.strictEqual((html.match(/autocorrect="off"/g) || []).length, 4);
 });

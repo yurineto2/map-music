@@ -11,7 +11,7 @@ function carregar() {
   const fim = html.indexOf('// Toque curto na sugestão insere', ini);
   assert.ok(ini > 0 && fim > ini, 'funções de acorde por posição encontradas');
   const iniEh = html.indexOf('function ehAcorde(tk)');
-  const fimEh = html.indexOf('const CORDAS_GUITARRA', iniEh);
+  const fimEh = html.indexOf('function escapeHtml(', iniEh);
   const ctx = {
     console,
     document: { createElement: () => ({}) }, // sem canvas: reserva 0.6em

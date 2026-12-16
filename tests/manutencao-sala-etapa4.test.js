@@ -62,17 +62,7 @@ test('desconectar: visitante sai limpo com toast certo; sem sala não faz nada',
   assert.deepStrictEqual(chamadas, []);
 });
 
-test('aviso do anfitrião entra no histórico visível da sala', () => {
-  assert.match(html, /id="sala-chat-avisos"/);
-  const els = { 'rede-chat-input': Object.assign(el(), { value: 'Repetir refrão' }), 'sala-chat-avisos': el() };
-  const ctx = { isHost: true, window: {}, document: { getElementById: id => els[id] || null },
-    _redeNomeLocal: () => 'Neto', _redeEnviarAviso: () => {}, showToast: () => {} };
-  vm.createContext(ctx);
-  vm.runInContext(trecho('function enviarAvisoSalaRede()', '// ── HOST: Escuta mensagens'), ctx);
-  vm.runInContext('enviarAvisoSalaRede()', ctx);
-  assert.match(els['sala-chat-avisos'].innerHTML, /Repetir refrão/);
-  assert.strictEqual(els['rede-chat-input'].value, '');
-});
+
 
 test('amigos: abas são botões, nomes escapados, busca com trava de corrida', () => {
   for (const tab of ['amigos', 'pendentes', 'buscar']) {
@@ -98,7 +88,7 @@ test('lixo da sala removido e handlers da etapa existem', () => {
   assert.doesNotMatch(html, /id="sync-bar"|\.sync-bar|room-code-display|modal-tabs|amigo-convite-card/);
   for (const fn of ['abrirModalSala', 'confirmarCriarSala', 'confirmarEntrarSala', 'redeEntrarCodigoCurto',
     'redeAceitarPedido', 'redeRecusarPedido', 'redeAceitarPedidoNotificacao', 'redeRecusarPedidoNotificacao',
-    'redeConvidarAmigo', 'redeAceitarConviteNotificacao', 'enviarAvisoSalaRede', '_salaPainelSair',
+    'redeConvidarAmigo', 'redeAceitarConviteNotificacao', '_salaPainelSair',
     'abrirModalAmigos', 'amigoTab', 'toggleNotifPanel', 'limparNotificacoes']) {
     assert.match(html, new RegExp('function ' + fn + '\\('), fn);
   }

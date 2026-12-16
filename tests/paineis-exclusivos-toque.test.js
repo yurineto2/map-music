@@ -41,27 +41,25 @@ function contexto() {
   const els = {};
   ['m-drop', 'main-menu-toggle', 'notif-panel', 'notif-btn', 'modal-sala',
    'sala-painel', 'biblioteca-overlay', 'modal-amigos', 'modal-chat-global',
-   'modal-perfil', 'cal-overlay', 'modal-cifra', 'chord-dictionary-overlay',
+   'modal-perfil', 'cal-overlay', 'chord-dictionary-overlay',
    'mapa-nota-popup', 'pads-overlay', 'tuner-panel', 'tuner-btn',
    'metro-fab-panel', 'metro-fab-btn', 'metro-toggler-chevron',
    'metro-sound-menu', 'metro-sound-trigger', 'cifra-config-panel',
    'cifra-config-btn', 'perf-repertorio-overlay', 'perf-repertorio-btn',
-   'frases-prontas-painel', 'frases-toggle-btn', 'modal-editar-frases',
    'modal-stats', 'admin-painel', 'modal-historico-shows', 'album-ctx-menu',
    'ev-more-drop', 'modal-bpm-mic', 'harmonic-popup',
   ].forEach(id => { els[id] = el(); });
   const ctx = {
     console,
-    document: { getElementById: id => els[id] || null, body: el() },
+    document: { getElementById: id => els[id] || null, body: el(), addEventListener() {} },
     notificacoes: [],
     salvarNotifs() {}, atualizarBadge() {}, renderNotifPanel() {},
     _tunerAberto: false, _metroFabOpen: false, _configCifraAberto: false,
-    _tpAberto: false, _frasesPainelAberto: false, notifPanelOpen: false,
+    _tpAberto: false, notifPanelOpen: false,
     _tunerRenderUI() {}, _tunerPararMic() {},
     _aplicarConfigCifra() {
       els['cifra-config-panel'].style.display = ctx._configCifraAberto ? 'block' : 'none';
     },
-    _frasesRenderGrid() {},
   };
   ctx.window = ctx;
   vm.createContext(ctx);
@@ -134,12 +132,10 @@ test('todos os abridores de nível superior fecham o painel anterior', () => {
     "_fecharOutrosPaineis('chat')",
     "_fecharOutrosPaineis('perfil')",
     "_fecharOutrosPaineis('calendario')",
-    "_fecharOutrosPaineis('importar')",
     "_fecharOutrosPaineis('pads')",
     "_fecharOutrosPaineis('stats')",
     "_fecharOutrosPaineis('admin')",
     "_fecharOutrosPaineis('repertorio')",
-    "_fecharOutrosPaineis('frases')",
     "_fecharOutrosPaineis('teleprompter')",
     "window._fecharOutrosPaineis(['dicionario','mapa-nota'])",
     "window._fecharOutrosPaineis('mapa-nota')",

@@ -70,7 +70,7 @@ function contexto() {
   };
   vm.createContext(ctx);
   vm.runInContext(trecho('function normStr(', 'function ehAcorde('), ctx);
-  vm.runInContext(trecho('// ── ADICIONAR MÚSICA AO EVENTO ──', '// ─── Frases Prontas'), ctx);
+  vm.runInContext(trecho('// ── ADICIONAR MÚSICA AO EVENTO ──', '// ── Scroll Lock'), ctx);
   return { ctx, els, item };
 }
 

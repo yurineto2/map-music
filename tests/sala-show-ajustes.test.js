@@ -9,12 +9,7 @@ test('botão flutuante SALA só para o anfitrião', () => {
   assert.ok(!html.includes("fab.classList.toggle('visivel', emSala)"));
 });
 
-test('Avisos maior, tocável e frases legíveis em vermelho', () => {
-  const btn = html.match(/id="frases-toggle-btn"[\s\S]{0,500}/)[0];
-  assert.ok(btn.includes('min-height:56px') && btn.includes('font-size:13px'));
-  assert.ok(html.includes('min-height:54px;border-radius:12px;font-size:14px'));
-  assert.ok(!html.includes("btn.style.background = 'rgba(138,92,246"), 'sem roxo no toggle');
-});
+
 
 test('celular mostra música atual; próxima na notificação de 10s nos dois papéis', () => {
   assert.ok(html.includes('.perf-next{display:none !important}'));

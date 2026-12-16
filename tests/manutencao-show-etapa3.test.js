@@ -34,8 +34,7 @@ function el(display = 'none') {
 
 test('gestos do show: painel/controle/título não troca música; cifra troca', () => {
   const els = {
-    'perf-repertorio-overlay': el(), 'frases-prontas-painel': el(),
-    'modal-editar-frases': el(), 'sala-painel': el(), 'biblioteca-overlay': el(),
+    'perf-repertorio-overlay': el(), 'sala-painel': el(), 'biblioteca-overlay': el(),
   };
   const ctx = {
     _tpAberto: false,
@@ -58,9 +57,7 @@ test('gestos do show: painel/controle/título não troca música; cifra troca', 
 
 test('painéis exclusivos e sem vazamento ao entrar/sair do show', () => {
   assert.match(html, /function _ativarModoShow\(\) \{\s+_fecharPaineisShow\(\);/);
-  assert.match(html, /try \{ _fecharPaineisShow\(\); \} catch\(e\) \{\} \/\/ config\/repertório\/frases\/sala não vazam/);
   assert.match(html, /function toggleTeleprompter\(\) \{ if \(!_tpAberto\) _fecharOutrosPaineis\('teleprompter'\);/);
-  assert.match(html, /if \(!_frasesPainelAberto\) _fecharOutrosPaineis\('frases'\);/);
   assert.match(html, /_fecharOutrosPaineis\('repertorio'\);/);
   assert.match(html, /_fecharOutrosPaineis\('sala-painel'\);/);
 });
@@ -90,24 +87,7 @@ test('repertório: biblioteca lista (leitura), evento move, tela atual vazia', (
   assert.match(html, /repertorio: _getShowSongs\(\)\.length/);
 });
 
-test('frases: índice (apóstrofo seguro), alvos de 44px e aria', () => {
-  assert.match(html, /onclick="_fraseEnviarIndice\(' \+ i \+ '\)"/);
-  assert.ok(!html.includes("enviarFrasePronta(\\'' + _ve(f)"), 'onclick com texto da frase quebrou');
-  const enviadas = [];
-  const ctx = {
-    _frasesCarregar: () => ["Vamos d'água", 'Parar'],
-    enviarFrasePronta: f => enviadas.push(f),
-  };
-  vm.createContext(ctx);
-  vm.runInContext(trecho('function _fraseEnviarIndice(idx)', 'function enviarFrasePronta(frase)'), ctx);
-  vm.runInContext('_fraseEnviarIndice(0); _fraseEnviarIndice(9);', ctx);
-  assert.deepStrictEqual(enviadas, ["Vamos d'água"]);
-  assert.match(html, /id="frases-toggle-btn" aria-label="Abrir avisos do show" aria-expanded="false"/);
-  assert.match(html, /abrirEditarFrases\(\)"[^>]*min-width:44px;min-height:44px/);
-  assert.match(html, /fecharEditarFrases\(\)" aria-label="Fechar edição de frases"[^>]*width:44px;height:44px/);
-  assert.match(html, /removerFrasePronta\(' \+ i \+ '\)" aria-label="Remover frase[^>]*min-width:44px;min-height:44px/);
-  assert.match(html, /id="frases-nova-input"[^>]*min-height:44px[^>]*font-size:16px/);
-});
+
 
 test('rolagem pessoal: um handler só, sem transmitir; adj só no show', () => {
   assert.ok(!html.includes('scrollSlider.oninput'), 'handler duplicado do slider');
@@ -148,8 +128,6 @@ test('lixo removido e handlers do show existentes', () => {
     'scrollAdj', '_marcarRolagemLocal', '_setScroll', '_tituloFontAjustar',
     'perfFontAjustar', 'definirLayoutSecoes', 'salvarCifraDaSala',
     'toggleRepertorioShow', 'fecharRepertorioShow', 'repertorioMover',
-    'toggleFrasesProntas', 'abrirEditarFrases', 'fecharEditarFrases',
-    'adicionarFrasePronta', 'removerFrasePronta', '_fraseEnviarIndice',
     'navegarSetlist', '_salaPainelToggle',
   ];
   for (const nome of show) assert.ok(definidas.has(nome), nome + ' não existe');
