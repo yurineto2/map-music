@@ -189,19 +189,19 @@ test('toque na sugestão insere a nota sem fechar; clique duplicado não repete'
     preventDefault() { preveniu = true; }, stopPropagation() {} });
   ctx._harmonicToqueFim('C', { type: 'pointerup', preventDefault() {}, stopPropagation() {} });
   assert.equal(preveniu, true, 'pointerdown mantém foco/teclado');
-  assert.equal(ta.value, 'Am · F · G · C · ');
+  assert.equal(ta.value, 'Am · F · G · C');
   assert.ok(estado.dirty >= 1, 'Salvar acende');
   assert.ok(popup.classes.has('visible'), 'popup continua aberto');
   // o clique do mesmo toque não insere de novo
   ctx.inserirAcorde('C', { type: 'click', preventDefault() {}, stopPropagation() {} });
-  assert.equal(ta.value, 'Am · F · G · C · ');
+  assert.equal(ta.value, 'Am · F · G · C');
   // sugestões atualizam após inserir
   while (timers.length) timers.shift()();
   assert.ok(popup.classes.has('visible'), 'popup atualizado continua aberto');
   // inversão pelo toque curto também insere
   ctx._harmonicToqueInicio('Am/C', { type: 'pointerdown', preventDefault() {}, stopPropagation() {} });
   ctx._harmonicToqueFim('Am/C', { type: 'pointerup', preventDefault() {}, stopPropagation() {} });
-  assert.equal(ta.value, 'Am · F · G · C · Am/C · ');
+  assert.equal(ta.value, 'Am · F · G · C · Am/C');
   assert.ok(estado.dirty >= 2);
 });
 
@@ -283,4 +283,25 @@ test('fechar a abazinha restaura edição: seção, foco, cursor, harmônico e r
   assert.match(html, /window\.fecharMapaNota\(true\);mode='acordes'/);
   assert.match(html, /estado: \(typeof _estadoEdicaoCapturar === 'function' \? _estadoEdicaoCapturar\(\) : null\)/);
   assert.match(html, /abrirMapaAcorde\(seg\.nome, seg\.estado\)/);
+});
+
+test('sugestão no fim não deixa pontinho nem espaço; no meio não cola notas', () => {
+  const { ctx, timers, estado } = carregar();
+  const ta = textarea(ctx, estado, 'C G ', 4);
+  ctx.onChordInput(ta); timers.shift()(); // popup aberto define a seção ativa
+  ctx.inserirAcorde('Am', { stopPropagation() {} });
+  assert.equal(ta.value, 'C · G · Am', 'fim sem separador sobrando');
+  assert.equal(ta.selectionStart, ta.value.length, 'cursor logo depois da nota');
+
+  ta.value = 'C G'; ta.selectionStart = ta.selectionEnd = 3;
+  ctx.inserirAcorde('Am', { stopPropagation() {} });
+  assert.equal(ta.value, 'C · G · Am');
+
+  ta.value = 'C Am'; ta.selectionStart = ta.selectionEnd = 1;
+  ctx.inserirAcorde('G', { stopPropagation() {} });
+  assert.equal(ta.value, 'C · G · Am', 'meio mantém separador dos dois lados');
+
+  ta.value = 'C G \nAm'; ta.selectionStart = ta.selectionEnd = 4;
+  ctx.inserirAcorde('F', { stopPropagation() {} });
+  assert.equal(ta.value, 'C · G · F\nAm', 'fim da linha sem pontinho, quebra preservada');
 });
