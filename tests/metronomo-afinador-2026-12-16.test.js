@@ -102,7 +102,7 @@ test('afinador: visual do app, botões grandes, painel rolável e fechável', ()
   assert.match(html, /#tuner-panel \{[^}]*overflow-y: auto/s);
   assert.match(html, /\.tuner-chip \{[^}]*min-height: 48px/s);
   assert.match(html, /\.tuner-string \{[^}]*min-height:64px/s);
-  assert.match(html, /\.tuner-start-btn \{[^}]*min-height:56px/s);
+  assert.doesNotMatch(html, /tuner-start-btn|Iniciar afinação|toggleTunerMic/);
   assert.match(html, /class="tuner-close" onclick="toggleTuner\(false\)"/);
   assert.match(html, /class="tuner-btn-label">Afinar</);
   // Toque fora fecha sem vazar para a cifra.
@@ -133,16 +133,19 @@ test('afinador: fechar durante a permissão não liga o microfone depois', async
     _tunerFonteEscolha: null, _tunerFonteAtiva: null, _tunerFontesExternas: [],
     _tunerFonteRecusadaId: null, _tunerFonteQuerIniciar: false,
     _tunerDeviceChangeInstalado: false, _tunerFonteVerificacao: 0,
-    _fecharOutrosPaineis() {}, _tunerRenderUI() {}
+    _fecharOutrosPaineis() {},
+    _TUNER_INSTS: { guitar: { label: 'Guitarra', tunings: ['standard'] } },
+    _TUNER_TUNING_LABELS: { standard: 'Padrão' },
+    _TUNER_STRINGS: { guitar: { standard: [{ n: 'E2', f: 82.41 }] } }
   };
   ctx.window.AudioContext = function() { throw new Error('não deve criar contexto'); };
   vm.createContext(ctx);
   vm.runInContext(trecho('function toggleTuner(forceState)', '// ── Fim Afinador'), ctx);
-  const abertura = vm.runInContext('toggleTunerMic()', ctx);
+  vm.runInContext('toggleTuner(true)', ctx); // abrir já inicia, sem botão Iniciar
   await Promise.resolve(); await Promise.resolve(); // verificação de fontes, depois permissão
   vm.runInContext('toggleTuner(false)', ctx); // fecha com o prompt aberto
   resolverPermissao();
-  await abertura;
+  await new Promise(r => setTimeout(r, 0));
   assert.equal(ctx._tunerAtivo, false);
   assert.ok(tracksParadas > 0, 'stream tardio foi encerrado');
   // Sem processamento que distorce o pitch.
