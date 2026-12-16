@@ -117,22 +117,22 @@ test('metrônomo: tap recomeça após pausa/toque duplo e aceleração desliga n
   const ctx = {
     performance: { now: () => agora },
     document: { getElementById: id => id === 'tap-btn'
-      ? { addEventListener: (ev, fn) => { handler = fn; } }
-      : { innerText: '' } },
+      ? { addEventListener: (ev, fn) => { if (ev === 'pointerdown') handler = fn; } }
+      : { innerText: '', style: { setProperty() {} } } },
     tapTimes: [], bpm: 120, isViewer: false, _bpmRascunho: null,
     _markDirty() {}, atualizarIndicador() {}, broadcastEstado() {}
   };
   vm.createContext(ctx);
-  vm.runInContext(trecho("var _tapBtn = document.getElementById('tap-btn');",
+  vm.runInContext(trecho('function _metroBpmSeguro(valor)',
     '// ─── METRÔNOMO') + '\nthis.estado=()=>({bpm,tapTimes});', ctx);
-  agora = 0; handler();
-  agora = 500; handler();
+  agora = 0; handler({ pointerType: 'touch' });
+  agora = 500; handler({ pointerType: 'touch' });
   assert.equal(ctx.estado().bpm, 120);
-  agora = 550; handler(); // toque duplo acidental: recomeça, sem BPM absurdo
+  agora = 550; handler({ pointerType: 'touch' }); // toque duplo acidental: recomeça, sem BPM absurdo
   assert.equal(ctx.estado().tapTimes.length, 1);
-  agora = 1050; handler();
+  agora = 1050; handler({ pointerType: 'touch' });
   assert.equal(ctx.estado().bpm, 120);
-  agora = 10000; handler(); // pausa longa: recomeça
+  agora = 10000; handler({ pointerType: 'touch' }); // pausa longa: recomeça
   assert.equal(ctx.estado().tapTimes.length, 1);
 
   const ctx2 = {
@@ -148,12 +148,12 @@ test('metrônomo: tap recomeça após pausa/toque duplo e aceleração desliga n
   // opções de som são botões e toggles têm 44px + aria
   assert.doesNotMatch(html, /<div class="metro-sound-opt"/);
   assert.match(html, /id="metro-flash-toggle"[^>]*aria-pressed="false"[^>]*width:52px;height:44px/);
-  assert.match(html, /\.metro-adj-btn\{min-height:44px/);
-  assert.match(html, /\.metro-comp-btn\{min-height:44px/);
+  assert.match(html, /\.metro-adj-btn\{min-height:48px/);
+  assert.match(html, /\.metro-comp-btn\{min-height:48px/);
 });
 
 test('afinador: auto-avanço cancela, microfone sem duplicar, painel acessível', async () => {
-  const ctx = { _tunerAutoNext: null, setTimeout, clearTimeout };
+  const ctx = { _tunerAutoNext: null, _tunerAutoNextCorda: 0, setTimeout, clearTimeout };
   vm.createContext(ctx);
   vm.runInContext(trecho('function _tunerCancelarAutoNext()', 'function _tunerPararMic()') +
     '\nthis.cancelar=_tunerCancelarAutoNext;this.timer=()=>_tunerAutoNext;', ctx);
@@ -165,9 +165,9 @@ test('afinador: auto-avanço cancela, microfone sem duplicar, painel acessível'
   assert.match(trecho('function _tunerPararMic()', 'var _tunerLastLoopTime'),
     /_tunerCancelarAutoNext\(\)/);
   assert.match(html, /if \(Math\.abs\(centsDiff\) > 5\) _tunerCancelarAutoNext\(\);/);
-  assert.match(html, /if \(_tunerAbrindoMic\) return;/);
+  assert.match(html, /if \(_tunerAtivo \|\| _tunerAbrindoMic\) \{ _tunerPararMic\(\); return; \}/);
   assert.match(html, /#tuner-panel \{[^}]*visibility: hidden;/s);
-  assert.match(html, /\.tuner-chip \{[^}]*min-height: 44px;/s);
+  assert.match(html, /\.tuner-chip \{[^}]*min-height: 48px;/s);
   assert.match(html, /return '<button type="button" class="' \+ cls \+ '" id="tstr-'/);
   assert.match(html, /id="tuner-btn"[^>]*aria-expanded="false"/);
 });

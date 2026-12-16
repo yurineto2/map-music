@@ -49,7 +49,8 @@ test('BPM aplicado/ajustado é rascunho no cabeçalho e na sala, sem gravar', ()
   const aplicar = fn('_bpmMicAplicar');
   assert.doesNotMatch(aplicar, /updateStorage|songs\[currentSongIndex\]\.bpm =/);
   assert.match(aplicar, /_bpmRascunho = bpmVal;[\s\S]*?_markDirty\(\)/);
-  assert.match(fn('adj'), /_bpmRascunho = bpm; _markDirty\(\)/);
+  assert.match(fn('adj'), /_metroAplicarBpm\(_metroBpmSeguro\(bpm\) \+ v\)/);
+  assert.match(fn('_metroAplicarBpm'), /_bpmRascunho = bpm;[\s\S]*?_markDirty\(\)/);
   assert.match(html, /_bpmRascunho != null \? _bpmRascunho : \(currentSong \? currentSong\.bpm/);
   assert.match(html, /if \(_bpmRascunho != null\) return _bpmRascunho;/);
 });

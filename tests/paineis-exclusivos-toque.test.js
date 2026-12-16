@@ -34,6 +34,8 @@ function el() {
       },
     },
     setAttribute(k, v) { this.attrs[k] = v; },
+    contains() { return false; },
+    focus() {},
     remove() { this.removido = true; },
   };
 }
@@ -54,9 +56,9 @@ function contexto() {
     document: { getElementById: id => els[id] || null, body: el(), addEventListener() {} },
     notificacoes: [],
     salvarNotifs() {}, atualizarBadge() {}, renderNotifPanel() {},
-    _tunerAberto: false, _metroFabOpen: false, _configCifraAberto: false,
+    _tunerAberto: false, _tunerAtivo: false, _metroFabOpen: false, _configCifraAberto: false,
     _tpAberto: false, notifPanelOpen: false,
-    _tunerRenderUI() {}, _tunerPararMic() {},
+    _tunerRenderUI() {}, _tunerPararMic() {}, _tunerStatus() {}, _metroSyncUI() {}, _metroFecharMenuSom() {},
     _aplicarConfigCifra() {
       els['cifra-config-panel'].style.display = ctx._configCifraAberto ? 'block' : 'none';
     },
