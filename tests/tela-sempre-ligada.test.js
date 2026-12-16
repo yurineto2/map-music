@@ -33,9 +33,10 @@ test('implementação única, sem código morto do fallback antigo', () => {
   // fallback iOS mantido: vídeo silencioso em loop, destrava no primeiro gesto
   assert.match(bloco, /_noSleepVideo\.loop = true;/);
   assert.match(bloco, /_noSleepVideo\.muted = true;/);
-  assert.match(bloco, /addEventListener\('touchstart', unlock, \{ once: true \}\)/);
+  assert.match(bloco, /setAttribute\('muted', ''\)/);
+  assert.match(bloco, /setAttribute\('playsinline', ''\)/);
   // sem pedido duplicado
-  assert.match(bloco, /if \(!_wakeLockVisivel\(\) \|\| _wakeLock \|\| _wakeLockPedido\) return;/);
+  assert.match(bloco, /if \(_wakeLock \|\| _wakeLockPedido\) return;/);
 });
 
 // ── Comportamento real do bloco (solo, sala parada, retorno) ────────────────
@@ -45,8 +46,8 @@ function montarWakeLock(pedidos) {
   const timers = [];
   const intervalos = [];
   const video = {
-    paused: true, loop: false, muted: false, style: {},
-    setAttribute() {},
+    paused: true, loop: false, muted: false, style: {}, attrs: {},
+    setAttribute(nome, valor) { this.attrs[nome] = valor; },
     play() { this.paused = false; return Promise.resolve(); },
     pause() { this.paused = true; },
   };
@@ -55,6 +56,7 @@ function montarWakeLock(pedidos) {
     navigator: { wakeLock: { request: () => pedidos.shift()() } },
     document: {
       visibilityState: 'visible',
+      documentElement: { dataset: {} },
       body: { appendChild() {} },
       createElement: () => video,
       addEventListener: (nome, fn) => { (ouvintesDoc[nome] = ouvintesDoc[nome] || []).push(fn); },
@@ -149,4 +151,22 @@ test('ocultar solta, voltar/foco/pageshow readquirem', async () => {
   contexto.document.visibilityState = 'visible';
   dispararWin('focus');
   await tick(); await tick();
+});
+
+test('vídeo de reserva é MP4 válido e toca junto do lock nativo', async () => {
+  const m = bloco.match(/data:video\/mp4;base64,([A-Za-z0-9+/=]+)/);
+  assert.ok(m, 'base64 do vídeo presente');
+  assert.equal(m[1].length % 4, 0, 'base64 íntegro, sem truncar');
+  const bytes = Buffer.from(m[1], 'base64');
+  assert.match(bytes.subarray(4, 8).toString(), /ftyp/);
+  assert.ok(bytes.includes(Buffer.from('moov')), 'MP4 com moov, reproduzível');
+  const lock = novoLock();
+  const { contexto, video } = montarWakeLock([() => Promise.resolve(lock)]);
+  contexto.ativarWakeLock();
+  await tick(); await tick();
+  // mesmo com o nativo aceito, o vídeo também está tocando (segunda trava)
+  assert.equal(video.paused, false);
+  assert.equal(video.attrs.muted, '');
+  assert.equal(video.attrs.playsinline, '');
+  assert.equal(contexto.document.documentElement.dataset.telaLigada, 'nativo+video');
 });
