@@ -189,8 +189,8 @@ try {
   var _fonteTituloSalva = _limitarFonte(localStorage.getItem('map_fonte_titulo_v1'), 11, 9, 28);
   var _cssFontes = document.createElement('style');
   _cssFontes.id = 'font-parts-css';
-  _cssFontes.textContent = '.chord-area { font-size: calc(' + _fontePartesSalva + 'px * var(--fonte-escala, 1)) !important; }'
-    + 'body.performance-mode .chord-area { font-size: calc(' + _fonteShowSalva + 'px * var(--fonte-escala, 1)) !important; }';
+  _cssFontes.textContent = '.chord-area,.cifra-espelho { font-size: calc(' + _fontePartesSalva + 'px * var(--fonte-escala, 1)) !important; }'
+    + 'body.performance-mode .chord-area,body.performance-mode .cifra-espelho { font-size: calc(' + _fonteShowSalva + 'px * var(--fonte-escala, 1)) !important; }';
   document.head.appendChild(_cssFontes);
   var _selTitulo = 'input[type="text"].part-title-input.part-title-input.part-title-input.part-title-input.part-title-input.part-title-input';
   var _cssTitulo = document.createElement('style');
@@ -6686,7 +6686,7 @@ body.pwa-banner-aberto .mode-show-container { bottom: calc(116px + env(safe-area
 
   /* Partes / acordes */
   .song-part { --part-pad: 12px; border-left-width: 4px; }
-  .chord-area { font-size: 17px; }
+  .chord-area,.cifra-espelho { font-size: 17px; }
   .part-title-input { font-size: 11px; }
 
   /* Metrônomo */
@@ -6938,6 +6938,16 @@ body.viewer-mode .part-opcoes-btn, body.viewer-mode .part-acoes { display: none 
   touch-action: manipulation;
 }
 .chord-area { font-family: 'Monaco', monospace; font-size: 19px; font-weight: 700; color: var(--note-color); background: none; border: none; width: 100%; resize: none; outline: none; margin-top: 10px; line-height: 1.4; }
+/* Ponto entre notas maior, grosso e cinza: o textarea não pinta um
+   caractere de outra cor, então um espelho atrás mostra a cifra e o
+   textarea por cima fica transparente (só cursor/seleção). O ponto
+   ocupa 1ch para nunca deslocar notas nem cursor. */
+.cifra-wrap { position: relative; margin-top: 10px; }
+.cifra-wrap .chord-area { margin-top: 0; position: relative; z-index: 1; color: transparent; caret-color: var(--note-color); padding: 0; box-sizing: border-box; }
+body.theme-light .cifra-wrap .chord-area { color: transparent !important; caret-color: #1A1A1E; }
+.cifra-espelho { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; font-family: 'Monaco', monospace; font-size: 19px; font-weight: 700; line-height: 1.4; color: var(--note-color); padding: 0; box-sizing: border-box; }
+body.theme-light .cifra-espelho { color: #1A1A1E; }
+.cifra-ponto { display: inline-block; width: 1ch; text-align: center; color: #8a8f98; font-size: 1.35em; line-height: 0; vertical-align: middle; font-weight: 900; }
 
 /* Layout das seções — mesma preferência na aba principal e no Modo Show.
    Cascata: 1 coluna preenchendo todo o espaço, mesmo em telas largas
@@ -16932,8 +16942,8 @@ function _perfFontAtual() {
 function _perfFontAplicar(size) {
   var el = document.getElementById('font-parts-css');
   if (!el) { el = document.createElement('style'); el.id = 'font-parts-css'; document.head.appendChild(el); }
-  el.textContent = '.chord-area { font-size: calc(' + _fontePartes + 'px * var(--fonte-escala, 1)) !important; }'
-    + 'body.performance-mode .chord-area { font-size: calc(' + size + 'px * var(--fonte-escala, 1)) !important; }';
+  el.textContent = '.chord-area,.cifra-espelho { font-size: calc(' + _fontePartes + 'px * var(--fonte-escala, 1)) !important; }'
+    + 'body.performance-mode .chord-area,body.performance-mode .cifra-espelho { font-size: calc(' + size + 'px * var(--fonte-escala, 1)) !important; }';
   var lbl = document.getElementById('perf-font-val');
   if (lbl) lbl.textContent = size + 'px';
   var lblShow = document.getElementById('perf-font-val-show');
@@ -17092,13 +17102,15 @@ function addPart(title = "PARTE", content = "") {
     + '</div>'
     + '<div class="part-conteudo">'
     + '<input type="text" autocorrect="off" autocapitalize="off" spellcheck="false" value="' + _esc(title) + '" class="part-title-input" aria-label="Nome da seção" style="background:none;border:none;color:var(--accent-primary);font-weight:900;width:calc(100% - 52px);outline:none;text-transform:uppercase;" oninput="_markDirty();broadcastEstado()">'
-    + '<textarea class="chord-area" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Acordes da seção" onbeforeinput="_cifraAntesInput(event,this)" oninput="onChordInput(this)" placeholder="C · G · Am · F">' + _esc(_cifraComPontinhos(content)) + '</textarea>'
+    + '<div class="cifra-wrap"><div class="cifra-espelho" aria-hidden="true"></div>'
+    + '<textarea class="chord-area" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Acordes da seção" onbeforeinput="_cifraAntesInput(event,this)" oninput="onChordInput(this)" placeholder="C • G • Am • F">' + _esc(_cifraComPontinhos(content)) + '</textarea></div>'
     + '<button type="button" class="part-opcoes-btn" onclick="_partAlternarAcoes(this)" title="Opções da seção" aria-label="Opções da seção" aria-expanded="false">'
     +   '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>'
     + '</button>'
     + '</div>';
   document.getElementById('notes-grid').appendChild(div);
   const ta = div.querySelector('textarea');
+  _cifraEspelhoSincronizar(ta);
   ta.style.height = ta.scrollHeight + 'px';
 }
 
@@ -17903,6 +17915,7 @@ document.addEventListener('dragstart', function(e) {
 
 function onChordInput(ta) {
   _cifraAplicarPontinhos(ta);
+  _cifraEspelhoSincronizar(ta);
   ta.style.height = ''; ta.style.height = ta.scrollHeight + 'px';
   if (!isViewer) _markDirty(); // digitar é rascunho até Salvar
   broadcastEstado();
@@ -17961,6 +17974,16 @@ function _cifraComPontinhos(texto) {
     });
     return resultado;
   }).join('\n');
+}
+function _cifraEspelhoHtml(texto) {
+  return String(texto || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/[·•]/g, '<span class="cifra-ponto">•</span>');
+}
+function _cifraEspelhoSincronizar(ta) {
+  var esp = ta && ta.parentElement
+    ? ta.parentElement.querySelector('.cifra-espelho') : null;
+  if (esp) esp.innerHTML = _cifraEspelhoHtml(ta.value);
 }
 function _cifraAplicarPontinhos(ta) {
   if (!ta || typeof ta.value !== 'string') return false;
@@ -18034,6 +18057,7 @@ function _capoEditorMudou() {
       ta.value = ta.value.replace(/\S+/g, function(tk) {
         return ehAcorde(tk) ? _capoTransporAcorde(tk, delta) : tk;
       });
+      _cifraEspelhoSincronizar(ta);
       ta.style.height = 'auto';
       ta.style.height = ta.scrollHeight + 'px';
     });
@@ -18067,6 +18091,7 @@ function transposeAll(dir) {
       if (bass !== null) result += '/' + _transpNote(bass, dir);
       return result;
     });
+    _cifraEspelhoSincronizar(area);
     area.style.height = 'auto'; area.style.height = area.scrollHeight + 'px';
   });
   _markDirty(); // transpor é rascunho até Salvar Alteração/Música
@@ -18504,8 +18529,8 @@ function _aplicarFontePartes(size) {
   var showSize = (currentSongIndex >= 0 && typeof songs !== 'undefined' && songs[currentSongIndex] && songs[currentSongIndex].fonteShow)
     ? songs[currentSongIndex].fonteShow
     : (_fonteShow || parseInt(localStorage.getItem(_FONTE_SHOW_KEY) || '48'));
-  el.textContent = '.chord-area { font-size: calc(' + size + 'px * var(--fonte-escala, 1)) !important; }'
-    + 'body.performance-mode .chord-area { font-size: calc(' + showSize + 'px * var(--fonte-escala, 1)) !important; }';
+  el.textContent = '.chord-area,.cifra-espelho { font-size: calc(' + size + 'px * var(--fonte-escala, 1)) !important; }'
+    + 'body.performance-mode .chord-area,body.performance-mode .cifra-espelho { font-size: calc(' + showSize + 'px * var(--fonte-escala, 1)) !important; }';
   var lbl = document.getElementById('perf-font-val');
   if (lbl) lbl.textContent = showSize + 'px';
   // Reajusta alturas de todos os textareas visíveis
