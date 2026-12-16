@@ -31,7 +31,7 @@ test('excluir/desfazer/mover seção é rascunho: dirty + sala, sem gravar', () 
 test('digitar, título da seção, +PARTE, inserir e transpor marcam dirty sem gravar', () => {
   assert.match(fn('onChordInput'), /if \(!isViewer\) _markDirty\(\)/);
   assert.match(html, /class="part-title-input"[^>]*oninput="_markDirty\(\);broadcastEstado\(\)"/);
-  assert.match(html, /onclick="adicionarParte\(\)"[^>]*>\+ PARTE/);
+  assert.match(html, /id="btn-adicionar-parte" onclick="adicionarParte\(\)" aria-label="Adicionar parte"/);
   assert.match(fn('adicionarParte'), /addPart\(\);\s+_markDirty\(\);\s+broadcastEstado\(\);/);
   assert.match(fn('inserirAcorde'), /_markDirty\(\)/);
   assert.match(fn('transposeAll'), /_markDirty\(\);[^\n]*\n\s+broadcastEstado\(\);/);

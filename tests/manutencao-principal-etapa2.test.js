@@ -23,7 +23,7 @@ test('toolbar principal: TOM compacto, vizinhos de 44px, type e rótulos', () =>
   assert.match(html, /<button type="button" class="tom-btn" onclick="transposeAll\(-1\)" aria-label="Diminuir tom"/);
   assert.match(html, /<button type="button" class="tom-btn" onclick="transposeAll\(1\)" aria-label="Aumentar tom"/);
   assert.match(html, /\.tom-btn \{ width:40px; height:40px; min-width:40px;/);
-  assert.match(html, /id="btn-adicionar-parte"[^>]*min-height:44px/);
+  assert.match(html, /#btn-adicionar-parte \{ width:48px; height:48px;/);
   assert.match(html, /id="metro-fab-btn"[^>]*width:44px;height:44px;min-width:44px/);
   assert.match(html, /<button type="button" class="btn-save-vitro" id="btn-save-vitro" onclick="saveSong\(\)">/);
   assert.match(html, /\.part-opcoes-btn \{\s+position: absolute; top: 4px; right: 4px; z-index: 2;\s+width: 44px; height: 44px;/);

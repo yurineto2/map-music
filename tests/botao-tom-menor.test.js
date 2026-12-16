@@ -23,7 +23,7 @@ test('TOM funciona e vizinhos intactos', () => {
   assert.match(html, /<button type="button" class="tom-btn" onclick="transposeAll\(-1\)" aria-label="Diminuir tom"/);
   assert.match(html, /<span id="trans-val" style="font-size:13px;[^>]*min-width:16px;[^>]*>0<\/span>/);
   assert.match(html, /<button type="button" class="tom-btn" onclick="transposeAll\(1\)" aria-label="Aumentar tom"/);
-  assert.match(html, /id="btn-adicionar-parte"[^>]*min-height:44px[^>]*>\+ PARTE<\/button>/);
+  assert.match(html, /#btn-adicionar-parte \{ width:48px; height:48px;/);
   assert.match(html, /id="metro-fab-btn"[^>]*width:44px;height:44px;min-width:44px/);
   assert.match(html, /id="cifra-cabecalho"/);
   // Visitante continua sem TOM/+PARTE mortos.
