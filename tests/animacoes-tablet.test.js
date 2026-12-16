@@ -47,8 +47,8 @@ test('movimento reduzido para decorativas e mantem funcionais', () => {
   assert.match(html, /animation-iteration-count:1!important/);
   assert.doesNotMatch(html, /@media\(prefers-reduced-motion:reduce\)\{\*,\*::before,\*::after\{animation-duration:0\.01ms!important;transition-duration:0\.01ms!important;\}\}/);
   // Tempo visual do metronomo, LED do afinador, sync e carregamento seguem.
-  assert.match(html, /#metro-fab-btn\.metro-ativo #metro-pendulum\{animation:metroPendulum 0\.5s ease-in-out infinite!important;\}/);
-  assert.match(html, /\.tuner-btn-led\{animation:tunerGlow 2s ease-in-out infinite!important;\}/);
+  assert.match(html, /#metro-fab-btn\.metro-ativo #metro-pendulum\{animation:metroPendulum var\(--metro-pendulum-dur,1s\) ease-in-out infinite!important;\}/);
+  assert.match(html, /#tuner-btn\.ouvindo \.tuner-btn-led\{[^}]*animation:tunerGlow/); // ponto só pulsa ouvindo
   assert.match(html, /\.mm-spinner\{animation:spinAdm 0\.7s linear infinite!important;\}/);
 });
 
