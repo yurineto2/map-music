@@ -19,9 +19,9 @@ test('seções sem setinhas nem xzinho; opções discretas são o caminho acess�
   assert.match(html, /id="cifra-cabecalho"/);
 });
 
-test('puxar para a esquerda revela só Excluir; direita edita', () => {
+test('puxar para a esquerda revela só Excluir; direita revela Editar/Duplicar', () => {
   assert.match(html, /\.song-part\.acoes-abertas \.part-conteudo \{ transform: translateX\(-84px\); \}/);
-  assert.match(html, /part-editar-fundo/); assert.match(html, /_partEntrarEdicao\(g\.part\)/);
+  assert.match(html, /part-acoes-esquerda/); assert.match(html, /_partEditarAcao\(this\)/); assert.match(html, /_partDuplicar\(this\)/);
   assert.match(html, /class="part-acao-btn part-acao-excluir"[^>]*onclick="_partExcluir\(this\)"/);
   // swipe só com horizontal dominante; vertical continua rolagem da página
   assert.match(html, /Math\.abs\(dx\) > 12 && Math\.abs\(dx\) > Math\.abs\(dy\) \* 1\.4/);

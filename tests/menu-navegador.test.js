@@ -18,8 +18,8 @@ test('segurar não abre menu do navegador fora de campo editável', () => {
 });
 
 test('swipe da seção: esquerda abre, direita fecha, seguindo o dedo', () => {
-  assert.match(html, /var base = g\.aberta \? -84 : 0;/);
-  assert.match(html, /var tx = Math\.max\(-\(limiteTotal \+ 48\), Math\.min\(g\.aberta \? 0 : 96, base \+ dx\)\);/);
+  assert.match(html, /var base = g\.aberta \? -84 : \(g\.abertaEsquerda \? 168 : 0\);/);
+  assert.match(html, /var tx = Math\.max\(-\(limiteTotal \+ 48\), Math\.min\(168, base \+ dx\)\);/);
   assert.match(html, /_partDefinirAcoes\(g\.part, posicaoFinal < -36\);/);
   assert.doesNotMatch(html, /var abrir = g\.aberta \? dx > -36/);
   // simulação do limiar sobre a posição final
