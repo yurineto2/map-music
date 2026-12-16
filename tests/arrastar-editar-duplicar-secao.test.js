@@ -64,7 +64,7 @@ test('duplicar copia título/notas logo após a original, como rascunho', () => 
   const ctx = {
     isViewer: false,
     _emModoShow: () => false,
-    _partDefinirAcoes() {},
+    _partDefinirAcoes() {}, _partAgendarRolagemEdicao() {},
     _partesRascunho() { rascunhos++; },
     showToast() {},
     requestAnimationFrame: fn => fn(),
