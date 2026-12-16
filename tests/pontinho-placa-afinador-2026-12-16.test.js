@@ -60,7 +60,7 @@ test('pontinho: cursor acompanha e apagar remove o separador inteiro', () => {
   assert.equal(ta.selectionStart, 2);
 
   // Parser/campo harmônico continuam enxergando só os acordes.
-  assert.match(html, /placeholder="C · G · Am · F"/);
+  assert.match(html, /placeholder="C • G • Am • F"/);
   assert.match(html, /onbeforeinput="_cifraAntesInput\(event,this\)"/);
   assert.match(html, /_esc\(_cifraComPontinhos\(content\)\)/);
 });

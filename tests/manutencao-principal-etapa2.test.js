@@ -44,6 +44,7 @@ test('edição não vaza para show/visitante (helpers reais)', () => {
     _markDirty: () => chamadas.push('dirty'),
     broadcastEstado: () => chamadas.push('broadcast'),
     showToast: () => chamadas.push('toast'),
+    _cifraEspelhoSincronizar: () => {},
     document: { querySelectorAll: () => { chamadas.push('query'); return []; }, getElementById: () => ({ innerText: '0' }) },
   };
   vm.createContext(ctx);
