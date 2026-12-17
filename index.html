@@ -6825,12 +6825,17 @@ body.theme-light #metro-flash-toggle,body.theme-light #metro-accel-toggle{backgr
   transform: translate3d(0,0,0);
   margin: calc(-1 * var(--part-pad)); padding: var(--part-pad);
   min-height: 100%; box-sizing: border-box; touch-action: pan-y pinch-zoom;
-  transition: transform 0.18s ease-out; backface-visibility: hidden;
+  /* Sem transição no arrasto: ela só entra no encaixe ao soltar
+     (.swipe-snap). Transição ligada durante o gesto fazia a seção
+     perseguir o dedo atrasada e voltar — o rebote. */
+  transition: none; backface-visibility: hidden;
   -webkit-touch-callout: none;
 }
 body.theme-light .part-conteudo { background: #FFFFFF; }
 .song-part.acoes-abertas .part-conteudo { transform: translateX(-168px); }
+.song-part.swipe-snap .part-conteudo { transition: transform 0.18s ease-out; }
 .song-part.gesto-ativo .part-conteudo { transition: none; will-change: transform; }
+.song-part:active .part-conteudo { will-change: transform; }
 .part-acoes-esquerda {
   position: absolute; top: 0; left: 0; bottom: 0; width: 168px; z-index: 0;
   display: flex; visibility: hidden;
@@ -17248,6 +17253,7 @@ function _partesRascunho() {
 function _partFecharAcoesEsquerda(exceto) {
   document.querySelectorAll('#notes-grid .song-part.acoes-esquerda-abertas').forEach(function(p) {
     if (p === exceto) return;
+    _partSwipeSnap(p);
     p.classList.remove('acoes-esquerda-abertas');
     var acoes = p.querySelector('.part-acoes-esquerda');
     if (acoes) acoes.setAttribute('aria-hidden', 'true');
@@ -17255,9 +17261,16 @@ function _partFecharAcoesEsquerda(exceto) {
   });
 }
 
+function _partSwipeSnap(part) {
+  if (!part || !part.classList) return;
+  part.classList.add('swipe-snap');
+  clearTimeout(part._swipeSnapTimer);
+  part._swipeSnapTimer = setTimeout(function() { part.classList.remove('swipe-snap'); }, 240);
+}
 function _partDefinirAcoesEsquerda(part, abrir) {
   if (!part) return;
   if (abrir) { _partFecharAcoes(part); _partFecharAcoesEsquerda(part); _partDefinirAcoes(part, false); }
+  if (!part.classList.contains('gesto-ativo')) _partSwipeSnap(part);
   part.classList.toggle('acoes-esquerda-abertas', !!abrir);
   var acoes = part.querySelector('.part-acoes-esquerda');
   if (acoes) acoes.setAttribute('aria-hidden', abrir ? 'false' : 'true');
@@ -17276,6 +17289,7 @@ function _partFecharAcoes(exceto) {
   _partFecharAcoesEsquerda(exceto);
   document.querySelectorAll('#notes-grid .song-part.acoes-abertas').forEach(function(p) {
     if (p === exceto) return;
+    _partSwipeSnap(p);
     p.classList.remove('acoes-abertas');
     var acoes = p.querySelector('.part-acoes');
     if (acoes) acoes.setAttribute('aria-hidden', 'true');
@@ -17288,6 +17302,7 @@ function _partFecharAcoes(exceto) {
 function _partDefinirAcoes(part, abrir) {
   if (!part) return;
   if (abrir) { _partFecharAcoes(part); _partDefinirAcoesEsquerda(part, false); }
+  if (!part.classList.contains('gesto-ativo')) _partSwipeSnap(part);
   part.classList.toggle('acoes-abertas', !!abrir);
   var acoes = part.querySelector('.part-acoes');
   if (acoes) acoes.setAttribute('aria-hidden', abrir ? 'false' : 'true');
@@ -17699,6 +17714,7 @@ document.addEventListener('pointerdown', function(e) {
         if (_acoesPinca) _acoesPinca.style.width = '';
         var _acoesEsqPinca = _partGesto.part.querySelector('.part-acoes-esquerda');
         if (_acoesEsqPinca) _acoesEsqPinca.style.width = '';
+        _partSwipeSnap(_partGesto.part);
         _partDefinirAcoes(_partGesto.part, _partGesto.aberta);
         _partDefinirAcoesEsquerda(_partGesto.part, _partGesto.abertaEsquerda);
       }
@@ -17718,10 +17734,14 @@ document.addEventListener('pointerdown', function(e) {
     part: part, id: e.pointerId, x0: e.clientX, y0: e.clientY,
     x: e.clientX, y: e.clientY, modo: null, arrastando: false,
     aberta: part.classList.contains('acoes-abertas'),
-    abertaEsquerda: part.classList.contains('acoes-esquerda-abertas'), timer: null, scrollTimer: null, alvo: e.target, semArrastar: _sobreBotao, em0: Date.now(), ultimoX: e.clientX, ultimoEm: Date.now(), velocidadeX: 0
+    abertaEsquerda: part.classList.contains('acoes-esquerda-abertas'),
+    base: _partSwipeBaseAtual(part),
+    timer: null, scrollTimer: null, alvo: e.target, semArrastar: _sobreBotao, em0: Date.now(), ultimoX: e.clientX, ultimoEm: Date.now(), velocidadeX: 0
   };
   g.timer = setTimeout(function() {
     if (_partGesto !== g || g.modo || g.semArrastar) return; // segurar botão de ação não vira arrastar
+    // Puxar devagar não vira reordenar: já moveu, é swipe/rolagem.
+    if (Math.hypot(g.x - g.x0, g.y - g.y0) > 6) return;
     g.modo = 'arrastar';
     part.classList.add('segurando');
     try { part.setPointerCapture(g.id); } catch(err) {}
@@ -17732,15 +17752,39 @@ document.addEventListener('pointerdown', function(e) {
   }, 450);
 }, true);
 
-// Sem rebote ao começar o swipe: o limiar de 12px que separa swipe de
-// rolagem é descontado do deslocamento, então a seção sai do lugar
-// junto com o dedo (antes ficava parada e saltava de uma vez ao passar
-// do limiar, antes de Editar/Duplicar aparecerem).
+// Sem rebote: a seção acompanha o dedo 1:1 desde o primeiro movimento
+// horizontal. Antes o limiar de 12px era descontado e ela ficava 12px
+// atrás do dedo o gesto inteiro, perseguindo e voltando ao soltar.
+// A base é a posição visual real ao tocar (se pegar a seção no meio do
+// encaixe de fechar/abrir, não salta para 0/168 assumidos).
+function _partSwipeBaseAtual(part) {
+  var conteudo = part && part.querySelector ? part.querySelector('.part-conteudo') : null;
+  if (conteudo && typeof getComputedStyle === 'function') {
+    try {
+      var t = getComputedStyle(conteudo).transform;
+      if (t && t !== 'none') {
+        var m = /matrix\(([^)]+)\)/.exec(t);
+        if (m) {
+          var partes = m[1].split(',').map(Number);
+          if (partes.length >= 6 && isFinite(partes[4])) return partes[4];
+        }
+        var m3 = /matrix3d\(([^)]+)\)/.exec(t);
+        if (m3) {
+          var p3 = m3[1].split(',').map(Number);
+          if (p3.length >= 16 && isFinite(p3[12])) return p3[12];
+        }
+      }
+    } catch (err) {}
+  }
+  if (part && part.classList && part.classList.contains('acoes-abertas')) return -168;
+  if (part && part.classList && part.classList.contains('acoes-esquerda-abertas')) return 168;
+  return 0;
+}
 function _partSwipeTx(g, dx) {
-  var base = g.aberta ? -168 : (g.abertaEsquerda ? 168 : 0);
-  var util = dx - Math.sign(dx) * Math.min(12, Math.abs(dx));
+  var base = typeof g.base === 'number' ? g.base
+    : (g.aberta ? -168 : (g.abertaEsquerda ? 168 : 0));
   var limiteTotal = _partSwipeExcluirLimite(g.part);
-  return Math.max(-(limiteTotal + 48), Math.min(limiteTotal + 48, base + util));
+  return Math.max(-(limiteTotal + 48), Math.min(limiteTotal + 48, base + dx));
 }
 function _partSwipeAplicar(g, dx) {
   var tx = _partSwipeTx(g, dx);
@@ -17762,6 +17806,11 @@ function _partSwipeAplicar(g, dx) {
 document.addEventListener('pointermove', function(e) {
   var g = _partGesto;
   if (!g || e.pointerId !== g.id) return;
+  // Último ponto coalescido: trajetória fiel em telas de alta taxa.
+  if (e.getCoalescedEvents) {
+    var _coal = e.getCoalescedEvents();
+    if (_coal && _coal.length) e = _coal[_coal.length - 1];
+  }
   var _agoraGesto = Date.now();
   if (_agoraGesto > g.ultimoEm) {
     g.velocidadeX = (e.clientX - g.ultimoX) / (_agoraGesto - g.ultimoEm);
@@ -17779,18 +17828,23 @@ document.addEventListener('pointermove', function(e) {
     _partSwipeAplicar(g, dx);
     return;
   }
-  if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) {
-    _partGestoLimpar(); // rolagem vertical da página, sem interferir
-    return;
-  }
-  if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-    clearTimeout(g.timer);
-    g.modo = 'swipe';
-    g.part.classList.add('gesto-ativo');
-    _partSwipeAplicar(g, dx); // já neste evento: sem salto/rebote
-    _partFecharAcoes(g.part);
-    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    try { g.part.setPointerCapture(e.pointerId); } catch(err) {}
+  // Trava de eixo cedo e justa: decidiu o eixo, não muda no meio.
+  if (Math.max(Math.abs(dx), Math.abs(dy)) > 7) {
+    if (Math.abs(dy) >= Math.abs(dx) * 1.15) {
+      _partGestoLimpar(); // rolagem vertical da página, sem interferir
+      return;
+    }
+    if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+      clearTimeout(g.timer);
+      g.modo = 'swipe';
+      _partFecharAcoes(g.part);
+      g.part.classList.remove('swipe-snap');
+      g.part.classList.add('gesto-ativo');
+      try { g.part.setPointerCapture(e.pointerId); } catch(err) {}
+      _partSwipeAplicar(g, dx); // 1:1 já neste evento, sem salto/rebote
+      // Sem blur durante o arrasto: fechar o teclado no meio muda a
+      // viewport e a seção pula. O blur vai para o soltar.
+    }
   }
 }, { passive: false });
 
@@ -17813,10 +17867,22 @@ function _partGestoFim(e, cancelar) {
     var engolir3 = function(ev) { ev.stopPropagation(); ev.preventDefault(); };
     document.addEventListener('click', engolir3, { capture: true, once: true });
     setTimeout(function() { document.removeEventListener('click', engolir3, true); }, 350);
+  } else if (g.modo === 'swipe' && cancelar) {
+    // Cancelado pelo sistema: volta suave ao estado inicial, sem salto.
+    _partSwipeSnap(g.part);
+    var _conteudoCanc = g.part.querySelector('.part-conteudo');
+    if (_conteudoCanc) _conteudoCanc.style.transform = '';
+    var _acoesCanc = g.part.querySelector('.part-acoes');
+    if (_acoesCanc) _acoesCanc.style.width = '';
+    var _acoesEsqCanc = g.part.querySelector('.part-acoes-esquerda');
+    if (_acoesEsqCanc) _acoesEsqCanc.style.width = '';
+    _partDefinirAcoes(g.part, g.aberta);
+    _partDefinirAcoesEsquerda(g.part, g.abertaEsquerda);
   } else if (g.modo === 'swipe' && !cancelar) {
     // Posição final decide: direita revela Editar/Duplicar, pouco p/
     // esquerda revela Excluir, puxar até o fim exclui (com Desfazer).
     var posicaoFinal = _partSwipeTx(g, dx);
+    _partSwipeSnap(g.part); // encaixe suave ao soltar, sem rebote
     var conteudo = g.part.querySelector('.part-conteudo');
     if (conteudo) conteudo.style.transform = '';
     var acoesFim = g.part.querySelector('.part-acoes');
@@ -17842,6 +17908,8 @@ function _partGestoFim(e, cancelar) {
       _partDefinirAcoesEsquerda(g.part, false);
       _partDefinirAcoes(g.part, posicaoFinal < -36);
     }
+    if (!_puxouForteEditar && document.activeElement && document.activeElement.blur &&
+        g.part.contains(document.activeElement)) document.activeElement.blur();
     var engolir2 = function(ev) { ev.stopPropagation(); ev.preventDefault(); };
     document.addEventListener('click', engolir2, { capture: true, once: true });
     setTimeout(function() { document.removeEventListener('click', engolir2, true); }, 350);
@@ -17936,6 +18004,8 @@ document.addEventListener('pointerdown', function(e) {
   if (!hit.nome && !seg.secaoEditando) return; // sem nota e sem edição: toque não faz nada
   seg.travaTimer = setTimeout(function() {
     if (_cifraSegurando !== seg) return;
+    // Já está puxando a seção: não travar/blur no meio do swipe.
+    if (_partGesto && _partGesto.modo === 'swipe') return;
     seg.travado = true;
     try { seg.ta.setSelectionRange(seg.indice, seg.indice); } catch (err) {}
     if (!seg.ta.readOnly) { seg.ta.readOnly = true; seg.travouReadonly = true; }
@@ -18004,7 +18074,7 @@ document.addEventListener('pointercancel', function(e) { _partGestoFim(e, true);
 // navegador rouba o puxar em linha reta para cima/baixo como rolagem e
 // cancela o gesto (pointercancel). Antes de segurar, rolar continua normal.
 document.addEventListener('touchmove', function(e) {
-  if (_partGesto && _partGesto.arrastando) e.preventDefault();
+  if (_partGesto && (_partGesto.arrastando || _partGesto.modo === 'swipe')) e.preventDefault();
 }, { passive: false });
 // Cara de aplicativo: segurar o dedo em qualquer parte não abre o menu do
 // navegador (recarregar, baixar, imprimir, compartilhar, modo leitura).

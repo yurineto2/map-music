@@ -13,24 +13,23 @@ function extrair(inicio, fim, ctx) {
   vm.runInContext(html.slice(i, html.indexOf(fim, i)), ctx);
 }
 
-test('swipe: limiar descontado, sem salto antes de Editar/Duplicar', () => {
+test('swipe: acompanha o dedo 1:1, sem salto antes de Editar/Duplicar', () => {
   const ctx = { console, _partSwipeExcluirLimite: () => 260 };
   vm.createContext(ctx);
   extrair('function _partSwipeTx(g, dx)', 'function _partSwipeAplicar', ctx);
   const tx = (g, dx) => vm.runInContext(
     `_partSwipeTx(${JSON.stringify(g)}, ${dx})`, ctx);
-  // No limiar a seção ainda está no lugar; depois acompanha o dedo.
-  assert.equal(tx({}, 12), 0);
-  assert.equal(tx({}, 13), 1);
-  assert.equal(tx({}, 68), 56, 'curto revela Editar/Duplicar');
-  assert.equal(tx({}, 180), 168, 'aberta por inteiro');
-  assert.equal(tx({}, -12), 0, 'esquerda: no limiar ainda no lugar');
-  assert.equal(tx({}, -13), -1, 'esquerda: acompanha o dedo sem salto');
-  assert.equal(tx({}, -68), -56, 'esquerda curto revela Limpar/Excluir');
-  assert.equal(tx({}, -180), -168, 'esquerda aberta por inteiro');
-  assert.equal(tx({ abertaEsquerda: true }, -68), 112, 'fechar a partir de aberta');
+  // 1:1 com o dedo desde o primeiro movimento, sem ficar atrás.
+  assert.equal(tx({}, 8), 8);
+  assert.equal(tx({}, 56), 56, 'curto revela Editar/Duplicar');
+  assert.equal(tx({}, 168), 168, 'aberta por inteiro');
+  assert.equal(tx({}, -8), -8, 'esquerda: acompanha o dedo sem salto');
+  assert.equal(tx({}, -56), -56, 'esquerda curto revela Limpar/Excluir');
+  assert.equal(tx({}, -168), -168, 'esquerda aberta por inteiro');
+  assert.equal(tx({ abertaEsquerda: true }, -56), 112, 'fechar a partir de aberta');
+  assert.equal(tx({ base: 40 }, 10), 50, 'pegar no meio do encaixe não salta');
   // Aplica já no evento que ativa o swipe (sem esperar o próximo move).
-  assert.match(html, /g\.modo = 'swipe';\s*\n\s*g\.part\.classList\.add\('gesto-ativo'\);\s*\n\s*_partSwipeAplicar\(g, dx\);/);
+  assert.match(html, /g\.modo = 'swipe';[\s\S]*?g\.part\.classList\.add\('gesto-ativo'\);[\s\S]*?_partSwipeAplicar\(g, dx\);/);
   // Posição final usa o mesmo deslocamento compensado.
   assert.match(html, /var posicaoFinal = _partSwipeTx\(g, dx\);/);
   // Puxar forte continua editando na hora; curto revela as opções.

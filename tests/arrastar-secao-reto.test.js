@@ -17,7 +17,7 @@ test('ao ativar o arrastar, captura o ponteiro na seção', () => {
 });
 
 test('touchmove só é impedido durante o arrasto', () => {
-  assert.match(html, /document\.addEventListener\('touchmove', function\(e\) \{\s+if \(_partGesto && _partGesto\.arrastando\) e\.preventDefault\(\);\s+\}, \{ passive: false \}\);/);
+  assert.match(html, /document\.addEventListener\('touchmove', function\(e\) \{\s+if \(_partGesto && \(_partGesto\.arrastando \|\| _partGesto\.modo === 'swipe'\)\) e\.preventDefault\(\);\s+\}, \{ passive: false \}\);/);
 });
 
 test('simulação: segurar e puxar reto para baixo/cima move a seção', () => {
@@ -25,7 +25,7 @@ test('simulação: segurar e puxar reto para baixo/cima move a seção', () => {
   // limpeza por movimento vertical (rolagem), então dy reto não cancela.
   const handler = html.slice(html.indexOf("document.addEventListener('pointermove'"));
   const iArrastando = handler.indexOf('if (g.arrastando)');
-  const iVertical = handler.indexOf('Math.abs(dy) > 12');
+  const iVertical = handler.indexOf('Math.abs(dy) >= Math.abs(dx) * 1.15');
   assert.ok(iArrastando > -1 && iVertical > iArrastando);
 
   // Simula a máquina de estados do gesto com os mesmos limiares do código.
@@ -37,7 +37,7 @@ test('simulação: segurar e puxar reto para baixo/cima move a seção', () => {
     for (const [x, y] of movimentos) {
       const dx = x - g.x0, dy = y - g.y0;
       if (g.arrastando) { posicoes.push([x, y]); continue; }
-      if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) return { cancelado: true, posicoes };
+      if (Math.max(Math.abs(dx), Math.abs(dy)) > 7 && Math.abs(dy) >= Math.abs(dx) * 1.15) return { cancelado: true, posicoes };
     }
     return { cancelado: false, posicoes };
   }
