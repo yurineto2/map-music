@@ -9,11 +9,11 @@ const path = require('path');
 const vm = require('vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
-const IDS = ['ctx-abrir', 'ctx-editar', 'ctx-fav', 'ctx-show',
+const IDS = ['ctx-abrir', 'ctx-editar-musica', 'ctx-editar-secoes', 'ctx-fav', 'ctx-show',
   'ctx-remover', 'ctx-duplicar', 'ctx-compartilhar', 'ctx-deletar'];
 
-test('os 8 itens ficam dentro do menu do álbum (aninhamento do navegador)', () => {
-  const ini = html.indexOf('<div class="album-ctx-menu" id="album-ctx-menu">');
+test('os 9 itens ficam dentro do menu do álbum (aninhamento do navegador)', () => {
+  const ini = html.indexOf('<div class="album-ctx-menu" id="album-ctx-menu"');
   const fim = html.indexOf('<!-- MODAL EDITOR DE FOTO', ini);
   assert.ok(ini > 0 && fim > ini, 'menu do álbum não encontrado');
   const trecho = html.slice(ini, fim);
@@ -50,17 +50,19 @@ test('os 8 itens ficam dentro do menu do álbum (aninhamento do navegador)', () 
 
 test('vizinhos do menu: cada ação continua ligada e visível no seu modo', () => {
   const abrir = html.slice(html.indexOf('function abrirCtxMenu'), html.indexOf('function fecharCtxMenu'));
-  for (const id of ['ctx-fav', 'ctx-editar', 'ctx-duplicar', 'ctx-deletar']) {
+  for (const id of ['ctx-fav', 'ctx-duplicar', 'ctx-deletar']) {
     assert.match(abrir, new RegExp("getElementById\\('" + id + "'\\)\\.style\\.display\\s*= modo === 'biblioteca' \\? 'flex' : 'none'"), id);
   }
   for (const id of ['ctx-show', 'ctx-remover']) {
     assert.match(abrir, new RegExp("getElementById\\('" + id + "'\\)\\.style\\.display\\s*= modo === 'evento'\\s+\\? 'flex' : 'none'"), id);
   }
+  assert.match(abrir, /getElementById\('ctx-editar-musica'\)\.style\.display = 'flex'/);
+  assert.match(abrir, /getElementById\('ctx-editar-secoes'\)\.style\.display = 'flex'/);
   assert.match(abrir, /getElementById\('ctx-abrir'\)\.style\.display\s*= 'flex'/);
   assert.match(abrir, /getElementById\('ctx-compartilhar'\)\.style\.display = 'flex'/);
 
   const acao = html.slice(html.indexOf('function ctxAcao'), html.indexOf('function duplicarMusica'));
-  for (const [nome, fn] of [['abrir', 'loadSongBiblioteca'], ['editar', 'abrirEditarMusica'],
+  for (const [nome, fn] of [['abrir', 'loadSongBiblioteca'], ['editar-musica', 'abrirEditarMusica'], ['editar-secoes', 'loadSongBiblioteca'],
     ['fav', 'favoritarBiblioteca'], ['duplicar', 'duplicarMusica'],
     ['compartilhar', 'compartilharMusica'], ['deletar', 'deleteSongBiblioteca'],
     ['remover', 'removerDoEvento'], ['show', 'ativarShowEvento']]) {
