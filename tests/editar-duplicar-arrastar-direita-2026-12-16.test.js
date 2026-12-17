@@ -40,7 +40,7 @@ test('Editar fecha as opções e entra na seção; abrir/ fechar gerencia foco',
   };
   let entrou = null;
   const ctx = {
-    console, isViewer: false, _emModoShow: () => false,
+    console, setTimeout, clearTimeout, isViewer: false, _emModoShow: () => false,
     document: { querySelectorAll: () => [part] },
     _partEntrarEdicao: p => { entrou = p; return true; }
   };

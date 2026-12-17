@@ -14,7 +14,7 @@ function trecho(inicio, fim) {
 test('tela principal sem rebote horizontal nem transição elástica', () => {
   assert.match(html, /html, body \{[^}]*overscroll-behavior-x: none;/);
   assert.match(html, /\.main-layout \{ touch-action: pan-y pinch-zoom; overscroll-behavior-x: none;/);
-  assert.match(html, /\.part-conteudo \{[^}]*touch-action: pan-y pinch-zoom;[^}]*transition: transform 0\.18s ease-out;/s);
+  assert.match(html, /\.part-conteudo \{[^}]*touch-action: pan-y pinch-zoom;[^}]*transition: none;/s); assert.match(html, /\.song-part\.swipe-snap \.part-conteudo \{ transition: transform 0\.18s ease-out; \}/);
   assert.doesNotMatch(html, /\.song-part \{[^}]*cubic-bezier\(0\.34,1\.4,0\.64,1\)/s);
   assert.doesNotMatch(html, /\.song-part:focus-within \{\s+transform: translateY\(-2px\);/);
 });
@@ -36,7 +36,8 @@ test('Limpar apaga só os acordes, mantém título, rascunho e Desfazer', () => 
     isConnected: true,
     classList: {
       contains: c => classes.has(c),
-      toggle(c, v) { v ? classes.add(c) : classes.delete(c); }
+      toggle(c, v) { v ? classes.add(c) : classes.delete(c); },
+      add(c) { classes.add(c); }, remove(c) { classes.delete(c); }
     },
     querySelector: sel => sel === '.part-title-input' ? titulo
       : sel === '.chord-area' ? ta
@@ -45,7 +46,7 @@ test('Limpar apaga só os acordes, mantém título, rascunho e Desfazer', () => 
   };
   let rascunhos = 0, desfazer = null, espelhos = 0;
   const ctx = {
-    console, isViewer: false, _emModoShow: () => false,
+    console, setTimeout, clearTimeout, isViewer: false, _emModoShow: () => false,
     document: { querySelectorAll: () => [part] },
     _cifraEspelhoSincronizar: () => { espelhos++; },
     _partesRascunho: () => { rascunhos++; },
@@ -69,7 +70,7 @@ test('Limpar apaga só os acordes, mantém título, rascunho e Desfazer', () => 
 });
 
 test('puxar curto revela Editar/Duplicar; forte ou fundo edita na hora', () => {
-  assert.match(html, /return Math\.max\(-\(limiteTotal \+ 48\), Math\.min\(limiteTotal \+ 48, base \+ util\)\);/);
+  assert.match(html, /return Math\.max\(-\(limiteTotal \+ 48\), Math\.min\(limiteTotal \+ 48, base \+ dx\)\);/);
   assert.match(html, /swipe-editar-total', tx >= limiteTotal/);
   assert.match(html, /posicaoFinal >= _partSwipeExcluirLimite\(g\.part\) \|\|\s+\(dx >= 110 && g\.velocidadeX >= 0\.65 && Date\.now\(\) - g\.em0 < 450\)/);
   assert.match(html, /if \(_puxouForteEditar\) \{[\s\S]*?_partEntrarEdicao\(g\.part\);/);

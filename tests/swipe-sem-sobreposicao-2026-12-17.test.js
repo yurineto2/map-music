@@ -39,15 +39,15 @@ test('swipe revela só o painel do lado puxado, sem fantasma', () => {
   const g = { part, aberta: false, abertaEsquerda: false };
   ctx._g = g;
   // Direita: só Editar/Duplicar (painel esquerdo) pode aparecer.
-  assert.equal(vm.runInContext('_partSwipeAplicar(_g, 180)', ctx), 168);
+  assert.equal(vm.runInContext('_partSwipeAplicar(_g, 180)', ctx), 180);
   assert.ok(part.classes.has('swipe-dir-direita'));
   assert.ok(!part.classes.has('swipe-dir-esquerda'));
-  assert.equal(part.conteudo.style.transform, 'translate3d(168px,0,0)');
+  assert.equal(part.conteudo.style.transform, 'translate3d(180px,0,0)');
   // Esquerda: só Limpar/Excluir (painel direito) pode aparecer.
-  assert.equal(vm.runInContext('_partSwipeAplicar(_g, -180)', ctx), -168);
+  assert.equal(vm.runInContext('_partSwipeAplicar(_g, -180)', ctx), -180);
   assert.ok(part.classes.has('swipe-dir-esquerda'));
   assert.ok(!part.classes.has('swipe-dir-direita'));
-  assert.equal(part.conteudo.style.transform, 'translate3d(-168px,0,0)');
+  assert.equal(part.conteudo.style.transform, 'translate3d(-180px,0,0)');
   // Forte continua marcando total dos dois lados.
   vm.runInContext('_partSwipeAplicar(_g, 400)', ctx);
   assert.ok(part.classes.has('swipe-editar-total'));
