@@ -6782,7 +6782,7 @@ body.theme-light #metro-flash-toggle,body.theme-light #metro-accel-toggle{backgr
   width: 100%; min-width: 0; box-sizing: border-box;
   background: var(--bg-secondary); border-radius: var(--radius-lg);
   padding: var(--part-pad); border-left: 5px solid var(--accent-primary);
-  position: relative; overflow: hidden;
+  position: relative; overflow: hidden; isolation: isolate;
   transition: transform 0.14s ease-out,
               box-shadow 0.14s ease, border-color 0.2s, opacity 0.18s;
   /* sem will-change permanente: uma camada GPU por secao esgota o tablet */
@@ -6821,7 +6821,8 @@ body.theme-light #metro-flash-toggle,body.theme-light #metro-accel-toggle{backgr
 /* Gestos das seções: puxar p/ direita revela Editar/Duplicar; esquerda revela
    Excluir; segurar e arrastar reordena. Toque simples não edita. */
 .part-conteudo {
-  position: relative; z-index: 1; background: var(--bg-secondary);
+  position: relative; z-index: 2; background: var(--bg-secondary);
+  transform: translate3d(0,0,0);
   margin: calc(-1 * var(--part-pad)); padding: var(--part-pad);
   min-height: 100%; box-sizing: border-box; touch-action: pan-y pinch-zoom;
   transition: transform 0.18s ease-out; backface-visibility: hidden;
@@ -6836,30 +6837,31 @@ body.theme-light .part-conteudo { background: #FFFFFF; }
 }
 .song-part.acoes-esquerda-abertas .part-conteudo { transform: translateX(168px); }
 .song-part.acoes-esquerda-abertas .part-acoes-esquerda,
-.song-part.gesto-ativo .part-acoes-esquerda { visibility: visible; }
-.part-acao-editar { background: rgba(10,158,110,0.82); }
-.part-acao-editar:active { background: rgba(10,158,110,0.95); }
-.part-acao-duplicar { background: rgba(37,99,168,0.82); }
-.part-acao-duplicar:active { background: rgba(37,99,168,0.95); }
+.song-part.gesto-ativo.swipe-dir-direita .part-acoes-esquerda { visibility: visible; }
+.part-acao-editar { background: #0a9e6e; }
+.part-acao-editar:active { background: #0b7a56; }
+.part-acao-duplicar { background: #2563a8; }
+.part-acao-duplicar:active { background: #1d4f86; }
 .song-part.editando-secao { box-shadow: 0 0 0 2px var(--accent-primary), 0 8px 32px rgba(0,0,0,0.35); }
 body.viewer-mode .part-acoes-esquerda, body.performance-mode .part-acoes-esquerda { display: none !important; }
 .part-acoes {
   position: absolute; top: 0; right: 0; bottom: 0; width: 168px; z-index: 0;
   display: flex; visibility: hidden;
 }
-.song-part.acoes-abertas .part-acoes, .song-part.gesto-ativo .part-acoes { visibility: visible; }
+.song-part.acoes-abertas .part-acoes,
+.song-part.gesto-ativo.swipe-dir-esquerda .part-acoes { visibility: visible; }
 .part-acao-btn {
   flex: 1; border: none; cursor: pointer; font-family: inherit; padding: 0 6px;
   font-size: 12px; font-weight: 900; letter-spacing: 0.4px; color: #fff;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
   touch-action: manipulation; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none;
 }
-.part-acao-limpar { background: rgba(92,101,115,0.82); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-.part-acao-limpar:active { background: rgba(112,122,138,0.95); }
-.part-acao-excluir { background: rgba(178,58,70,0.72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-.part-acao-excluir:active { background: rgba(205,72,84,0.85); }
-.song-part.swipe-excluir-total .part-acao-excluir { background: rgba(205,50,64,0.92); }
-.song-part.swipe-editar-total .part-acao-editar { background: rgba(10,158,110,0.96); }
+.part-acao-limpar { background: #5c6573; }
+.part-acao-limpar:active { background: #707a8a; }
+.part-acao-excluir { background: #b23a46; }
+.part-acao-excluir:active { background: #cd4854; }
+.song-part.swipe-excluir-total .part-acao-excluir { background: #cd3240; }
+.song-part.swipe-editar-total .part-acao-editar { background: #0a9e6e; }
 .part-opcoes-btn {
   position: absolute; top: 4px; right: 4px; z-index: 2;
   width: 44px; height: 44px; border-radius: 50%; padding: 0;
@@ -17601,7 +17603,7 @@ function _partGestoLimpar() {
   clearTimeout(_partGesto.timer);
   clearInterval(_partGesto.scrollTimer);
   if (_partGesto.part) {
-    _partGesto.part.classList.remove('gesto-ativo', 'segurando', 'swipe-excluir-total', 'swipe-editar-total');
+    _partGesto.part.classList.remove('gesto-ativo', 'segurando', 'swipe-excluir-total', 'swipe-editar-total', 'swipe-dir-direita', 'swipe-dir-esquerda');
     var acoesLimpar = _partGesto.part.querySelector('.part-acoes');
     if (acoesLimpar) acoesLimpar.style.width = '';
     var acoesEsqLimpar = _partGesto.part.querySelector('.part-acoes-esquerda');
@@ -17743,7 +17745,10 @@ function _partSwipeTx(g, dx) {
 function _partSwipeAplicar(g, dx) {
   var tx = _partSwipeTx(g, dx);
   var conteudo = g.part.querySelector('.part-conteudo');
-  if (conteudo) conteudo.style.transform = 'translateX(' + tx + 'px)';
+  if (conteudo) conteudo.style.transform = 'translate3d(' + tx + 'px,0,0)';
+  // Só o painel do lado revelado: o outro fica escondido, sem fantasma.
+  g.part.classList.toggle('swipe-dir-direita', tx > 0);
+  g.part.classList.toggle('swipe-dir-esquerda', tx < 0);
   var acoes = g.part.querySelector('.part-acoes');
   if (acoes) acoes.style.width = tx < -168 ? Math.abs(tx) + 'px' : '';
   var acoesEsq = g.part.querySelector('.part-acoes-esquerda');
