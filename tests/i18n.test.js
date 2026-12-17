@@ -110,7 +110,7 @@ test('os formulários de músicas e eventos possuem alvos de tradução', () => 
     'editar-musica-label-artista', 'editar-musica-label-bpm',
     'editar-musica-label-tags', 'editar-musica-cancel', 'editar-musica-save',
     'modal-evento-cancel', 'modal-evento-save', 'modal-addmusica-title',
-    'ctx-abrir-label', 'ctx-editar-label', 'ctx-fav-label', 'ctx-show-label',
+    'ctx-abrir-label', 'ctx-editar-musica-label', 'ctx-editar-secoes-label', 'ctx-fav-label', 'ctx-show-label',
     'ctx-remover-label', 'ctx-duplicar-label', 'ctx-compartilhar-label',
     'ctx-deletar-label'];
   for (const id of ids) assert.ok(html.includes('id="' + id + '"'), 'alvo ausente: ' + id);

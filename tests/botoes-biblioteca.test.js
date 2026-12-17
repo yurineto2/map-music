@@ -25,7 +25,7 @@ test('botões do álbum/evento: alvo grande e sempre visível', () => {
 });
 
 test('itens do menu do álbum são botões de verdade (toque, mouse e teclado)', () => {
-  assert.strictEqual((html.match(/<button type="button" class="ctx-item/g) || []).length, 8);
+  assert.strictEqual((html.match(/<button type="button" class="ctx-item/g) || []).length, 9);
   assert.match(html, /<button type="button" class="ctx-item ctx-danger" id="ctx-deletar" onclick="ctxAcao\('deletar'\)">/);
   assert.match(html, /\.ctx-item \{[^}]*min-height: 44px;/);
 });

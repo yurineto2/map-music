@@ -149,6 +149,7 @@ test('todos os abridores de nível superior fecham o painel anterior', () => {
   // (fecharMenu exige target e voltava sem fechar nada).
   assert.ok(!html.includes('\n  fecharMenu();\n'), 'fecharMenu() sem argumento não volta');
   // Submenus da biblioteca fecham um ao outro.
-  assert.match(html, /function abrirCtxMenu[\s\S]{0,300}_fecharMenuEvento\(\)/);
+  assert.match(html, /function abrirCtxMenu[\s\S]{0,900}_fecharMenuEvento\(\)/);
+  assert.match(html, /function abrirCtxMenu[\s\S]{0,1100}_fecharOutrosPaineis\(\['biblioteca', 'ctx-menu'\]\)/);
   assert.match(html, /function _evMoreToggle\(\) \{[\s\S]{0,300}fecharCtxMenu\(\)/);
 });
