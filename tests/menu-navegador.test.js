@@ -18,16 +18,16 @@ test('segurar não abre menu do navegador fora de campo editável', () => {
 });
 
 test('swipe da seção: esquerda abre, direita fecha, seguindo o dedo', () => {
-  assert.match(html, /var base = g\.aberta \? -84 : \(g\.abertaEsquerda \? 168 : 0\);/);
-  assert.match(html, /var tx = Math\.max\(-\(limiteTotal \+ 48\), Math\.min\(168, base \+ dx\)\);/);
+  assert.match(html, /var base = g\.aberta \? -168 : \(g\.abertaEsquerda \? 168 : 0\);/);
+  assert.match(html, /var tx = Math\.max\(-\(limiteTotal \+ 48\), Math\.min\(limiteTotal \+ 48, base \+ dx\)\);/);
   assert.match(html, /_partDefinirAcoes\(g\.part, posicaoFinal < -36\);/);
   assert.doesNotMatch(html, /var abrir = g\.aberta \? dx > -36/);
   // simulação do limiar sobre a posição final
-  const decide = (aberta, dx) => ((aberta ? -84 : 0) + dx) < -36;
+  const decide = (aberta, dx) => ((aberta ? -168 : 0) + dx) < -36;
   assert.equal(decide(false, -60), true);   // puxou p/ esquerda: abre
   assert.equal(decide(false, -20), false);  // puxou pouco: volta
-  assert.equal(decide(true, 60), false);    // aberta + puxou p/ direita: fecha
-  assert.equal(decide(true, 20), true);     // aberta + puxou pouco: continua aberta
+  assert.equal(decide(true, 140), false);   // aberta + puxou p/ direita: fecha
+  assert.equal(decide(true, 60), true);     // aberta + puxou pouco: continua aberta
   assert.equal(decide(true, -20), true);    // aberta + mais esquerda: continua aberta
   // swipe pode começar sobre Excluir, sem virar arrastar ao segurar
   assert.match(html, /var _sobreBotao = !!e\.target\.closest\('\.part-acao-btn, \.part-opcoes-btn'\)/);

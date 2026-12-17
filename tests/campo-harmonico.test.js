@@ -12,7 +12,7 @@ function carregar() {
   assert.ok(ini > 0 && fim > ini, 'bloco do campo harmônico encontrado');
   const iniEh = html.indexOf('function ehAcorde(tk)');
   const fimEh = html.indexOf('function escapeHtml(', iniEh);
-  const iniOn = html.indexOf('function onChordInput(ta)');
+  const iniOn = html.indexOf('var _cifraBroadcastTimer');
   const fimOn = html.indexOf('// ─── TRANSPOSIÇÃO ─', iniOn);
   assert.ok(iniEh > 0 && iniOn > 0, 'ehAcorde e onChordInput encontrados');
 
@@ -36,7 +36,7 @@ function carregar() {
     notesArr: ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'],
     isViewer: false,
     currentSongIndex: 3,
-    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    setTimeout: (fn, atraso) => { if (atraso === 250) return 999; timers.push(fn); return timers.length; },
     clearTimeout: () => {},
     requestAnimationFrame: (fn) => fn(),
     _markDirty: () => { estado.dirty++; },

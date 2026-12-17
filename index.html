@@ -6870,6 +6870,8 @@ body.viewer-mode .part-acoes-esquerda, body.performance-mode .part-acoes-esquerd
 .part-opcoes-btn:active { color: var(--accent-primary); background: rgba(10,158,110,0.14); }
 body.theme-light .part-opcoes-btn { color: rgba(0,0,0,0.35); }
 .song-part .chord-area, .song-part .part-title-input { touch-action: pan-y pinch-zoom; }
+/* Editando, selecionar é do usuário: fora de edição continua sem seleção/menu. */
+.song-part.editando-secao .chord-area:focus, .song-part.editando-secao .part-title-input:focus { -webkit-user-select: text !important; user-select: text !important; }
 .song-part.segurando { box-shadow: 0 0 0 2px var(--accent-primary), 0 18px 50px rgba(0,0,0,0.55) !important; }
 /* Segurando/arrastando: o toque fica preso na seção (e descendentes), para o
    navegador não assumir o puxar reto para cima/baixo como rolagem da página
@@ -6956,6 +6958,7 @@ body.viewer-mode .part-opcoes-btn, body.viewer-mode .part-acoes { display: none 
 .cifra-wrap { position: relative; margin-top: 10px; }
 .cifra-wrap .chord-area { margin-top: 0; position: relative; z-index: 1; color: transparent; caret-color: var(--note-color); padding: 0; box-sizing: border-box; }
 body.theme-light .cifra-wrap .chord-area { color: transparent !important; caret-color: #1A1A1E; }
+.cifra-wrap .chord-area::selection { background: rgba(10,158,110,.38); color: transparent; }
 .cifra-espelho { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; font-family: 'Monaco', monospace; font-size: 19px; font-weight: 700; letter-spacing: -0.07em; line-height: 1.4; color: var(--note-color); padding: 0; box-sizing: border-box; }
 body.theme-light .cifra-espelho { color: #1A1A1E; }
 .cifra-ponto { display: inline-block; width: 1ch; text-align: center; color: rgba(138,143,152,.42); font-size: 1.35em; line-height: 0; vertical-align: middle; font-weight: 900; }
@@ -16849,6 +16852,8 @@ function _acordeNaPosicao(ta, clientX, clientY, comIndice) {
         (estilo.fontFamily || 'Monaco, monospace');
       const medido = ctx2d.measureText('MMMMMMMMMM').width / 10;
       if (medido > 0) charPx = medido;
+      const espacamento = parseFloat(estilo.letterSpacing);
+      if (!isNaN(espacamento)) charPx = Math.max(1, charPx + espacamento);
     }
   } catch (e) {}
   const larguraUtil = Math.max(charPx,
@@ -16959,14 +16964,12 @@ function inserirAcorde(acorde, e) {
   const sepDepois = temDepoisNaLinha && !/^\s*[·•]/.test(after) ? ' · ' : '';
   const resto = temDepoisNaLinha ? after : after.replace(/^[ \t]+(?=\n|$)/, '');
   ta.value = before + sepAntes + acorde + sepDepois + resto;
-  _cifraAplicarPontinhos(ta);
-  ta.style.height = ''; ta.style.height = ta.scrollHeight + 'px';
   _markDirty();
-  ta.focus();
+  try { ta.focus({ preventScroll: true }); } catch (err) { ta.focus(); }
   const pos = Math.min(ta.value.length,
     _cifraComPontinhos(before + sepAntes + acorde).length);
   ta.setSelectionRange(pos, pos);
-  onChordInput(ta); // sincroniza a sala e atualiza as sugestões
+  onChordInput(ta, { inputType: 'insertText', data: acorde, forcarPontinhos: true }); // espelho/sala/sugestões uma vez só
 }
 
 // Fecha popup ao clicar fora
@@ -17177,7 +17180,7 @@ function addPart(title = "PARTE", content = "") {
     + '<div class="part-conteudo">'
     + '<input type="text" autocorrect="off" autocapitalize="off" spellcheck="false" value="' + _esc(title) + '" class="part-title-input" aria-label="Nome da seção" style="background:none;border:none;color:var(--accent-primary);font-weight:900;width:calc(100% - 52px);outline:none;text-transform:uppercase;" oninput="_markDirty();broadcastEstado()">'
     + '<div class="cifra-wrap"><div class="cifra-espelho" aria-hidden="true"></div>'
-    + '<textarea class="chord-area" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Acordes da seção" onbeforeinput="_cifraAntesInput(event,this)" oninput="onChordInput(this)" placeholder="C • G • Am • F">' + _esc(_cifraComPontinhos(content)) + '</textarea></div>'
+    + '<textarea class="chord-area" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false" enterkeyhint="enter" aria-label="Acordes da seção" onbeforeinput="_cifraAntesInput(event,this)" oninput="onChordInput(this,event)" oncompositionend="onChordInput(this,event)" placeholder="C • G • Am • F">' + _esc(_cifraComPontinhos(content)) + '</textarea></div>'
     + '<button type="button" class="part-opcoes-btn" onclick="_partAlternarAcoes(this)" title="Opções da seção" aria-label="Opções da seção" aria-expanded="false">'
     +   '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>'
     + '</button>'
@@ -17905,8 +17908,10 @@ document.addEventListener('pointerdown', function(e) {
   // fechar restaura a edição capturada. No show e para o visitante
   // NÃO prevenir: cancelava o arrastar vertical e ele não navegava.
   if (!emShow && !isViewer) {
-    if (editandoEsta) e.preventDefault();
-    seg.preveniu = true;
+    // Editando, o toque é do campo: cursor e seleção nativos, sem
+    // preventDefault. A trava de 280ms só entra se o dedo ficar parado
+    // sobre uma nota (catálogo), sem arrastar para selecionar/rolar.
+    seg.preveniu = !editandoEsta;
   }
   if (!hit.nome && !seg.secaoEditando) return; // sem nota e sem edição: toque não faz nada
   seg.travaTimer = setTimeout(function() {
@@ -18009,7 +18014,7 @@ document.addEventListener('touchstart', function(e) {
 // hora: sem seleção, sem menu copiar/colar/recortar/traduzir.
 document.addEventListener('selectionchange', function() {
   var seg = _cifraSegurando;
-  if (!seg || !seg.nome) return;
+  if (!seg || !seg.nome || !seg.travado) return;
   if (seg.ta.selectionStart !== seg.ta.selectionEnd) {
     try { seg.ta.setSelectionRange(seg.indice, seg.indice); } catch (err) {}
   }
@@ -18033,12 +18038,39 @@ document.addEventListener('dragstart', function(e) {
 }, true);
 
 
-function onChordInput(ta) {
-  _cifraAplicarPontinhos(ta);
-  _cifraEspelhoSincronizar(ta);
-  ta.style.height = ''; ta.style.height = ta.scrollHeight + 'px';
+var _cifraBroadcastTimer = null;
+function _cifraBroadcastAgendar() {
+  clearTimeout(_cifraBroadcastTimer);
+  _cifraBroadcastTimer = setTimeout(function() {
+    _cifraBroadcastTimer = null;
+    broadcastEstado();
+  }, 250);
+}
+document.addEventListener('focusout', function(e) {
+  if (e.target && e.target.classList && e.target.classList.contains('chord-area') &&
+      _cifraBroadcastTimer) {
+    clearTimeout(_cifraBroadcastTimer);
+    _cifraBroadcastTimer = null;
+    broadcastEstado();
+  }
+}, true);
+
+function onChordInput(ta, evento) {
+  // Composição do teclado (Android/IME): reescrever o valor no meio
+  // quebra a palavra sendo composta. O compositionend chama de novo.
+  if (evento && evento.isComposing) return;
+  var tipo = evento && evento.inputType;
+  var dado = evento && evento.data;
+  // Pontinho só quando entra separador/colar/quebra ou chamada sem
+  // evento: letra de acorde não reescreve o campo inteiro a cada tecla.
+  var precisaPontinhos = !evento || evento.forcarPontinhos || tipo === 'insertFromPaste' ||
+    tipo === 'insertFromDrop' || tipo === 'insertLineBreak' ||
+    tipo === 'insertParagraph' || /[\s·•]/.test(dado || '');
+  if (precisaPontinhos) _cifraAplicarPontinhos(ta);
+  _cifraEspelhoAgendar(ta);
+  _cifraAlturaAgendar(ta, tipo);
   if (!isViewer) _markDirty(); // digitar é rascunho até Salvar
-  broadcastEstado();
+  _cifraBroadcastAgendar();
 
   clearTimeout(harmonicDebounce);
   const geracao = ++harmonicGeracao;
@@ -18056,11 +18088,13 @@ function onChordInput(ta) {
   harmonicDebounce = setTimeout(() => {
     if (geracao !== harmonicGeracao || !ta.isConnected ||
         document.activeElement !== ta) return;
-    // Seção atual pesa o dobro; seções antigas não dominam a detecção
+    // Seção atual pesa o dobro; outras entram limitadas para a
+    // detecção não varrer a cifra inteira a cada pausa de digitação.
     const daSecao = extrairAcordes(ta.value);
     const outras = Array.from(document.querySelectorAll('.chord-area'))
       .filter(a => a !== ta)
-      .flatMap(a => extrairAcordes(a.value));
+      .flatMap(a => extrairAcordes(a.value))
+      .slice(0, 64);
     const todosAcordes = daSecao.concat(daSecao, outras);
     if (daSecao.length >= 2 || todosAcordes.length >= 4) {
       mostrarHarmonic(ta, todosAcordes);
@@ -18103,7 +18137,41 @@ function _cifraEspelhoHtml(texto) {
 function _cifraEspelhoSincronizar(ta) {
   var esp = ta && ta.parentElement
     ? ta.parentElement.querySelector('.cifra-espelho') : null;
-  if (esp) esp.innerHTML = _cifraEspelhoHtml(ta.value);
+  if (esp && esp._cifraValor !== ta.value) {
+    esp._cifraValor = ta.value;
+    esp.innerHTML = _cifraEspelhoHtml(ta.value);
+  }
+}
+// Espelho e altura coalescidos num frame: digitar rápido não refaz
+// innerHTML nem força layout (height=''+scrollHeight) a cada tecla,
+// que era o engasgo/piscada no celular e no tablet.
+function _cifraEspelhoAgendar(ta) {
+  if (!ta || ta._cifraEspelhoAgendado) return;
+  ta._cifraEspelhoAgendado = true;
+  var aplicar = function() {
+    ta._cifraEspelhoAgendado = false;
+    if (ta.isConnected !== false) _cifraEspelhoSincronizar(ta);
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(aplicar);
+  else aplicar();
+}
+function _cifraAlturaAgendar(ta, tipo) {
+  if (!ta || !ta.style) return;
+  var encolher = /delete|insertLineBreak|insertParagraph|insertFromPaste|insertFromDrop/.test(tipo || '');
+  if (ta._cifraAlturaAgendada) { ta._cifraAlturaEncolher = ta._cifraAlturaEncolher || encolher; return; }
+  ta._cifraAlturaAgendada = true;
+  ta._cifraAlturaEncolher = encolher;
+  var aplicar = function() {
+    var deveEncolher = ta._cifraAlturaEncolher;
+    ta._cifraAlturaAgendada = false;
+    ta._cifraAlturaEncolher = false;
+    if (ta.isConnected === false) return;
+    if (deveEncolher) ta.style.height = 'auto';
+    var precisa = ta.scrollHeight + 'px';
+    if (ta.style.height !== precisa) ta.style.height = precisa;
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(aplicar);
+  else aplicar();
 }
 function _cifraAplicarPontinhos(ta) {
   if (!ta || typeof ta.value !== 'string') return false;
@@ -18148,7 +18216,7 @@ function _cifraAntesInput(e, ta) {
   e.preventDefault();
   ta.value = novo;
   try { ta.setSelectionRange(novoPos, novoPos); } catch (err) {}
-  if (typeof onChordInput === 'function') onChordInput(ta);
+  if (typeof onChordInput === 'function') onChordInput(ta, { inputType: e.inputType });
 }
 
 // ─── TRANSPOSIÇÃO ─────────────────────────────────────────────────────────

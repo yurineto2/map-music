@@ -40,7 +40,7 @@ test('ponto: espelho cinza maior sem mudar texto nem deslocar cursor', () => {
 
   // Sincroniza criação, digitação, TOM e CAPO.
   assert.match(html, /_cifraEspelhoSincronizar\(ta\);\n  ta\.style\.height = ta\.scrollHeight/);
-  assert.match(html, /function onChordInput\(ta\) \{\n  _cifraAplicarPontinhos\(ta\);\n  _cifraEspelhoSincronizar\(ta\);/);
+  assert.match(html, /function onChordInput\(ta, evento\) \{[\s\S]*?_cifraEspelhoAgendar\(ta\);/);
   assert.match(html, /_cifraEspelhoSincronizar\(area\);/);
   // Texto salvo continua " · ": parser/dados intactos.
   assert.match(html, /acorde \+ ' · ' : trecho/);
