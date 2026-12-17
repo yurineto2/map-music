@@ -22,7 +22,7 @@ test('cifra fora de edição não recebe o toque: sistema não seleciona', () =>
 });
 
 test('editando: trava aos 280ms desarma o menu antes do catálogo', () => {
-  assert.match(html, /if \(editandoEsta\) e\.preventDefault\(\);/);
+  assert.match(html, /seg\.preveniu = !editandoEsta;/);
   const trava = html.slice(html.indexOf('seg.travaTimer = setTimeout'));
   assert.match(trava, /seg\.travado = true;/);
   assert.match(trava, /seg\.ta\.setSelectionRange\(seg\.indice, seg\.indice\);/);
@@ -62,7 +62,7 @@ test('toque não edita, deslizar edita/exclui, segurar fora de nota arrasta', ()
 });
 
 test('show/visitante: sem prevenir, sem editar, catálogo abre', () => {
-  assert.match(html, /if \(!emShow && !isViewer\) \{\s*if \(editandoEsta\) e\.preventDefault\(\);\s*seg\.preveniu = true;\s*\}/);
+  assert.match(html, /if \(!emShow && !isViewer\) \{[\s\S]*?seg\.preveniu = !editandoEsta;\s*\}/);
   assert.match(html, /if \(seg\.preveniu && seg\.secaoEditando && !seg\.emShow && !isViewer &&/);
   assert.match(html, /body\.performance-mode \.chord-area \{ pointer-events: none;/);
   assert.match(html, /body\.viewer-mode \.chord-area \{ pointer-events: none; \}/);

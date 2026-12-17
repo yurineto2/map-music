@@ -17,7 +17,7 @@ test('show no celular: contêiner fixo não estica com fit-content', () => {
 test('visitante rola livre na aba principal e no show', () => {
   assert.match(html, /body\.viewer-mode \.main-layout, body\.viewer-mode \.notes-section,\nbody\.viewer-mode \.section-grid, body\.viewer-mode \.song-part,\nbody\.viewer-mode \.part-conteudo \{ touch-action: pan-y; \}/);
   // pressionar nota não cancela o arrastar do visitante/show
-  assert.match(html, /if \(!emShow && !isViewer\) \{\s*if \(editandoEsta\) e\.preventDefault\(\);/);
+  assert.match(html, /if \(!emShow && !isViewer\) \{[\s\S]*?seg\.preveniu = !editandoEsta;/);
   // mover cancela o segurar (vira rolagem); segurar parado abre catálogo
   assert.match(html, /Math\.hypot\(dx, dy\) > 22/);
   assert.match(html, /_cifraSegurandoAbrir\(seg\); \}, 450\);/);
