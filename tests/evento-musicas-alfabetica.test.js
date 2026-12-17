@@ -75,7 +75,7 @@ function contexto() {
 }
 
 function idsNaLista(els) {
-  return [...els['modal-addmusica-list'].innerHTML.matchAll(/adicionarAoEvento\((\d+)\)/g)]
+  return [...els['modal-addmusica-list'].innerHTML.matchAll(/modal-addmusica-item[^>]*onclick="adicionarAoEvento\((\d+)\)"/g)]
     .map(m => Number(m[1]));
 }
 
@@ -121,13 +121,15 @@ test('adicionar com procura ativa e fechar continuam como antes', () => {
   assert.deepStrictEqual(ctx.eventos[0].musicIds, [1], 'música entrou no evento');
   assert.strictEqual(ctx.salvou, 1);
   assert.ok(ctx.renderizou);
-  assert.ok(item.classList.contains('added'), 'item marcado sem fechar o modal');
-  assert.ok(item.innerHTML.includes('Já adicionada'));
+  assert.ok(els['modal-addmusica-list'].innerHTML.includes('modal-addmusica-item added'),
+    'item escurece sem fechar o modal');
+  assert.ok(els['modal-addmusica-list'].innerHTML.includes('modal-addmusica-minus'),
+    '+ vira − aceso para poder voltar atrás');
   assert.ok(els['modal-addmusica'].classList.contains('show'), 'modal segue aberto');
-  // Refiltrar mantém o estado "já adicionada" vindo dos dados do evento.
+  // Refiltrar mantém o estado adicionada/− vindo dos dados do evento.
   vm.runInContext("_filtrarAddMusica('zebra')", ctx);
   assert.ok(els['modal-addmusica-list'].innerHTML.includes('modal-addmusica-item added'));
-  assert.ok(els['modal-addmusica-list'].innerHTML.includes('Já adicionada'));
+  assert.ok(els['modal-addmusica-list'].innerHTML.includes('removerDoEventoLista(1)'));
   vm.runInContext('fecharAddMusica()', ctx);
   assert.ok(!els['modal-addmusica'].classList.contains('show'), 'fechar como antes');
   assert.ok(ctx.destravou);
