@@ -6,13 +6,13 @@ const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 test('tecla de acorde não reescreve campo, espelho nem altura a cada toque', () => {
-  assert.match(html, /oninput="onChordInput\(this,event\)" oncompositionend="onChordInput\(this,event\)"/);
-  assert.match(html, /if \(evento && evento\.isComposing\) return;/);
+  assert.match(html, /oninput="onChordInput\(this,event\)" oncompositionupdate="_cifraEspelhoSincronizar\(this\)" oncompositionend="onChordInput\(this,event\)"/);
+  assert.match(html, /if \(evento && evento\.isComposing\) \{[\s\S]*?_cifraEspelhoSincronizar\(ta\);/);
   assert.match(html, /var precisaPontinhos = !evento \|\| evento\.forcarPontinhos/);
   assert.match(html, /if \(precisaPontinhos\) _cifraAplicarPontinhos\(ta\);/);
-  assert.match(html, /_cifraEspelhoAgendar\(ta\);\s+_cifraAlturaAgendar\(ta, tipo\);/);
+  assert.match(html, /_cifraEspelhoSincronizar\(ta\);\s+_cifraAlturaAgendar\(ta, tipo\);/);
   assert.doesNotMatch(html, /function onChordInput\(ta, evento\) \{[\s\S]{0,500}ta\.style\.height = '';/);
-  assert.match(html, /function _cifraEspelhoAgendar\(ta\) \{[\s\S]*?requestAnimationFrame\(aplicar\)/);
+  assert.doesNotMatch(html, /_cifraEspelhoAgendar/); // espelho síncrono: nota na mesma tecla
   assert.match(html, /function _cifraAlturaAgendar\(ta, tipo\) \{[\s\S]*?requestAnimationFrame\(aplicar\)/);
 });
 

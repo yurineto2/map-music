@@ -17216,7 +17216,7 @@ function addPart(title = "PARTE", content = "") {
     + '<div class="part-conteudo">'
     + '<input type="text" autocorrect="off" autocapitalize="off" spellcheck="false" value="' + _esc(title) + '" class="part-title-input" aria-label="Nome da seção" style="background:none;border:none;color:var(--accent-primary);font-weight:900;width:calc(100% - 52px);outline:none;text-transform:uppercase;" oninput="_markDirty();broadcastEstado()">'
     + '<div class="cifra-wrap"><div class="cifra-espelho" aria-hidden="true"></div>'
-    + '<textarea class="chord-area" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false" enterkeyhint="enter" aria-label="Acordes da seção" onbeforeinput="_cifraAntesInput(event,this)" oninput="onChordInput(this,event)" oncompositionend="onChordInput(this,event)" placeholder="C • G • Am • F">' + _esc(_cifraComPontinhos(content)) + '</textarea></div>'
+    + '<textarea class="chord-area" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false" enterkeyhint="enter" aria-label="Acordes da seção" onbeforeinput="_cifraAntesInput(event,this)" oninput="onChordInput(this,event)" oncompositionupdate="_cifraEspelhoSincronizar(this)" oncompositionend="onChordInput(this,event)" placeholder="C • G • Am • F">' + _esc(_cifraComPontinhos(content)) + '</textarea></div>'
     + '<button type="button" class="part-opcoes-btn" onclick="_partAlternarAcoes(this)" title="Opções da seção" aria-label="Opções da seção" aria-expanded="false">'
     +   '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></svg>'
     + '</button>'
@@ -18175,9 +18175,16 @@ document.addEventListener('focusout', function(e) {
 }, true);
 
 function onChordInput(ta, evento) {
-  // Composição do teclado (Android/IME): reescrever o valor no meio
-  // quebra a palavra sendo composta. O compositionend chama de novo.
-  if (evento && evento.isComposing) return;
+  // Composição do teclado (iOS/Android/IME): reescrever o valor no meio
+  // quebra a nota sendo composta — mas o espelho TEM que mostrar cada
+  // tecla na hora, senão a nota só aparece quando dá espaço (o
+  // compositionend). Pontinhos/sugestões esperam o fim da composição.
+  if (evento && evento.isComposing) {
+    _cifraEspelhoSincronizar(ta);
+    _cifraAlturaAgendar(ta, evento.inputType);
+    if (!isViewer) _markDirty();
+    return;
+  }
   var tipo = evento && evento.inputType;
   var dado = evento && evento.data;
   // Pontinho só quando entra separador/colar/quebra ou chamada sem
@@ -18186,7 +18193,8 @@ function onChordInput(ta, evento) {
     tipo === 'insertFromDrop' || tipo === 'insertLineBreak' ||
     tipo === 'insertParagraph' || /[\s·•]/.test(dado || '');
   if (precisaPontinhos) _cifraAplicarPontinhos(ta);
-  _cifraEspelhoAgendar(ta);
+  // Espelho síncrono: a nota aparece na mesma tecla, sem esperar frame.
+  _cifraEspelhoSincronizar(ta);
   _cifraAlturaAgendar(ta, tipo);
   if (!isViewer) _markDirty(); // digitar é rascunho até Salvar
   _cifraBroadcastAgendar();
@@ -18251,7 +18259,11 @@ function _cifraComPontinhos(texto) {
 function _cifraEspelhoHtml(texto) {
   return String(texto || '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/[·•]/g, '<span class="cifra-ponto">•</span>');
+    .replace(/[·•]/g, '<span class="cifra-ponto">•</span>')
+    // Espaço no fim da linha some no espelho (pre-wrap) e o cursor do
+    // textarea ficava atrás/à frente do ponto: o caractere invisível
+    // segura a largura real do espaço, alinhando espelho e cursor.
+    .replace(/([ \t]+)(\n|$)/g, '$1\u200b$2');
 }
 function _cifraEspelhoSincronizar(ta) {
   var esp = ta && ta.parentElement
@@ -18261,19 +18273,9 @@ function _cifraEspelhoSincronizar(ta) {
     esp.innerHTML = _cifraEspelhoHtml(ta.value);
   }
 }
-// Espelho e altura coalescidos num frame: digitar rápido não refaz
-// innerHTML nem força layout (height=''+scrollHeight) a cada tecla,
-// que era o engasgo/piscada no celular e no tablet.
-function _cifraEspelhoAgendar(ta) {
-  if (!ta || ta._cifraEspelhoAgendado) return;
-  ta._cifraEspelhoAgendado = true;
-  var aplicar = function() {
-    ta._cifraEspelhoAgendado = false;
-    if (ta.isConnected !== false) _cifraEspelhoSincronizar(ta);
-  };
-  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(aplicar);
-  else aplicar();
-}
+// O espelho sincroniza na hora (texto da seção é curto): esperar um
+// frame fazia a nota nascer atrasada/invisível atrás do cursor. Só a
+// altura continua coalescida num frame, sem forçar layout a cada tecla.
 function _cifraAlturaAgendar(ta, tipo) {
   if (!ta || !ta.style) return;
   var encolher = /delete|insertLineBreak|insertParagraph|insertFromPaste|insertFromDrop/.test(tipo || '');
@@ -18289,8 +18291,28 @@ function _cifraAlturaAgendar(ta, tipo) {
     var precisa = ta.scrollHeight + 'px';
     if (ta.style.height !== precisa) ta.style.height = precisa;
   };
-  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(aplicar);
+  // Quebra/apagar/colar muda a altura na hora: nota em linha nova não
+  // pode nascer cortada esperando o frame. Letra comum coalesce.
+  if (encolher) aplicar();
+  else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(aplicar);
   else aplicar();
+}
+// Cursor na posição real depois de normalizar separadores: espaço
+// após o acorde vira " · " e o cursor cai DEPOIS do ponto+espaço,
+// pronto para a próxima nota; no meio, não pula para trás do ponto.
+function _cifraMapearCursor(antes, depois, pos) {
+  if (pos == null) return pos;
+  var prefixo = 0;
+  while (prefixo < antes.length && prefixo < depois.length &&
+         antes[prefixo] === depois[prefixo]) prefixo++;
+  var sufixo = 0;
+  while (sufixo < antes.length - prefixo && sufixo < depois.length - prefixo &&
+         antes[antes.length - 1 - sufixo] === depois[depois.length - 1 - sufixo]) sufixo++;
+  if (pos < prefixo) return pos;
+  if (pos > antes.length - sufixo) return pos + (depois.length - antes.length);
+  // Cursor bem no ponto onde o separador nasceu (espaço após o acorde
+  // ou início da próxima nota): cai depois do ponto, nunca atrás dele.
+  return depois.length - sufixo;
 }
 function _cifraAplicarPontinhos(ta) {
   if (!ta || typeof ta.value !== 'string') return false;
@@ -18301,8 +18323,8 @@ function _cifraAplicarPontinhos(ta) {
   var direcao = ta.selectionDirection || undefined;
   ta.value = depois;
   if (ini != null && ta.setSelectionRange) {
-    var novoIni = _cifraComPontinhos(antes.slice(0, ini)).length;
-    var novoFim = _cifraComPontinhos(antes.slice(0, fim)).length;
+    var novoIni = _cifraMapearCursor(antes, depois, ini);
+    var novoFim = _cifraMapearCursor(antes, depois, fim);
     try { ta.setSelectionRange(novoIni, novoFim, direcao); }
     catch (e) { try { ta.setSelectionRange(novoIni, novoFim); } catch (e2) {} }
   }
