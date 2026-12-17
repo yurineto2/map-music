@@ -35,7 +35,7 @@ test('swipe da seção: esquerda abre, direita fecha, seguindo o dedo', () => {
 });
 
 test('vermelho suave meio transparente nas opções e vizinhos do show', () => {
-  assert.match(html, /\.part-acao-excluir \{ background: rgba\(178,58,70,0\.72\);/);
+  assert.match(html, /\.part-acao-excluir \{ background: #b23a46; \}/); // opaco: sem fantasma no swipe
   assert.doesNotMatch(html, /\.part-acao-excluir \{ background: #b4232e/);
   assert.match(html, /body\.performance-mode #sala-fab\{border-color:rgba\(255,90,100,\.45\);background:rgba\(52,14,18,\.94\)/);
   assert.match(html, /\.rep-item\.atual \.rep-pos \{ background:rgba\(255,80,92,0\.78\)/);
