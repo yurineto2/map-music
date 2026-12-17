@@ -10,11 +10,11 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 test('ponto: espelho cinza maior sem mudar texto nem deslocar cursor', () => {
   // Visual: cinza bem transparente, maior/grosso, largura de 1 caractere.
-  assert.match(html, /\.cifra-ponto \{[^}]*width: 1ch[^}]*color: rgba\(138,143,152,\.42\)[^}]*font-size: 1\.35em[^}]*font-weight: 900/s);
-  // Notas mais juntas: mesmo letter-spacing negativo na cifra e no
-  // espelho, para aproximar sem desalinhar cursor/seleção/quebra.
-  assert.match(html, /\.chord-area \{[^}]*letter-spacing: -0\.16em/s);
-  assert.match(html, /\.cifra-espelho \{[^}]*letter-spacing: -0\.16em/s);
+  assert.match(html, /\.cifra-ponto \{[^}]*width: calc\(1ch \/ 1\.35\)[^}]*color: rgba\(138,143,152,\.42\)[^}]*font-size: 1\.35em[^}]*font-weight: 900/s);
+  // Acorde normal por dentro; aproximação é word-spacing negativo
+  // igual na cifra e no espelho (cursor/seleção/quebra alinhados).
+  assert.match(html, /\.chord-area \{[^}]*letter-spacing: normal; word-spacing: -0\.42em/s);
+  assert.match(html, /\.cifra-espelho \{[^}]*letter-spacing: normal; word-spacing: -0\.42em/s);
   assert.doesNotMatch(html, /\.cifra-ponto \{[^}]*color: (#fff|#ffffff|white|var\(--note-color\))/s);
   // Textarea transparente por cima do espelho, cursor visível nos temas.
   assert.match(html, /\.cifra-wrap \.chord-area \{[^}]*color: transparent[^}]*caret-color: var\(--note-color\)/s);

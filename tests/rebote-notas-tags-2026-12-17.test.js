@@ -38,8 +38,8 @@ test('swipe: acompanha o dedo 1:1, sem salto antes de Editar/Duplicar', () => {
 });
 
 test('notas bem mais próximas do ponto, cursor alinhado', () => {
-  assert.match(html, /\.chord-area \{[^}]*letter-spacing: -0\.16em/s);
-  assert.match(html, /\.cifra-espelho \{[^}]*letter-spacing: -0\.16em/s);
+  assert.match(html, /\.chord-area \{[^}]*letter-spacing: normal; word-spacing: -0\.42em/s);
+  assert.match(html, /\.cifra-espelho \{[^}]*letter-spacing: normal; word-spacing: -0\.42em/s);
   // Ponto continua cinza transparente e texto salvo intacto.
   assert.match(html, /\.cifra-ponto \{[^}]*color: rgba\(138,143,152,\.42\)/s);
   assert.match(html, /acorde \+ ' · ' : trecho/);
