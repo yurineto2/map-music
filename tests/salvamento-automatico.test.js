@@ -24,7 +24,7 @@ test('excluir/desfazer/mover/duplicar seção é rascunho: dirty + sala, sem gra
     fn('_partesRascunho') + '; return _partesRascunho;')(false, () => dirty++, () => sala++);
   f(); assert.strictEqual(dirty, 1); assert.strictEqual(sala, 1);
   assert.doesNotMatch(fn('_partesRascunho'), /updateStorage|songs\[|_markClean|_fbBackup/);
-  assert.strictEqual((html.match(/^\s+_partesRascunho\(\);/gm) || []).length, 4);
+  assert.strictEqual((html.match(/^\s+_partesRascunho\(\);/gm) || []).length, 6); // + Limpar/Desfazer
   assert.match(html, /btn\.textContent = 'Desfazer'/);
 });
 

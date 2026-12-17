@@ -17,6 +17,6 @@ test('botão Modo Show opaco, sem inline transparente', () => {
 test('sem correção automática nos campos de cifra/notas/código', () => {
   const attrs = 'autocorrect="off" autocapitalize="off" spellcheck="false"';
   assert.ok(html.includes('class="part-title-input"') && html.includes(attrs + ' value='));
-  assert.ok(html.includes('<textarea class="chord-area" ' + attrs));
+  assert.ok(html.includes('<textarea class="chord-area" autocorrect="off" autocapitalize="off" autocomplete="off" spellcheck="false"'));
   assert.strictEqual((html.match(/autocorrect="off"/g) || []).length, 4);
 });

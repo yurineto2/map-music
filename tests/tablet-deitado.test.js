@@ -9,7 +9,7 @@ const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
 test('aba principal sem grade morta: uma coluna cheia em qualquer largura', () => {
   // A grade 280px 1fr 300px espremia a cifra na 1ª coluna no tablet deitado.
   assert.doesNotMatch(html, /grid-template-columns:\s*280px/);
-  assert.match(html, /\.main-layout \{ display: grid; grid-template-columns: minmax\(0, 1fr\);/);
+  assert.match(html, /\.main-layout \{ touch-action: pan-y pinch-zoom; overscroll-behavior-x: none; display: grid; grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(html, /\.notes-section \{ min-width: 0; width: 100%;/);
 });
 
@@ -21,10 +21,10 @@ test('tablet deitado usa a largura útil; cascata 1 coluna, lado a lado 2', () =
 });
 
 test('rolagem vertical livre sobre a cifra fora do show', () => {
-  assert.match(html, /\.main-layout \{[^}]*touch-action: pan-y; \}/);
+  assert.match(html, /\.main-layout \{ touch-action: pan-y pinch-zoom;[^}]*\}/);
   assert.match(html, /\.section-grid, \.song-part \{ touch-action: pan-y; \}/);
   // overflow-x: clip não cria contêiner que trave a rolagem do documento.
-  assert.match(html, /html, body \{ max-width: 100%; overflow-x: hidden; overflow-x: clip; \}/);
+  assert.match(html, /html, body \{ max-width: 100%; overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; \}/);
   // Modo Show mantém o contêiner próprio de rolagem.
   assert.match(html, /body\.performance-mode \.main-layout \{\s+position: fixed; inset: 0;/);
 });

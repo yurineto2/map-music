@@ -93,11 +93,11 @@ test('gesto: dedo manda, show/visitante alcança, mover cancela, toque não edit
   // segurar a nota não arrasta a seção
   assert.match(html, /_partGesto\.semArrastar = true;/);
   // nota sob o dedo: fora de edição a cifra nem recebe o toque
-  // (pointer-events:none), editando preventDefault + trava aos 280ms
-  // desarmam seleção/menu do sistema; toque só foca já editando.
+  // (pointer-events:none); editando, cursor/seleção são nativos e a
+  // trava aos 280ms só desarma menu se o dedo ficar parado na nota.
   // Show/visitante NÃO previne: cancelava o arrastar vertical dele.
   assert.match(html, /body:not\(\.performance-mode\):not\(\.viewer-mode\) \.song-part \.chord-area:not\(:focus\) \{\s*pointer-events: none;/);
-  assert.match(html, /if \(editandoEsta\) e\.preventDefault\(\);/);
+  assert.match(html, /seg\.preveniu = !editandoEsta;/);
   assert.match(html, /seg\.travaTimer = setTimeout\(function\(\) \{[\s\S]*?\}, 280\);/);
   assert.match(html, /\.song-part \.chord-area, \.song-part \.part-title-input \{[^}]*-webkit-touch-callout: none !important;[^}]*user-select: none !important;/s);
   assert.match(html, /el\.classList\.contains\('chord-area'\)\) return false;/);

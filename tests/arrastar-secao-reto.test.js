@@ -8,8 +8,8 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 test('segurar trava o toque na seção para puxar reto não virar rolagem', () => {
   assert.match(html, /\.song-part\.segurando, \.song-part\.arrastando-secao,\s+\.song-part\.segurando \*, \.song-part\.arrastando-secao \* \{ touch-action: none !important; \}/);
   // Antes de segurar, pan-y continua: rolagem normal e swipe preservados.
-  assert.match(html, /\.part-conteudo \{[^}]*touch-action: pan-y;/);
-  assert.match(html, /\.song-part \.chord-area, \.song-part \.part-title-input \{ touch-action: pan-y; \}/);
+  assert.match(html, /\.part-conteudo \{[^}]*touch-action: pan-y pinch-zoom;/);
+  assert.match(html, /\.song-part \.chord-area, \.song-part \.part-title-input \{ touch-action: pan-y pinch-zoom; \}/);
 });
 
 test('ao ativar o arrastar, captura o ponteiro na seção', () => {
