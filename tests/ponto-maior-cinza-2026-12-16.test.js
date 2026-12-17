@@ -13,8 +13,8 @@ test('ponto: espelho cinza maior sem mudar texto nem deslocar cursor', () => {
   assert.match(html, /\.cifra-ponto \{[^}]*width: 1ch[^}]*color: rgba\(138,143,152,\.42\)[^}]*font-size: 1\.35em[^}]*font-weight: 900/s);
   // Notas mais juntas: mesmo letter-spacing negativo na cifra e no
   // espelho, para aproximar sem desalinhar cursor/seleção/quebra.
-  assert.match(html, /\.chord-area \{[^}]*letter-spacing: -0\.07em/s);
-  assert.match(html, /\.cifra-espelho \{[^}]*letter-spacing: -0\.07em/s);
+  assert.match(html, /\.chord-area \{[^}]*letter-spacing: -0\.16em/s);
+  assert.match(html, /\.cifra-espelho \{[^}]*letter-spacing: -0\.16em/s);
   assert.doesNotMatch(html, /\.cifra-ponto \{[^}]*color: (#fff|#ffffff|white|var\(--note-color\))/s);
   // Textarea transparente por cima do espelho, cursor visível nos temas.
   assert.match(html, /\.cifra-wrap \.chord-area \{[^}]*color: transparent[^}]*caret-color: var\(--note-color\)/s);

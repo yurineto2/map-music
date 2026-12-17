@@ -10,7 +10,7 @@ test('toque simples não edita; arrastar p/ direita revela Editar e Duplicar', (
   assert.match(html, /toque simples não edita; arrastar p\/ direita/);
   assert.match(html, /if \(seg\.preveniu && seg\.secaoEditando && !seg\.emShow && !isViewer/);
   assert.match(html, /closest\('#notes-grid \.part-title-input'\)[\s\S]*?part\.classList\.contains\('editando-secao'\)\) return;\s+e\.preventDefault\(\);/);
-  assert.match(html, /Math\.min\(limiteTotal \+ 48, base \+ dx\)/);
+  assert.match(html, /Math\.min\(limiteTotal \+ 48, base \+ util\)/);
   assert.match(html, /posicaoFinal >= 56[\s\S]*?_partDefinirAcoesEsquerda\(g\.part, true\)/);
   assert.match(html, /class="part-acao-btn part-acao-editar"[^>]*onclick="_partEditarAcao\(this\)"[\s\S]*?Editar<\/button>/);
   assert.match(html, /class="part-acao-btn part-acao-duplicar"[^>]*onclick="_partDuplicar\(this\)"[\s\S]*?Duplicar<\/button>/);

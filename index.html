@@ -6948,7 +6948,7 @@ body.viewer-mode .part-opcoes-btn, body.viewer-mode .part-acoes { display: none 
   background: rgba(10,158,110,0.2); color: #39d69a; font-size: 12px; font-weight: 900;
   touch-action: manipulation;
 }
-.chord-area { font-family: 'Monaco', monospace; font-size: 19px; font-weight: 700; letter-spacing: -0.07em; color: var(--note-color); background: none; border: none; width: 100%; resize: none; outline: none; margin-top: 10px; line-height: 1.4; }
+.chord-area { font-family: 'Monaco', monospace; font-size: 19px; font-weight: 700; letter-spacing: -0.16em; color: var(--note-color); background: none; border: none; width: 100%; resize: none; outline: none; margin-top: 10px; line-height: 1.4; }
 /* Ponto entre notas maior, grosso e cinza transparente; notas mais
    juntas pelo mesmo letter-spacing na cifra e no espelho (cursor
    alinhado): o textarea não pinta um
@@ -6959,7 +6959,7 @@ body.viewer-mode .part-opcoes-btn, body.viewer-mode .part-acoes { display: none 
 .cifra-wrap .chord-area { margin-top: 0; position: relative; z-index: 1; color: transparent; caret-color: var(--note-color); padding: 0; box-sizing: border-box; }
 body.theme-light .cifra-wrap .chord-area { color: transparent !important; caret-color: #1A1A1E; }
 .cifra-wrap .chord-area::selection { background: rgba(10,158,110,.38); color: transparent; }
-.cifra-espelho { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; font-family: 'Monaco', monospace; font-size: 19px; font-weight: 700; letter-spacing: -0.07em; line-height: 1.4; color: var(--note-color); padding: 0; box-sizing: border-box; }
+.cifra-espelho { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; font-family: 'Monaco', monospace; font-size: 19px; font-weight: 700; letter-spacing: -0.16em; line-height: 1.4; color: var(--note-color); padding: 0; box-sizing: border-box; }
 body.theme-light .cifra-espelho { color: #1A1A1E; }
 .cifra-ponto { display: inline-block; width: 1ch; text-align: center; color: rgba(138,143,152,.42); font-size: 1.35em; line-height: 0; vertical-align: middle; font-weight: 900; }
 
@@ -17730,6 +17730,30 @@ document.addEventListener('pointerdown', function(e) {
   }, 450);
 }, true);
 
+// Sem rebote ao começar o swipe: o limiar de 12px que separa swipe de
+// rolagem é descontado do deslocamento, então a seção sai do lugar
+// junto com o dedo (antes ficava parada e saltava de uma vez ao passar
+// do limiar, antes de Editar/Duplicar aparecerem).
+function _partSwipeTx(g, dx) {
+  var base = g.aberta ? -168 : (g.abertaEsquerda ? 168 : 0);
+  var util = dx - Math.sign(dx) * Math.min(12, Math.abs(dx));
+  var limiteTotal = _partSwipeExcluirLimite(g.part);
+  return Math.max(-(limiteTotal + 48), Math.min(limiteTotal + 48, base + util));
+}
+function _partSwipeAplicar(g, dx) {
+  var tx = _partSwipeTx(g, dx);
+  var conteudo = g.part.querySelector('.part-conteudo');
+  if (conteudo) conteudo.style.transform = 'translateX(' + tx + 'px)';
+  var acoes = g.part.querySelector('.part-acoes');
+  if (acoes) acoes.style.width = tx < -168 ? Math.abs(tx) + 'px' : '';
+  var acoesEsq = g.part.querySelector('.part-acoes-esquerda');
+  if (acoesEsq) acoesEsq.style.width = tx > 168 ? tx + 'px' : '';
+  var limiteTotal = _partSwipeExcluirLimite(g.part);
+  g.part.classList.toggle('swipe-excluir-total', tx <= -limiteTotal);
+  g.part.classList.toggle('swipe-editar-total', tx >= limiteTotal);
+  return tx;
+}
+
 document.addEventListener('pointermove', function(e) {
   var g = _partGesto;
   if (!g || e.pointerId !== g.id) return;
@@ -17747,17 +17771,7 @@ document.addEventListener('pointermove', function(e) {
   }
   if (g.modo === 'swipe') {
     e.preventDefault();
-    var base = g.aberta ? -168 : (g.abertaEsquerda ? 168 : 0);
-    var limiteTotal = _partSwipeExcluirLimite(g.part);
-    var tx = Math.max(-(limiteTotal + 48), Math.min(limiteTotal + 48, base + dx));
-    var conteudo = g.part.querySelector('.part-conteudo');
-    if (conteudo) conteudo.style.transform = 'translateX(' + tx + 'px)';
-    var acoes = g.part.querySelector('.part-acoes');
-    if (acoes) acoes.style.width = tx < -168 ? Math.abs(tx) + 'px' : '';
-    var acoesEsq = g.part.querySelector('.part-acoes-esquerda');
-    if (acoesEsq) acoesEsq.style.width = tx > 168 ? tx + 'px' : '';
-    g.part.classList.toggle('swipe-excluir-total', tx <= -limiteTotal);
-    g.part.classList.toggle('swipe-editar-total', tx >= limiteTotal);
+    _partSwipeAplicar(g, dx);
     return;
   }
   if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) {
@@ -17768,6 +17782,7 @@ document.addEventListener('pointermove', function(e) {
     clearTimeout(g.timer);
     g.modo = 'swipe';
     g.part.classList.add('gesto-ativo');
+    _partSwipeAplicar(g, dx); // já neste evento: sem salto/rebote
     _partFecharAcoes(g.part);
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     try { g.part.setPointerCapture(e.pointerId); } catch(err) {}
@@ -17796,7 +17811,7 @@ function _partGestoFim(e, cancelar) {
   } else if (g.modo === 'swipe' && !cancelar) {
     // Posição final decide: direita revela Editar/Duplicar, pouco p/
     // esquerda revela Excluir, puxar até o fim exclui (com Desfazer).
-    var posicaoFinal = (g.aberta ? -168 : (g.abertaEsquerda ? 168 : 0)) + dx;
+    var posicaoFinal = _partSwipeTx(g, dx);
     var conteudo = g.part.querySelector('.part-conteudo');
     if (conteudo) conteudo.style.transform = '';
     var acoesFim = g.part.querySelector('.part-acoes');
@@ -18413,31 +18428,27 @@ function saveSong() {
       var wrap = document.getElementById('_save-tag-chips');
       if (!wrap) return;
       var todasVisiveis = _TAG_SUGERIDAS.slice();
-      _tagsSelecionadas.forEach(function(t) { if (!todasVisiveis.includes(t)) todasVisiveis.push(t); });
+      _tagsSelecionadas.forEach(function(t) {
+        if (!todasVisiveis.some(function(x) { return _tagChave(x) === _tagChave(t); })) todasVisiveis.push(t);
+      });
       var html = '';
       todasVisiveis.forEach(function(t) {
-        var sel = _tagsSelecionadas.includes(t);
+        var sel = _tagSelecionada(t);
         var esc = t.replace(/&/g,'&amp;').replace(/"/g,'&quot;');
         html += '<button type="button" class="tag-editor-chip' + (sel ? ' sel' : '') + '" data-tag="' + esc + '">'
-          + (sel ? '✓ ' : '') + esc + '</button>';
+          + (sel ? '✓ ' : '') + _tagExibir(t).replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</button>';
       });
       wrap.innerHTML = html;
       wrap.querySelectorAll('.tag-editor-chip').forEach(function(chip) {
         chip.addEventListener('click', function() {
-          var t = chip.getAttribute('data-tag');
-          var idx = _tagsSelecionadas.indexOf(t);
-          if (idx === -1) _tagsSelecionadas.push(t); else _tagsSelecionadas.splice(idx, 1);
+          _tagAlternar(chip.getAttribute('data-tag'));
           _saveTagEditorRender();
         });
       });
     }
     window._saveTagCustomAdicionar = function() {
       var input = document.getElementById('_save-tag-custom-input');
-      var val = _tagSlug(input.value);
-      if (!val || val.length < 2) { input.focus(); return; }
-      if (!_tagsSelecionadas.includes(val)) _tagsSelecionadas.push(val);
-      input.value = '';
-      _saveTagEditorRender();
+      if (_tagPersonalizadaAdicionar(input)) _saveTagEditorRender();
     };
     _saveTagEditorRender();
     var inp = document.getElementById('_save-name-input');
@@ -20174,7 +20185,7 @@ function renderBiblioteca(filtro) {
     var tags = (s.tags || []).join(' ').toLowerCase();
     // FIX: busca por nome, artista e tags
     var termoOk = !termo || nome.includes(termo) || artista.includes(termo) || tags.includes(termo);
-    var tagOk   = !_tagAtiva || (s.tags && s.tags.includes(_tagAtiva));
+    var tagOk   = !_tagAtiva || (s.tags && s.tags.some(function(t) { return _tagChave(t) === _tagChave(_tagAtiva); }));
     return termoOk && tagOk;
   });
 
@@ -20220,7 +20231,7 @@ function renderBiblioteca(filtro) {
       +   '<div class="album-name" title="' + _e(s.name) + '">' + _e(s.name) + '</div>'
       +   (s.artista ? '<div class="album-meta" style="color:rgba(255,255,255,0.6);font-weight:600;">' + _e(s.artista) + '</div>' : '')
       +   '<div class="album-meta">' + (partes > 0 ? partes + ' parte' + (partes !== 1 ? 's' : '') : 'sem partes') + ' · ' + sBpm + ' BPM' + (s.dataSalvo ? ' · ' + _e(s.dataSalvo) : '') + '</div>'
-      +   (s.tags && s.tags.length ? '<div class="album-tags">' + s.tags.map(function(t){ return '<span class="album-tag">' + _e(t) + '</span>'; }).join('') + '</div>' : '')
+      +   (s.tags && s.tags.length ? '<div class="album-tags">' + s.tags.map(function(t){ return '<span class="album-tag">' + _e(_tagExibir(t)) + '</span>'; }).join('') + '</div>' : '')
       + '</div>'
       + '</div>';
   }).join('');
@@ -20325,11 +20336,34 @@ function _bibRenderSortBar() {
 }
 
 // ── TAGS — sistema completo ──────────────────────────────────────────────────
-var _TAG_SUGERIDAS = ['lenta','animada','louvor','adoração','abertura','encerramento','hino','gospel','pop','rock','instrumental'];
+var _TAG_SUGERIDAS = ['Adoração','Celebração','Hino','Oração'];
 var _tagAtiva = null; // tag selecionada no filtro da biblioteca
 var _tagsSelecionadas = []; // tags selecionadas no editor
 
 function _tagSlug(t) { return (t || '').toLowerCase().trim().replace(/\s+/g,'-').replace(/[^a-z0-9\-\u00E1\u00E0\u00E3\u00E2\u00E9\u00EA\u00ED\u00F3\u00F4\u00F5\u00FA\u00E7]/g,''); }
+// Exibição sempre com inicial maiúscula (tags antigas salvas em
+// minúscula continuam valendo; só a apresentação muda).
+function _tagExibir(t) {
+  var v = String(t || '').replace(/-/g, ' ').trim();
+  return v ? v.charAt(0).toUpperCase() + v.slice(1) : v;
+}
+function _tagChave(t) { return String(t || '').toLowerCase(); }
+function _tagSelecionada(t) {
+  return _tagsSelecionadas.some(function(x) { return _tagChave(x) === _tagChave(t); });
+}
+function _tagAlternar(t) {
+  var antes = _tagsSelecionadas.length;
+  _tagsSelecionadas = _tagsSelecionadas.filter(function(x) { return _tagChave(x) !== _tagChave(t); });
+  if (_tagsSelecionadas.length === antes) _tagsSelecionadas.push(t);
+}
+function _tagPersonalizadaAdicionar(input) {
+  var slug = _tagSlug(input.value);
+  if (!slug || slug.length < 2) { input.focus(); return false; }
+  var val = slug.charAt(0).toUpperCase() + slug.slice(1);
+  if (!_tagSelecionada(val)) _tagsSelecionadas.push(val);
+  input.value = '';
+  return true;
+}
 
 // ── Filtro da biblioteca ──────────────────────────────────────────────────────
 function _bibRenderTagBar() {
@@ -20337,7 +20371,11 @@ function _bibRenderTagBar() {
   if (!bar) return;
   var todas = {};
   songs.forEach(function(s) {
-    (s.tags || []).forEach(function(t) { todas[t] = (todas[t] || 0) + 1; });
+    (s.tags || []).forEach(function(t) {
+      var chave = _tagChave(t);
+      if (!todas[chave]) todas[chave] = { rotulo: _tagExibir(t), total: 0 };
+      todas[chave].total++;
+    });
   });
   var lista = Object.keys(todas).sort();
   if (!lista.length) { bar.classList.remove('visible'); return; }
@@ -20346,8 +20384,8 @@ function _bibRenderTagBar() {
   var html = '<button type="button" class="tag-chip' + (!_tagAtiva ? ' active' : '') + '" data-tag="">Todas</button>';
   lista.forEach(function(t) {
     var esc = t.replace(/&/g,'&amp;').replace(/"/g,'&quot;');
-    html += '<button type="button" class="tag-chip' + (_tagAtiva === t ? ' active' : '') + '" data-tag="' + esc + '">'
-      + esc + ' <span style="opacity:0.45;font-size:9px;">(' + todas[t] + ')</span></button>';
+    html += '<button type="button" class="tag-chip' + (_tagChave(_tagAtiva) === t ? ' active' : '') + '" data-tag="' + esc + '">'
+      + todas[t].rotulo.replace(/&/g,'&amp;').replace(/</g,'&lt;') + ' <span style="opacity:0.45;font-size:9px;">(' + todas[t].total + ')</span></button>';
   });
   bar.innerHTML = html;
   // Attach click handlers after setting innerHTML
@@ -20370,13 +20408,15 @@ function _tagEditorRender() {
   var wrap = document.getElementById('tag-editor-chips');
   if (!wrap) return;
   var todasVisiveis = _TAG_SUGERIDAS.slice();
-  _tagsSelecionadas.forEach(function(t) { if (!todasVisiveis.includes(t)) todasVisiveis.push(t); });
+  _tagsSelecionadas.forEach(function(t) {
+    if (!todasVisiveis.some(function(x) { return _tagChave(x) === _tagChave(t); })) todasVisiveis.push(t);
+  });
   var html = '';
   todasVisiveis.forEach(function(t) {
-    var sel = _tagsSelecionadas.includes(t);
+    var sel = _tagSelecionada(t);
     var esc = t.replace(/&/g,'&amp;').replace(/"/g,'&quot;');
     html += '<button type="button" class="tag-editor-chip' + (sel ? ' sel' : '') + '" data-tag="' + esc + '">'
-      + (sel ? ' ' : '') + esc + '</button>';
+      + (sel ? '✓ ' : '') + _tagExibir(t).replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</button>';
   });
   wrap.innerHTML = html;
   wrap.querySelectorAll('.tag-editor-chip').forEach(function(chip) {
@@ -20387,19 +20427,13 @@ function _tagEditorRender() {
 }
 
 function _tagToggle(t) {
-  var idx = _tagsSelecionadas.indexOf(t);
-  if (idx === -1) _tagsSelecionadas.push(t);
-  else _tagsSelecionadas.splice(idx, 1);
+  _tagAlternar(t);
   _tagEditorRender();
 }
 
 function _tagCustomAdicionar() {
   var input = document.getElementById('tag-custom-input');
-  var val = _tagSlug(input.value);
-  if (!val || val.length < 2) { input.focus(); return; }
-  if (!_tagsSelecionadas.includes(val)) _tagsSelecionadas.push(val);
-  input.value = '';
-  _tagEditorRender();
+  if (_tagPersonalizadaAdicionar(input)) _tagEditorRender();
 }
 
 // ── EDITAR MÚSICA ──

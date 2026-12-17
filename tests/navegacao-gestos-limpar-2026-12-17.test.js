@@ -69,7 +69,7 @@ test('Limpar apaga só os acordes, mantém título, rascunho e Desfazer', () => 
 });
 
 test('puxar curto revela Editar/Duplicar; forte ou fundo edita na hora', () => {
-  assert.match(html, /var tx = Math\.max\(-\(limiteTotal \+ 48\), Math\.min\(limiteTotal \+ 48, base \+ dx\)\);/);
+  assert.match(html, /return Math\.max\(-\(limiteTotal \+ 48\), Math\.min\(limiteTotal \+ 48, base \+ util\)\);/);
   assert.match(html, /swipe-editar-total', tx >= limiteTotal/);
   assert.match(html, /posicaoFinal >= _partSwipeExcluirLimite\(g\.part\) \|\|\s+\(dx >= 110 && g\.velocidadeX >= 0\.65 && Date\.now\(\) - g\.em0 < 450\)/);
   assert.match(html, /if \(_puxouForteEditar\) \{[\s\S]*?_partEntrarEdicao\(g\.part\);/);
