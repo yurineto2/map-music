@@ -18,9 +18,9 @@ test('arrastar p/ direita revela Editar/Duplicar tocáveis; sem Duplicar na edi�
   assert.match(html, /class="part-acao-btn part-acao-duplicar" tabindex="-1" onclick="_partDuplicar\(this\)"[\s\S]*?Duplicar<\/button>/);
   assert.doesNotMatch(html, /part-duplicar-btn|part-editar-fundo/);
   assert.match(html, /body\.viewer-mode \.part-acoes-esquerda, body\.performance-mode \.part-acoes-esquerda \{ display: none !important; \}/);
-  // Soltar o swipe abre as opções; não entra direto na edição.
+  // Puxar curto abre as opções; puxar forte/fundo edita na hora.
   assert.match(html, /posicaoFinal >= 56\) \{\s+_partDefinirAcoesEsquerda\(g\.part, true\);/);
-  assert.doesNotMatch(html, /dx >= 56\) \{\s+_partEntrarEdicao/);
+  assert.match(html, /_puxouForteEditar[\s\S]*?_partEntrarEdicao\(g\.part\);/);
   // Toque no botão de ação clica nele (não é engolido pelo fechar).
   assert.match(html, /!\(e\.target\.closest && e\.target\.closest\('\.part-acao-btn'\)\)/);
 });
