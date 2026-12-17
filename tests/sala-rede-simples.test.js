@@ -15,7 +15,7 @@ test('conexão simples é o caminho principal e QR é reserva recolhida', () => 
   assert.match(html, /id="rede-codigo-curto-input"/);
   assert.match(html, /onclick="redeEntrarCodigoCurto\(\)">Entrar com código/);
   assert.match(html, /<details class="rede-reserva">\s*<summary>Reserva sem internet \(QR \/ código longo\)<\/summary>/);
-  assert.match(html, /Aceitar e conectar/);
+  assert.match(html, /label: 'Aceitar'/);
 });
 
 test('Firebase só sinaliza; estado continua WebRTC direto', () => {

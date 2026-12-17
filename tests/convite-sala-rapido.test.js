@@ -25,7 +25,7 @@ test('convite repetido não é engolido pelo dedupe de título/descrição', () 
 });
 
 test('aceitar/recusar direto na notificação, sem painel de sala', () => {
-  assert.match(html, /label: 'Aceitar e conectar'/);
+  assert.match(html, /label: 'Aceitar'/);
   assert.match(html, /label: 'Recusar',\s+fn: "redeRecusarConviteNotificacao\(/);
   assert.match(html, /n\.action2 && n\.action2\.label && n\.action2\.fn/);
   const aceitar = html.slice(html.indexOf('function redeAceitarConviteNotificacao'),

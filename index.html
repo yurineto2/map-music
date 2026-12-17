@@ -8870,8 +8870,32 @@ body.viewer-mode input[type="text"] { pointer-events: none; }
   transition: background 0.15s;
 }
 .notif-item:last-child { border-bottom: none; }
-.notif-item.unread { background: rgba(10,158,110,0.03); }
+.notif-item.unread { background: rgba(10,158,110,0.07); }
 .notif-item:hover { background: rgba(255,255,255,0.02); }
+.notif-item.notif-vista { opacity: 0.62; }
+.notif-item.notif-resolvida { opacity: 0.5; }
+.notif-item.notif-resolvida .notif-title { font-weight: 700; }
+.notif-historico-titulo {
+  padding: 10px 16px 4px; font-size: 9px; font-weight: 900;
+  letter-spacing: 1.5px; text-transform: uppercase; color: rgba(255,255,255,0.28);
+}
+.notif-estado-chip {
+  display: inline-flex; align-items: center; margin-top: 7px;
+  padding: 3px 9px; border-radius: 999px; font-size: 10px; font-weight: 800;
+  letter-spacing: 0.4px; border: 1px solid rgba(255,255,255,0.14);
+  color: rgba(255,255,255,0.55); background: rgba(255,255,255,0.04);
+}
+.notif-estado-chip.aceita { color: #2ee6a8; border-color: rgba(10,158,110,0.4); background: rgba(10,158,110,0.12); }
+.notif-acoes { display: flex; gap: 8px; margin-top: 8px; }
+.notif-acao-btn {
+  flex: 1 1 0; min-width: 0; height: 40px; min-height: 40px;
+  padding: 0 12px; border-radius: 10px; font-size: 12px; font-weight: 900;
+  font-family: inherit; cursor: pointer; touch-action: manipulation;
+  display: inline-flex; align-items: center; justify-content: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.notif-acao-btn.primaria { background: rgba(10,158,110,0.2); border: 1px solid rgba(10,158,110,0.45); color: #2ee6a8; }
+.notif-acao-btn.secundaria { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.18); color: rgba(255,255,255,0.75); }
 
 .notif-icon {
   width: 28px; height: 28px; border-radius: 6px;
@@ -13664,17 +13688,13 @@ function _redePedidoNotifId(codigo, guestUid, criadoEm) {
     + '_' + String(guestUid || '').replace(/[^A-Za-z0-9_-]/g, '')
     + '_' + String(Number(criadoEm || 0) || 0);
 }
-function _redeRemoverNotifsPedido(filtro) {
-  if (typeof notificacoes === 'undefined' || !Array.isArray(notificacoes)) return;
-  var antes = notificacoes.length;
-  notificacoes = notificacoes.filter(function(n) {
-    if (!n || n.tipo !== 'pedido_sala') return true;
-    return filtro ? !filtro(n) : false;
-  });
-  if (notificacoes.length !== antes) {
-    if (typeof salvarNotifs === 'function') salvarNotifs();
-    if (typeof renderNotifPanel === 'function') renderNotifPanel();
-    if (typeof atualizarBadge === 'function') atualizarBadge();
+function _redeRemoverNotifsPedido(filtro, estado) {
+  // Pedido resolvido não some: vira histórico discreto (Aceito/Recusado/
+  // Expirado), sem botões e sem contar no badge.
+  if (typeof marcarNotifsResolvidas === 'function') {
+    marcarNotifsResolvidas(function(n) {
+      return !!n && n.tipo === 'pedido_sala' && (!filtro || filtro(n));
+    }, estado || 'expirada');
   }
 }
 // O pedido já chega ao anfitrião pelo polling de sinais da sala; virar
@@ -13813,7 +13833,7 @@ async function redeAceitarPedido(guestUid) {
     var ok = await _redeEnviarOfertaSimples(guestUid, sinal.guestNome, 'codigo');
     if (ok) _redeRemoverNotifsPedido(function(n) {
       return n.destino && n.destino.guestUid === guestUid && n.destino.codigo === _redeCodigoCurto;
-    });
+    }, 'aceita');
     return !!ok;
   } catch (e) {
     _redeStatus('rede-host-status', 'Não foi possível aceitar: ' + (e.message || e));
@@ -13826,6 +13846,9 @@ async function redeRecusarPedido(guestUid) {
   await window._fb.redeGravarSinal(_redeCodigoCurto, guestUid, {
     status: 'recusado', atualizadoEm: Date.now()
   }, false).catch(function() {});
+  _redeRemoverNotifsPedido(function(n) {
+    return n.destino && n.destino.guestUid === guestUid && n.destino.codigo === _redeCodigoCurto;
+  }, 'recusada');
   delete _redeSinaisHost[guestUid];
   _redeRenderPedidos();
   _redeStatus('rede-host-status', 'Pedido de ' + ((sinal && sinal.guestNome) || 'músico') + ' recusado.');
@@ -13913,6 +13936,9 @@ async function redeAceitarConviteSimples() {
       return;
     }
     _redeGuestSinal.respondido = true;
+    if (typeof marcarNotifsResolvidas === 'function') marcarNotifsResolvidas(function(n) {
+      return !!n && n.action && String(n.action.fn || '').indexOf("redeAceitarConviteNotificacao('" + convite.codigo + "'") === 0;
+    }, 'aceita');
     var banner = document.getElementById('rede-convite-banner');
     if (banner) banner.style.display = 'none';
     _redeStatus('rede-entrar-status', 'Conectando com ' + convite.hostNome + '... (mesmo Wi-Fi)');
@@ -13930,6 +13956,9 @@ async function redeRecusarConviteSimples() {
   if (convite && uid && window._fb) {
     await window._fb.redeGravarSinal(convite.codigo, uid, { status: 'recusado', atualizadoEm: Date.now() }, false).catch(function() {});
   }
+  if (convite && typeof marcarNotifsResolvidas === 'function') marcarNotifsResolvidas(function(n) {
+    return !!n && n.action && String(n.action.fn || '').indexOf("redeAceitarConviteNotificacao('" + convite.codigo + "'") === 0;
+  }, 'recusada');
   _redeConviteRecebido = null;
   _redeStatus('rede-entrar-status', 'Convite recusado.');
 }
@@ -24273,7 +24302,7 @@ function _iniciarListenerSolicitacoes() {
           var _deLimpo = String(n.de || '').replace(/[^A-Za-z0-9_-]/g, '');
           var _nomeLimpo = String(n.deNome || 'Anfitrião').replace(/['\\]/g, '');
           acaoNotif = {
-            label: 'Aceitar e conectar',
+            label: 'Aceitar',
             fn: "redeAceitarConviteNotificacao('" + n.codigo + "','" + _deLimpo + "','" + _nomeLimpo + "')",
             action2: {
               label: 'Recusar',
@@ -24283,7 +24312,7 @@ function _iniciarListenerSolicitacoes() {
           if (typeof _redeMostrarConviteRecebido === 'function') {
             _redeMostrarConviteRecebido(n.codigo, n.de || '', n.deNome || 'Anfitrião');
           }
-          showToast((n.deNome || 'Anfitrião') + ' convidou você para a sala via rede ' + n.codigo + '. Toque em Aceitar e conectar na notificação.');
+          showToast((n.deNome || 'Anfitrião') + ' convidou você para a sala via rede ' + n.codigo + '. Toque em Aceitar na notificação.');
         } else if (n.tipo === 'convite_sala' /* convite antigo: código detecta a sala Wi-Fi */ && /^\d{4}$/.test(String(n.codigo || ''))) {
           acaoNotif = {
             label: 'Entrar na sala',
@@ -24847,7 +24876,8 @@ function adicionarNotif(tipo, titulo, desc, id, action, destino) {
     titulo,
     desc,
     ts: agora,
-    lida: false
+    lida: false,
+    estado: 'nova'
   };
   if (action) notif.action = action;
   if (action && action.action2) notif.action2 = action.action2;
@@ -24874,8 +24904,32 @@ window._notifCleanupInterval = setInterval(function() {
   }
 }, 60 * 1000);
 
+function _notifResolvida(n) {
+  return !!n && (n.estado === 'aceita' || n.estado === 'recusada' || n.estado === 'expirada');
+}
+function _notifPendente(n) {
+  return !!n && !_notifResolvida(n) && !!(n.action && n.action.fn);
+}
+function marcarNotifsResolvidas(filtro, estado) {
+  if (typeof notificacoes === 'undefined' || !Array.isArray(notificacoes)) return 0;
+  var mudou = 0;
+  notificacoes.forEach(function(n) {
+    if (!n || !filtro(n)) return;
+    if (_notifResolvida(n) && !(n.estado === 'expirada' && (estado === 'aceita' || estado === 'recusada'))) return;
+    n.estado = estado;
+    n.lida = true;
+    n.resolvidaEm = Date.now();
+    delete n.action;
+    delete n.action2;
+    mudou++;
+  });
+  if (mudou) { salvarNotifs(); renderNotifPanel(); atualizarBadge(); }
+  return mudou;
+}
 function atualizarBadge() {
-  const naoLidas = notificacoes.filter(n => !n.lida).length;
+  // Badge só para o que pede atenção: não vista ou ação ainda pendente.
+  // Vista sem ação e histórico resolvido não contam.
+  const naoLidas = notificacoes.filter(n => !_notifResolvida(n) && (!n.lida || _notifPendente(n))).length;
   const badge = document.getElementById('notif-badge');
   if (!badge) return;
   if (naoLidas > 0) {
@@ -24897,8 +24951,9 @@ function toggleNotifPanel(e) {
   panel.classList.toggle('show', notifPanelOpen);
   if (button) button.setAttribute('aria-expanded', notifPanelOpen ? 'true' : 'false');
   if (notifPanelOpen) {
-    // Marca todas como lidas ao abrir
-    notificacoes.forEach(n => n.lida = true);
+    // Marca todas como vistas ao abrir (apagadinhas); ação pendente
+    // continua com botões até aceitar/recusar.
+    notificacoes.forEach(n => { n.lida = true; if (!_notifResolvida(n)) n.estado = 'vista'; });
     salvarNotifs();
     atualizarBadge();
     renderNotifPanel();
@@ -24947,7 +25002,7 @@ async function abrirAmigosPendentes(uidDestaque) {
 async function abrirDestinoNotif(id) {
   var n = notificacoes.find(function(x) { return x.id === id; });
   if (!n) return;
-  n.lida = true; salvarNotifs(); atualizarBadge();
+  n.lida = true; if (!_notifResolvida(n)) n.estado = 'vista'; salvarNotifs(); atualizarBadge();
   var d = n.destino || (n.action ? { tipo: 'acao' } : null);
   // Notificações antigas de solicitação (sem destino gravado) ainda levam a Pendentes.
   if (!d && String(n.id || '').indexOf('sol_') === 0) d = { tipo: 'pendentes', uid: '' };
@@ -24984,27 +25039,42 @@ function renderNotifPanel() {
     chat_resposta: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>',
     admin_msg: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
   };
-  list.innerHTML = notificacoes.map(n => {
+  // Pendentes/novas primeiro, vistas depois, resolvidas no histórico.
+  var ordenadas = notificacoes.slice().sort(function(a, b) {
+    var grupo = function(n) { return _notifResolvida(n) ? 2 : (_notifPendente(n) || !n.lida ? 0 : 1); };
+    return (grupo(a) - grupo(b)) || ((b.ts || 0) - (a.ts || 0));
+  });
+  var historicoAberto = false;
+  list.innerHTML = ordenadas.map(n => {
+    var resolvida = _notifResolvida(n);
+    var cabecalho = '';
+    if (resolvida && !historicoAberto) {
+      historicoAberto = true;
+      cabecalho = '<div class="notif-historico-titulo">Histórico</div>';
+    }
     var actionBtn = '';
-    if (n.action && n.action.label && n.action.fn) {
-      actionBtn = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">'
-        + '<button onclick="event.stopPropagation();' + escapeHtml(n.action.fn) + '" style="min-height:44px;padding:8px 16px;border-radius:10px;background:rgba(10,158,110,0.2);border:1px solid rgba(10,158,110,0.45);color:#2ee6a8;font-size:12px;font-weight:900;font-family:inherit;cursor:pointer;touch-action:manipulation;">' + escapeHtml(n.action.label) + '</button>'
+    if (!resolvida && n.action && n.action.label && n.action.fn) {
+      actionBtn = '<div class="notif-acoes">'
+        + '<button type="button" class="notif-acao-btn primaria" onclick="event.stopPropagation();' + escapeHtml(n.action.fn) + '">' + escapeHtml(n.action.label) + '</button>'
         + (n.action2 && n.action2.label && n.action2.fn
-          ? '<button onclick="event.stopPropagation();' + escapeHtml(n.action2.fn) + '" style="min-height:44px;padding:8px 16px;border-radius:10px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.18);color:rgba(255,255,255,0.75);font-size:12px;font-weight:900;font-family:inherit;cursor:pointer;touch-action:manipulation;">' + escapeHtml(n.action2.label) + '</button>'
+          ? '<button type="button" class="notif-acao-btn secundaria" onclick="event.stopPropagation();' + escapeHtml(n.action2.fn) + '">' + escapeHtml(n.action2.label) + '</button>'
           : '')
         + '</div>';
     }
-    var clicavel = !!(n.destino || n.action);
-    return '<div class="notif-item ' + (n.lida ? '' : 'unread') + (clicavel ? ' notif-item-clicavel' : '') + '"'
+    var rotuloEstado = n.estado === 'aceita' ? 'Aceito' : n.estado === 'recusada' ? 'Recusado' : n.estado === 'expirada' ? 'Expirado' : '';
+    var chip = resolvida ? '<span class="notif-estado-chip ' + n.estado + '">' + rotuloEstado + '</span>' : '';
+    var clicavel = !resolvida && !!(n.destino || n.action);
+    var classeEstado = resolvida ? ' notif-resolvida' : (n.lida ? ' notif-vista' : ' unread');
+    return cabecalho + '<div class="notif-item' + classeEstado + (clicavel ? ' notif-item-clicavel' : '') + '"'
       + (clicavel ? ' role="button" tabindex="0" onclick="abrirDestinoNotif(\'' + escapeHtml(String(n.id || '')) + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();abrirDestinoNotif(\'' + escapeHtml(String(n.id || '')) + '\')}"' : '') + '>'
       + '<div class="notif-icon ' + n.tipo + '">' + (icons[n.tipo] || icons.alert) + '</div>'
       + '<div class="notif-body">'
       +   '<div class="notif-title">' + escapeHtml(n.titulo) + '</div>'
       +   '<div class="notif-desc">' + escapeHtml(n.desc) + '</div>'
-      +   actionBtn
+      +   actionBtn + chip
       +   '<div class="notif-time">' + formatNotifTime(n.ts) + '</div>'
       + '</div>'
-      + (!n.lida ? '<div class="notif-dot"></div>' : '')
+      + (!n.lida && !resolvida ? '<div class="notif-dot"></div>' : '')
       + '</div>';
   }).join('');
 }
