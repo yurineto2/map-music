@@ -22029,6 +22029,23 @@ var _TUNER_STRINGS = {
   }
 };
 
+// Auditoria 2026-12-18: a frequência alvo de cada corda é derivada do
+// nome da nota em A440/temperamento igual, sem o arredondamento da
+// tabela (B0/F#0 desviavam ~1,8 cents; o resto, até ~0,4).
+(function() {
+  var notas = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+  Object.keys(_TUNER_STRINGS).forEach(function(inst) {
+    Object.keys(_TUNER_STRINGS[inst]).forEach(function(af) {
+      _TUNER_STRINGS[inst][af].forEach(function(corda) {
+        var m = corda.n.match(/^([A-G]#?)(\d)$/);
+        if (!m) return;
+        var midi = (parseInt(m[2], 10) + 1) * 12 + notas.indexOf(m[1]);
+        corda.f = 440 * Math.pow(2, (midi - 69) / 12);
+      });
+    });
+  });
+})();
+
 var _TUNER_TUNING_LABELS = { standard:'Padrão', dropD:'Drop D', openG:'Open G', DADGAD:'DADGAD', '6cordas':'6 Cordas', '6cordasDropB':'6C Drop B' };
 
 function toggleTuner(forceState) {
@@ -22437,8 +22454,14 @@ function _tunerLoop(timestamp) {
   }
   _tunerRaf = requestAnimationFrame(_tunerLoop);
 }
-// Autocorrelação limitada à faixa musical, com decimação por 2:
-// graves do baixo cabem na janela e o custo cai muito no celular.
+// Detecção de pitch YIN (diferença normalizada acumulada), limitada à
+// faixa musical, com decimação por 2: graves do baixo cabem na janela
+// e o custo cai muito no celular. Auditoria 2026-12-18: a
+// autocorrelação antiga escolhia o maior pico global — num sinal
+// sustentado (placa, teclado, pad) os múltiplos do período empatam com
+// a fundamental e ela lia sub-harmônico (Mi lido como Mi uma/duas
+// oitavas abaixo, ou sem leitura). O vale do CMNDF aparece primeiro no
+// período fundamental, então a nota lida é a nota tocada.
 function _tunerACF(buf, sampleRate) {
   var rms = 0;
   for (var i = 0; i < buf.length; i++) rms += buf[i] * buf[i];
@@ -22449,35 +22472,42 @@ function _tunerACF(buf, sampleRate) {
   for (var j = 0; j < n; j++) sinal[j] = (buf[j * passo] + buf[j * passo + 1]) / 2;
   var minLag = Math.max(2, Math.floor(taxa / 1200));
   var maxLag = Math.min(n - 2, Math.ceil(taxa / 22));
-  var energia = 0;
-  for (var k = 0; k < n; k++) energia += sinal[k] * sinal[k];
-  if (!energia) return -1;
-  var corr = new Float32Array(maxLag + 2);
-  for (var lag = minLag; lag <= maxLag + 1; lag++) {
-    var soma = 0;
-    for (var m = 0; m < n - lag; m++) soma += sinal[m] * sinal[m + lag];
-    corr[lag] = soma / (energia * (n - lag) / n); // sem penalizar graves (lag grande)
+  // Energia acumulada: diferença YIN de cada lag sem custo extra.
+  var prefixo = new Float64Array(n + 1);
+  for (var k = 0; k < n; k++) prefixo[k + 1] = prefixo[k] + sinal[k] * sinal[k];
+  if (!prefixo[n]) return -1;
+  var dif = new Float64Array(maxLag + 2);
+  for (var lag = 1; lag <= maxLag + 1; lag++) {
+    var soma = 0, limite = n - lag;
+    for (var m = 0; m < limite; m++) soma += sinal[m] * sinal[m + lag];
+    dif[lag] = Math.max(0, prefixo[limite] + (prefixo[n] - prefixo[lag]) - 2 * soma);
   }
-  var d = minLag;
-  while (d < maxLag && corr[d] > corr[d + 1]) d++;
-  var maxVal = -1, maxPos = -1;
-  for (var q = d; q <= maxLag; q++) {
-    if (corr[q] > maxVal) { maxVal = corr[q]; maxPos = q; }
+  var cmndf = new Float64Array(maxLag + 2);
+  cmndf[0] = 1;
+  var acumulado = 0;
+  for (var l = 1; l <= maxLag + 1; l++) {
+    acumulado += dif[l];
+    cmndf[l] = acumulado > 0 ? dif[l] * l / acumulado : 1;
   }
-  if (maxPos < 0 || maxVal < 0.72) return -1;
-  // Prefere o período fundamental quando um múltiplo quase empata
-  // (evita cair uma oitava abaixo por harmônico forte).
-  for (var divisor = 2; divisor <= 3; divisor++) {
-    var centro = Math.round(maxPos / divisor), melhor = -1, melhorVal = 0;
-    for (var sub = Math.max(minLag, centro - 3); sub <= centro + 3; sub++) {
-      if (corr[sub] > melhorVal) { melhorVal = corr[sub]; melhor = sub; }
+  var escolhido = -1;
+  for (var q = minLag; q <= maxLag; q++) {
+    if (cmndf[q] < 0.12) {
+      while (q + 1 <= maxLag && cmndf[q + 1] < cmndf[q]) q++;
+      escolhido = q;
+      break;
     }
-    if (melhor > 0 && melhorVal >= maxVal * 0.92) { maxPos = melhor; maxVal = melhorVal; break; }
   }
-  var x1 = corr[maxPos - 1] || 0, x2 = corr[maxPos], x3 = corr[maxPos + 1] || 0;
+  if (escolhido < 0) {
+    var melhor = Infinity;
+    for (var r = minLag; r <= maxLag; r++) {
+      if (cmndf[r] < melhor) { melhor = cmndf[r]; escolhido = r; }
+    }
+    if (melhor > 0.3) return -1; // sem pitch confiável: não inventa nota
+  }
+  var x1 = cmndf[escolhido - 1], x2 = cmndf[escolhido], x3 = cmndf[escolhido + 1];
   var a = (x1 + x3 - 2 * x2) / 2, b = (x3 - x1) / 2;
-  var periodo = maxPos;
-  if (a) periodo = maxPos - b / (2 * a);
+  var periodo = escolhido;
+  if (a) periodo = escolhido - b / (2 * a);
   var freq = taxa / periodo;
   return (freq >= 22 && freq <= 1200) ? freq : -1;
 }
