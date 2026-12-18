@@ -6608,8 +6608,36 @@ body.theme-light #sala-painel button.sp-acao{background:rgba(0,0,0,.04);color:#1
 }
 .btn-pad-play.sem-pad { opacity: 0.45; border-color: rgba(255,255,255,0.25); color: rgba(255,255,255,0.55); box-shadow: 0 6px 26px rgba(0,0,0,0.5); }
 body.pwa-banner-aberto .btn-pad-play { bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
+/* Modo Show é vermelho: play/pausa/nota/brilho acompanham (celular,
+   tablet e PC); na principal o verde aprovado fica como está. */
+body.performance-mode .btn-pad-play {
+  background: radial-gradient(circle at 50% 32%, #3b1212, #1a0707 72%);
+  border-color: rgba(255,90,100,0.75); color: #ff6b6b;
+  box-shadow: 0 6px 26px rgba(0,0,0,0.55), 0 0 18px rgba(255,62,62,0.4), inset 0 1px 0 rgba(255,255,255,0.14);
+}
+body.performance-mode .btn-pad-play.tocando {
+  border-color: #ff5a64; color: #ffb3b3;
+  box-shadow: 0 6px 26px rgba(0,0,0,0.55), 0 0 30px rgba(255,62,62,0.7), inset 0 0 18px rgba(255,62,62,0.3);
+}
+body.performance-mode .btn-pad-play.sem-pad {
+  border-color: rgba(255,90,100,0.3); color: rgba(255,179,179,0.55);
+  box-shadow: 0 6px 26px rgba(0,0,0,0.5);
+}
 @media (max-height: 500px) and (orientation: landscape) {
   .btn-pad-play { width: 56px; height: 56px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+}
+/* Celular: o play sai do meio de Salvar/Modo Show (espremido) e vira
+   compacto na fileira TOM/metrônomo/CAPO (o JS move o botão para a
+   toolbar; tablet/PC mantêm o central aprovado). No Show do celular
+   ele volta ao centro inferior, onde Salvar some e não aperta. */
+@media (max-width: 640px), (orientation: landscape) and (max-height: 500px) and (max-width: 950px) {
+  .toolbar-central .btn-pad-play {
+    position: static; left: auto; bottom: auto; transform: none;
+    width: 44px; height: 44px; flex: 0 0 44px; gap: 0;
+  }
+  .toolbar-central .btn-pad-play:active { transform: scale(0.93); }
+  .toolbar-central .btn-pad-play .pad-play-icone svg { width: 17px; height: 17px; }
+  .toolbar-central .btn-pad-play .pad-play-nota { font-size: 7.5px; letter-spacing: 0.5px; }
 }
 /* Seletor do tom do pad (salvar / editar música): Sem pad + 12 notas */
 .pad-tom-chips { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
@@ -19870,9 +19898,44 @@ function _padTomEscolher(contexto, nota) {
     _padTomSeletorRender('editar-musica-pad-tom', 'edit');
   }
 }
+// Celular (principal): play compacto na fileira TOM/metrônomo/CAPO,
+// longe de Salvar/Modo Show espremidos. Tablet/PC e Show: central
+// embaixo como aprovado. Move o mesmo botão, sem duplicar estado.
+function _padPlayPosicionar() {
+  try {
+    const btn = document.getElementById('btn-pad-play');
+    if (!btn || !btn.parentNode) return;
+    const celular = typeof window !== 'undefined' && window.matchMedia &&
+      window.matchMedia('(max-width: 640px), (orientation: landscape) and (max-height: 500px) and (max-width: 950px)').matches;
+    const noShow = !!(document.body && document.body.classList &&
+      document.body.classList.contains('performance-mode'));
+    const toolbar = document.querySelector ? document.querySelector('.toolbar-central') : null;
+    if (celular && !noShow && toolbar) {
+      if (btn.parentNode !== toolbar) {
+        toolbar.insertBefore(btn, document.getElementById('tom-original-badge'));
+      }
+    } else if (toolbar && btn.parentNode === toolbar) {
+      const salvar = document.getElementById('btn-save-vitro');
+      if (salvar && salvar.parentNode) salvar.parentNode.insertBefore(btn, salvar.nextSibling);
+    }
+  } catch(e) {}
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('resize', _padPlayPosicionar);
+  window.addEventListener('orientationchange', _padPlayPosicionar);
+  // Entrar/sair do Show troca a classe do body: reposiciona na hora.
+  try {
+    if (window.MutationObserver && document.body) {
+      new MutationObserver(_padPlayPosicionar)
+        .observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
+  } catch(e) {}
+  _padPlayPosicionar();
+}
 function _padPlayAtualizarUI() {
   const btn = document.getElementById('btn-pad-play');
   if (!btn) return;
+  _padPlayPosicionar();
   const tom = _padTomEfetivo();
   const idx = tom ? _PAD_TOM_NOTAS.indexOf(tom) : null;
   const tocando = idx != null && !!padNodes[idx];
