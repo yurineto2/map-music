@@ -45,6 +45,10 @@ test('edição não vaza para show/visitante (helpers reais)', () => {
     broadcastEstado: () => chamadas.push('broadcast'),
     showToast: () => chamadas.push('toast'),
     _cifraEspelhoSincronizar: () => {},
+    // Pad por música (2026-12-18): transpor desloca o pad (rascunho).
+    _padTomEfetivo: () => ctx._padTomTeste || '',
+    _PAD_TOM_NOTAS: ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'],
+    _padTomRascunho: null, _padPlaySincronizar: () => chamadas.push('pad-sync'),
     document: { querySelectorAll: () => { chamadas.push('query'); return []; }, getElementById: () => ({ innerText: '0' }) },
   };
   vm.createContext(ctx);
@@ -63,8 +67,10 @@ test('edição não vaza para show/visitante (helpers reais)', () => {
     querySelectorAll: () => [area],
     getElementById: () => ({ innerText: '0' }),
   };
+  ctx._padTomTeste = 'C';
   vm.runInContext('transposeAll(2);', ctx);
   assert.strictEqual(area.value, 'D A/C# Bm');
+  assert.strictEqual(ctx._padTomRascunho, 'D', 'pad acompanha +2 como rascunho');
   assert.ok(chamadas.includes('dirty'), 'transpor marca rascunho');
 });
 

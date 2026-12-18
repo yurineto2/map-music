@@ -6187,6 +6187,7 @@ body.theme-light #sala-painel button.sp-acao{background:rgba(0,0,0,.04);color:#1
 .modal-editar-box {
   background: #0d1117; border: 1px solid rgba(255,255,255,0.1);
   border-radius: 20px; padding: 28px 24px; width: 100%; max-width: 380px;
+  max-height: calc(100dvh - 48px); overflow-y: auto; box-sizing: border-box;
   display: flex; flex-direction: column; gap: 14px;
 }
 .modal-editar-title { font-size: 16px; font-weight: 900; color: #fff; margin-bottom: 4px; }
@@ -6583,25 +6584,44 @@ body.theme-light #sala-painel button.sp-acao{background:rgba(0,0,0,.04);color:#1
 }
 
 
-.btn-pad-flutuante {
-  position: fixed; bottom: calc(90px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%);
-  z-index: 910; display: none;
-  padding: 10px 24px; border-radius: 30px;
-  background: rgba(90,10,10,0.88); /* sem backdrop-filter: blur + box-shadow animado congela no Safari/iPadOS */
-  border: 1.5px solid rgba(255,60,60,0.75);
-  color: #ff6666; font-size: 9px; font-weight: 900;
-  letter-spacing: 2px; text-transform: uppercase;
-  cursor: pointer; align-items: center; gap: 8px;
-  box-shadow: 0 4px 24px rgba(0,0,0,0.5);
-  animation: padPulse 1.2s ease-in-out infinite;
-  white-space: nowrap;
+/* Play do pad da música: botão brilhante, maior e mais embaixo, no
+   centro entre Salvar (esquerda) e Modo Show (direita). Toque curto
+   toca/pausa; segurar abre o painel (volume/oitava/L-R). */
+.btn-pad-play {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 2100; width: 64px; height: 64px; border-radius: 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  background: radial-gradient(circle at 50% 32%, #123b2c, #071a12 72%);
+  border: 1.5px solid rgba(46,230,168,0.75); color: #2ee6a8;
+  cursor: pointer; touch-action: manipulation;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  box-shadow: 0 6px 26px rgba(0,0,0,0.55), 0 0 18px rgba(10,158,110,0.45), inset 0 1px 0 rgba(255,255,255,0.14);
+  transition: transform 0.15s, box-shadow 0.25s, opacity 0.25s, border-color 0.25s;
 }
-.btn-pad-flutuante:hover { background: rgba(220,30,30,0.4); }
-@keyframes padPulse {
-  0%,100% { box-shadow: 0 0 0 0 rgba(255,50,50,0.5), 0 4px 24px rgba(0,0,0,0.5); }
-  50%      { box-shadow: 0 0 0 12px rgba(255,50,50,0), 0 4px 24px rgba(0,0,0,0.5); }
+.btn-pad-play:active { transform: translateX(-50%) scale(0.93); }
+.btn-pad-play .pad-play-icone { display: flex; line-height: 0; }
+.btn-pad-play .pad-play-nota { font-size: 9px; font-weight: 900; letter-spacing: 1px; line-height: 1; }
+.btn-pad-play.tocando {
+  border-color: #2ee6a8; color: #7ff0c4;
+  box-shadow: 0 6px 26px rgba(0,0,0,0.55), 0 0 30px rgba(46,230,168,0.75), inset 0 0 18px rgba(10,158,110,0.35);
 }
-.btn-pad-flutuante.pad-ativo { display: flex; }
+.btn-pad-play.sem-pad { opacity: 0.45; border-color: rgba(255,255,255,0.25); color: rgba(255,255,255,0.55); box-shadow: 0 6px 26px rgba(0,0,0,0.5); }
+body.pwa-banner-aberto .btn-pad-play { bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
+@media (max-height: 500px) and (orientation: landscape) {
+  .btn-pad-play { width: 56px; height: 56px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+}
+/* Seletor do tom do pad (salvar / editar música): Sem pad + 12 notas */
+.pad-tom-chips { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.pad-tom-chip {
+  min-height: 44px; padding: 6px 2px; border-radius: 10px; cursor: pointer;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12);
+  color: rgba(255,255,255,0.7); font-size: 12px; font-weight: 800; font-family: inherit;
+  touch-action: manipulation; -webkit-user-select: none; user-select: none;
+}
+.pad-tom-chip.sel { background: rgba(10,158,110,0.22); border-color: #0A9E6E; color: #2ee6a8; }
+.pad-tom-hint { font-size: 10px; line-height: 1.45; color: rgba(255,255,255,0.42); }
+.pad-tipo-chips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 
 .btn-save-vitro {
   position: fixed; bottom: var(--acoes-bottom);
@@ -11261,6 +11281,12 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 
 </div><!-- /main-layout -->
 <button type="button" class="btn-save-vitro" id="btn-save-vitro" onclick="saveSong()">Salvar Música</button>
+<button type="button" class="btn-pad-play sem-pad" id="btn-pad-play" aria-label="Pad da música: escolha o tom ao salvar ou em Editar música" aria-pressed="false" title="Pad da música — toque para tocar/pausar, segure para volume e oitava"
+  onpointerdown="_padPlayPressInicio(event)" onpointerup="_padPlayPressFim()" onpointercancel="_padPlayPressFim()" onpointerleave="_padPlayPressFim()"
+  onclick="_padPlayClique(event)" oncontextmenu="return false">
+  <span class="pad-play-icone" id="pad-play-icone"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"/></svg></span>
+  <span class="pad-play-nota" id="pad-play-nota">PAD</span>
+</button>
 
 <!-- Configurações da cifra — botão único (letra + títulos) -->
 <div id="cifra-config-wrap">
@@ -11401,6 +11427,11 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
     <input type="text" id="editar-musica-artista" placeholder="Nome do artista">
     <div class="modal-editar-label" id="editar-musica-label-bpm">BPM</div>
     <input type="number" id="editar-musica-bpm" placeholder="BPM" min="40" max="300" inputmode="numeric">
+    <div class="modal-editar-label" id="editar-musica-label-pad" style="margin-top:10px;">Pad da música</div>
+    <div class="pad-tom-chips" id="editar-musica-pad-tom"></div>
+    <div class="pad-tom-hint" id="editar-musica-pad-hint"></div>
+    <div class="modal-editar-label" id="editar-musica-label-pad-tipo" style="margin-top:10px;">Timbre do pad</div>
+    <div class="pad-tipo-chips" id="editar-musica-pad-tipo"></div>
     <div class="modal-editar-label" id="editar-musica-label-tags" style="margin-top:10px;">Tags</div>
     <div class="tag-editor-wrap" id="tag-editor-chips"></div>
     <div class="tag-custom-row">
@@ -11445,7 +11476,6 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
   </div>
 </div>
 
-<button class="btn-pad-flutuante" id="btn-pad-flutuante" onclick="togglePadFlutuante()">PAD TOCANDO — PARAR</button>
 
 <!-- INDICADOR DE MUSICA NO MODO SHOW -->
 <div class="perf-song-indicator" id="perf-indicator">
@@ -15556,6 +15586,7 @@ function _atualizarCabecalhoCifra(nome, artista, bpmSalvo, capoSalvo, tomSalvo) 
     || (_posNav >= 0 && _posNav >= _listaNav.length - 1);
 }
 function atualizarIndicador() {
+  try { _padPlaySincronizar(); } catch(e) {}
   const lista = _getShowSongs();
   const currentSong = currentSongIndex >= 0 ? songs[currentSongIndex] : null;
   if (!isViewer) {
@@ -15683,6 +15714,8 @@ function navegarSetlist(dir, opcoes) {
   const s = lista[novaPosLista];
   _bpmRascunho = null;
   _capoRascunho = null;
+  _padTomRascunho = null;
+  _padTipoRascunho = null;
   currentSongIndex = songs.findIndex(x => x.id === s.id);
   showSetlistPos = novaPosLista;
 
@@ -18488,6 +18521,15 @@ function transposeAll(dir) {
     _cifraEspelhoSincronizar(area);
     area.style.height = 'auto'; area.style.height = area.scrollHeight + 'px';
   });
+  // O pad acompanha a transposição como rascunho (salva junto); se
+  // estiver tocando, cruza para a nova nota sem estalo. Capo não mexe
+  // no pad: o tom que soa continua o mesmo.
+  var _padTomAntes = _padTomEfetivo();
+  if (_padTomAntes) {
+    var _padIdxAntes = _PAD_TOM_NOTAS.indexOf(_padTomAntes);
+    _padTomRascunho = _PAD_TOM_NOTAS[(_padIdxAntes + dir + 12) % 12];
+    _padPlaySincronizar();
+  }
   _markDirty(); // transpor é rascunho até Salvar Alteração/Música
   broadcastEstado();
 }
@@ -18574,9 +18616,13 @@ function saveSong() {
     songs[currentSongIndex].bpm   = bpm;
     songs[currentSongIndex].parts = parts;
     if (_capoRascunho != null) songs[currentSongIndex].capo = _capoRascunho;
+    if (_padTomRascunho != null) songs[currentSongIndex].padTom = _padTomRascunho;
+    if (_padTipoRascunho) songs[currentSongIndex].padTipo = _padTipoRascunho;
     updateStorage();
     _bpmRascunho = null;
     _capoRascunho = null;
+    _padTomRascunho = null;
+    _padTipoRascunho = null;
     _capoSincronizarSeletor();
     atualizarIndicador(); // cabeçalho reflete o BPM recém-salvo
     _markClean();
@@ -18590,9 +18636,14 @@ function saveSong() {
     overlay.style.cssText = 'position:fixed;inset:0;z-index:100020;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,0.82);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-sizing:border-box;';
     // Inicializa tags temporárias para o modal de salvar
     _tagsSelecionadas = [];
+    // Pad da música: pré-seleciona o tom detectado das seções; dá para
+    // trocar ou deixar Sem pad antes de salvar.
+    var _padSugerido = _padTomSugerido(parts);
+    _padTomSaveSel = _padSugerido;
+    _padTipoSaveSel = _padTipoEfetivo();
     var _inpStyle = 'width:100%;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);color:#fff;font-size:14px;font-family:inherit;outline:none;box-sizing:border-box;';
     var _labelStyle = 'font-size:9px;font-weight:800;letter-spacing:2px;color:rgba(255,255,255,0.35);text-transform:uppercase;margin-bottom:-8px;';
-    overlay.innerHTML = '<div style="' + 'background:#0d0d1a;border:1px solid rgba(255,255,255,0.12);border-radius:20px;box-shadow:0 24px 80px rgba(0,0,0,0.65);box-sizing:border-box;padding:24px 20px;width:100%;max-width:320px;display:flex;flex-direction:column;gap:12px;' + '">'
+    overlay.innerHTML = '<div style="' + 'background:#0d0d1a;border:1px solid rgba(255,255,255,0.12);border-radius:20px;box-shadow:0 24px 80px rgba(0,0,0,0.65);box-sizing:border-box;padding:24px 20px;width:100%;max-width:320px;max-height:calc(100dvh - 40px);overflow-y:auto;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;' + '">'
       + '<div style="font-size:15px;font-weight:900;color:' + '#ffffff' + ';">' + _i18n('saveSongTitle') + '</div>'
       + '<div style="' + _labelStyle + '">' + _i18n('songName') + '</div>'
       + '<input id="_save-name-input" type="text" placeholder="' + _i18n('songPlaceholder') + '" maxlength="80"'
@@ -18604,6 +18655,11 @@ function saveSong() {
       + '<input id="_save-bpm-input" type="number" placeholder="BPM" min="40" max="300" inputmode="numeric"'
       +   ' value="' + (bpm || '') + '"'
       +   ' style="' + _inpStyle + '">'
+      + '<div style="' + _labelStyle + 'margin-bottom:2px;">Pad da música</div>'
+      + '<div class="pad-tom-chips" id="_save-pad-tom"></div>'
+      + '<div class="pad-tom-hint">' + (_padSugerido ? 'Sugerido pelo tom detectado: ' + _padSugerido + '. Toque em Sem pad se não quiser pad nesta música.' : 'Escolha a nota do pad desta música, ou deixe Sem pad.') + '</div>'
+      + '<div style="' + _labelStyle + 'margin-bottom:2px;">Timbre do pad</div>'
+      + '<div class="pad-tipo-chips" id="_save-pad-tipo"></div>'
       + '<div style="' + _labelStyle + 'margin-bottom:2px;">' + _i18n('tags') + '</div>'
       + '<div class="tag-editor-wrap" id="_save-tag-chips"></div>'
       + '<div class="tag-custom-row"><input class="tag-custom-input" id="_save-tag-custom-input" placeholder="' + _i18n('customTag') + '" maxlength="20" onkeydown="if(event.key===\'Enter\'){event.preventDefault();_saveTagCustomAdicionar();}">'
@@ -18642,6 +18698,8 @@ function saveSong() {
       if (_tagPersonalizadaAdicionar(input)) _saveTagEditorRender();
     };
     _saveTagEditorRender();
+    _padTomSeletorRender('_save-pad-tom', 'save');
+    _padTipoSeletorRender('_save-pad-tipo', 'save');
     var inp = document.getElementById('_save-name-input');
     var inpArtista = document.getElementById('_save-artista-input');
     var inpBpm = document.getElementById('_save-bpm-input');
@@ -18657,7 +18715,7 @@ function saveSong() {
       _tagsSelecionadas = [];
       var agora = new Date();
       var dataSalvo = agora.toLocaleDateString('pt-BR') + ' ' + agora.toLocaleTimeString('pt-BR', {hour:'2-digit',minute:'2-digit'});
-      var newSong = { name: name, artista: artista, dataSalvo: dataSalvo, bpm: bpmSalvo, capo: _capoRascunho != null ? _capoRascunho : 0, tags: tagsSalvas, parts: parts, id: Date.now(), favorite: false };
+      var newSong = { name: name, artista: artista, dataSalvo: dataSalvo, bpm: bpmSalvo, capo: _capoRascunho != null ? _capoRascunho : 0, padTom: _padTomValido(_padTomSaveSel), padTipo: _padTipoValido(_padTipoSaveSel) || padTipoAtual, tags: tagsSalvas, parts: parts, id: Date.now(), favorite: false };
       songs.push(newSong);
       currentSongIndex = songs.length - 1;
       
@@ -18666,8 +18724,11 @@ function saveSong() {
       _fbBackupMusicas();
       _bpmRascunho = null;
       _capoRascunho = null;
+      _padTomRascunho = null;
+      _padTipoRascunho = null;
       _capoSincronizarSeletor();
       _markClean();
+      _padPlaySincronizar();
       showToast(_i18n('songSaved'), 'success');
       atualizarBtnSalvar();
       atualizarIndicador(); // cabeçalho título/artista da música recém-salva
@@ -18737,6 +18798,8 @@ function loadSong(id) {
   currentSongIndex = idx;
   _bpmRascunho = null; // reabrir volta ao BPM salvo
   _capoRascunho = null; // reabrir volta ao capo salvo
+  _padTomRascunho = null; // reabrir volta ao pad salvo
+  _padTipoRascunho = null; // idem timbre do pad
   _capoSincronizarSeletor();
   atualizarLetreiroDrumCam();
   const s = songs[idx];
@@ -18927,6 +18990,8 @@ function duplicarMusica(id) {
     id: novoId,
     name: original.name + ' (cópia)',
     bpm: original.bpm,
+    padTom: _padTomValido(original.padTom),
+    padTipo: _padTipoValido(original.padTipo),
     favorite: false,
     tags: (original.tags || []).slice(),
     parts: (original.parts || []).map(function(p) {
@@ -19577,10 +19642,39 @@ const padNodes = {}; // armazena nós ativos por pad index
 let padTipoAtual = 'worship';
 
 const _PAD_TIPOS = ['worship','shimmer','vocalair','analogwarm','cinematic','local'];
+let _padTipoInterno = false; // troca programática (sync) não regrava escolha
 function setPadType(tipo, el) {
   if (!_PAD_TIPOS.includes(tipo)) return;
   const tipoAnterior = padTipoAtual;
   padTipoAtual = tipo;
+  // Escolher a aba no painel (segurar o play) salva o timbre/fonte na
+  // música atual: pad local ou sintetizado, por música. Visitante só
+  // escolhe no aparelho dele, sem alterar o salvo do anfitrião.
+  if (!_padTipoInterno) {
+    if (typeof isViewer !== 'undefined' && isViewer) {
+      window._viewerPadTipoEscolhido = tipo;
+    } else {
+      _padTipoRascunho = tipo;
+      const _sAtual = (currentSongIndex >= 0 && songs[currentSongIndex]) ? songs[currentSongIndex] : null;
+      if (_sAtual && _sAtual.padTipo !== tipo) {
+        _sAtual.padTipo = tipo;
+        var _btnSalvarAntes = document.getElementById('btn-save-vitro');
+        var _dirtyAntes = !!(_btnSalvarAntes && _btnSalvarAntes.classList.contains('dirty'));
+        updateStorage(); // timbre salvo na hora, sem fingir rascunho
+        if (!_dirtyAntes) _markClean();
+      }
+    }
+    // Tocando pelo play e trocou para o local (ou saiu dele): o
+    // crossfade antigo não relança; religa a nota da música no novo
+    // timbre sem duplicar.
+    if (_padPlayIntent && _padPlayIdx != null) {
+      setTimeout(function() {
+        if (_padPlayIntent && _padPlayIdx != null && !padNodes[_padPlayIdx] && !_padPlayIniciando) {
+          _padPlayIniciar(_padPlayIdx);
+        }
+      }, 380);
+    }
+  }
   document.querySelectorAll('.pads-timbre-tab').forEach(t => {
     const sel = t.dataset.type === tipo;
     t.classList.toggle('active', sel);
@@ -19672,6 +19766,12 @@ function abrirPads() {
       padsOitavaChange(oitSalva);
     }
   } catch(e) {}
+  // Aba ativa honesta: verde no timbre/fonte salvo da música atual.
+  var _tipoEfetivoPainel = _padTipoEfetivo();
+  if (_tipoEfetivoPainel !== padTipoAtual) {
+    _padTipoInterno = true;
+    try { setPadType(_tipoEfetivoPainel); } finally { _padTipoInterno = false; }
+  }
   renderPads();
   if(padTipoAtual==='local')padsLocaisRenderizar();
   _padsLrIniciar();
@@ -19684,21 +19784,241 @@ function fecharPads() {
   if (overlay) { overlay.classList.remove('show'); overlay.setAttribute('aria-hidden', 'true'); }
 }
 
-function togglePadFlutuante() {
-  const temAtivos = Object.keys(padNodes).length > 0;
-  if (temAtivos) {
-    Object.keys(padNodes).forEach(i => pararPad(i));
-    atualizarBtnPad();
+// ── Play do pad por música ──────────────────────────────────────────────
+// Cada música guarda padTom ('' = sem pad, ou nota 'C'..'B'). O botão
+// central toca/pausa o pad da música atual (principal e Show); segurar
+// abre o painel de volume/oitava/L-R. Transpor gera rascunho do pad,
+// salvo junto com a música; capo não muda o pad (tom que soa é o mesmo).
+const _PAD_TOM_NOTAS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+let _padTomRascunho = null; // null = vale o salvo; '' = sem pad (rascunho)
+let _padTomSaveSel = '';
+let _padTomEditSel = '';
+let _padTipoRascunho = null; // timbre escolhido no painel p/ música atual
+let _padTipoSaveSel = '';
+let _padTipoEditSel = '';
+const _PAD_TIPO_ROTULOS = { worship:'Worship', shimmer:'Shimmer', vocalair:'Vocal Air', analogwarm:'Analog', cinematic:'Cinematic', local:'Pad Local' };
+function _padTipoValido(v) { return _PAD_TIPOS.includes(v) ? v : ''; }
+function _padTipoEfetivo() {
+  if (typeof isViewer !== 'undefined' && isViewer) {
+    return _padTipoValido(window._viewerPadTipoEscolhido) ||
+      _padTipoValido(window._viewerPadTipo) || padTipoAtual;
+  }
+  if (_padTipoRascunho) return _padTipoRascunho;
+  const s = (currentSongIndex >= 0 && songs[currentSongIndex]) ? songs[currentSongIndex] : null;
+  return (s && _padTipoValido(s.padTipo)) || padTipoAtual;
+}
+function _padTipoSeletorRender(wrapId, contexto) {
+  const wrap = document.getElementById(wrapId);
+  if (!wrap) return;
+  const sel = contexto === 'save' ? _padTipoSaveSel : _padTipoEditSel;
+  wrap.innerHTML = _PAD_TIPOS.map(tipo =>
+    '<button type="button" class="pad-tom-chip' + (sel === tipo ? ' sel' : '') + '"' +
+    ' aria-pressed="' + (sel === tipo ? 'true' : 'false') + '"' +
+    ' onclick="_padTipoEscolher(\'' + contexto + '\',\'' + tipo + '\')">' +
+    _PAD_TIPO_ROTULOS[tipo] + '</button>'
+  ).join('');
+}
+function _padTipoEscolher(contexto, tipo) {
+  if (contexto === 'save') {
+    _padTipoSaveSel = _padTipoValido(tipo) || padTipoAtual;
+    _padTipoSeletorRender('_save-pad-tipo', 'save');
   } else {
-    abrirPads();
+    _padTipoEditSel = _padTipoValido(tipo) || padTipoAtual;
+    _padTipoSeletorRender('editar-musica-pad-tipo', 'edit');
   }
 }
+let _padPlayIntent = false; // play acionado: trocar de música cruza o pad
+let _padPlayIdx = null;
+let _padPlayIniciando = false;
 
-function atualizarBtnPad() {
-  const btn = document.getElementById('btn-pad-flutuante');
+function _padTomValido(v) {
+  return _PAD_TOM_NOTAS.includes(v) ? v : '';
+}
+function _padTomSugerido(parts) {
+  try {
+    const acordes = (parts || []).flatMap(p => extrairAcordes(p.content || ''));
+    const ton = detectarTonalidade(acordes);
+    return ton ? _padTomValido(ton.tonica) : '';
+  } catch(e) { return ''; }
+}
+function _padTomEfetivo() {
+  if (typeof isViewer !== 'undefined' && isViewer) {
+    return _padTomValido(window._viewerPadTom);
+  }
+  if (_padTomRascunho != null) return _padTomRascunho;
+  const s = (currentSongIndex >= 0 && songs[currentSongIndex]) ? songs[currentSongIndex] : null;
+  return s ? _padTomValido(s.padTom) : '';
+}
+function _padTomSeletorRender(wrapId, contexto) {
+  const wrap = document.getElementById(wrapId);
+  if (!wrap) return;
+  const sel = contexto === 'save' ? _padTomSaveSel : _padTomEditSel;
+  const opcoes = [''].concat(_PAD_TOM_NOTAS);
+  wrap.innerHTML = opcoes.map(nota =>
+    '<button type="button" class="pad-tom-chip' + (sel === nota ? ' sel' : '') + '"' +
+    ' aria-pressed="' + (sel === nota ? 'true' : 'false') + '"' +
+    ' onclick="_padTomEscolher(\'' + contexto + '\',\'' + nota + '\')">' +
+    (nota || 'Sem pad') + '</button>'
+  ).join('');
+}
+function _padTomEscolher(contexto, nota) {
+  if (contexto === 'save') {
+    _padTomSaveSel = _padTomValido(nota);
+    _padTomSeletorRender('_save-pad-tom', 'save');
+  } else {
+    _padTomEditSel = _padTomValido(nota);
+    _padTomSeletorRender('editar-musica-pad-tom', 'edit');
+  }
+}
+function _padPlayAtualizarUI() {
+  const btn = document.getElementById('btn-pad-play');
   if (!btn) return;
-  const temAtivos = Object.keys(padNodes).length > 0;
-  btn.classList.toggle('pad-ativo', temAtivos);
+  const tom = _padTomEfetivo();
+  const idx = tom ? _PAD_TOM_NOTAS.indexOf(tom) : null;
+  const tocando = idx != null && !!padNodes[idx];
+  btn.classList.toggle('tocando', tocando);
+  btn.classList.toggle('sem-pad', !tom);
+  btn.setAttribute('aria-pressed', tocando ? 'true' : 'false');
+  btn.setAttribute('aria-label', !tom
+    ? 'Pad da música: escolha o tom ao salvar ou em Editar música'
+    : (tocando ? 'Pausar pad ' + tom : 'Tocar pad ' + tom));
+  const icone = document.getElementById('pad-play-icone');
+  if (icone) icone.innerHTML = tocando
+    ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>'
+    : '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"/></svg>';
+  const rotulo = document.getElementById('pad-play-nota');
+  if (rotulo) rotulo.textContent = tom || 'PAD';
+}
+// Compatível com as chamadas existentes ao ligar/desligar pads: o botão
+// flutuante saiu; quem reflete o estado agora é o play central.
+function atualizarBtnPad(idxParado) {
+  // Parar no painel a nota do play desliga a intenção (sem religar
+  // sozinho). Parar outra nota — ex.: a antiga no cruzamento de
+  // música — não desliga: a nova ainda vai entrar.
+  if (_padPlayIntent && !_padPlayIniciando && idxParado != null &&
+      Number(idxParado) === _padPlayIdx && !padNodes[_padPlayIdx]) {
+    _padPlayIntent = false;
+    _padPlayIdx = null;
+  }
+  _padPlayAtualizarUI();
+}
+function _padPlayCarregarPrefs() {
+  // Volume/oitava salvos valem mesmo sem abrir o painel antes.
+  try {
+    const volSalvo = parseInt(localStorage.getItem('map_pads_vol_v1') || '', 10);
+    const slider = document.getElementById('pads-vol');
+    if (slider && Number.isFinite(volSalvo)) {
+      slider.value = Math.max(0, Math.min(100, volSalvo));
+      const ind = document.getElementById('pads-vol-value');
+      if (ind) ind.textContent = slider.value + '%';
+    }
+    const oitSalva = parseInt(localStorage.getItem('map_pads_oitava_v1') || '', 10);
+    if (Number.isFinite(oitSalva) && oitSalva >= 2 && oitSalva <= 6 && oitSalva !== padsOitava) {
+      padsOitavaChange(oitSalva);
+    }
+  } catch(e) {}
+}
+async function _padPlayIniciar(idx) {
+  _padPlayIniciando = true;
+  try {
+    _padPlayCarregarPrefs();
+    const tipoEfetivo = _padTipoEfetivo();
+    if (tipoEfetivo !== padTipoAtual) {
+      _padTipoInterno = true;
+      try { setPadType(tipoEfetivo); } finally { _padTipoInterno = false; }
+    }
+    if (padTipoAtual === 'local') {
+      await padsLocaisRenderizar();
+      const elLocal = document.querySelector('.pads-local-pad[data-idx="' + idx + '"]');
+      if (!elLocal) {
+        showToast('Sem banco de pads locais. Segure o play para abrir o painel.', 'warning');
+        return false;
+      }
+      const status = elLocal.querySelector('.pads-local-pad-status');
+      if (status && status.textContent === 'Sem áudio associado') {
+        showToast('Sem áudio local para ' + _PAD_TOM_NOTAS[idx] + '. Segure o play para associar no painel.', 'warning');
+        return false;
+      }
+      if (!padNodes[idx]) await padsLocalTocar(elLocal);
+      return !!padNodes[idx];
+    }
+    renderPads();
+    const el = document.querySelector('.pad[data-idx="' + idx + '"]');
+    if (!el) return false;
+    if (!padNodes[idx]) iniciarPad(el);
+    return !!padNodes[idx];
+  } finally {
+    _padPlayIniciando = false;
+    _padPlayAtualizarUI();
+  }
+}
+function _padPlayPararOutros(idxManter) {
+  Object.keys(padNodes).forEach(i => {
+    if (parseInt(i, 10) !== idxManter) pararPad(i);
+  });
+}
+async function _padPlayToggle() {
+  const tom = _padTomEfetivo();
+  if (!tom) {
+    showToast('Esta música está sem pad. Escolha o tom ao salvar ou em Biblioteca → ⋯ → Editar música.', 'warning');
+    return;
+  }
+  const idx = _PAD_TOM_NOTAS.indexOf(tom);
+  if (padNodes[idx]) {
+    _padPlayIntent = false;
+    _padPlayIdx = null;
+    pararPad(idx);
+    _padPlayAtualizarUI();
+    return;
+  }
+  _padPlayPararOutros(idx);
+  _padPlayIntent = true;
+  _padPlayIdx = idx;
+  const ok = await _padPlayIniciar(idx);
+  if (!ok && _padPlayIdx === idx) { _padPlayIntent = false; _padPlayIdx = null; }
+  _padPlayAtualizarUI();
+}
+// Trocar de música/evento/show ou editar o tom: se o play está ligado,
+// o pad cruza para a nota da nova música (fade do antigo + ataque do
+// novo, sem duplicar). Música sem pad para o anterior e desliga.
+function _padPlaySincronizar() {
+  _padPlayAtualizarUI();
+  if (!_padPlayIntent || _padPlayIniciando) return;
+  const tom = _padTomEfetivo();
+  const idx = tom ? _PAD_TOM_NOTAS.indexOf(tom) : null;
+  if (idx === _padPlayIdx && idx != null && padNodes[idx] &&
+      _padTipoEfetivo() === padTipoAtual) return;
+  const antigo = _padPlayIdx;
+  _padPlayIdx = idx;
+  if (antigo != null && padNodes[antigo]) pararPad(antigo);
+  if (idx == null) {
+    _padPlayIntent = false;
+    _padPlayAtualizarUI();
+    return;
+  }
+  _padPlayPararOutros(idx);
+  _padPlayIniciar(idx).then(ok => {
+    if (!ok && _padPlayIdx === idx) { _padPlayIntent = false; _padPlayIdx = null; }
+    _padPlayAtualizarUI();
+  });
+}
+let _padPlayPressTimer = null;
+let _padPlayLongo = false;
+function _padPlayPressInicio(e) {
+  if (e && e.button != null && e.button > 0) return;
+  _padPlayLongo = false;
+  clearTimeout(_padPlayPressTimer);
+  _padPlayPressTimer = setTimeout(function() {
+    _padPlayLongo = true;
+    abrirPads(); // segurar: volume/oitava/L-R
+  }, 450);
+}
+function _padPlayPressFim() {
+  clearTimeout(_padPlayPressTimer);
+}
+function _padPlayClique(e) {
+  if (_padPlayLongo) { _padPlayLongo = false; return; }
+  _padPlayToggle();
 }
 
 let padsOitava = 3;
@@ -20233,7 +20553,7 @@ async function padsLocalTocar(el){
    const activeNode=padNodes[idx];
    if(activeNode&&activeNode.source===source){
     if(activeNode.el){activeNode.el.classList.remove('playing');activeNode.el.setAttribute('aria-pressed','false');}
-    delete padNodes[idx];atualizarBtnPad();
+    delete padNodes[idx];atualizarBtnPad(idx);
    }
   };
   atualizarBtnPad();
@@ -20247,13 +20567,13 @@ async function padsLocalTocar(el){
 function pararPad(idx) {
   const node = padNodes[idx];
   if (!node) return;
-  if(node.isLocal){const c=_getAudioCtx();if(c){const t=c.currentTime;try{node.masterGain.gain.cancelScheduledValues(t);node.masterGain.gain.setValueAtTime(node.masterGain.gain.value,t);node.masterGain.gain.linearRampToValueAtTime(0,t+1.1);}catch(e){}try{node.source.stop(t+1.15);}catch(e){}}else{try{node.source.stop();}catch(e){}}if(node.el){node.el.classList.remove('playing');node.el.setAttribute('aria-pressed','false');}delete padNodes[idx];atualizarBtnPad();return;}
+  if(node.isLocal){const c=_getAudioCtx();if(c){const t=c.currentTime;try{node.masterGain.gain.cancelScheduledValues(t);node.masterGain.gain.setValueAtTime(node.masterGain.gain.value,t);node.masterGain.gain.linearRampToValueAtTime(0,t+1.1);}catch(e){}try{node.source.stop(t+1.15);}catch(e){}}else{try{node.source.stop();}catch(e){}}if(node.el){node.el.classList.remove('playing');node.el.setAttribute('aria-pressed','false');}delete padNodes[idx];atualizarBtnPad(idx);return;}
   const ctx = _getAudioCtx();
   if (!ctx) {
     node.oscs.forEach(o => { try { o.stop(); } catch(e){} });
     if (node.el) { node.el.classList.remove('playing'); node.el.setAttribute('aria-pressed', 'false'); }
     delete padNodes[idx];
-    atualizarBtnPad();
+    atualizarBtnPad(idx);
     return;
   }
   const now = ctx.currentTime;
@@ -20266,7 +20586,7 @@ function pararPad(idx) {
   node.el.classList.remove('playing');
   node.el.setAttribute('aria-pressed', 'false');
   delete padNodes[idx];
-  atualizarBtnPad();
+  atualizarBtnPad(idx);
 }
 
 // ─── BIBLIOTECA ────────────────────────────────────────────────────────────
@@ -20726,6 +21046,18 @@ function abrirEditarMusica(id, e) {
   document.getElementById('editar-musica-artista').value = s.artista || '';
   _tagsSelecionadas = (s.tags || []).slice();
   _tagEditorRender();
+  // Pad da música: salvo manda; sem pad salvo, pré-seleciona a sugestão
+  // do tom detectado (visível nos chips — salvar confirma, Sem pad tira).
+  var _padSalvoEdit = _padTomValido(s.padTom);
+  var _padSugEdit = _padSalvoEdit ? '' : _padTomSugerido(s.parts || []);
+  _padTomEditSel = _padSalvoEdit || _padSugEdit;
+  _padTomSeletorRender('editar-musica-pad-tom', 'edit');
+  _padTipoEditSel = _padTipoValido(s.padTipo) || padTipoAtual;
+  _padTipoSeletorRender('editar-musica-pad-tipo', 'edit');
+  var _padHintEdit = document.getElementById('editar-musica-pad-hint');
+  if (_padHintEdit) _padHintEdit.textContent = _padSugEdit
+    ? 'Sugerido pelo tom detectado: ' + _padSugEdit + '. Toque em Sem pad se não quiser pad nesta música.'
+    : 'Nota do pad que o botão de play toca nesta música.';
   document.getElementById('modal-editar-musica').classList.add('show');
   setTimeout(function() {
     var nomeFld = document.getElementById('editar-musica-nome');
@@ -20772,9 +21104,12 @@ function salvarEditarMusica() {
       }
     }
     s.tags = _tagsSelecionadas.slice();
+    s.padTom = _padTomValido(_padTomEditSel);
+    s.padTipo = _padTipoValido(_padTipoEditSel) || padTipoAtual;
     s.artista = artistaVal; // limpar o campo limpa o artista
     updateStorage();
     atualizarIndicador(); // cabeçalho reflete nome/artista editados
+    _padPlaySincronizar(); // se é a música atual e o pad toca, cruza p/ nova nota
     _fbBackupMusicas();
     showToast('Música atualizada!');
   }
@@ -25858,6 +26193,8 @@ function capturarEstado() {
       return null;
     })(),
     currentSongTags: (currentSongIndex >= 0 && songs[currentSongIndex] && songs[currentSongIndex].tags) ? songs[currentSongIndex].tags.slice() : [],
+    currentSongPadTom: _padTomEfetivo(),
+    currentSongPadTipo: _padTipoEfetivo(),
     onlineCount: (typeof _redeTotalOnline === 'function' ? _redeTotalOnline() : 1),
     roomCode: myRoomCode
   };
@@ -25988,6 +26325,11 @@ function aplicarEstado(estado) {
     currentSongIndex = -1;
     try { _salvarCifraSalaAtualizar(); } catch(e) {}
   }
+  // Pad da música do anfitrião: o visitante toca/pausa no aparelho
+  // dele (volume/oitava próprios), sem alterar nada salvo.
+  window._viewerPadTom = _padTomValido(estado.currentSongPadTom);
+  window._viewerPadTipo = _padTipoValido(estado.currentSongPadTipo);
+  try { _padPlaySincronizar(); } catch(e) {}
   atualizarLetreiroDrumCam();
   try {
     var _repOv = document.getElementById('perf-repertorio-overlay');
@@ -30487,7 +30829,7 @@ async function _fbFazerBackupAgora(btn) {
     '.evento-btn-open', '.biblioteca-close', '.modal-btn',
     '#btn-save-vitro', '.voc-search-btn', '.ob-tab', '.menu-item',
     '.ob-chip', '.ob-cta', 'button.ob-cta',
-    '.btn-acao', '.btn-pad', '.btn-pad-flutuante',
+    '.btn-acao', '.btn-pad', '.btn-pad-play',
     '.perf-btn', '.sync-btn', '.bpm-btn',
     '.voc-search-btn', '.voc-alb', '.voc-result-item',
     '.hist-item', '.voc-hist-item', '.voc-fav-item',
