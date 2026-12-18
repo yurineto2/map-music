@@ -7991,6 +7991,27 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
   font-size: 10px; font-weight: 800; font-variant-numeric: tabular-nums;
   text-align: right;
 }
+/* Medidor L/R dos pads: barrinhas discretas verde→amarelo→vermelho
+   para controlar o volume de olho, sem número de pico/RMS. */
+.pads-lr {
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 6px 8px; border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 7px; background: rgba(255,255,255,0.035);
+}
+.pads-lr-row { display: flex; align-items: center; gap: 5px; }
+.pads-lr-row span {
+  font-size: 8px; font-weight: 900; letter-spacing: 0.5px;
+  color: rgba(255,255,255,0.5); width: 7px;
+}
+.pads-lr-track {
+  width: clamp(48px, 12vw, 84px); height: 5px; border-radius: 3px;
+  background: rgba(255,255,255,0.1); overflow: hidden;
+}
+.pads-lr-fill {
+  width: 100%; height: 100%; border-radius: 3px;
+  background: linear-gradient(90deg, #0A9E6E 0 62%, #e8c33a 78%, #ff3e3e 100%);
+  clip-path: inset(0 100% 0 0);
+}
 @media (min-width: 700px) and (orientation: landscape) {
   .pads-vol-row { gap: 12px; }
   /* Altura de toque continua 44px (8px encolhia o alvo e jogava a
@@ -11050,9 +11071,9 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
           aria-label="Volume dos pads" oninput="atualizarVolumePads(this.value)" class="pads-vol-slider">
         <span class="pads-vol-value" id="pads-vol-value">70%</span>
       </div>
-      <div style="display:flex;align-items:center;gap:6px;padding:4px 7px;border:1px solid rgba(255,255,255,.1);border-radius:7px;background:rgba(255,255,255,.035);">
-        <span id="pads-audio-meter" style="font:700 9px/1.35 system-ui,sans-serif;color:rgba(255,255,255,.65);font-variant-numeric:tabular-nums;white-space:nowrap;">Pico -- dBFS<br>RMS -- dBFS</span>
-        <button type="button" onclick="atualizarMedidorAudio()" aria-label="Medir nível de áudio" style="border:0;border-radius:5px;min-height:44px;padding:6px 10px;touch-action:manipulation;cursor:pointer;background:rgba(10,158,110,.18);color:#45d6a5;font-size:9px;font-weight:800;white-space:nowrap;">MEDIR</button>
+      <div class="pads-lr" role="img" aria-label="Medidor de nível L e R dos pads">
+        <div class="pads-lr-row"><span>L</span><div class="pads-lr-track"><div class="pads-lr-fill" id="pads-lr-l"></div></div></div>
+        <div class="pads-lr-row"><span>R</span><div class="pads-lr-track"><div class="pads-lr-fill" id="pads-lr-r"></div></div></div>
       </div>
       <button type="button" class="pads-close" onclick="fecharPads()" aria-label="Fechar pads" title="Fechar">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -13064,7 +13085,6 @@ function _getMasterAudioBus(ctx) {
     const input = ctx.createGain();
     const limiter = ctx.createDynamicsCompressor();
     const output = ctx.createGain();
-    const analyser = ctx.createAnalyser();
     input.gain.value = 1;
     limiter.threshold.value = -2.5;
     limiter.knee.value = 0;
@@ -13072,53 +13092,12 @@ function _getMasterAudioBus(ctx) {
     limiter.attack.value = 0.003;
     limiter.release.value = 0.18;
     output.gain.value = 0.89;
-    analyser.fftSize = 2048;
-    analyser.smoothingTimeConstant = 0;
     input.connect(limiter);
     limiter.connect(output);
-    output.connect(analyser);
-    analyser.connect(ctx.destination);
-    _masterAudioBus = { ctx, input, limiter, output, analyser };
+    output.connect(ctx.destination);
+    _masterAudioBus = { ctx, input, limiter, output };
   }
   return _masterAudioBus.input;
-}
-
-// Medição sob demanda da saída musical: não altera o sinal nem cria timers.
-window._mapAudioMeterRead = function() {
-  const bus = _masterAudioBus;
-  if (!bus || !bus.analyser) return { available: false };
-  const analyser = bus.analyser;
-  const samples = new Float32Array(analyser.fftSize);
-  analyser.getFloatTimeDomainData(samples);
-  let peak = 0, sumSquares = 0;
-  for (let i = 0; i < samples.length; i++) {
-    const value = samples[i];
-    const magnitude = Math.abs(value);
-    if (magnitude > peak) peak = magnitude;
-    sumSquares += value * value;
-  }
-  const rms = Math.sqrt(sumSquares / samples.length);
-  const toDb = value => value > 0 ? 20 * Math.log10(value) : -Infinity;
-  return {
-    available: true,
-    peakDbfs: Number(toDb(peak).toFixed(2)),
-    rmsDbfs: Number(toDb(rms).toFixed(2)),
-    sampleRate: bus.ctx.sampleRate,
-    fftSize: analyser.fftSize
-  };
-};
-
-function atualizarMedidorAudio() {
-  const display = document.getElementById('pads-audio-meter');
-  if (!display) return;
-  const reading = window._mapAudioMeterRead();
-  if (!reading.available) {
-    display.innerHTML = 'Áudio inativo<br>Toque um pad';
-    return;
-  }
-  const peak = Number.isFinite(reading.peakDbfs) ? reading.peakDbfs.toFixed(1) : '−∞';
-  const rms = Number.isFinite(reading.rmsDbfs) ? reading.rmsDbfs.toFixed(1) : '−∞';
-  display.innerHTML = 'Pico ' + peak + ' dBFS<br>RMS ' + rms + ' dBFS';
 }
 
 // Sub-barramento dos pads: preserva headroom e controle de picos entre pads.
@@ -13141,6 +13120,85 @@ function _getPadsAudioBus(ctx) {
     _padsAudioBus = { ctx, input, limiter, output };
   }
   return _padsAudioBus.input;
+}
+
+// Medidor L/R dos pads: lê a saída do barramento dos pads (depois do
+// limitador deles, antes do mestre) com um divisor de canais. Só
+// observa — um ganho zero leva os analisadores ao destino sem som
+// extra. Roda só com o painel aberto, ~15x/s, e para ao fechar.
+let _padsLrMeter = null;
+let _padsLrRaf = 0;
+let _padsLrUltimo = 0;
+let _padsLrNivel = [0, 0];
+function _padsLrGarantir(ctx) {
+  if (_padsLrMeter && _padsLrMeter.ctx === ctx) return _padsLrMeter;
+  _getPadsAudioBus(ctx);
+  const splitter = ctx.createChannelSplitter(2);
+  const sink = ctx.createGain();
+  sink.gain.value = 0;
+  sink.connect(ctx.destination);
+  const analysers = [0, 1].map(canal => {
+    const an = ctx.createAnalyser();
+    an.fftSize = 512;
+    an.smoothingTimeConstant = 0;
+    splitter.connect(an, canal);
+    an.connect(sink);
+    return an;
+  });
+  _padsAudioBus.output.connect(splitter);
+  _padsLrMeter = { ctx, splitter, analysers, sink,
+    buffers: [new Float32Array(512), new Float32Array(512)] };
+  return _padsLrMeter;
+}
+function _padsLrPico(analyser, buffer) {
+  analyser.getFloatTimeDomainData(buffer);
+  let pico = 0;
+  for (let i = 0; i < buffer.length; i++) {
+    const m = Math.abs(buffer[i]);
+    if (m > pico) pico = m;
+  }
+  return pico;
+}
+function _padsLrQuadro(ts) {
+  const overlay = document.getElementById('pads-overlay');
+  if (!overlay || !overlay.classList.contains('show') || !_padsLrMeter) {
+    _padsLrParar();
+    return;
+  }
+  _padsLrRaf = requestAnimationFrame(_padsLrQuadro);
+  if (ts - _padsLrUltimo < 66) return; // ~15 quadros/s: leve no tablet
+  _padsLrUltimo = ts;
+  const picos = [0, 1].map(c =>
+    _padsLrPico(_padsLrMeter.analysers[c], _padsLrMeter.buffers[c]));
+  // Fonte mono: o canal R vem em silêncio digital; espelha o L para
+  // as duas barrinhas mostrarem o mesmo nível, sem inventar estéreo.
+  if (picos[1] === 0 && picos[0] > 0) picos[1] = picos[0];
+  const fills = [document.getElementById('pads-lr-l'),
+                 document.getElementById('pads-lr-r')];
+  for (let c = 0; c < 2; c++) {
+    // Escala de medidor: −48 dB enche 0, 0 dB enche tudo.
+    const db = picos[c] > 0 ? 20 * Math.log10(picos[c]) : -48;
+    const alvo = Math.max(0, Math.min(1, (db + 48) / 48));
+    // Sobe na hora, desce suave: leitura estável sem custo alto.
+    _padsLrNivel[c] = Math.max(alvo, _padsLrNivel[c] * 0.8);
+    if (fills[c]) fills[c].style.clipPath =
+      'inset(0 ' + ((1 - _padsLrNivel[c]) * 100).toFixed(1) + '% 0 0)';
+  }
+}
+function _padsLrIniciar() {
+  const ctx = _getAudioCtx();
+  if (!ctx) return;
+  _padsLrGarantir(ctx);
+  if (!_padsLrRaf) _padsLrRaf = requestAnimationFrame(_padsLrQuadro);
+}
+function _padsLrParar() {
+  if (_padsLrRaf) cancelAnimationFrame(_padsLrRaf);
+  _padsLrRaf = 0;
+  _padsLrNivel = [0, 0];
+  ['pads-lr-l', 'pads-lr-r'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.clipPath = 'inset(0 100% 0 0)';
+  });
 }
 
 function _getPadsSpaceBus(ctx) {
@@ -19615,9 +19673,11 @@ function abrirPads() {
   } catch(e) {}
   renderPads();
   if(padTipoAtual==='local')padsLocaisRenderizar();
+  _padsLrIniciar();
 }
 
 function fecharPads() {
+  _padsLrParar();
   // Não para os pads — continuam tocando em background
   const overlay = document.getElementById('pads-overlay');
   if (overlay) { overlay.classList.remove('show'); overlay.setAttribute('aria-hidden', 'true'); }

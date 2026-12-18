@@ -223,7 +223,7 @@ test('handlers da etapa apontam para funções existentes', () => {
   for (const fn of ['setAppTheme', 'exportData', 'importData', 'toggleTuner',
     'tunerSetInst', 'tunerSetTuning', 'tunerSetString',
     'abrirPads', 'fecharPads', 'setPadType', 'iniciarPad', 'padsOitavaStep',
-    'atualizarVolumePads', 'atualizarMedidorAudio', 'toggleMetroFab',
+    'atualizarVolumePads', 'toggleMetroFab',
     'togglePlay', 'adj', 'metroSetCompasso', 'metroSetSub', 'metroSetSound',
     'metroToggleFlash', 'metroToggleAccel', 'bpmMicSearch', 'fecharBpmMic',
     'toggleConfigCifra', 'fecharConfigCifra', 'abrirModalStats'])
