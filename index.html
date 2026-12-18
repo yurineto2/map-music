@@ -8347,7 +8347,8 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
   .tuner-string { min-width:42px; min-height:52px; padding:5px 1px; border-radius:13px; }
   .tuner-string-led { font-size:15px; }
   .tuner-string-name { font-size:10px; }
-  .tuner-fonte { margin-top:12px; padding:12px; border-radius:14px; }
+  /* Confirmação da placa grudada embaixo, visível sem rolar. */
+  .tuner-fonte { margin-top:12px; padding:12px; border-radius:14px; position:sticky; bottom:0; background:var(--bg-secondary); box-shadow:0 -10px 24px rgba(0,0,0,.35); }
   .tuner-fonte-acoes { gap:6px; margin-top:10px; }
   .tuner-fonte-btn { min-height:44px; padding:9px 12px; border-radius:12px; font-size:13px; }
 }
@@ -10620,7 +10621,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
     <div class="tuner-section-label">Cordas</div>
     <div class="tuner-strings" id="tuner-strings"></div>
   </div>
-  <div class="tuner-fonte" id="tuner-fonte" aria-live="polite">
+  <div class="tuner-fonte" id="tuner-fonte" aria-live="polite" hidden>
     <div class="tuner-fonte-titulo">Fonte de áudio</div>
     <div class="tuner-fonte-atual" id="tuner-fonte-atual">Microfone do aparelho</div>
     <div class="tuner-fonte-ajuda" id="tuner-fonte-ajuda">Se uma placa de áudio for identificada, você escolhe qual usar.</div>
@@ -21744,16 +21745,24 @@ function _tunerEhFonteExterna(dev) {
   if (!nome) return false; // sem permissão o navegador esconde os nomes
   var placa = /(matribox|sonicake|usb|interface|placa de [áa]udio|audio interface|line in|entrada de linha|focusrite|scarlett|behringer|presonus|steinberg|roland|zoom|tascam|m-audio|audient|motu|universal audio|apollo|arturia|komplete|guitar link|irig)/.test(nome);
   if (placa) return true;
-  var interno = /(built-?in|internal|interno|iphone microphone|ipad microphone|macbook.*microphone|microfone do (iphone|ipad|macbook|tablet|celular|computador)|realtek|conexant|intel.*smart sound|default|padrão|padrao)/.test(nome);
+  var interno = /(built-?in|internal|interno|iphone microphone|ipad microphone|macbook.*microphone|microfone do (iphone|ipad|macbook|tablet|celular|computador|aparelho)|realtek|conexant|intel.*smart sound|default|padrão|padrao)/.test(nome);
   return !interno;
 }
 function _tunerFonteRender(perguntar) {
+  var secao = document.getElementById('tuner-fonte');
   var atual = document.getElementById('tuner-fonte-atual');
   var ajuda = document.getElementById('tuner-fonte-ajuda');
   var acoes = document.getElementById('tuner-fonte-acoes');
   if (!atual || !ajuda || !acoes) return;
   var externa = _tunerFontesExternas[0] || null;
   var devePerguntar = !!perguntar && !!externa;
+  // Celular: sem seção permanente de fonte embaixo (nem rolagem para
+  // chegar nela). Ela só aparece como confirmação quando uma placa é
+  // identificada e ainda não houve escolha; sem placa, o microfone do
+  // aparelho inicia direto. Tablet/PC mantêm a seção para trocar.
+  var celular = typeof window !== 'undefined' && window.matchMedia &&
+    window.matchMedia('(max-width:767px)').matches;
+  if (secao) secao.hidden = !!celular && !devePerguntar;
   if (_tunerFonteAtiva) {
     atual.textContent = 'Ouvindo: ' + _tunerFonteAtiva.label;
   } else if (_tunerFonteEscolha && _tunerFonteEscolha.tipo === 'placa') {
@@ -21770,22 +21779,26 @@ function _tunerFonteRender(perguntar) {
   var mostrarAcoes = devePerguntar || !!externa;
   acoes.hidden = !mostrarAcoes;
   if (!mostrarAcoes) return;
+  // Verde só na fonte realmente escolhida/ativa: escolher o
+  // microfone do aparelho acende o botão dele, não o da placa.
+  var fonteVerde = _tunerFonteAtiva || _tunerFonteEscolha;
   _tunerFontesExternas.forEach(function(dev) {
     var btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'tuner-fonte-btn principal';
+    var placaVerde = !!(fonteVerde && fonteVerde.tipo === 'placa' &&
+      fonteVerde.id === dev.deviceId);
+    btn.className = 'tuner-fonte-btn' + (placaVerde ? ' principal' : '');
     btn.textContent = 'Usar ' + _tunerFonteNome(dev);
-    btn.setAttribute('aria-pressed', String(!!(_tunerFonteEscolha &&
-      _tunerFonteEscolha.tipo === 'placa' && _tunerFonteEscolha.id === dev.deviceId)));
+    btn.setAttribute('aria-pressed', String(placaVerde));
     btn.addEventListener('click', function() { tunerEscolherFonte(dev.deviceId); });
     acoes.appendChild(btn);
   });
   var btnMic = document.createElement('button');
   btnMic.type = 'button';
-  btnMic.className = 'tuner-fonte-btn';
+  var micVerde = !!(fonteVerde && fonteVerde.tipo === 'aparelho');
+  btnMic.className = 'tuner-fonte-btn' + (micVerde ? ' principal' : '');
   btnMic.textContent = 'Usar microfone do aparelho';
-  btnMic.setAttribute('aria-pressed', String(!!(_tunerFonteEscolha &&
-    _tunerFonteEscolha.tipo === 'aparelho')));
+  btnMic.setAttribute('aria-pressed', String(micVerde));
   btnMic.addEventListener('click', function() { tunerEscolherFonte('aparelho'); });
   acoes.appendChild(btnMic);
 }
