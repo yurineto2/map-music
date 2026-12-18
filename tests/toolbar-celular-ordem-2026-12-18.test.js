@@ -48,7 +48,7 @@ test('aparência normal no celular, sem apagado nem transparente excessivo', () 
 test('vizinhos preservados: tablet/PC centro, Show canto esquerdo vermelho', () => {
   assert.ok(/\.btn-pad-play \{[^}]*position: fixed; left: 50%[^}]*width: 64px; height: 64px/.test(html),
     'tablet/PC: central aprovado intacto');
-  assert.ok(/body\.performance-mode \.btn-pad-play \{[^}]*left: max\(16px[^}]*color: #ff6b6b/.test(html),
+  assert.ok(/body\.performance-mode \.btn-pad-play \{[^}]*left: max\(16px[^}]*color: #ff4d4d/.test(html),
     'Show: canto inferior esquerdo vermelho intacto');
   assert.ok(html.includes('onpointerdown="_padPlayPressInicio(event)"') &&
             html.includes('onclick="_padPlayClique(event)"'),

@@ -27,12 +27,12 @@ test('CSS: compacto só no celular; central 64px preservado fora dele', () => {
 });
 
 test('Show: play vermelho elegante; principal mantém o verde', () => {
-  assert.ok(/body\.performance-mode \.btn-pad-play \{[^}]*color: #ff6b6b/.test(html),
+  assert.ok(/body\.performance-mode \.btn-pad-play \{[^}]*color: #ff4d4d/.test(html),
     'play/nota vermelhos no Show');
   assert.ok(/body\.performance-mode \.btn-pad-play\.tocando \{[^}]*rgba\(255,62,62/.test(html),
     'brilho vermelho tocando');
-  assert.ok(/body\.performance-mode \.btn-pad-play\.sem-pad \{[^}]*rgba\(255,90,100/.test(html),
-    'sem pad vermelho apagado no Show');
+  assert.ok(/body\.performance-mode \.btn-pad-play\.sem-pad \{[^}]*rgba\(255,62,62/.test(html),
+    'sem pad vermelho forte no Show, sem apagar');
   assert.ok(/\.btn-pad-play \{[^}]*color: #2ee6a8/.test(html),
     'principal verde aprovado intacto');
 });
@@ -73,7 +73,7 @@ test('firme e transparente: não desliza, notas atrás aparecem, leitura fica', 
             !/\.toolbar-central \.btn-pad-play:active \{[^}]*scale/.test(html),
     'pressionar não encolhe nem move o botão');
   assert.ok(html.includes('rgba(18,59,44,0.42)') &&
-            html.includes('rgba(59,18,18,0.42)'),
+            html.includes('rgba(59,18,18,0.30)'),
     'fundo translúcido verde (principal) e vermelho (Show)');
   assert.ok(/\.btn-pad-play \{[^}]*color: #2ee6a8/.test(html) &&
             html.includes('text-shadow: 0 1px 3px'),
