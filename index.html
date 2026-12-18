@@ -6592,16 +6592,16 @@ body.theme-light #sala-painel button.sp-acao{background:rgba(0,0,0,.04);color:#1
   bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   z-index: 2100; width: 64px; height: 64px; border-radius: 50%;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
-  background: radial-gradient(circle at 50% 32%, #123b2c, #071a12 72%);
+  background: radial-gradient(circle at 50% 32%, rgba(18,59,44,0.42), rgba(7,26,18,0.28) 72%);
   border: 1.5px solid rgba(46,230,168,0.75); color: #2ee6a8;
-  cursor: pointer; touch-action: manipulation;
+  cursor: pointer; touch-action: none; overscroll-behavior: none;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   box-shadow: 0 6px 26px rgba(0,0,0,0.55), 0 0 18px rgba(10,158,110,0.45), inset 0 1px 0 rgba(255,255,255,0.14);
   transition: transform 0.15s, box-shadow 0.25s, opacity 0.25s, border-color 0.25s;
 }
-.btn-pad-play:active { transform: translateX(-50%) scale(0.93); }
-.btn-pad-play .pad-play-icone { display: flex; line-height: 0; }
-.btn-pad-play .pad-play-nota { font-size: 9px; font-weight: 900; letter-spacing: 1px; line-height: 1; }
+.btn-pad-play:active { transform: translateX(-50%); } /* firme: não encolhe nem desliza */
+.btn-pad-play .pad-play-icone { display: flex; line-height: 0; filter: drop-shadow(0 1px 3px rgba(0,0,0,0.85)); }
+.btn-pad-play .pad-play-nota { font-size: 9px; font-weight: 900; letter-spacing: 1px; line-height: 1; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }
 .btn-pad-play.tocando {
   border-color: #2ee6a8; color: #7ff0c4;
   box-shadow: 0 6px 26px rgba(0,0,0,0.55), 0 0 30px rgba(46,230,168,0.75), inset 0 0 18px rgba(10,158,110,0.35);
@@ -6611,7 +6611,7 @@ body.pwa-banner-aberto .btn-pad-play { bottom: calc(104px + env(safe-area-inset-
 /* Modo Show é vermelho: play/pausa/nota/brilho acompanham (celular,
    tablet e PC); na principal o verde aprovado fica como está. */
 body.performance-mode .btn-pad-play {
-  background: radial-gradient(circle at 50% 32%, #3b1212, #1a0707 72%);
+  background: radial-gradient(circle at 50% 32%, rgba(59,18,18,0.42), rgba(26,7,7,0.28) 72%);
   border-color: rgba(255,90,100,0.75); color: #ff6b6b;
   box-shadow: 0 6px 26px rgba(0,0,0,0.55), 0 0 18px rgba(255,62,62,0.4), inset 0 1px 0 rgba(255,255,255,0.14);
 }
@@ -6635,7 +6635,7 @@ body.performance-mode .btn-pad-play.sem-pad {
     position: static; left: auto; bottom: auto; transform: none;
     width: 44px; height: 44px; flex: 0 0 44px; gap: 0;
   }
-  .toolbar-central .btn-pad-play:active { transform: scale(0.93); }
+  .toolbar-central .btn-pad-play:active { transform: none; }
   .toolbar-central .btn-pad-play .pad-play-icone svg { width: 17px; height: 17px; }
   .toolbar-central .btn-pad-play .pad-play-nota { font-size: 7.5px; letter-spacing: 0.5px; }
 }
@@ -11310,7 +11310,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 </div><!-- /main-layout -->
 <button type="button" class="btn-save-vitro" id="btn-save-vitro" onclick="saveSong()">Salvar Música</button>
 <button type="button" class="btn-pad-play sem-pad" id="btn-pad-play" aria-label="Pad da música: escolha o tom ao salvar ou em Editar música" aria-pressed="false" title="Pad da música — toque para tocar/pausar, segure para volume e oitava"
-  onpointerdown="_padPlayPressInicio(event)" onpointerup="_padPlayPressFim()" onpointercancel="_padPlayPressFim()" onpointerleave="_padPlayPressFim()"
+  onpointerdown="_padPlayPressInicio(event)" onpointermove="_padPlayPressMover(event)" onpointerup="_padPlayPressFim()" onpointercancel="_padPlayPressFim()" onpointerleave="_padPlayPressFim()"
   onclick="_padPlayClique(event)" oncontextmenu="return false">
   <span class="pad-play-icone" id="pad-play-icone"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="7 4 20 12 7 20 7 4"/></svg></span>
   <span class="pad-play-nota" id="pad-play-nota">PAD</span>
@@ -20067,20 +20067,43 @@ function _padPlaySincronizar() {
 }
 let _padPlayPressTimer = null;
 let _padPlayLongo = false;
+let _padPlayArrastou = false;
+let _padPlayPressX = 0, _padPlayPressY = 0;
 function _padPlayPressInicio(e) {
   if (e && e.button != null && e.button > 0) return;
   _padPlayLongo = false;
+  _padPlayArrastou = false;
+  _padPlayPressX = e ? e.clientX : 0;
+  _padPlayPressY = e ? e.clientY : 0;
+  // Firme: captura o dedo no botão — puxar não rola a página, não
+  // desliza o botão nem dispara gesto da seção.
+  try {
+    if (e && e.currentTarget && e.pointerId != null &&
+        e.currentTarget.setPointerCapture) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+  } catch(err) {}
   clearTimeout(_padPlayPressTimer);
   _padPlayPressTimer = setTimeout(function() {
+    if (_padPlayArrastou) return;
     _padPlayLongo = true;
     abrirPads(); // segurar: volume/oitava/L-R
   }, 450);
+}
+function _padPlayPressMover(e) {
+  if (!e || _padPlayArrastou) return;
+  if (Math.hypot(e.clientX - _padPlayPressX, e.clientY - _padPlayPressY) > 12) {
+    _padPlayArrastou = true; // arrastou: não é toque nem segurar
+    clearTimeout(_padPlayPressTimer);
+  }
 }
 function _padPlayPressFim() {
   clearTimeout(_padPlayPressTimer);
 }
 function _padPlayClique(e) {
-  if (_padPlayLongo) { _padPlayLongo = false; return; }
+  if (_padPlayLongo || _padPlayArrastou) {
+    _padPlayLongo = false; _padPlayArrastou = false; return;
+  }
   _padPlayToggle();
 }
 

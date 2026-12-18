@@ -63,6 +63,23 @@ function montar(mqCelular, noShow) {
   return { sandbox, btn, toolbar, corpo };
 }
 
+test('firme e transparente: não desliza, notas atrás aparecem, leitura fica', () => {
+  assert.ok(/\.btn-pad-play \{[^}]*touch-action: none/.test(html),
+    'dedo não rola a página pelo botão');
+  assert.ok(html.includes('setPointerCapture'), 'captura o dedo no botão');
+  assert.ok(html.includes('onpointermove="_padPlayPressMover(event)"'),
+    'arrastar é detectado e não vira toque/segurar');
+  assert.ok(!/\.btn-pad-play:active \{[^}]*scale/.test(html) &&
+            !/\.toolbar-central \.btn-pad-play:active \{[^}]*scale/.test(html),
+    'pressionar não encolhe nem move o botão');
+  assert.ok(html.includes('rgba(18,59,44,0.42)') &&
+            html.includes('rgba(59,18,18,0.42)'),
+    'fundo translúcido verde (principal) e vermelho (Show)');
+  assert.ok(/\.btn-pad-play \{[^}]*color: #2ee6a8/.test(html) &&
+            html.includes('text-shadow: 0 1px 3px'),
+    'ícone/nota legíveis sobre as notas atrás');
+});
+
 test('comportamento: celular principal vai pra fileira; Show/tablet volta ao centro', () => {
   let c = montar(true, false);
   c.sandbox._padPlayPosicionar();
@@ -79,4 +96,32 @@ test('comportamento: celular principal vai pra fileira; Show/tablet volta ao cen
   c.btn.parentNode = c.toolbar;
   c.sandbox._padPlayPosicionar();
   assert.strictEqual(c.btn.parentNode, c.corpo, 'tablet/PC: central aprovado');
+});
+
+test('comportamento: arrastar não toca nem abre painel; toque curto toca', () => {
+  const sb = { console, setTimeout, clearTimeout,
+    toggles: 0, paineis: 0 };
+  sb._padPlayToggle = () => { sb.toggles++; };
+  sb.abrirPads = () => { sb.paineis++; };
+  vm.createContext(sb);
+  const ini = html.indexOf('let _padPlayPressTimer');
+  const fim = html.indexOf('let padsOitava = 3;');
+  vm.runInContext(html.slice(ini, fim), sb);
+  const alvo = { capturado: null,
+    setPointerCapture(id) { alvo.capturado = id; } };
+  // Pressiona e puxa pro lado: firme, sem tocar/abrir.
+  sb._padPlayPressInicio({ button: 0, clientX: 100, clientY: 100,
+    pointerId: 7, currentTarget: alvo });
+  assert.strictEqual(alvo.capturado, 7, 'dedo capturado no botão');
+  sb._padPlayPressMover({ clientX: 140, clientY: 100 });
+  sb._padPlayPressFim();
+  sb._padPlayClique({});
+  assert.strictEqual(sb.toggles, 0, 'arrastar não toca/pausa');
+  // Toque curto parado: toca.
+  sb._padPlayPressInicio({ button: 0, clientX: 100, clientY: 100,
+    pointerId: 8, currentTarget: alvo });
+  sb._padPlayPressMover({ clientX: 103, clientY: 101 });
+  sb._padPlayPressFim();
+  sb._padPlayClique({});
+  assert.strictEqual(sb.toggles, 1, 'toque curto toca/pausa');
 });
