@@ -17025,10 +17025,11 @@ function _acordeNoCursor(ta) {
   if (!ta || ta.selectionStart == null) return null;
   return _acordeNoIndice(ta.value || '', ta.selectionStart);
 }
-// Acorde sob o DEDO (não sob o cursor de edição): a cifra é monoespaçada,
-// então linha/coluna do toque viram índice no texto, respeitando a quebra
-// de linha visual da textarea. Assim pressionar a nota abre o catálogo em
-// qualquer estado — sem precisar clicar para editar antes.
+// Acorde sob o DEDO (não sob o cursor de edição): linha e posição
+// visual do toque viram índice no texto, respeitando a quebra de linha
+// e as larguras reais do espelho (espaço apertado, ponto estreito).
+// Assim pressionar a nota abre o catálogo em qualquer estado — sem
+// precisar clicar para editar antes.
 function _acordeNaPosicao(ta, clientX, clientY, comIndice) {
   if (!ta || !ta.getBoundingClientRect) return null;
   const rect = ta.getBoundingClientRect();
@@ -17063,10 +17064,27 @@ function _acordeNaPosicao(ta, clientX, clientY, comIndice) {
   } catch (e) {}
   const larguraUtil = Math.max(charPx,
     rect.width - padE - padD - bordaE - bordaD);
-  const charsPorLinha = Math.max(1, Math.floor((larguraUtil + 0.5) / charPx));
   const val = ta.value || '';
-  // Linhas visuais: quebra lógica (\n) + quebra suave por largura,
-  // preferindo quebrar no espaço (como a textarea).
+  // Largura VISUAL de cada caractere, igual ao espelho que o dedo vê:
+  // o word-spacing negativo (-0.42em) aperta só os espaços ao redor do
+  // ponto e o ponto ocupa 1ch/1.35. Ignorar isso fazia o cálculo andar
+  // vários caracteres à frente no meio/direita da linha — pressionar a
+  // nota no Show caía no separador ou na nota errada e o catálogo não
+  // abria; na esquerda (poucos espaços antes) funcionava.
+  let wordSpacingPx = parseFloat(estilo.wordSpacing);
+  if (isNaN(wordSpacingPx)) wordSpacingPx = 0;
+  const larguraChar = (ch) => {
+    if (ch === ' ' || ch === '\t') return Math.max(1, charPx + wordSpacingPx);
+    if (ch === '·' || ch === '•') return charPx / 1.35;
+    return charPx;
+  };
+  const larguraTrecho = (ini, fim) => {
+    let total = 0;
+    for (let j = ini; j < fim; j++) total += larguraChar(val[j]);
+    return total;
+  };
+  // Linhas visuais: quebra lógica (\n) + quebra suave por largura
+  // visual, preferindo quebrar no espaço (como a textarea/espelho).
   const segmentos = [];
   let inicioLogico = 0;
   const linhasLogicas = val.split('\n');
@@ -17077,11 +17095,18 @@ function _acordeNaPosicao(ta, clientX, clientY, comIndice) {
     } else {
       let pos = inicioLogico;
       while (pos < fimLogico) {
-        if (fimLogico - pos <= charsPorLinha) {
+        if (larguraTrecho(pos, fimLogico) <= larguraUtil + 0.5) {
           segmentos.push({ ini: pos, fim: fimLogico });
           break;
         }
-        const limite = pos + charsPorLinha;
+        // Último caractere que ainda cabe na largura visual.
+        let limite = pos, acumulado = 0;
+        while (limite < fimLogico &&
+               acumulado + larguraChar(val[limite]) <= larguraUtil + 0.5) {
+          acumulado += larguraChar(val[limite]);
+          limite++;
+        }
+        if (limite === pos) limite = pos + 1; // caractere mais largo que a linha
         let quebra = -1;
         for (let j = limite; j > pos; j--) {
           if (val[j] === ' ' || val[j] === '\t') { quebra = j; break; }
@@ -17102,13 +17127,37 @@ function _acordeNaPosicao(ta, clientX, clientY, comIndice) {
     (clientY - rect.top - bordaT - padT + (ta.scrollTop || 0)) / linhaPx);
   if (linhaIdx < 0 || linhaIdx >= segmentos.length) return null;
   const seg = segmentos[linhaIdx];
-  const coluna = Math.floor(
-    (clientX - rect.left - bordaE - padE + (ta.scrollLeft || 0)) / charPx);
-  if (coluna < 0 || coluna > seg.fim - seg.ini) return null;
-  const indice = seg.ini + Math.min(coluna, seg.fim - seg.ini);
+  const xDedo = clientX - rect.left - bordaE - padE + (ta.scrollLeft || 0);
+  if (xDedo < 0) return null;
+  // Caractere sob o dedo pela posição visual acumulada da linha.
+  let indice = seg.fim, xChar = 0;
+  for (let j = seg.ini; j < seg.fim; j++) {
+    const w = larguraChar(val[j]);
+    if (xDedo < xChar + w) { indice = j; break; }
+    xChar += w;
+  }
+  // Dedo logo depois do fim da linha (até um caractere): borda da
+  // última nota. Mais longe que isso é área vazia, não abre nada.
+  if (indice === seg.fim && xDedo > xChar + charPx) return null;
   let nome = _acordeNoIndice(val, indice);
-  // Dedo na borda direita do acorde (célula do espaço seguinte): vale ele.
-  if (!nome && indice > seg.ini) nome = _acordeNoIndice(val, indice - 1);
+  if (!nome) {
+    // Dedo no separador (espaço/ponto) entre notas: vale a nota
+    // vizinha mais perto do dedo — a área de toque da nota inclui a
+    // metade do separador de cada lado, em toda a seção.
+    let esq = indice - 1;
+    while (esq >= seg.ini && /[\s·•|]/.test(val[esq])) esq--;
+    let dir = indice;
+    while (dir < seg.fim && /[\s·•|]/.test(val[dir])) dir++;
+    const nomeEsq = esq >= seg.ini ? _acordeNoIndice(val, esq) : null;
+    const nomeDir = dir < seg.fim ? _acordeNoIndice(val, dir) : null;
+    if (nomeEsq && nomeDir) {
+      const distEsq = xDedo - larguraTrecho(seg.ini, esq + 1);
+      const distDir = larguraTrecho(seg.ini, dir) - xDedo;
+      nome = distDir < distEsq ? nomeDir : nomeEsq;
+      indice = distDir < distEsq ? dir : esq;
+    } else if (nomeEsq) { nome = nomeEsq; indice = esq; }
+    else if (nomeDir) { nome = nomeDir; indice = dir; }
+  }
   if (nome) return { nome: nome, indice: indice };
   // Toque curto fora de nota ainda edita: devolve só o índice do dedo.
   return comIndice ? { nome: null, indice: indice } : null;
