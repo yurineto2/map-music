@@ -15,7 +15,7 @@ test('Show: play no canto inferior esquerdo, vermelho, firme, safe-area', () => 
   assert.match(regra[1], /left: max\(16px, env\(safe-area-inset-left/);
   assert.match(regra[1], /bottom: calc\(12px \+ env\(safe-area-inset-bottom/);
   assert.match(regra[1], /transform: none/);
-  assert.match(regra[1], /color: #ff6b6b/, 'vermelho do Show preservado');
+  assert.match(regra[1], /color: #ff4d4d/, 'vermelho do Show preservado');
   assert.match(html, /body\.performance-mode \.btn-pad-play:active \{ transform: none; \}/,
     'pressionar não desliza o botão no canto');
   // Sair do show continua no canto inferior direito, longe do play.
