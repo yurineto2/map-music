@@ -59,7 +59,7 @@ test('as traduções das áreas principais existem nos três idiomas', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const { context } = loadI18n();
   const keys = ['menuProfile', 'menuLibrary', 'menuChat', 'menuCalendar',
-    'menuPads', 'menuStats', 'menuImport', 'menuClear', 'events', 'songs',
+    'menuPads', 'menuStats', 'menuClear', 'events', 'songs',
     'friends', 'pending', 'emptyLibrary', 'emptyResults'];
   for (const lang of ['pt', 'en', 'es']) {
     context.obSelecionarIdioma(lang);
@@ -69,7 +69,7 @@ test('as traduções das áreas principais existem nos três idiomas', () => {
     }
   }
   for (const id of ['menu-profile', 'menu-library', 'menu-chat', 'menu-calendar',
-    'menu-pads', 'menu-stats', 'menu-import', 'menu-clear', 'biblioteca-titulo',
+    'menu-pads', 'menu-stats', 'menu-clear', 'biblioteca-titulo',
     'biblioteca-close', 'atab-amigos-label', 'atab-pendentes-label', 'atab-buscar-label']) {
     assert.ok(html.includes('id="' + id + '"'), 'elemento de interface ausente: ' + id);
   }
@@ -110,7 +110,7 @@ test('os formulários de músicas e eventos possuem alvos de tradução', () => 
     'editar-musica-label-artista', 'editar-musica-label-bpm',
     'editar-musica-label-tags', 'editar-musica-cancel', 'editar-musica-save',
     'modal-evento-cancel', 'modal-evento-save', 'modal-addmusica-title',
-    'ctx-abrir-label', 'ctx-editar-label', 'ctx-fav-label', 'ctx-show-label',
+    'ctx-abrir-label', 'ctx-editar-musica-label', 'ctx-editar-secoes-label', 'ctx-fav-label', 'ctx-show-label',
     'ctx-remover-label', 'ctx-duplicar-label', 'ctx-compartilhar-label',
     'ctx-deletar-label'];
   for (const id of ids) assert.ok(html.includes('id="' + id + '"'), 'alvo ausente: ' + id);
