@@ -14,7 +14,7 @@ test('CSS: compacto só no celular; central 64px preservado fora dele', () => {
     'tablet/PC: central maior aprovado intacto');
   const ini = html.indexOf('Celular: o play sai do meio');
   assert.ok(ini > 0, 'regra do celular existe');
-  const trecho = html.slice(ini, ini + 900);
+  const trecho = html.slice(ini, html.indexOf('/* Seletor do tom do pad', ini));
   assert.ok(trecho.includes('@media (max-width: 640px)'), 'breakpoint celular');
   assert.ok(/\.toolbar-central \.btn-pad-play \{[^}]*position: static/.test(trecho),
     'na fileira, sem flutuar');
