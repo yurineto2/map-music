@@ -24,7 +24,8 @@ test('faixa LED anima por transform, nao background-position', () => {
 
 test('botoes com brilho pulsante nao usam backdrop-filter', () => {
   // blur + box-shadow animado no mesmo elemento congela no tablet.
-  for (const sel of ['.btn-pad-flutuante {', '.btn-save-vitro {']) {
+  // flutuante saiu em 2026-12-18: quem brilha agora é o play do pad.
+  for (const sel of ['.btn-pad-play {', '.btn-save-vitro {']) {
     assert.doesNotMatch(bloco(sel), /backdrop-filter/, sel);
   }
   assert.doesNotMatch(html, /backdrop-filter: blur\(24px\) saturate\(1\.6\)/);

@@ -65,6 +65,9 @@ function montarVisitante() {
     _salvarCifraSalaAtualizar: () => {},
     _repertorioRender: () => {},
     _emModoShow: () => true,
+    // Pad por música (2026-12-18): tom/timbre do anfitrião no estado.
+    _padTomValido: v => v || '', _padTipoValido: v => v || '',
+    _padPlaySincronizar: () => {},
     _alertaProximaTimer: null,
     _alertaProximaChave: ''
   };

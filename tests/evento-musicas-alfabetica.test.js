@@ -136,7 +136,7 @@ test('adicionar com procura ativa e fechar continuam como antes', () => {
 });
 
 test('campo de procura só neste modal, com limpar e alvo de toque', () => {
-  const modal = trecho('<!-- MODAL ADICIONAR MÚSICA AO EVENTO -->', '<button class="btn-pad-flutuante"');
+  const modal = trecho('<!-- MODAL ADICIONAR MÚSICA AO EVENTO -->', '<!-- INDICADOR DE MUSICA NO MODO SHOW -->');
   assert.ok(modal.includes('id="modal-addmusica-search"'));
   assert.ok(modal.includes('oninput="_filtrarAddMusica(this.value)"'), 'filtra enquanto digita');
   assert.ok(modal.includes('onclick="_limparBuscaAddMusica()"'), 'limpar procura');

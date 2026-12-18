@@ -169,7 +169,8 @@ test('salvar/cancelar dados continua na biblioteca/evento e preserva rascunho', 
   const fonte = trecho('// ── EDITAR MÚSICA ──', '// ── EDITAR EVENTO ──');
   const els = {};
   ['editar-musica-nome', 'editar-musica-bpm', 'editar-musica-artista',
-   'modal-editar-musica', 'bpm-display', 'dc-bpm', 'biblioteca-search']
+   'modal-editar-musica', 'bpm-display', 'dc-bpm', 'biblioteca-search',
+   'editar-musica-pad-hint']
     .forEach(id => { els[id] = elemento(id); });
   els['biblioteca-search'].value = '';
   const chamadas = [];
@@ -181,6 +182,12 @@ test('salvar/cancelar dados continua na biblioteca/evento e preserva rascunho', 
     document: { getElementById: id => els[id] || null },
     fecharCtxMenu: () => chamadas.push('menu-fechado'),
     _tagEditorRender: () => {},
+    // Pad por música (2026-12-18): seletores no mesmo modal.
+    _padTomValido: v => v || '', _padTipoValido: v => v || '',
+    _padTomSugerido: () => 'G',
+    _padTomSeletorRender: () => {}, _padTipoSeletorRender: () => {},
+    _padPlaySincronizar: () => {}, padTipoAtual: 'worship',
+    _padTomEditSel: '', _padTipoEditSel: '',
     updateStorage: () => chamadas.push('storage'),
     atualizarIndicador: () => chamadas.push('cabecalho'),
     _fbBackupMusicas: () => chamadas.push('backup'),
