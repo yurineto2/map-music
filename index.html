@@ -10246,7 +10246,7 @@ body.theme-light .perfil-rodape{border-top-color:rgba(0,0,0,.07)}
 }
 </style>
 <style id="map-chord-dictionary-style">
-#chord-dictionary-overlay{position:fixed;inset:0;z-index:300600;display:flex;flex-direction:column;overflow:hidden;background:var(--bg-primary,#080d1a);color:var(--text-primary,#f4f7fb);opacity:0;transform:translateY(16px);pointer-events:none;transition:opacity .24s ease,transform .26s ease}
+#chord-dictionary-overlay{position:fixed;inset:0;z-index:300600;display:flex;flex-direction:column;overflow:hidden;overscroll-behavior:contain;touch-action:pan-y;background:var(--bg-primary,#080d1a);color:var(--text-primary,#f4f7fb);opacity:0;transform:translateY(16px);pointer-events:none;transition:opacity .24s ease,transform .26s ease}
 #chord-dictionary-overlay.show{opacity:1;transform:translateY(0);pointer-events:auto}
 .chdict-header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:calc(16px + env(safe-area-inset-top,0px)) 20px 14px;background:rgba(8,13,26,.96);border-bottom:1px solid rgba(10,158,110,.2);flex-shrink:0}
 .chdict-brand{display:flex;align-items:center;gap:11px;min-width:0}.chdict-mark{width:38px;height:38px;display:flex;align-items:center;justify-content:center;border-radius:12px;background:rgba(10,158,110,.13);border:1px solid rgba(10,158,110,.3);color:#22c98d;font-size:18px;font-weight:900}
@@ -15305,8 +15305,15 @@ function _showPainelAberto() {
 // troca a música por trás.
 function _showGestoBloqueado(alvo) {
   if (_showPainelAberto()) return true;
+  // Catálogo de acordes aberto (abazinha da nota ou dicionário): o
+  // gesto é dele — passar posições/rolar nunca troca a música atrás,
+  // nem com o dedo começando fora da abazinha, sobre a cifra.
+  var _mapa = document.getElementById('mapa-nota-popup');
+  var _dict = document.getElementById('chord-dictionary-overlay');
+  if ((_mapa && _mapa.classList.contains('show')) ||
+      (_dict && _dict.classList.contains('show'))) return true;
   if (!alvo || !alvo.closest) return false;
-  return !!alvo.closest('button,input,select,textarea,a,[role="dialog"],#cifra-cabecalho,#perf-repertorio-overlay,#sala-painel,.teleprompter-panel,#biblioteca-overlay,#modal-sala,#harmonic-popup,#mapa-nota-popup');
+  return !!alvo.closest('button,input,select,textarea,a,[role="dialog"],#cifra-cabecalho,#perf-repertorio-overlay,#sala-painel,.teleprompter-panel,#biblioteca-overlay,#modal-sala,#harmonic-popup,#mapa-nota-popup,#chord-dictionary-overlay');
 }
 function togglePerf() {
   const appBody = document.getElementById('app-body');
@@ -32182,8 +32189,64 @@ window.mapaNotaModo=function(m){
 window.abrirMapaNota=function(nome,estado){var e=document.getElementById('mapa-nota-popup');if(!e||!nome)return;if(!mapaNotaAberto&&window._fecharOutrosPaineis)window._fecharOutrosPaineis('mapa-nota');if(!mapaNotaAberto)mapaNotaEstado=estado||(window._estadoEdicaoCapturar?window._estadoEdicaoCapturar():null);mapaNotaAberto=true;var n=document.getElementById('mapa-nota-nome');if(n)n.textContent=nome;e.classList.add('show');e.setAttribute('aria-hidden','false');if(window.mapChordSearch(nome)){mapaNotaOriginal={root:root,quality:quality,bassRoot:bassRoot,nome:nome};}else{mapaNotaOriginal=null;var r=document.getElementById('mapa-nota-result');if(r)r.innerHTML='<div class="chdict-empty">Não reconheci este acorde para mostrar o formato. Confira a escrita da nota.</div>';}mapaNotaSyncModos();};
 window.fecharMapaNota=function(semRestaurar){var e=document.getElementById('mapa-nota-popup');if(!e)return;var estavaAberto=mapaNotaAberto;mapaNotaAberto=false;e.classList.remove('show');e.setAttribute('aria-hidden','true');if(mapaNotaOriginal){root=mapaNotaOriginal.root;quality=mapaNotaOriginal.quality;bassRoot=mapaNotaOriginal.bassRoot;mode=categoriaDe(quality);syncModePills();}var estado=mapaNotaEstado;mapaNotaEstado=null;if(estavaAberto&&!semRestaurar&&estado&&window._estadoEdicaoRestaurar)window._estadoEdicaoRestaurar(estado);};
 document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;var p=document.getElementById('mapa-nota-popup');if(p&&p.classList.contains('show')){fecharMapaNota();return;}var el=document.getElementById('chord-dictionary-overlay');if(el&&el.classList.contains('show'))fecharDicionarioAcordes();});
-/* Arrastar para o lado passa as posições, na abazinha e no dicionário */
-function _mapaSwipe(el){if(!el)return;var touchX=null,touchY=null;el.addEventListener('touchstart',function(e){if(!e.touches||e.touches.length!==1||(e.target.closest&&e.target.closest('button,input,.chdict-quality-menu'))){touchX=null;touchY=null;return;}touchX=e.touches[0].clientX;touchY=e.touches[0].clientY;},{passive:true});el.addEventListener('touchmove',function(e){if(e.touches&&e.touches.length>1){touchX=null;touchY=null;}},{passive:true});el.addEventListener('touchcancel',function(){touchX=null;touchY=null;},{passive:true});el.addEventListener('touchend',function(e){if(touchX===null||!e.changedTouches||e.changedTouches.length!==1)return;var dx=e.changedTouches[0].clientX-touchX,dy=e.changedTouches[0].clientY-touchY;touchX=null;touchY=null;if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.4)window.mapChordGalleryMove(dx<0?1:-1);},{passive:true});}
+/* Arrastar para o lado passa as posições, na abazinha e no dicionário.
+   Gesto isolado: nada vaza para a tela debaixo — no Modo Show, passar
+   posições não troca a música nem rola a cifra atrás (2026-12-18).
+   Toque e mouse/caneta (PC) seguem a mesma regra; rolar na vertical
+   dentro do catálogo continua normal. */
+function _mapaSwipe(el){
+ if(!el)return;
+ var inicio=null;
+ function comecar(x,y,alvo){
+  if(alvo&&alvo.closest&&alvo.closest('button,input,.chdict-quality-menu')){inicio=null;return;}
+  inicio={x:x,y:y};
+ }
+ function mover(x,y,e){
+  if(!inicio)return;
+  var dx=x-inicio.x,dy=y-inicio.y;
+  if(Math.abs(dx)>10&&Math.abs(dx)>Math.abs(dy)&&e.cancelable)e.preventDefault();
+ }
+ function terminar(x,y){
+  if(!inicio)return;
+  var dx=x-inicio.x,dy=y-inicio.y;inicio=null;
+  if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.4)window.mapChordGalleryMove(dx<0?1:-1);
+ }
+ el.addEventListener('touchstart',function(e){
+  e.stopPropagation();
+  if(!e.touches||e.touches.length!==1){inicio=null;return;}
+  comecar(e.touches[0].clientX,e.touches[0].clientY,e.target);
+ },{passive:true});
+ el.addEventListener('touchmove',function(e){
+  e.stopPropagation();
+  if(!e.touches||e.touches.length!==1){inicio=null;return;}
+  mover(e.touches[0].clientX,e.touches[0].clientY,e);
+ },{passive:false});
+ el.addEventListener('touchend',function(e){
+  e.stopPropagation();
+  if(!e.changedTouches||e.changedTouches.length!==1){inicio=null;return;}
+  terminar(e.changedTouches[0].clientX,e.changedTouches[0].clientY);
+ },{passive:true});
+ el.addEventListener('touchcancel',function(e){e.stopPropagation();inicio=null;},{passive:true});
+ el.addEventListener('pointerdown',function(e){
+  if(e.pointerType==='touch')return; // toque já tratado acima
+  e.stopPropagation();
+  comecar(e.clientX,e.clientY,e.target);
+ });
+ el.addEventListener('pointermove',function(e){
+  if(e.pointerType==='touch')return;
+  e.stopPropagation();
+  mover(e.clientX,e.clientY,e);
+ });
+ el.addEventListener('pointerup',function(e){
+  if(e.pointerType==='touch')return;
+  e.stopPropagation();
+  terminar(e.clientX,e.clientY);
+ });
+ el.addEventListener('pointercancel',function(e){
+  if(e.pointerType==='touch')return;
+  e.stopPropagation();inicio=null;
+ });
+}
 _mapaSwipe(document.getElementById('chord-dictionary-overlay'));
 _mapaSwipe(document.getElementById('mapa-nota-popup'));
 })();
