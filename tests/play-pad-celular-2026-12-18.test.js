@@ -1,7 +1,7 @@
 // Play do pad no celular — 2026-12-18: no celular o play sai do meio
 // de Salvar/Modo Show (espremido) e vira compacto na fileira
 // TOM/metrônomo/CAPO; tablet/PC mantêm o central aprovado; no Show do
-// celular volta ao centro inferior. Mesmo botão, estado preservado.
+// celular vai pro canto inferior esquerdo. Mesmo botão, estado preservado.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -80,7 +80,7 @@ test('firme e transparente: não desliza, notas atrás aparecem, leitura fica', 
     'ícone/nota legíveis sobre as notas atrás');
 });
 
-test('comportamento: celular principal vai pra fileira; Show/tablet volta ao centro', () => {
+test('comportamento: celular principal vai pra fileira; Show/tablet sai da fileira', () => {
   let c = montar(true, false);
   c.sandbox._padPlayPosicionar();
   assert.strictEqual(c.btn.parentNode, c.toolbar, 'celular: na fileira TOM/CAPO');
@@ -90,7 +90,7 @@ test('comportamento: celular principal vai pra fileira; Show/tablet volta ao cen
   c = montar(true, true);
   c.btn.parentNode = c.toolbar;
   c.sandbox._padPlayPosicionar();
-  assert.strictEqual(c.btn.parentNode, c.corpo, 'Show celular: centro inferior');
+  assert.strictEqual(c.btn.parentNode, c.corpo, 'Show celular: fora da fileira (canto esquerdo via CSS)');
 
   c = montar(false, false);
   c.btn.parentNode = c.toolbar;

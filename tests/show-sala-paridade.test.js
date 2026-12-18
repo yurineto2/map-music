@@ -49,7 +49,7 @@ test('visitante sai/entra do show só no aparelho dele', () => {
 
 test('botão Sala acessível também no Modo Show, sem cobrir o alerta', () => {
   assert.doesNotMatch(html, /body\.performance-mode #sala-fab,body\.performance-mode #sala-painel\{display:none/);
-  assert.match(html, /body\.performance-mode #sala-fab\{bottom:calc\(30px/);
+  assert.match(html, /body\.performance-mode #sala-fab\{bottom:calc\(88px/); // empilhado acima do play do pad (canto esquerdo do Show)
   assert.match(html, /#show-proxima-alerta\.show \{ bottom: calc\(156px/);
   // Pílula vermelha continua só dentro do show
   assert.match(html, /body\.performance-mode \.perf-song-indicator \{ display: flex; \}/);
