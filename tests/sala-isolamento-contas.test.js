@@ -24,7 +24,7 @@ test('sala vira botão flutuante com painel, sem barra no topo', () => {
   assert.match(html, /'SALA • ' \+ total/);
   assert.match(html, /function _salaPainelSair\(\)/);
   // painel lista pessoas com estado e some no Modo Show
-  assert.match(html, /body\.performance-mode #sala-fab\{bottom:calc\(30px/); // acessível também no show (paridade anfitrião/visitante)
+  assert.match(html, /body\.performance-mode #sala-fab\{bottom:calc\(88px/); // acessível também no show, empilhado acima do play do pad
   assert.match(html, /_redePeers\[id\]/);
 });
 
