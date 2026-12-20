@@ -5969,25 +5969,37 @@ body.theme-light #sala-painel button.sp-acao{background:rgba(0,0,0,.04);color:#1
   cursor: pointer; font-size: 11px; font-weight: 800; font-family: inherit;
 }
 
-/* ── DRAG & DROP EVENTO ─────────────────────────────────── */
-.album-card[draggable] { cursor: grab; }
+/* ── DRAG & DROP EVENTO ───────────────────────────────────
+   Arrastar profissional: segurar levanta o álbum (clone sob o dedo),
+   o lugar dele vira um espaço elegante tracejado e os vizinhos abrem
+   espaço animados (FLIP) — sem pulo, sem sobrepor, sem rebote. */
+.album-card[draggable] {
+  cursor: grab;
+  -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none;
+}
 .album-card[draggable]:active { cursor: grabbing; }
-.album-card.drag-over {
-  background: rgba(10,158,110,0.10);
-  transform: scale(1.03);
-  transition: transform 0.12s ease, background 0.12s ease;
-  box-shadow: inset 0 0 0 2px rgba(10,158,110,0.5);
-}
-.album-card.dragging {
-  opacity: 0.18;
-  transform: scale(0.94);
-  transition: opacity 0.15s ease, transform 0.15s ease;
-}
 .album-card.drag-ready {
-  transform: scale(0.97);
-  transition: transform 0.12s ease;
-  opacity: 0.85;
+  animation: none;
+  transform: scale(0.98);
+  transition: transform 0.16s ease;
 }
+.album-card.drag-ready .drag-handle { color: rgba(255,255,255,0.55); }
+.album-card.drag-placeholder { position: relative; animation: none; }
+.album-card.drag-placeholder > * { opacity: 0; }
+.album-card.drag-placeholder::after {
+  content: '';
+  position: absolute; inset: 0;
+  border: 1.5px dashed rgba(10,158,110,0.5);
+  border-radius: 14px;
+  background: rgba(10,158,110,0.07);
+}
+.album-card.drag-flip {
+  animation: none;
+  transition: transform 0.19s cubic-bezier(0.2,0.8,0.25,1);
+}
+#evento-grid.arrastando-ativo { touch-action: none; }
+body.evento-arrastando, body.evento-arrastando .album-card[draggable] { cursor: grabbing; }
 .drag-handle {
   position: absolute;
   top: 6px; left: 6px;
@@ -5997,24 +6009,33 @@ body.theme-light #sala-painel button.sp-acao{background:rgba(0,0,0,.04);color:#1
   z-index: 2;
   touch-action: none;
   cursor: grab;
-  transition: color 0.2s ease, transform 0.2s ease;
-}
-.album-card.drag-ready .drag-handle {
-  color: rgba(255,255,255,0.5);
-  transform: scale(1.1);
+  transition: color 0.2s ease;
 }
 .drag-handle:active { cursor: grabbing; color: rgba(255,255,255,0.6); }
-/* Clone flutuante do touch drag */
+/* Posição na ordem do evento: selinho discreto no canto do álbum. */
+.evento-posicao {
+  position: absolute; left: 8px; bottom: 8px; z-index: 5;
+  min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 999px;
+  background: rgba(0,0,0,0.45);
+  border: 1px solid rgba(255,255,255,0.2);
+  color: rgba(255,255,255,0.92);
+  font-size: 11px; font-weight: 900; line-height: 1;
+  pointer-events: none;
+}
+/* Clone flutuante: segue o dedo 1:1 a partir do ponto onde pegou,
+   levantado só com sombra e escala discreta — sem girar, sem quicar. */
 .touch-drag-clone {
   position: fixed;
   pointer-events: none;
   z-index: 99999;
+  margin: 0;
+  animation: none;
   border-radius: 14px;
-  box-shadow: 0 20px 60px rgba(0,0,0,0.7), 0 4px 16px rgba(0,0,0,0.4);
-  transform: scale(1.08) rotate(2deg);
-  transition: transform 0.15s cubic-bezier(0.34,1.56,0.64,1);
-  opacity: 0.95;
-  will-change: transform, left, top;
+  box-shadow: 0 18px 44px rgba(0,0,0,0.55), 0 4px 14px rgba(0,0,0,0.35);
+  opacity: 0.97;
+  will-change: transform;
 }
 .album-cover { position: relative; }
 @keyframes acFadeIn {
@@ -22093,6 +22114,7 @@ function renderEventoDetalhe() {
     var ini2 = words.length > 1 ? words[words.length - 1].charAt(0).toUpperCase() : '';
     var partes = s.parts ? s.parts.length : 0;
     var _sEvCard = _musicaComAjusteEvento(s, ev);
+    var _posicaoEv = musicIds.map(Number).indexOf(Number(s.id)) + 1;
     var bpm = _sEvCard.bpm || '—';
     return '<div class="album-card" draggable="true" data-id="' + s.id + '">'
       + '<div class="album-cover" style="--ac1:' + cor.ac1 + ';--ac2:' + cor.ac2 + '" onclick="loadSongBiblioteca(' + s.id + ')">'
@@ -22101,6 +22123,7 @@ function renderEventoDetalhe() {
       +   '</div>'
       +   '<div class="album-cover-bg"></div>'
       +   '<div class="album-cover-shine"></div>'
+      +   '<div class="evento-posicao" aria-label="Posição ' + _posicaoEv + ' no evento">' + _posicaoEv + '</div>'
       +   '<div class="album-cover-body">'
       +     '<div class="album-cover-initials">' + ini + '<span class="album-cover-initial2">' + ini2 + '</span></div>'
       +     '<div class="album-cover-bpm">' + bpm + ' <span>BPM</span></div>'
@@ -22136,208 +22159,260 @@ function removerDoEvento(songId, e) {
 }
 
 // ── DRAG & DROP — reordenar músicas no evento ─────────────────────────────
+// Um gesto só para celular, tablet e PC (Pointer Events):
+// segurar ~350ms levanta o álbum (mouse: arrastar direto), o clone segue
+// o dedo 1:1 do ponto onde pegou, o lugar vira espaço tracejado e os
+// vizinhos abrem espaço animados (FLIP). Soltar encaixa suave e salva a
+// ordem; cancelar (pointercancel/Escape) volta sem salvar. Toque normal
+// continua abrindo a música; botões do card não viram arrastar.
 function _initEventoDragDrop(grid) {
-  var dragSrcId = null;
+  if (!grid || grid._mmEventoDrag) return;
+  grid._mmEventoDrag = true;
+  var S = null;               // gesto atual (pendente ou arrastando)
+  var suprimirCliqueAte = 0;  // clique sintetizado pós-arrastar não abre
 
-  // ── Desktop drag & drop ──────────────────────────────────────────────────
-  function onDragStart(e) {
-    if (e.target.closest && e.target.closest('button')) { e.preventDefault(); return; }
-    dragSrcId = parseInt(this.dataset.id);
-    var card = this;
-    setTimeout(function() { card.classList.add('dragging'); }, 0);
-    if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragSrcId); }
+  function cards() {
+    return Array.prototype.slice.call(grid.querySelectorAll('.album-card[draggable]'));
   }
-  function onDragEnd() {
-    grid.querySelectorAll('.album-card').forEach(function(c) {
-      c.classList.remove('dragging', 'drag-over', 'drag-ready');
-    });
+  function limparPendente() {
+    if (!S) return;
+    if (S.timer) clearTimeout(S.timer);
+    if (S.readyTimer) clearTimeout(S.readyTimer);
+    if (S.card) S.card.classList.remove('drag-ready');
   }
-  function onDragOver(e) {
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    grid.querySelectorAll('.album-card').forEach(function(c) { c.classList.remove('drag-over'); });
-    this.classList.add('drag-over');
-  }
-  function onDrop(e) {
-    e.preventDefault();
-    var targetId = parseInt(this.dataset.id);
-    if (!dragSrcId || dragSrcId === targetId) return;
-    var ev = eventos.find(function(ev) { return ev.id === eventoAbertoId; });
-    if (!ev) return;
-    var ids = ev.musicIds.slice();
-    var fromIdx = ids.indexOf(dragSrcId);
-    var toIdx   = ids.indexOf(targetId);
-    if (fromIdx === -1 || toIdx === -1) return;
-    ids.splice(fromIdx, 1);
-    ids.splice(toIdx, 0, dragSrcId);
-    ev.musicIds = ids;
-    salvarEventos();
-    _fbBackupEventos();
-    renderEventoDetalhe();
+  function encerrarListeners() {
+    window.removeEventListener('pointermove', onMove, true);
+    window.removeEventListener('pointerup', onUp, true);
+    window.removeEventListener('pointercancel', onCancel, true);
+    window.removeEventListener('keydown', onKey, true);
   }
 
-  // ── Touch drag com long press de 1 segundo ───────────────────────────────
-  var _touchDragId   = null;
-  var _touchClone    = null;
-  var _touchCard     = null;
-  var _longPressTimer = null;
-  var _longPressActive = false;
-  var _touchStartX   = 0;
-  var _touchStartY   = 0;
-  var _LONG_PRESS_MS = 1000; // 1 segundo
-
-  function _cancelLongPress() {
-    if (_longPressTimer) { clearTimeout(_longPressTimer); _longPressTimer = null; }
-    if (_touchCard) { _touchCard.classList.remove('drag-ready'); }
-    _longPressActive = false;
-  }
-
-  function _spawnClone(card, touchX, touchY) {
+  function ativar(x, y) {
+    var card = S.card;
     var rect = card.getBoundingClientRect();
     var clone = card.cloneNode(true);
     clone.className = 'album-card touch-drag-clone';
-    clone.style.width  = rect.width  + 'px';
+    clone.removeAttribute('draggable');
+    clone.style.width = rect.width + 'px';
     clone.style.height = rect.height + 'px';
-    clone.style.left   = rect.left   + 'px';
-    clone.style.top    = rect.top    + 'px';
+    clone.style.left = rect.left + 'px';
+    clone.style.top = rect.top + 'px';
+    clone.style.transformOrigin = (x - rect.left) + 'px ' + (y - rect.top) + 'px';
+    clone.style.transform = 'translate(0px,0px) scale(1.03)';
     document.body.appendChild(clone);
-    // Trigger transition para o efeito de "levantamento"
-    requestAnimationFrame(function() {
-      clone.style.transition = 'transform 0.18s cubic-bezier(0.34,1.56,0.64,1), box-shadow 0.18s ease';
-    });
-    return clone;
+    card.classList.remove('drag-ready');
+    card.classList.add('drag-placeholder');
+    grid.classList.add('arrastando-ativo');
+    document.body.classList.add('evento-arrastando');
+    if (navigator.vibrate) { try { navigator.vibrate(15); } catch (e) {} }
+    S.ativo = true;
+    S.clone = clone;
+    S.baseLeft = rect.left; S.baseTop = rect.top;
+    S.ordemInicial = cards().map(function(c) { return Number(c.dataset.id); });
+    S.proximoOriginal = card.nextElementSibling;
+    S.ultimoX = x; S.ultimoY = y;
+    S.rafScroll = requestAnimationFrame(autoScroll);
   }
 
-  function onTouchStart(e) {
-    if (e.touches.length !== 1) return;
-    if (e.target.closest && e.target.closest('button')) return; // botão responde, não vira arrastar
-    var card = this;
-    var t = e.touches[0];
-    _touchStartX = t.clientX;
-    _touchStartY = t.clientY;
-    _touchCard   = card;
-    _longPressActive = false;
+  function moverClone(x, y) {
+    S.clone.style.transform = 'translate(' + (x - S.startX) + 'px,' + (y - S.startY) + 'px) scale(1.03)';
+  }
 
-    // Feedback visual enquanto aguarda o long press
-    _longPressTimer = setTimeout(function() {
-      _longPressActive = true;
-      _touchDragId = parseInt(card.dataset.id);
-      card.classList.remove('drag-ready');
-      // Vibração háptica (dispositivos que suportam)
-      if (navigator.vibrate) navigator.vibrate(30);
-      // Cria clone flutuante
-      _touchClone = _spawnClone(card, _touchStartX, _touchStartY);
-      card.classList.add('dragging');
-    }, _LONG_PRESS_MS);
+  // Move o espaço tracejado para a nova posição animando os vizinhos (FLIP):
+  // mede antes, muda o DOM, inverte com transform e solta a transição.
+  // Ordem completa do evento a partir da ordem visível na grade
+  // (com busca filtrando, quem está escondido mantém a posição).
+  function ordemCompleta(novaVisivel) {
+    var ev = eventos.find(function(e) { return e.id === eventoAbertoId; });
+    if (!ev) return novaVisivel.slice();
+    var fila = novaVisivel.slice();
+    return (ev.musicIds || []).map(Number).map(function(id) {
+      return novaVisivel.indexOf(id) !== -1 ? fila.shift() : id;
+    });
+  }
+  function renumerar() {
+    var completa = ordemCompleta(cards().map(function(c) { return Number(c.dataset.id); }));
+    cards().forEach(function(c) {
+      var selo = c.querySelector('.evento-posicao');
+      if (selo) selo.textContent = completa.indexOf(Number(c.dataset.id)) + 1;
+    });
+    if (S && S.clone) {
+      var seloClone = S.clone.querySelector('.evento-posicao');
+      if (seloClone) seloClone.textContent = completa.indexOf(Number(S.card.dataset.id)) + 1;
+    }
+  }
 
-    // Inicia feedback visual após 200ms (anel verde pulsando)
+  function moverEspaco(antesDe) {
+    var ph = S.card;
+    if (antesDe === ph || ph.nextElementSibling === antesDe) return;
+    var outros = cards().filter(function(c) { return c !== ph; });
+    var antes = outros.map(function(c) { return c.getBoundingClientRect(); });
+    grid.insertBefore(ph, antesDe || null);
+    renumerar();
+    outros.forEach(function(c, i) {
+      var r = c.getBoundingClientRect();
+      var dx = antes[i].left - r.left;
+      var dy = antes[i].top - r.top;
+      if (!dx && !dy) return;
+      c.style.transition = 'none';
+      c.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      requestAnimationFrame(function() {
+        c.classList.add('drag-flip');
+        c.style.transition = '';
+        c.style.transform = '';
+        setTimeout(function() { c.classList.remove('drag-flip'); }, 210);
+      });
+    });
+  }
+
+  function atualizarInsercao(x, y) {
+    var lista = cards();
+    var outros = lista.filter(function(c) { return c !== S.card; });
+    if (!outros.length) return;
+    var alvo = null;
+    var el = document.elementFromPoint(x, y);
+    var sobre = el && el.closest ? el.closest('.album-card[draggable]') : null;
+    if (sobre && grid.contains(sobre) && sobre !== S.card) alvo = sobre;
+    if (!alvo) {
+      // No vão entre cards: o vizinho mais perto decide.
+      var melhor = Infinity;
+      outros.forEach(function(c) {
+        var r = c.getBoundingClientRect();
+        var d = Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2));
+        if (d < melhor) { melhor = d; alvo = c; }
+      });
+      var rUltimo = outros[outros.length - 1].getBoundingClientRect();
+      var rPrimeiro = outros[0].getBoundingClientRect();
+      if (y > rUltimo.bottom) { moverEspaco(null); return; }
+      if (y < rPrimeiro.top) { moverEspaco(outros[0]); return; }
+    }
+    var r = alvo.getBoundingClientRect();
+    var depois = y > r.top + r.height * 0.75 ? true
+      : y < r.top + r.height * 0.25 ? false
+      : x > r.left + r.width / 2;
+    moverEspaco(depois ? alvo.nextElementSibling : alvo);
+  }
+
+  function autoScroll() {
+    if (!S || !S.ativo) return;
+    var cont = grid.closest('.evento-detalhe') || document.scrollingElement;
+    if (cont) {
+      var r = cont.getBoundingClientRect ? cont.getBoundingClientRect()
+        : { top: 0, bottom: window.innerHeight };
+      var margem = 72, passo = 0;
+      if (S.ultimoY < r.top + margem) passo = -Math.ceil((r.top + margem - S.ultimoY) / 6);
+      else if (S.ultimoY > r.bottom - margem) passo = Math.ceil((S.ultimoY - (r.bottom - margem)) / 6);
+      if (passo) {
+        cont.scrollTop += Math.max(-16, Math.min(16, passo));
+        atualizarInsercao(S.ultimoX, S.ultimoY);
+      }
+    }
+    S.rafScroll = requestAnimationFrame(autoScroll);
+  }
+
+  function salvarOrdem() {
+    var novaVisivel = cards().map(function(c) { return Number(c.dataset.id); });
+    var mudou = novaVisivel.join(',') !== S.ordemInicial.join(',');
+    if (!mudou) return false;
+    var ev = eventos.find(function(e) { return e.id === eventoAbertoId; });
+    if (!ev) return false;
+    ev.musicIds = ordemCompleta(novaVisivel);
+    salvarEventos();
+    _fbBackupEventos();
+    return true;
+  }
+
+  function finalizar(cancelar) {
+    var gesto = S;
+    encerrarListeners();
+    if (!gesto.ativo) { limparPendente(); S = null; return; }
+    if (gesto.rafScroll) cancelAnimationFrame(gesto.rafScroll);
+    suprimirCliqueAte = Date.now() + 350;
+    if (cancelar) moverEspaco(gesto.proximoOriginal);
+    var mudou = !cancelar && salvarOrdem();
+    // Encaixe suave: o clone pousa exatamente no espaço tracejado.
+    var ph = gesto.card.getBoundingClientRect();
+    var clone = gesto.clone;
+    clone.style.transition = 'transform 0.19s cubic-bezier(0.2,0.8,0.25,1)';
+    clone.style.transform = 'translate(' + (ph.left - gesto.baseLeft) + 'px,'
+      + (ph.top - gesto.baseTop) + 'px) scale(1)';
+    S = null;
     setTimeout(function() {
-      if (_longPressTimer !== null) card.classList.add('drag-ready');
+      if (clone.parentNode) clone.parentNode.removeChild(clone);
+      gesto.card.classList.remove('drag-placeholder', 'drag-ready');
+      grid.classList.remove('arrastando-ativo');
+      document.body.classList.remove('evento-arrastando');
+      if (mudou) renderEventoDetalhe();
     }, 200);
   }
 
-  function onTouchMove(e) {
-    if (e.touches.length !== 1) return;
-    var t = e.touches[0];
-    var dx = Math.abs(t.clientX - _touchStartX);
-    var dy = Math.abs(t.clientY - _touchStartY);
-
-    // Se o dedo moveu muito antes do long press ativar, cancela
-    if (!_longPressActive) {
-      if (dx > 10 || dy > 10) _cancelLongPress();
-      return;
+  function onDown(e) {
+    if (S) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target.closest && e.target.closest('button')) return;
+    var card = e.target.closest ? e.target.closest('.album-card[draggable]') : null;
+    if (!card || !grid.contains(card)) return;
+    S = {
+      pointerId: e.pointerId, card: card, ativo: false,
+      startX: e.clientX, startY: e.clientY,
+      mouse: e.pointerType === 'mouse', timer: null, readyTimer: null
+    };
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
+    window.addEventListener('keydown', onKey, true);
+    if (!S.mouse) {
+      S.readyTimer = setTimeout(function() {
+        if (S && !S.ativo) S.card.classList.add('drag-ready');
+      }, 160);
+      S.timer = setTimeout(function() {
+        if (S && !S.ativo) ativar(S.startX, S.startY);
+      }, 350);
     }
-
-    // Long press ativo — move o clone
-    e.preventDefault();
-    if (!_touchClone) return;
-    var w = _touchClone.offsetWidth;
-    var h = _touchClone.offsetHeight;
-    _touchClone.style.transition = 'none';
-    _touchClone.style.left = (t.clientX - w / 2) + 'px';
-    _touchClone.style.top  = (t.clientY - h / 2) + 'px';
-
-    // Destaca o card alvo
-    grid.querySelectorAll('.album-card').forEach(function(c) { c.classList.remove('drag-over'); });
-    var el = document.elementFromPoint(t.clientX, t.clientY);
-    var over = el && el.closest ? el.closest('.album-card[draggable]') : null;
-    if (over && parseInt(over.dataset.id) !== _touchDragId) over.classList.add('drag-over');
   }
-
-  function onTouchEnd(e) {
-    var wasActive = _longPressActive;
-    _cancelLongPress();
-
-    // Limpeza forçada do clone — sempre, independente do estado
-    if (_touchClone) {
-      var cl = _touchClone;
-      _touchClone = null;
-      cl.style.transition = 'transform 0.15s ease-in, opacity 0.15s ease-in';
-      cl.style.transform  = 'scale(0.85)';
-      cl.style.opacity    = '0';
-      setTimeout(function() { if (cl.parentNode) cl.parentNode.removeChild(cl); }, 180);
-    }
-
-    // Limpeza forçada de todas as classes de drag em TODOS os cards do documento
-    document.querySelectorAll('.album-card').forEach(function(c) {
-      c.classList.remove('dragging', 'drag-over', 'drag-ready');
-    });
-
-    if (!wasActive) {
-      _touchDragId = null;
-      return;
-    }
-
-    if (_touchDragId === null) return;
-    var t = e.changedTouches[0];
-    var el = document.elementFromPoint(t.clientX, t.clientY);
-    var over = el && el.closest ? el.closest('.album-card[draggable]') : null;
-    var targetId = over ? parseInt(over.dataset.id) : null;
-    if (targetId && targetId !== _touchDragId) {
-      var ev = eventos.find(function(ev) { return ev.id === eventoAbertoId; });
-      if (ev) {
-        var ids = ev.musicIds.slice();
-        var fromIdx = ids.indexOf(_touchDragId);
-        var toIdx   = ids.indexOf(targetId);
-        if (fromIdx !== -1 && toIdx !== -1) {
-          ids.splice(fromIdx, 1);
-          ids.splice(toIdx, 0, _touchDragId);
-          ev.musicIds = ids;
-          salvarEventos();
-          _fbBackupEventos();
-          renderEventoDetalhe();
-        }
+  function onMove(e) {
+    if (!S || e.pointerId !== S.pointerId) return;
+    if (!S.ativo) {
+      var dx = e.clientX - S.startX, dy = e.clientY - S.startY;
+      if (S.mouse) {
+        if (Math.hypot(dx, dy) > 6) { ativar(S.startX, S.startY); }
+        else return;
+      } else {
+        // Moveu antes de segurar: é rolagem, não arrastar.
+        if (Math.hypot(dx, dy) > 10) { limparPendente(); encerrarListeners(); S = null; }
+        return;
       }
     }
-    _touchDragId    = null;
-    _touchCard      = null;
-    _longPressActive = false;
+    e.preventDefault();
+    S.ultimoX = e.clientX; S.ultimoY = e.clientY;
+    moverClone(e.clientX, e.clientY);
+    atualizarInsercao(e.clientX, e.clientY);
+  }
+  function onUp(e) {
+    if (!S || e.pointerId !== S.pointerId) return;
+    finalizar(false);
+  }
+  function onCancel(e) {
+    if (!S || e.pointerId !== S.pointerId) return;
+    finalizar(true);
+  }
+  function onKey(e) {
+    if (S && S.ativo && e.key === 'Escape') finalizar(true);
   }
 
-  function onTouchCancel() {
-    _cancelLongPress();
-    if (_touchClone) {
-      var cl = _touchClone; _touchClone = null;
-      if (cl.parentNode) cl.parentNode.removeChild(cl);
-    }
-    document.querySelectorAll('.album-card').forEach(function(c) {
-      c.classList.remove('dragging', 'drag-over', 'drag-ready');
-    });
-    _touchDragId    = null;
-    _touchCard      = null;
-    _longPressActive = false;
-  }
-
-  grid.querySelectorAll('.album-card[draggable]').forEach(function(card) {
-    card.addEventListener('dragstart',   onDragStart);
-    card.addEventListener('dragend',     onDragEnd);
-    card.addEventListener('dragover',    onDragOver);
-    card.addEventListener('drop',        onDrop);
-    card.addEventListener('touchstart',  onTouchStart,  { passive: true });
-    card.addEventListener('touchmove',   onTouchMove,   { passive: false });
-    card.addEventListener('touchend',    onTouchEnd,    { passive: true });
-    card.addEventListener('touchcancel', onTouchCancel, { passive: true });
+  grid.addEventListener('pointerdown', onDown);
+  // Segurando já levantado, o dedo não rola a página por trás.
+  grid.addEventListener('touchmove', function(e) {
+    if (S && S.ativo) e.preventDefault();
+  }, { passive: false });
+  // Nada de fantasma nativo do HTML5 nem menu do sistema ao segurar.
+  grid.addEventListener('dragstart', function(e) { e.preventDefault(); });
+  grid.addEventListener('contextmenu', function(e) {
+    if (e.target.closest && e.target.closest('.album-card[draggable]')) e.preventDefault();
   });
+  grid.addEventListener('click', function(e) {
+    if (Date.now() < suprimirCliqueAte) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
 }
 
 // ── ADICIONAR MÚSICA AO EVENTO ──
