@@ -31,7 +31,7 @@ test('fila de sincronização offline persistente com backoff', () => {
 
 test('edição offline não é sobrescrita pela nuvem no boot', () => {
   assert.match(html, /if \(_syncPendente\(\)\) \{\n        \/\/ Edição offline ainda não subiu/);
-  assert.match(html, /if \(_syncPendente\(\)\) \{ _processarFilaSync\(\); return; \}/);
+  assert.match(html, /if \(_syncPendente\(\)\) \{ _processarFilaSync\(\); return false; \}/);
   // Fila de outra conta não bloqueia a conta atual.
   assert.match(html, /fila\.uid === uidAtual/);
 });
