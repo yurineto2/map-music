@@ -13,8 +13,8 @@ test('show do evento carrega pelo caminho da biblioteca, com cabeçalho', () => 
   assert.match(ativar, /window\._showFonteEventoId = ev\.id;/);
   assert.match(ativar, /loadSong\(startId\);\s*\n\s*atualizarIndicador\(\);/);
   // cabeçalho completo: nome, artista, tom, BPM e capo
-  assert.match(html, /function _atualizarCabecalhoCifra\(nome, artista, bpmSalvo, capoSalvo, tomSalvo\)/);
-  assert.match(html, /tomEl\.textContent = _tomRot \? 'Tom: ' \+ _tomRot/);
+  assert.match(html, /function _atualizarCabecalhoCifra\(nome, artista, bpmSalvo, capoSalvo, tomSalvo, tomOriginalSalvo\)/);
+  assert.ok(html.includes("_tons.push('Tom: ' + _tomRot)"));
   assert.match(html, /_tomAtualEfetivo\(\)/);
   assert.match(html, /id="cifra-tom"/);
 });

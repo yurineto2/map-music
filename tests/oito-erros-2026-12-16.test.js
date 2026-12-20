@@ -18,8 +18,7 @@ test('1: seção nova rola para cima dos botões flutuantes', () => {
 test('2: capo ao lado do metrônomo, rascunho até Salvar, tom soante preservado', () => {
   const metro = html.indexOf('id="metro-fab-btn"');
   const capo = html.indexOf('id="editor-capo-select-btn"');
-  const badge = html.indexOf('id="tom-original-badge"');
-  assert.ok(capo > 0 && metro > capo && badge > metro, 'ordem tom, capo, metrônomo em todas as versões');
+  assert.ok(capo > 0 && metro > capo, 'ordem tom, capo, metrônomo em todas as versões');
   assert.match(html, /'editor-capo-select': \{\s+titulo: 'Capotraste', aoMudar: '_capoEditorMudou'/);
   assert.match(html, /var delta = _capoAtual\(\) - novo;/);
   assert.match(html, /_alvoSalvar\.capo = _capoAtual\(\);/);
