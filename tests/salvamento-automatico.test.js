@@ -48,7 +48,7 @@ test('swipe/setas no título não grava nem perde rascunho: pede salvar antes', 
 test('BPM aplicado/ajustado é rascunho no cabeçalho e na sala, sem gravar', () => {
   const aplicar = fn('_bpmMicAplicar');
   assert.doesNotMatch(aplicar, /updateStorage|songs\[currentSongIndex\]\.bpm =/);
-  assert.match(aplicar, /_bpmRascunho = bpmVal;[\s\S]*?_markDirty\(\)/);
+  assert.match(aplicar, /_metroAplicarBpm\(bpmVal\)/); // clamp+display+rascunho, igual aos +/-
   assert.match(fn('adj'), /_metroAplicarBpm\(_metroBpmSeguro\(bpm\) \+ v\)/);
   assert.match(fn('_metroAplicarBpm'), /_bpmRascunho = bpm;[\s\S]*?_markDirty\(\)/);
   assert.match(html, /_bpmRascunho != null \? _bpmRascunho : \(_curCfgInd \? _curCfgInd\.bpm/);
