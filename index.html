@@ -16478,7 +16478,7 @@ function scheduler() {
       if (metroBeatIndex >= metroBeatsPerBar) {
         metroBeatIndex = 0;
         if (metroAccelActive && bpm < metroAccelTarget) {
-          _metroAplicarBpm(Math.min(bpm + metroAccelStep, metroAccelTarget));
+          _metroAplicarBpm(Math.min(bpm + metroAccelStep, metroAccelTarget), { rascunho: false });
           secondsPerSub = _metroSegundosPorTempo() / metroSubdivision;
           if (bpm >= metroAccelTarget) { metroAccelActive = false; _metroAccelUpdateUI(); showToast('BPM alvo: ' + metroAccelTarget, 'success'); }
         }
@@ -18774,8 +18774,9 @@ function _metroCompassoValido(v) {
 function _metroCompassoEfetivo() {
   if (_metroCompassoRascunho) return _metroCompassoRascunho;
   var s = _configBaseAtual();
-  return _metroCompassoValido(s && s.metroCompasso) ||
-    (metroBeatsPerBar + '/' + metroBeatUnit);
+  // Sem compasso salvo é o padrão 4/4 — nunca o global que vazou da
+  // música anterior (salvar gravaria o compasso errado nesta música).
+  return _metroCompassoValido(s && s.metroCompasso) || '4/4';
 }
 function _metroSubValida(v) {
   var n = Math.round(Number(v) || 0);
@@ -18784,7 +18785,7 @@ function _metroSubValida(v) {
 function _metroSubEfetiva() {
   if (_metroSubRascunho != null) return _metroSubValida(_metroSubRascunho) || 1;
   var s = _configBaseAtual();
-  return _metroSubValida(s && s.metroSubdivisao) || metroSubdivision || 1;
+  return _metroSubValida(s && s.metroSubdivisao) || 1;
 }
 function _padVolumeValido(v) {
   if (v == null || v === '') return null;
@@ -18835,21 +18836,26 @@ function _limparRascunhosMusica() {
 // (BPM, −3/+2, capo, compasso e pad volume/oitava). Não marca rascunho.
 function _aplicarConfigMusicaSalva(s) {
   _limparRascunhosMusica();
-  bpm = _metroBpmSeguro(s && s.bpm ? s.bpm : 120);
-  var display = document.getElementById('bpm-display');
-  if (display) display.innerText = bpm;
+  // Metrônomo nasce no BPM salvo da música (display, pêndulo e clique),
+  // sem marcar rascunho: abrir não é editar.
+  if (typeof _metroAplicarBpm === 'function') {
+    _metroAplicarBpm(s && s.bpm ? s.bpm : 120, { rascunho: false, broadcast: false });
+  } else {
+    bpm = _metroBpmSeguro(s && s.bpm ? s.bpm : 120);
+    var display = document.getElementById('bpm-display');
+    if (display) display.innerText = bpm;
+  }
   var transVal = document.getElementById('trans-val');
   if (transVal) transVal.innerText = _transposicaoSalva(s);
   _tomOriginalSincronizarBadge();
   _capoSincronizarSeletor();
-  var compasso = _metroCompassoValido(s && s.metroCompasso);
-  if (compasso) {
-    var partesCompasso = compasso.split('/');
-    metroBeatsPerBar = Number(partesCompasso[0]);
-    metroBeatUnit = Number(partesCompasso[1]);
-  }
-  var sub = _metroSubValida(s && s.metroSubdivisao);
-  if (sub) metroSubdivision = sub;
+  // Compasso/subdivisão também são da música: sem salvo volta ao
+  // padrão 4/4 e 1, sem vazar o da música anterior.
+  var compasso = _metroCompassoValido(s && s.metroCompasso) || '4/4';
+  var partesCompasso = compasso.split('/');
+  metroBeatsPerBar = Number(partesCompasso[0]);
+  metroBeatUnit = Number(partesCompasso[1]);
+  metroSubdivision = _metroSubValida(s && s.metroSubdivisao) || 1;
   if (typeof _metroSyncUI === 'function') _metroSyncUI();
   if (typeof _padPrefsAplicar === 'function') {
     _padPrefsAplicar(_padVolumeEfetivo(), _padOitavaEfetiva());
@@ -19033,8 +19039,15 @@ function saveSong() {
       _alvoSalvar = {};
       _evSalvar.ajustes[String(_sSalvar.id)] = _alvoSalvar;
     }
-    _alvoSalvar.bpm = _metroBpmSeguro(_bpmRascunho != null ? _bpmRascunho : bpm);
-    bpm = _alvoSalvar.bpm;
+    // BPM escolhido é o rascunho do metrônomo; sem escolha nova vale o
+    // salvo — nunca o global, que pode ter acelerado tocando ou vazado
+    // de outra música/show e gravaria um BPM que ninguém escolheu.
+    var _bpmBaseSalvar = _configBaseAtual();
+    _alvoSalvar.bpm = _metroBpmSeguro(_bpmRascunho != null ? _bpmRascunho
+      : (_bpmBaseSalvar && _bpmBaseSalvar.bpm ? _bpmBaseSalvar.bpm : 120));
+    if (typeof _metroAplicarBpm === 'function') {
+      _metroAplicarBpm(_alvoSalvar.bpm, { rascunho: false, broadcast: false });
+    } else bpm = _alvoSalvar.bpm;
     _alvoSalvar.parts = parts;
     _alvoSalvar.transposicao = _transposicaoEfetiva();
     delete _alvoSalvar.transVal; // campo antigo da cópia da sala vira transposicao
@@ -19164,6 +19177,11 @@ function saveSong() {
       updateStorage();
       _fbBackupMusicas();
       _limparRascunhosMusica();
+      // O BPM digitado/escolhido no modal é o da música: o metrônomo
+      // acompanha na hora, sem esperar reabrir.
+      if (typeof _metroAplicarBpm === 'function') {
+        _metroAplicarBpm(bpmSalvo, { rascunho: false, broadcast: false });
+      } else bpm = bpmSalvo;
       _capoSincronizarSeletor();
       _tomOriginalSincronizarBadge();
       _markClean();
@@ -21570,9 +21588,14 @@ function abrirEditarMusica(id, e, modo) {
   _editarEventoId = (modo === 'evento' && typeof eventoAbertoId !== 'undefined' && eventoAbertoId != null)
     ? eventoAbertoId : null;
   var _cfgEdit = _musicaComAjusteEvento(s, _eventoPorId(_editarEventoId));
+  var _mesmaTelaEdit = currentSongIndex >= 0 && songs[currentSongIndex] &&
+    songs[currentSongIndex].id === s.id &&
+    ((_contextoEventoId == null && !_editarEventoId) ||
+     (_editarEventoId && Number(_contextoEventoId) === Number(_editarEventoId)));
   document.getElementById('editar-musica-nome').value = s.name;
   document.getElementById('editar-musica-nome').disabled = !!_editarEventoId;
-  document.getElementById('editar-musica-bpm').value = _cfgEdit.bpm;
+  document.getElementById('editar-musica-bpm').value =
+    (_mesmaTelaEdit && _bpmRascunho != null) ? _bpmRascunho : _cfgEdit.bpm;
   document.getElementById('editar-musica-artista').value = s.artista || '';
   document.getElementById('editar-musica-artista').disabled = !!_editarEventoId;
   _tomEditSel = _tomAtualDeConfig(_cfgEdit);
@@ -21598,9 +21621,11 @@ function abrirEditarMusica(id, e, modo) {
   document.getElementById('editar-musica-pad-oitava').value =
     _padOitavaValida(_cfgEdit.padOitava) || _padOitavaValida(_padPrefGlobal('map_pads_oitava_v1')) || 3;
   document.getElementById('editar-musica-compasso').value =
-    _metroCompassoValido(_cfgEdit.metroCompasso) || '4/4';
+    (_mesmaTelaEdit && _metroCompassoRascunho) ? _metroCompassoRascunho
+      : (_metroCompassoValido(_cfgEdit.metroCompasso) || '4/4');
   document.getElementById('editar-musica-subdivisao').value =
-    _metroSubValida(_cfgEdit.metroSubdivisao) || 1;
+    (_mesmaTelaEdit && _metroSubRascunho != null) ? _metroSubRascunho
+      : (_metroSubValida(_cfgEdit.metroSubdivisao) || 1);
   var _padHintEdit = document.getElementById('editar-musica-pad-hint');
   if (_padHintEdit) _padHintEdit.textContent = _padSugEdit
     ? 'Sugerido pelo tom detectado: ' + _padSugEdit + '. Toque em Sem pad se não quiser pad nesta música.'
@@ -21662,10 +21687,16 @@ function salvarEditarMusica() {
       var _mesmoContextoEdit = (_contextoEventoId == null && !_evEdit) ||
         (_evEdit && Number(_contextoEventoId) === Number(_evEdit.id));
       if (_mesmoContextoEdit && currentSongIndex >= 0 && songs[currentSongIndex] &&
-          songs[currentSongIndex].id === s.id &&
-          (typeof _bpmRascunho === 'undefined' || _bpmRascunho == null)) {
-        bpm = bpmVal;
-        document.getElementById('bpm-display').innerText = bpmVal;
+          songs[currentSongIndex].id === s.id) {
+        // Formulário salvo é a escolha final: metrônomo acompanha e o
+        // rascunho anterior não volta por cima ao apertar Salvar depois.
+        _bpmRascunho = null;
+        if (typeof _metroAplicarBpm === 'function') {
+          _metroAplicarBpm(bpmVal, { rascunho: false, broadcast: false });
+        } else {
+          bpm = bpmVal;
+          document.getElementById('bpm-display').innerText = bpmVal;
+        }
         var dcBpm = document.getElementById('dc-bpm');
         if (dcBpm) dcBpm.textContent = bpmVal;
       }
@@ -21691,18 +21722,15 @@ function salvarEditarMusica() {
       if (_padVolumeRascunho == null && _padOitavaRascunho == null) {
         _padPrefsAplicar(_padVolumeEfetivo(), _padOitavaEfetiva());
       }
-      if (_metroCompassoRascunho == null && _metroSubRascunho == null) {
-        var _cfgDepoisEdit = _musicaComAjusteEvento(s, _evEdit);
-        var _compAtual = _metroCompassoValido(_cfgDepoisEdit.metroCompasso);
-        if (_compAtual) {
-          metroBeatsPerBar = Number(_compAtual.split('/')[0]);
-          metroBeatUnit = Number(_compAtual.split('/')[1]);
-        }
-        if (_metroSubValida(_cfgDepoisEdit.metroSubdivisao)) {
-          metroSubdivision = _metroSubValida(_cfgDepoisEdit.metroSubdivisao);
-        }
-        _metroSyncUI();
-      }
+      // Compasso/subdivisão do formulário salvo mandam na tela também.
+      _metroCompassoRascunho = null;
+      _metroSubRascunho = null;
+      var _cfgDepoisEdit = _musicaComAjusteEvento(s, _evEdit);
+      var _compAtual = _metroCompassoValido(_cfgDepoisEdit.metroCompasso) || '4/4';
+      metroBeatsPerBar = Number(_compAtual.split('/')[0]);
+      metroBeatUnit = Number(_compAtual.split('/')[1]);
+      metroSubdivision = _metroSubValida(_cfgDepoisEdit.metroSubdivisao) || 1;
+      _metroSyncUI();
     }
     atualizarIndicador(); // cabeçalho reflete nome/artista/tom editados
     _padPlaySincronizar(); // se é a música atual e o pad toca, cruza p/ nova nota
@@ -29520,17 +29548,9 @@ function _bpmMicAplicar(bpmVal, titulo) {
   bpmVal = parseInt(bpmVal);
   if (!bpmVal || bpmVal < 20 || bpmVal > 300) return;
 
-  // 1. Atualizar variável global e display do metrônomo
-  bpm = bpmVal;
-  const disp = document.getElementById('bpm-display');
-  if (disp) disp.innerText = bpmVal;
-
-  // 2. Rascunho: cabeçalho/sala mostram o BPM aplicado, mas biblioteca,
-  // aparelho e nuvem só gravam no Salvar Alteração/Música.
-  _bpmRascunho = bpmVal;
-  if (typeof _markDirty === 'function') _markDirty();
-  if (typeof atualizarIndicador === 'function') atualizarIndicador();
-  if (typeof broadcastEstado === 'function') broadcastEstado();
+  // Mesmo caminho dos botões +/-: clamp 40–300, display/pêndulo e
+  // rascunho — biblioteca/aparelho/nuvem só gravam no Salvar.
+  _metroAplicarBpm(bpmVal);
 
   // 3. Reiniciar metrônomo se estiver tocando
   if (typeof isPlaying !== 'undefined' && isPlaying && typeof togglePlay === 'function') {

@@ -226,8 +226,10 @@ test('salvar/cancelar dados continua na biblioteca/evento e preserva rascunho', 
   assert.strictEqual(ctx.songs[0].artista, '');
   assert.strictEqual(ctx.songs[0].bpm, 80, 'BPM dos dados salvo');
   assert.deepStrictEqual([...ctx.songs[0].tags], ['Celebração']);
-  assert.strictEqual(ctx.bpm, 90, 'rascunho das seções não foi atropelado');
-  assert.strictEqual(ctx._bpmRascunho, 90);
+  // BPM do formulário salvo é a escolha final (2026-12-20): o
+  // metrônomo acompanha e o rascunho anterior não volta por cima.
+  assert.strictEqual(ctx.bpm, 80, 'metrônomo acompanha o BPM salvo');
+  assert.strictEqual(ctx._bpmRascunho, null);
   assert.ok(!els['modal-editar-musica'].classList.contains('show'));
   assert.ok(chamadas.includes('render-evento'), 'continuou no evento');
   assert.ok(!chamadas.includes('render-biblioteca'));
