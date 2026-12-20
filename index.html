@@ -15648,9 +15648,9 @@ function _atualizarCabecalhoCifra(nome, artista, bpmSalvo, capoSalvo, tomSalvo) 
     b.style.display = _extras.length ? '' : 'none';
   }
   if (tomEl) {
-    var _tomPt = (typeof _tomNomePt === 'function') ? _tomNomePt(tomSalvo) : '';
-    tomEl.textContent = _tomPt ? 'Tom: ' + _tomPt : '';
-    tomEl.style.display = _tomPt ? '' : 'none';
+    var _tomRot = (typeof _tomNomenclatura === 'function') ? _tomNomenclatura(tomSalvo) : '';
+    tomEl.textContent = _tomRot ? 'Tom: ' + _tomRot : '';
+    tomEl.style.display = _tomRot ? '' : 'none';
   }
   if (sub) sub.style.display = (artista || bpmNum || capoNum) ? 'flex' : 'none';
   // Setas do título (modo editar): desligadas nas pontas, sem música
@@ -18672,7 +18672,14 @@ function _transposicaoEfetiva() {
 }
 function _tomOriginalValido(v) {
   var t = String(v || '').trim().slice(0, 12);
-  return /^[A-G][#b]?m?$/.test(t) ? t : '';
+  if (/^[A-G][#b]?m?$/.test(t)) return t;
+  // Compatível com tom salvo por extenso em versão antiga: vira nomenclatura.
+  var menor = /\s*menor$/i.test(t);
+  var nome = t.replace(/\s*menor$/i, '').replace('♭', 'b');
+  var mapa = { 'Dó':'C', 'Dó#':'C#', 'Ré':'D', 'Ré#':'D#', 'Mi':'E', 'Fá':'F',
+    'Fá#':'F#', 'Sol':'G', 'Sol#':'G#', 'Lá':'A', 'Lá#':'A#', 'Si':'B',
+    'Réb':'Db', 'Mib':'Eb', 'Solb':'Gb', 'Láb':'Ab', 'Sib':'Bb' };
+  return mapa[nome] ? mapa[nome] + (menor ? 'm' : '') : '';
 }
 function _tomOriginalSalvo(s) {
   if (!s) return '';
@@ -18683,9 +18690,6 @@ function _tomOriginalEfetivo() {
   return _tomOriginalSalvo(_configBaseAtual());
 }
 var _TOM_NOTAS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
-var _TOM_NOMES_PT = { C:'Dó', 'C#':'Dó#', D:'Ré', 'D#':'Ré#', E:'Mi', F:'Fá',
-  'F#':'Fá#', G:'Sol', 'G#':'Sol#', A:'Lá', 'A#':'Lá#', B:'Si',
-  Db:'Ré♭', Eb:'Mi♭', Gb:'Sol♭', Ab:'Lá♭', Bb:'Si♭' };
 function _tomDeslocar(rotulo, semitons) {
   var t = _tomOriginalValido(rotulo);
   if (!t) return '';
@@ -18699,12 +18703,9 @@ function _tomDeslocar(rotulo, semitons) {
   if (idx < 0) return '';
   return _TOM_NOTAS[((idx + semitons) % 12 + 12) % 12] + (menor ? 'm' : '');
 }
-function _tomNomePt(rotulo) {
-  var t = _tomOriginalValido(rotulo);
-  if (!t) return '';
-  var menor = /m$/.test(t);
-  var nota = menor ? t.slice(0, -1) : t;
-  return (_TOM_NOMES_PT[nota] || nota) + (menor ? ' menor' : '');
+// Tom sempre na nomenclatura (D, C#, Eb, Dm), nunca por extenso.
+function _tomNomenclatura(rotulo) {
+  return _tomOriginalValido(rotulo);
 }
 // Tom que soa agora numa configuração salva (biblioteca ou ajuste do
 // evento): tom original deslocado pela transposição salva.
@@ -18729,7 +18730,7 @@ function _tomSeletorRender(wrapId, contexto) {
     return '<button type="button" class="pad-tom-chip' + (sel === nota ? ' sel' : '') + '"' +
       ' aria-pressed="' + (sel === nota ? 'true' : 'false') + '"' +
       ' onclick="_tomEscolher(\'' + contexto + '\',\'' + nota + '\')">' +
-      (nota ? _tomNomePt(nota) : 'Sem tom') + '</button>';
+      (nota ? _tomNomenclatura(nota) : 'Sem tom') + '</button>';
   }).join('');
 }
 function _tomEscolher(contexto, nota) {

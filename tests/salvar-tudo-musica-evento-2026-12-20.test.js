@@ -181,7 +181,7 @@ test('caminhos usam contexto: loadSong/navegar/show e biblioteca original', () =
   assert.match(fn('loadSongBiblioteca'), /limparShowEvento\(\)/);
 });
 
-test('tom: escolher Ré/Fá, exibir Tom: Ré no cantinho, evento mostra o dele', () => {
+test('tom: escolher D/F, exibir Tom: D no cantinho, evento mostra o dele', () => {
   const els = {};
   ['cifra-cabecalho', 'cifra-titulo', 'cifra-artista', 'cifra-bpm',
    'cifra-tom', 'cifra-subtitulo', 'cifra-nav-anterior', 'cifra-nav-proxima']
@@ -201,27 +201,27 @@ test('tom: escolher Ré/Fá, exibir Tom: Ré no cantinho, evento mostra o dele',
   };
   vm.createContext(ctx);
   vm.runInContext(
-    "var _METRO_COMPASSOS = ['4/4']; var _TOM_NOTAS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']; var _TOM_NOMES_PT = { C:'Dó', 'C#':'Dó#', D:'Ré', 'D#':'Ré#', E:'Mi', F:'Fá', 'F#':'Fá#', G:'Sol', 'G#':'Sol#', A:'Lá', 'A#':'Lá#', B:'Si' };\n" +
+    "var _METRO_COMPASSOS = ['4/4']; var _TOM_NOTAS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B']; " +
     ['_transposicaoValida', '_transposicaoSalva', '_tomOriginalValido',
-     '_tomOriginalSalvo', '_tomDeslocar', '_tomNomePt', '_tomAtualDeConfig',
+     '_tomOriginalSalvo', '_tomDeslocar', '_tomNomenclatura', '_tomAtualDeConfig',
      '_tomDetectadoRotulo', '_atualizarCabecalhoCifra'].map(fn).join('\n'), ctx);
-  // Biblioteca em Ré; evento transposto +2 soa Mi, sem tocar a original.
+  // Biblioteca em D; evento transposto +2 soa E, sem tocar a original.
   const biblioteca = { tomOriginal: 'D', transposicao: 0, parts: [] };
   const evento = { tomOriginal: 'D', transposicao: 2, parts: [] };
-  assert.strictEqual(ctx._tomNomePt(ctx._tomAtualDeConfig(biblioteca)), 'Ré');
-  assert.strictEqual(ctx._tomNomePt(ctx._tomAtualDeConfig(evento)), 'Mi');
-  assert.strictEqual(ctx._tomNomePt('F'), 'Fá');
-  assert.strictEqual(ctx._tomNomePt('Dm'), 'Ré menor');
+  assert.strictEqual(ctx._tomNomenclatura(ctx._tomAtualDeConfig(biblioteca)), 'D');
+  assert.strictEqual(ctx._tomNomenclatura(ctx._tomAtualDeConfig(evento)), 'E');
+  assert.strictEqual(ctx._tomNomenclatura('F'), 'F');
+  assert.strictEqual(ctx._tomNomenclatura('Dm'), 'Dm');
   // Escolher Fá com -3 salvo guarda original Lá (Fá = Lá -3) e recarrega Fá.
   const originalGuardado = ctx._tomDeslocar('F', 3);
   assert.strictEqual(ctx._tomAtualDeConfig(
     { tomOriginal: originalGuardado, transposicao: -3, parts: [] }), 'F');
-  // Cabeçalho: título, cantor embaixo, BPM ao lado, Tom: Ré no cantinho.
+  // Cabeçalho: título, cantor embaixo, BPM ao lado, Tom: D no cantinho.
   ctx._atualizarCabecalhoCifra('Louvor', 'Cantor', 90, 0, 'D');
   assert.strictEqual(els['cifra-titulo'].textContent, 'Louvor');
   assert.strictEqual(els['cifra-artista'].textContent, 'Cantor');
   assert.ok(els['cifra-bpm'].textContent.includes('90 BPM'));
-  assert.strictEqual(els['cifra-tom'].textContent, 'Tom: Ré');
+  assert.strictEqual(els['cifra-tom'].textContent, 'Tom: D');
   // Seletores ao salvar/editar e visitante recebe o tom atual.
   assert.ok(html.includes('id="_save-tom"') && html.includes('id="editar-musica-tom"'));
   assert.ok(html.includes('currentSongTomAtual: _tomAtualEfetivo()'));
