@@ -31,6 +31,6 @@ test('itens do menu do álbum são botões de verdade (toque, mouse e teclado)',
 });
 
 test('arrastar música no evento não rouba o toque nos botões do card', () => {
-  assert.match(html, /function onDragStart\(e\) \{\s+if \(e\.target\.closest && e\.target\.closest\('button'\)\) \{ e\.preventDefault\(\); return; \}/);
-  assert.match(html, /function onTouchStart\(e\) \{[\s\S]*?if \(e\.target\.closest && e\.target\.closest\('button'\)\) return;/);
+  // Gesto unificado (Pointer Events): botão do card nunca vira arrastar.
+  assert.match(html, /function onDown\(e\) \{[\s\S]*?if \(e\.target\.closest && e\.target\.closest\('button'\)\) return;/);
 });
