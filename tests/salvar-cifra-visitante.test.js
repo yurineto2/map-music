@@ -28,7 +28,7 @@ test('painéis rolam sem cortar o fim e atualizam o botão ao abrir', () => {
 test('só visitante vê/salva; cópia completa sem duplicar', () => {
   assert.match(html, /el\.style\.display = isViewer \? '' : 'none'/);
   assert.match(html, /function salvarCifraDaSala\(\) \{\s+if \(!isViewer\) return;/);
-  for (const campo of ['artista: estado.currentSongArtista', 'bpm: estado.bpm', 'transVal: estado.transVal', 'tags: (estado.currentSongTags', 'parts: parts']) {
+  for (const campo of ['artista: estado.currentSongArtista', 'bpm: estado.currentSongBpm', 'transposicao: _transposicaoValida(', 'tomOriginal: _tomOriginalValido(estado.currentSongTomOriginal)', 'padVolume: _padVolumeEfetivo()', 'tags: (estado.currentSongTags', 'parts: parts']) {
     assert.ok(html.includes(campo), campo);
   }
   assert.ok(html.includes('já está na sua biblioteca'));

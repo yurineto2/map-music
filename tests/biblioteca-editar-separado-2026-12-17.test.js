@@ -170,7 +170,9 @@ test('salvar/cancelar dados continua na biblioteca/evento e preserva rascunho', 
   const els = {};
   ['editar-musica-nome', 'editar-musica-bpm', 'editar-musica-artista',
    'modal-editar-musica', 'bpm-display', 'dc-bpm', 'biblioteca-search',
-   'editar-musica-pad-hint']
+   'editar-musica-pad-hint', 'editar-musica-tom', 'editar-musica-contexto-hint',
+   'editar-musica-pad-volume', 'editar-musica-pad-oitava',
+   'editar-musica-compasso', 'editar-musica-subdivisao']
     .forEach(id => { els[id] = elemento(id); });
   els['biblioteca-search'].value = '';
   const chamadas = [];
@@ -187,7 +189,18 @@ test('salvar/cancelar dados continua na biblioteca/evento e preserva rascunho', 
     _padTomSugerido: () => 'G',
     _padTomSeletorRender: () => {}, _padTipoSeletorRender: () => {},
     _padPlaySincronizar: () => {}, padTipoAtual: 'worship',
-    _padTomEditSel: '', _padTipoEditSel: '',
+    _padTomEditSel: '', _padTipoEditSel: '', _tomEditSel: '', _editarEventoId: null,
+    _contextoEventoId: null, _padVolumeRascunho: null, _padOitavaRascunho: null,
+    _metroCompassoRascunho: null, _metroSubRascunho: null,
+    _eventoPorId: () => null, _musicaComAjusteEvento: x => x,
+    _tomAtualDeConfig: () => 'G', _tomSeletorRender: () => {},
+    _tomDeslocar: x => x, _transposicaoSalva: () => 0,
+    _padVolumeValido: v => (v === '' || v == null ? null : Number(v)),
+    _padOitavaValida: v => Number(v) || null, _padPrefGlobal: () => null,
+    _metroCompassoValido: v => v || '', _metroSubValida: v => Number(v) || 0,
+    _padPrefsAplicar: () => {}, _padVolumeEfetivo: () => 70,
+    _padOitavaEfetiva: () => 3, _metroSyncUI: () => {},
+    metroBeatsPerBar: 4, metroBeatUnit: 4, metroSubdivision: 1,
     updateStorage: () => chamadas.push('storage'),
     atualizarIndicador: () => chamadas.push('cabecalho'),
     _fbBackupMusicas: () => chamadas.push('backup'),

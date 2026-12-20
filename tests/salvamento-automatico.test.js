@@ -34,7 +34,7 @@ test('digitar, título da seção, +PARTE, inserir e transpor marcam dirty sem g
   assert.match(html, /id="btn-adicionar-parte" onclick="adicionarParte\(\)" aria-label="Adicionar parte"/);
   assert.match(fn('adicionarParte'), /addPart\(\);\s+_markDirty\(\);\s+broadcastEstado\(\);/);
   assert.match(fn('inserirAcorde'), /_markDirty\(\)/);
-  assert.match(fn('transposeAll'), /_markDirty\(\);[^\n]*\n\s+broadcastEstado\(\);/);
+  assert.match(fn('transposeAll'), /_markDirty\(\);[^\n]*\n\s+atualizarIndicador\(\);[^\n]*\n\s+broadcastEstado\(\);/);
   for (const n of ['onChordInput', 'adicionarParte', 'transposeAll'])
     assert.doesNotMatch(fn(n), /updateStorage\(\)/);
 });
@@ -51,13 +51,13 @@ test('BPM aplicado/ajustado é rascunho no cabeçalho e na sala, sem gravar', ()
   assert.match(aplicar, /_bpmRascunho = bpmVal;[\s\S]*?_markDirty\(\)/);
   assert.match(fn('adj'), /_metroAplicarBpm\(_metroBpmSeguro\(bpm\) \+ v\)/);
   assert.match(fn('_metroAplicarBpm'), /_bpmRascunho = bpm;[\s\S]*?_markDirty\(\)/);
-  assert.match(html, /_bpmRascunho != null \? _bpmRascunho : \(currentSong \? currentSong\.bpm/);
+  assert.match(html, /_bpmRascunho != null \? _bpmRascunho : \(_curCfgInd \? _curCfgInd\.bpm/);
   assert.match(html, /if \(_bpmRascunho != null\) return _bpmRascunho;/);
 });
 
 test('só Salvar persiste; reabrir volta ao salvo e limpa o rascunho', () => {
-  assert.match(fn('saveSong'), /songs\[currentSongIndex\]\.bpm\s+= bpm;[\s\S]*?songs\[currentSongIndex\]\.parts = parts;[\s\S]*?updateStorage\(\);[\s\S]*?_bpmRascunho = null;[\s\S]*?_markClean\(\)/);
-  assert.match(fn('loadSong'), /_bpmRascunho = null; \/\/ reabrir volta ao BPM salvo/);
+  assert.match(fn('saveSong'), /_alvoSalvar\.bpm = _metroBpmSeguro[\s\S]*?_alvoSalvar\.parts = parts;[\s\S]*?salvarEventos\(\); else updateStorage\(\);[\s\S]*?_limparRascunhosMusica\(\);[\s\S]*?_markClean\(\)/);
+  assert.match(fn('loadSong'), /_aplicarConfigMusicaSalva\(s\)/);
   assert.match(fn('loadSong'), /\(s\.parts \|\| \[\]\)\.forEach/);
 });
 

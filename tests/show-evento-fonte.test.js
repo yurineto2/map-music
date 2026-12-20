@@ -14,12 +14,13 @@ test('show do evento carrega pelo caminho da biblioteca, com cabeçalho', () => 
   assert.match(ativar, /loadSong\(startId\);\s*\n\s*atualizarIndicador\(\);/);
   // cabeçalho completo: nome, artista, tom, BPM e capo
   assert.match(html, /function _atualizarCabecalhoCifra\(nome, artista, bpmSalvo, capoSalvo, tomSalvo\)/);
-  assert.match(html, /_extras\.push\('Tom ' \+ _tom\)/);
-  assert.match(html, /currentSong\.tom \|\| currentSong\.tonalidade/);
+  assert.match(html, /tomEl\.textContent = _tomPt \? 'Tom: ' \+ _tomPt/);
+  assert.match(html, /_tomAtualEfetivo\(\)/);
+  assert.match(html, /id="cifra-tom"/);
 });
 
 test('show do evento só anda nas músicas do evento', () => {
-  assert.match(html, /if \(showSetlist && showSetlist\.length > 0\) \{\s*\n\s*return showSetlist\.map\(id => songs\.find\(s => s\.id === id\)\)\.filter\(Boolean\);/);
+  assert.match(html, /_musicaComAjusteEvento\(_sShow, _evShow\)/);
   const nav = html.slice(html.indexOf('function navegarSetlist('),
     html.indexOf('function navegarMusicaTitulo('));
   assert.match(nav, /if \(posAtual === -1\) \{[\s\S]{0,300}flashSwipe\(dir < 0 \? 'INICIO' : 'FIM'\); return;/);

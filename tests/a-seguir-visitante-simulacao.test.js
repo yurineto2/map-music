@@ -67,6 +67,10 @@ function montarVisitante() {
     _emModoShow: () => true,
     // Pad por música (2026-12-18): tom/timbre do anfitrião no estado.
     _padTomValido: v => v || '', _padTipoValido: v => v || '',
+    _metroCompassoValido: v => v || '', _metroSubValida: v => Number(v) || 0,
+    _metroSyncUI: () => {}, _tomDeslocar: v => v || '',
+    _transposicaoValida: v => Math.round(Number(v) || 0),
+    _tomNomePt: v => v || '', metroBeatsPerBar: 4, metroBeatUnit: 4, metroSubdivision: 1,
     _padPlaySincronizar: () => {},
     _alertaProximaTimer: null,
     _alertaProximaChave: ''

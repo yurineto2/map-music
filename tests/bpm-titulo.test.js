@@ -81,12 +81,12 @@ test('sem música o cabeçalho some e limpa o BPM anterior', () => {
 test('estrutura e caminhos que alimentam o BPM do título', () => {
   assert.match(html, /id="cifra-cabecalho"[\s\S]*?id="cifra-titulo"[\s\S]*?id="cifra-artista"[\s\S]*?id="cifra-bpm"/);
   // Biblioteca/evento/show do anfitrião: BPM salvo, ou rascunho ainda não salvo
-  assert.match(html, /_atualizarCabecalhoCifra\(currentSong \? currentSong\.name : '', currentSong \? currentSong\.artista : '', _bpmRascunho != null \? _bpmRascunho : \(currentSong \? currentSong\.bpm : null\), _capoRascunho != null \? _capoRascunho : \(currentSong \? currentSong\.capo : 0\)/);
+  assert.match(html, /_atualizarCabecalhoCifra\(currentSong \? currentSong\.name : '', currentSong \? currentSong\.artista : '', _bpmRascunho != null \? _bpmRascunho : \(_curCfgInd \? _curCfgInd\.bpm : null\), _capoRascunho != null \? _capoRascunho : \(_curCfgInd \? _curCfgInd\.capo : 0\)/);
   // Sem importador: metadado importado não ressuscita cabeçalho
   assert.doesNotMatch(html, /cifraMetadados|_cifraImportadaMetadados/);
   // Sala: anfitrião envia o BPM salvo (nunca o padrão 120 do metrônomo)
   assert.match(html, /currentSongBpm: \(function\(\) \{/);
   assert.match(html, /if \(_cur\) return _cur\.bpm \|\| null;/);
   // Visitante exibe o que veio no estado
-  assert.match(html, /_atualizarCabecalhoCifra\(estado\.currentSongName, estado\.currentSongArtista \|\| '', estado\.currentSongBpm \|\| null, estado\.currentSongCapo \|\| 0\)/);
+  assert.match(html, /_atualizarCabecalhoCifra\(estado\.currentSongName, estado\.currentSongArtista \|\| '', estado\.currentSongBpm \|\| null, estado\.currentSongCapo \|\| 0, estado.currentSongTomAtual/);
 });

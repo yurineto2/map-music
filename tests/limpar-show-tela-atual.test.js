@@ -28,7 +28,7 @@ test('biblioteca só quando acionada/escolhida', () => {
 
 test('swipe no painel escuro do título funciona na aba inicial e no evento', () => {
   // touch-action em toda a cadeia do painel (não herda)
-  assert.match(html, /#cifra-cabecalho-texto, #cifra-titulo, #cifra-subtitulo,\n#cifra-artista, #cifra-bpm \{ touch-action: pan-y; \}/);
+  assert.match(html, /#cifra-cabecalho-texto, #cifra-titulo, #cifra-subtitulo,\n#cifra-artista, #cifra-bpm, #cifra-tom \{ touch-action: pan-y; \}/);
   // dispara no movimento com captura e preventDefault horizontal
   assert.match(html, /cab\.setPointerCapture\(e\.pointerId\)/);
   assert.match(html, /cab\.addEventListener\('pointermove', function\(e\) \{ tentar\(e\); \}, \{ passive: false \}\);/);

@@ -24,7 +24,7 @@ test('sem selo do evento na tela principal/show', () => {
 test('regra da fonte e título na biblioteca continuam', () => {
   // show do evento só anda nas músicas do evento
   assert.match(html, /window\._showFonteEventoId = ev\.id; \/\/ fonte amarrada: show só do evento/);
-  assert.match(html, /if \(showSetlist && showSetlist\.length > 0\) \{\s*\n\s*return showSetlist\.map\(id => songs\.find\(s => s\.id === id\)\)\.filter\(Boolean\);/);
+  assert.match(html, /_musicaComAjusteEvento\(_sShow, _evShow\)/);
   // Biblioteca/Eventos mantém o título do evento
   assert.match(html, /<div class="evento-nome">\$\{ev\.nome\}<\/div>/);
   assert.match(html, /document\.getElementById\('evento-detalhe-title'\)\.textContent = ev\.nome;/);
