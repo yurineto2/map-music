@@ -22,8 +22,8 @@ test('2: capo ao lado do metrônomo, rascunho até Salvar, tom soante preservado
   assert.ok(capo > 0 && metro > capo && badge > metro, 'ordem tom, capo, metrônomo em todas as versões');
   assert.match(html, /'editor-capo-select': \{\s+titulo: 'Capotraste', aoMudar: '_capoEditorMudou'/);
   assert.match(html, /var delta = _capoAtual\(\) - novo;/);
-  assert.match(html, /if \(_capoRascunho != null\) songs\[currentSongIndex\]\.capo = _capoRascunho;/);
-  assert.match(html, /capo: _capoRascunho != null \? _capoRascunho : 0/);
+  assert.match(html, /_alvoSalvar\.capo = _capoAtual\(\);/);
+  assert.match(html, /capo: _capoAtual\(\), metroCompasso:/);
   assert.match(html, /body\.viewer-mode #editor-capo-select-btn/);
   // transposição preserva espaços/linhas e só mexe em acorde
   const ctx = { console };

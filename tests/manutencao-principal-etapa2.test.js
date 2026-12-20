@@ -49,6 +49,11 @@ test('edição não vaza para show/visitante (helpers reais)', () => {
     _padTomEfetivo: () => ctx._padTomTeste || '',
     _PAD_TOM_NOTAS: ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'],
     _padTomRascunho: null, _padPlaySincronizar: () => chamadas.push('pad-sync'),
+    _transposicaoRascunho: null, _tomOriginalRascunho: null,
+    _transposicaoEfetiva: () => ctx._transposicaoRascunho || 0,
+    _transposicaoValida: v => Math.round(Number(v) || 0),
+    _tomOriginalEfetivo: () => 'C', _tomOriginalSincronizarBadge: () => {},
+    atualizarIndicador: () => chamadas.push('indicador'),
     document: { querySelectorAll: () => { chamadas.push('query'); return []; }, getElementById: () => ({ innerText: '0' }) },
   };
   vm.createContext(ctx);

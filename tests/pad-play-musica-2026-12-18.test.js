@@ -26,8 +26,8 @@ test('flutuante removido; play central maior, embaixo, com nota', () => {
 test('salvar/editar persistem tom+timbre; sala transmite; transpor é rascunho', () => {
   assert.ok(html.includes("padTom: _padTomValido(_padTomSaveSel)"), 'nova música salva padTom');
   assert.ok(html.includes("padTipo: _padTipoValido(_padTipoSaveSel)"), 'nova música salva padTipo');
-  assert.ok(html.includes("s.padTom = _padTomValido(_padTomEditSel)"), 'editar salva padTom');
-  assert.ok(html.includes("s.padTipo = _padTipoValido(_padTipoEditSel)"), 'editar salva padTipo');
+  assert.ok(html.includes("_alvoEdit.padTom = _padTomValido(_padTomEditSel)"), 'editar salva padTom');
+  assert.ok(html.includes("_alvoEdit.padTipo = _padTipoValido(_padTipoEditSel)"), 'editar salva padTipo');
   assert.ok(html.includes("id=\"editar-musica-pad-tom\"") &&
             html.includes("id=\"editar-musica-pad-tipo\""), 'seletores no editar');
   assert.ok(html.includes("id=\"_save-pad-tom\"") && html.includes("id=\"_save-pad-tipo\""),
@@ -36,7 +36,7 @@ test('salvar/editar persistem tom+timbre; sala transmite; transpor é rascunho',
   assert.ok(html.includes('currentSongPadTipo: _padTipoEfetivo()'), 'host transmite timbre');
   assert.ok(html.includes('_padTomRascunho = _PAD_TOM_NOTAS[(_padIdxAntes + dir + 12) % 12]'),
     'transpor desloca o pad como rascunho');
-  assert.ok(html.includes("padTom: _padTomValido(original.padTom)"), 'duplicar copia pad');
+  assert.ok(html.includes('JSON.parse(JSON.stringify(original))'), 'duplicar clona tudo');
 });
 
 function montarSandbox() {
@@ -93,7 +93,11 @@ function montarSandbox() {
       sandbox.atualizarBtnPad(idx);
     },
     updateStorage() { sandbox._storageCalls = (sandbox._storageCalls || 0) + 1; },
-    _markClean() {},
+    _markClean() {}, _markDirty() { sandbox._dirty = true; },
+    _padPrefsAplicar() {}, _padVolumeEfetivo: () => 70, _padOitavaEfetiva: () => 3,
+    _configBaseAtual() {
+      return sandbox.currentSongIndex >= 0 ? sandbox.songs[sandbox.currentSongIndex] : null;
+    },
     abrirPads() { sandbox._painelAberto = true; },
     _getAudioCtx: () => ({ currentTime: 0 }),
   };
@@ -145,7 +149,7 @@ test('comportamento: play toca no tom/timbre da música, pausa, troca cruza', as
   assert.ok(!sb.padNodes[6], 'pausou');
 });
 
-test('comportamento: segurar abre painel; escolha de timbre salva na música', async () => {
+test('comportamento: segurar abre painel; timbre é rascunho até Salvar', async () => {
   const sb = montarSandbox();
   sb._padPlayPressInicio({ button: 0 });
   await new Promise(r => setTimeout(r, 500));
@@ -154,15 +158,16 @@ test('comportamento: segurar abre painel; escolha de timbre salva na música', a
   assert.strictEqual(Object.keys(sb.padNodes).length, 0, 'clique do segurar não toca');
 
   sb.setPadType('local');
-  assert.strictEqual(sb.songs[0].padTipo, 'local', 'timbre/fonte salvo na música atual');
-  assert.ok(sb._storageCalls >= 1, 'persistiu (backup/sync pelo updateStorage)');
+  assert.strictEqual(sb.songs[0].padTipo, 'shimmer', 'sem Salvar, salvo não muda');
+  assert.strictEqual(sb._padTipoEfetivo(), 'local', 'rascunho vale na tela');
+  assert.ok(sb._dirty, 'marcou alteração pendente');
 
   // Visitante escolhe só no aparelho dele.
   sb.isViewer = true;
   sb.window._viewerPadTom = 'D';
   sb.window._viewerPadTipo = 'worship';
   sb.setPadType('cinematic');
-  assert.strictEqual(sb.songs[0].padTipo, 'local', 'visitante não altera o salvo');
+  assert.strictEqual(sb.songs[0].padTipo, 'shimmer', 'visitante não altera o salvo');
   assert.strictEqual(sb._padTipoEfetivo(), 'cinematic', 'escolha do visitante vale p/ ele');
   assert.strictEqual(sb._padTomEfetivo(), 'D', 'tom vem do anfitrião');
 });
@@ -194,6 +199,11 @@ test('comportamento: transpor +/- desloca o pad; capo não muda o pad', async ()
   sb.isViewer = false;
   sb._emModoShow = () => false;
   sb._markDirty = () => {};
+  sb._transposicaoRascunho = null; sb._tomOriginalRascunho = null;
+  sb._transposicaoEfetiva = () => sb._transposicaoRascunho || 0;
+  sb._transposicaoValida = v => Math.round(Number(v) || 0);
+  sb._tomOriginalEfetivo = () => 'F#';
+  sb._tomOriginalSincronizarBadge = () => {};
   sb.broadcastEstado = () => {};
   sb.atualizarIndicador = () => {};
   sb._cifraEspelhoSincronizar = () => {};

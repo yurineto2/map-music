@@ -25,6 +25,6 @@ test('banner de instalação não esconde Salvar/Modo Show', () => {
 });
 
 test('salvar confirma: alteração e música nova com toast', () => {
-  assert.ok(html.includes("showToast(_i18n('changesSaved'))"));
+  assert.ok(html.includes("showToast(_evSalvar ? 'Alteração salva só neste evento.' : _i18n('changesSaved'))"));
   assert.ok(html.includes("showToast(_i18n('songSaved'), 'success')"));
 });

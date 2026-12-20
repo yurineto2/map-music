@@ -49,6 +49,8 @@ function contextoBase(els) {
     },
     _i18nLang: 'pt',
     showToast() {},
+    _musicaComAjusteEvento: (s, ev) => (ev && ev.ajustes && ev.ajustes[String(s.id)])
+      ? Object.assign({}, s, ev.ajustes[String(s.id)]) : s,
   };
   vm.createContext(ctx);
   vm.runInContext(trecho('function escapeHtml(', '// ─── FIREBASE HELPERS'), ctx);
