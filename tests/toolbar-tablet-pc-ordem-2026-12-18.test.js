@@ -22,10 +22,9 @@ test('ordem no DOM: troca de tom, capo, metrônomo (tablet e PC)', () => {
   const tom = t.indexOf('class="tool-group"');
   const capo = t.indexOf('id="editor-capo-select-btn"');
   const metro = t.indexOf('id="metro-fab-btn"');
-  const badge = t.indexOf('id="tom-original-badge"');
   assert.ok(tom > -1 && capo > tom, '1º troca de tom, 2º capo');
   assert.ok(metro > capo, '3º metrônomo, depois do capo');
-  assert.ok(badge > metro, 'badge de tom original continua depois');
+  assert.ok(!t.includes('tom-original'), 'sem cápsula de tom original na toolbar');
   assert.ok(t.indexOf('id="editor-capo-select"') < capo,
     'input oculto do capo acompanha o botão');
 });

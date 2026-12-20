@@ -43,9 +43,9 @@ test('vermelho suave meio transparente nas opções e vizinhos do show', () => {
 
 test('sem dica de gesto; título e artista no topo da cifra', () => {
   assert.doesNotMatch(html, /part-gestos-dica|Puxe uma seção para a esquerda/);
-  assert.match(html, /<div id="cifra-cabecalho">[\s\S]*?id="cifra-nav-anterior"[\s\S]*?<div id="cifra-titulo-linha"><div id="cifra-titulo"><\/div><span id="cifra-tom"><\/span><\/div><div id="cifra-subtitulo"><span id="cifra-artista"><\/span><span id="cifra-bpm"><\/span><\/div>[\s\S]*?id="cifra-nav-proxima"/);
+  assert.match(html, /<div id="cifra-cabecalho">[\s\S]*?id="cifra-nav-anterior"[\s\S]*?<div id="cifra-titulo-linha"><div id="cifra-titulo"><\/div><\/div><div id="cifra-subtitulo"><span id="cifra-artista"><\/span><span id="cifra-bpm"><\/span><span id="cifra-tom"><\/span><\/div>[\s\S]*?id="cifra-nav-proxima"/);
   assert.match(html, /#cifra-titulo \{\s+font-size: clamp\(22px, 4\.5vw, 32px\)/);
-  assert.match(html, /function _atualizarCabecalhoCifra\(nome, artista, bpmSalvo, capoSalvo, tomSalvo\)/);
+  assert.match(html, /function _atualizarCabecalhoCifra\(nome, artista, bpmSalvo, capoSalvo, tomSalvo, tomOriginalSalvo\)/);
   assert.doesNotMatch(html, /_impMeta|_cifraImportadaMetadados/);
   assert.match(html, /_atualizarCabecalhoCifra\(estado\.currentSongName, estado\.currentSongArtista \|\| '', estado\.currentSongBpm \|\| null, estado\.currentSongCapo \|\| 0, estado.currentSongTomAtual/);
 });

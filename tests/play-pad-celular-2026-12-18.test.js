@@ -38,7 +38,7 @@ test('Show: play vermelho elegante; principal mantém o verde', () => {
 });
 
 function montar(mqCelular, noShow) {
-  const toolbar = { filhos: [], insertBefore(el) {
+  const toolbar = { filhos: [], appendChild(el) {
     el.parentNode = toolbar; toolbar.filhos.push(el); } };
   const corpo = { filhos: [], insertBefore(el) {
     el.parentNode = corpo; corpo.filhos.push(el); } };

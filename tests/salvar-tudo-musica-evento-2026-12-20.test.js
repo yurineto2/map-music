@@ -221,7 +221,7 @@ test('tom: escolher D/F, exibir Tom: D no cantinho, evento mostra o dele', () =>
   assert.strictEqual(els['cifra-titulo'].textContent, 'Louvor');
   assert.strictEqual(els['cifra-artista'].textContent, 'Cantor');
   assert.ok(els['cifra-bpm'].textContent.includes('90 BPM'));
-  assert.strictEqual(els['cifra-tom'].textContent, 'Tom: D');
+  assert.strictEqual(els['cifra-tom'].textContent, '· Tom: D');
   // Seletores ao salvar/editar e visitante recebe o tom atual.
   assert.ok(html.includes('id="_save-tom"') && html.includes('id="editar-musica-tom"'));
   assert.ok(html.includes('currentSongTomAtual: _tomAtualEfetivo()'));
