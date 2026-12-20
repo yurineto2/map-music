@@ -332,7 +332,7 @@ function contextoInicial({ locais, cloud, localTs, hashAtual, hashSalvo }) {
   vm.runInContext(
     trecho('var _backupInicialFeito = false;', "\nwindow.addEventListener('firebase-ready'") +
     '\nthis.iniciar=_backupInicialAposAcesso;', ctx);
-  return { ctx, chamadas, esperar: () => promessa };
+  return { ctx, chamadas, esperar: async () => { if (promessa) await promessa; await new Promise(r => setImmediate(r)); } };
 }
 
 test('verificação inicial decide baixar/subir/nada, sem subida incondicional', async () => {

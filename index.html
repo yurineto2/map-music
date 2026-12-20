@@ -24882,11 +24882,12 @@ async function _processarFilaSync() {
   // Falhou (rede/cota/servidor/proteção): mantém a fila e tenta de novo.
   return falharEAgendar();
 }
-// Debounce: edição marca pendência na hora e agenda a subida em 2s.
+// Debounce: curto, edição marca pendência na hora e sobe em 800ms,
+// para o outro aparelho enxergar logo ao abrir/retomar.
 function _agendarSyncBackup(opcoes) {
   _marcarSyncPendente(opcoes);
   clearTimeout(_syncTimer);
-  _syncTimer = setTimeout(_processarFilaSync, 2000);
+  _syncTimer = setTimeout(_processarFilaSync, 800);
 }
 async function _fbBackupMusicas(opcoes) { _agendarSyncBackup(opcoes); }
 async function _fbBackupEventos(opcoes) { _agendarSyncBackup(opcoes); }
@@ -25193,7 +25194,178 @@ function _iniciarPresencaOnline() {
 }
 
 // Marca online ao abrir, offline ao fechar
+// ── Sincronização rápida entre aparelhos ────────────────────────────────────
+// Abrir/retomar busca a nuvem NA HORA (1 leitura); com o app aberto e
+// visível, uma checagem leve por minuto pega o que o outro aparelho
+// salvou. Sem polling agressivo: throttle de 15s entre checagens e
+// backoff em erro protegem a cota. Aplicar a nuvem nunca passa por cima
+// de rascunho não salvo, edição em andamento, Show ou sala: fica
+// pendente e entra sozinha quando ficar seguro.
 var _backupInicialFeito = false;
+var _syncNuvemUltimaChecagem = 0;
+var _syncNuvemEmAndamento = false;
+var _syncNuvemFalhas = 0;
+var _syncNuvemBackoffAte = 0;
+var _syncNuvemPendenteAplicar = null;
+var _syncNuvemTimerAplicar = null;
+
+function _syncSeguroAplicarNuvem() {
+  try {
+    if (document.body && document.body.classList.contains('performance-mode')) return false;
+    if (window._emSala) return false;
+    if (typeof isViewer !== 'undefined' && isViewer) return false;
+    var salvar = document.getElementById('btn-save-vitro');
+    if (salvar && salvar.classList.contains('dirty')) return false;
+    var focado = document.activeElement;
+    if (focado && (focado.tagName === 'TEXTAREA' || focado.tagName === 'INPUT' ||
+        focado.isContentEditable)) return false;
+  } catch(e) {}
+  return true;
+}
+function _syncRecarregarMusicaAberta(idAntes) {
+  try {
+    if (idAntes == null || typeof songs === 'undefined') return;
+    var idx = songs.findIndex(function(x) { return x.id === idAntes; });
+    if (idx < 0) return;
+    currentSongIndex = idx;
+    var grid = document.getElementById('notes-grid');
+    if (!grid || typeof addPart !== 'function') return;
+    var s = (typeof _musicaComAjusteEvento === 'function')
+      ? _musicaComAjusteEvento(songs[idx],
+          (typeof _eventoPorId === 'function') ? _eventoPorId(_contextoEventoId) : null)
+      : songs[idx];
+    if (typeof _aplicarConfigMusicaSalva === 'function') _aplicarConfigMusicaSalva(s);
+    grid.innerHTML = '';
+    (s.parts || []).forEach(function(parte) { addPart(parte.title || '', parte.content || ''); });
+    if (typeof atualizarIndicador === 'function') atualizarIndicador();
+    if (typeof atualizarBtnSalvar === 'function') atualizarBtnSalvar();
+    if (typeof _markClean === 'function') _markClean();
+  } catch(e) {}
+}
+function _aplicarNuvemSeSeguro(backup) {
+  if (!_syncSeguroAplicarNuvem()) {
+    // Rascunho/edição/Show/sala: guarda e tenta de novo localmente
+    // (sem gastar cota) até ficar seguro; nunca sobrescreve a edição.
+    _syncNuvemPendenteAplicar = backup;
+    if (typeof _mostrarAvisoSync === 'function') _mostrarAvisoSync('Sincronizando alterações…');
+    if (_syncNuvemTimerAplicar) clearTimeout(_syncNuvemTimerAplicar);
+    _syncNuvemTimerAplicar = setTimeout(function() {
+      var pendente = _syncNuvemPendenteAplicar;
+      if (!pendente) return;
+      // Salvou neste aparelho depois: a subida local manda, o pendente
+      // da nuvem é mais velho e é descartado.
+      var localTs = parseInt(_contaRawGet('map_dados_locais_ts_v1') || '0') || 0;
+      if (_syncPendente() || localTs > (pendente.updatedAt || 0)) {
+        _syncNuvemPendenteAplicar = null;
+        if (typeof _ocultarAvisoSync === 'function') _ocultarAvisoSync();
+        return;
+      }
+      _aplicarNuvemSeSeguro(pendente);
+    }, 5000);
+    return false;
+  }
+  _syncNuvemPendenteAplicar = null;
+  var idAntes = (typeof currentSongIndex !== 'undefined' && currentSongIndex >= 0 &&
+      typeof songs !== 'undefined' && songs[currentSongIndex])
+    ? songs[currentSongIndex].id : null;
+  var antes = (typeof songs !== 'undefined' && songs) ? songs.length : 0;
+  _aplicarBackupNuvemLocal(backup, { guardarAnterior: true });
+  _syncRecarregarMusicaAberta(idAntes);
+  if (typeof _ocultarAvisoSync === 'function') _ocultarAvisoSync();
+  var novas = (backup.musicas || []).length - antes;
+  if (novas > 0 && typeof showToast === 'function') {
+    showToast(novas + (novas === 1 ? ' música nova' : ' músicas novas') +
+      ' sincronizada' + (novas === 1 ? '' : 's') + ' da nuvem');
+  }
+  return true;
+}
+
+async function _sincronizarComNuvem(motivo) {
+  var uidConfirmado = window._fb && typeof window._fb.sessaoUid === 'function'
+    ? window._fb.sessaoUid() : null;
+  if (!uidConfirmado || typeof window._acessoConfirmadoPara !== 'function' ||
+      !window._acessoConfirmadoPara(uidConfirmado)) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+  var agora = Date.now();
+  if (_syncNuvemEmAndamento) return false;
+  if (agora < _syncNuvemBackoffAte) return false;
+  // Rajada curta, sem polling agressivo: no máximo 1 leitura a cada 15s.
+  if (motivo !== 'inicial' && agora - _syncNuvemUltimaChecagem < 15000) return false;
+  var uid = _getUid();
+  if (!uid || uid === 'admin_local' || uid === 'admin' || String(uid).startsWith('u_')) return false;
+  if (typeof window._acessoConfirmadoPara !== 'function' ||
+      !window._acessoConfirmadoPara(uid)) return false;
+  // Edição local pendente sobe primeiro; a nuvem não passa por cima.
+  if (_syncPendente()) { _processarFilaSync(); return false; }
+
+  _syncNuvemUltimaChecagem = agora;
+  _syncNuvemEmAndamento = true;
+  if (motivo !== 'periodico' && typeof _mostrarAvisoSync === 'function') _mostrarAvisoSync('Sincronizando alterações…');
+  try {
+    var locais = _dadosLocaisAtuais();
+    var localVazio = !locais.musicas.length && !locais.eventos.length;
+    var resultado = await window._fb.verificarBackup(uid);
+    if (!resultado || resultado.status === 'error') {
+      _syncNuvemFalhas++;
+      _syncNuvemBackoffAte = Date.now() +
+        Math.min(30000 * Math.pow(2, _syncNuvemFalhas - 1), 300000);
+      if (motivo === 'inicial') _backupInicialFeito = false;
+      if (typeof _ocultarAvisoSync === 'function') _ocultarAvisoSync();
+      return false;
+    }
+    _syncNuvemFalhas = 0;
+    _syncNuvemBackoffAte = 0;
+    if (resultado.status === 'invalid') { if (typeof _ocultarAvisoSync === 'function') _ocultarAvisoSync(); return false; }
+    if (resultado.status === 'empty') {
+      // Primeira subida só quando há dados locais de verdade.
+      if (!localVazio) _agendarSyncBackup({ forcar: true });
+      else if (typeof _ocultarAvisoSync === 'function') _ocultarAvisoSync();
+      return true;
+    }
+    var backup = resultado.backup;
+    var nuvemVazia = !(backup.musicas || []).length && !(backup.eventos || []).length;
+    if (localVazio) {
+      if (!nuvemVazia) {
+        _aplicarBackupNuvemLocal(backup);
+        if (typeof _ocultarAvisoSync === 'function') _ocultarAvisoSync();
+        showToast('Dados restaurados da nuvem');
+      } else if (typeof _ocultarAvisoSync === 'function') _ocultarAvisoSync();
+      return true;
+    }
+    if (nuvemVazia) { _agendarSyncBackup({ forcar: true }); return true; }
+
+    var backupTs = backup.updatedAt || 0;
+    // Compara com a última sincronização CONHECIDA neste aparelho, não
+    // com o relógio local: abrir uma música mexe no timestamp local e
+    // fazia este aparelho parecer "mais novo" que a edição do outro,
+    // subindo dados velhos por cima dela.
+    var conhecidoTs = parseInt(_contaRawGet('map_backup_ts_v1') || '0') || 0;
+    var localTs = Math.max(conhecidoTs,
+      parseInt(_contaRawGet('map_dados_locais_ts_v1') || '0') || 0);
+    if (backupTs > conhecidoTs && backupTs > 0) {
+      // Outro aparelho salvou depois da nossa última sincronização.
+      _aplicarNuvemSeSeguro(backup);
+      return true;
+    }
+    if (localTs > backupTs &&
+        _contaRawGet('map_backup_hash_v1') !== _hashBackupAtual().hash) {
+      _agendarSyncBackup({ forcar: true });
+      return true;
+    }
+    if (typeof _ocultarAvisoSync === 'function') _ocultarAvisoSync();
+    return true;
+  } catch(e) {
+    _syncNuvemFalhas++;
+    _syncNuvemBackoffAte = Date.now() +
+      Math.min(30000 * Math.pow(2, _syncNuvemFalhas - 1), 300000);
+    if (motivo === 'inicial') _backupInicialFeito = false;
+    if (typeof _ocultarAvisoSync === 'function') _ocultarAvisoSync();
+    return false;
+  } finally {
+    _syncNuvemEmAndamento = false;
+    if (motivo === 'inicial') _fbAtualizarStats();
+  }
+}
 function _backupInicialAposAcesso() {
   if (_backupInicialFeito) return;
   var uidConfirmado = window._fb && typeof window._fb.sessaoUid === 'function'
@@ -25202,72 +25374,27 @@ function _backupInicialAposAcesso() {
   if (!uidConfirmado || typeof window._acessoConfirmadoPara !== 'function' ||
       !window._acessoConfirmadoPara(uidConfirmado)) return;
   _backupInicialFeito = true;
-  // Verificação inicial protegida: lê a nuvem uma vez e decide baixar,
-  // subir ou não fazer nada. Nunca sobe vazio nem sobe "por garantia"
-  // a cada abertura (era o caminho que podia apagar o backup bom).
-  setTimeout(async function() {
-    try {
-      var uid = _getUid();
-      if (!uid || uid === 'admin_local' || uid === 'admin' || String(uid).startsWith('u_')) return;
-      if (typeof window._acessoConfirmadoPara !== 'function' ||
-          !window._acessoConfirmadoPara(uid)) return;
-      if (_syncPendente()) { _processarFilaSync(); return; }
-
-      var locais = _dadosLocaisAtuais();
-      var localVazio = !locais.musicas.length && !locais.eventos.length;
-      var resultado = await window._fb.verificarBackup(uid);
-      if (!resultado || resultado.status === 'error') {
-        _backupInicialFeito = false; // tenta de novo quando a conexão voltar
-        return;
-      }
-      if (resultado.status === 'invalid') return; // nada sobe por cima do inválido
-
-      if (resultado.status === 'empty') {
-        // Primeira subida só quando há dados locais de verdade.
-        if (!localVazio) _agendarSyncBackup({ forcar: true });
-        return;
-      }
-
-      var backup = resultado.backup;
-      var nuvemVazia = !(backup.musicas || []).length && !(backup.eventos || []).length;
-      if (localVazio) {
-        if (!nuvemVazia) {
-          _aplicarBackupNuvemLocal(backup);
-          showToast('Dados restaurados da nuvem');
-        }
-        return;
-      }
-      if (nuvemVazia) {
-        _agendarSyncBackup({ forcar: true });
-        return;
-      }
-
-      var backupTs = backup.updatedAt || 0;
-      var localTs = Math.max(
-        parseInt(_contaRawGet('map_backup_ts_v1') || '0') || 0,
-        parseInt(_contaRawGet('map_dados_locais_ts_v1') || '0') || 0);
-      if (backupTs > localTs) {
-        // Nuvem mais recente: baixa guardando a cópia anterior local.
-        var antes = locais.musicas.length;
-        _aplicarBackupNuvemLocal(backup, { guardarAnterior: true });
-        var novas = (backup.musicas || []).length - antes;
-        if (novas > 0) {
-          showToast(novas + (novas === 1 ? ' música nova' : ' músicas novas') +
-            ' sincronizada' + (novas === 1 ? '' : 's') + ' da nuvem');
-        }
-        return;
-      }
-      if (localTs > backupTs &&
-          _contaRawGet('map_backup_hash_v1') !== _hashBackupAtual().hash) {
-        _agendarSyncBackup({ forcar: true });
-      }
-      // Igual ou já sincronizado: nenhuma leitura/escrita extra.
-    } catch(e) {
-      _backupInicialFeito = false;
-    } finally {
-      _fbAtualizarStats();
+  // Sem espera: abrir o outro aparelho busca a nuvem na hora.
+  _sincronizarComNuvem('inicial');
+}
+// Retomar o app (voltar de outro app/aparelho) busca na hora; com ele
+// aberto e visível, checagem leve a cada minuto (1 leitura, throttle
+// e backoff acima protegem a cota da banda).
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', function() {
+    if (document.visibilityState === 'visible') _sincronizarComNuvem('retomar');
+  });
+}
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('pageshow', function() { _sincronizarComNuvem('retomar'); });
+  window.addEventListener('focus', function() { _sincronizarComNuvem('retomar'); });
+}
+if (typeof setInterval === 'function') {
+  setInterval(function() {
+    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+      _sincronizarComNuvem('periodico');
     }
-  }, 3000);
+  }, 60000);
 }
 window.addEventListener('firebase-ready', function() {
   _iniciarPresencaOnline();
