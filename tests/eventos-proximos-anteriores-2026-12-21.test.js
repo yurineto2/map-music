@@ -33,11 +33,13 @@ function montar(eventos) {
     _i18n: k => ({ createEvent: 'Criar evento', noEvents: 'Nenhum evento',
       noEventsHint: 'Crie eventos', noResults: 'Nenhum resultado',
       noDate: 'Sem data', eventCountSong: 'músicas', options: 'Opções' }[k] || k),
-    albumColor: () => ({ ac1: '#111', ac2: '#222' }),
+    escapeHtml: v => String(v == null ? '' : v),
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  ctx.__api = vm.runInContext(
+  const paletas = html.slice(html.indexOf('const ALBUM_PALETTES'),
+    html.indexOf('function _mergeEventos'));
+  ctx.__api = vm.runInContext(paletas +
     'var _evLastSig = null; var _evPeriodoAtivo = "proximos";\n' +
     ['_evHojeManaus', '_evDataValida', '_evPeriodo', '_evOrdenar',
      '_evTrocarPeriodo', 'renderEventos'].map(fn).join('\n') +
