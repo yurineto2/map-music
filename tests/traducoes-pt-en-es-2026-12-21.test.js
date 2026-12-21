@@ -71,7 +71,7 @@ test('todo texto estático da interface tem tradução ou é nome próprio', () 
     'Map Music', 'PRO', 'Elite Edition', 'PT', 'EN', 'ES', 'BPM', 'PIN', 'ID',
     'SALA', 'PAD', 'Show', 'Pads', 'Setlist', 'Facebook', 'Instagram',
     'MAP MUSIC PRO', 'MAP MUSIC PRO · ELITE EDITION', 'A+', 'A−', 'A–Z',
-    'Versão 1.4.11', '0', '—', '×', '✕', '+', '−', '·', 'OK', '&times;',
+    'Versão 1.4.12', '0', '—', '×', '✕', '+', '−', '·', 'OK', '&times;',
     'L', 'R', 'M', '48px', '@nomeusuario', 'instagram.com/seu_perfil',
     'Idioma / Language / Idioma'
   ]);
@@ -89,14 +89,14 @@ test('motor traduz padrões dinâmicos, plural e interpolação', () => {
     ['en', {
       '1 música': '1 song', '6 músicas': '6 songs', '2 eventos': '2 events',
       'Tom original: D · Tom: B': 'Original key: D · Key: B',
-      'Versão 1.4.11': 'Version 1.4.11', '3 de 10': '3 of 10',
+      'Versão 1.4.12': 'Version 1.4.12', '3 de 10': '3 of 10',
       'REENVIAR EM 30S': 'RESEND IN 30S', 'Tocar pad em Bb': 'Play pad in Bb',
       'Culto Livre · 6 músicas': 'Culto Livre · 6 songs',
       'Administrador': 'Administrator', 'FECHAR': 'CLOSE'
     }],
     ['es', {
       '1 música': '1 canción', '6 músicas': '6 canciones',
-      'Tom: D': 'Tono: D', 'Versão 1.4.11': 'Versión 1.4.11',
+      'Tom: D': 'Tono: D', 'Versão 1.4.12': 'Versión 1.4.12',
       'Administrador': 'Administrador', 'Fechar': 'Cerrar'
     }],
     ['pt', { 'Administrador': 'Administrador', '6 músicas': '6 músicas' }]
@@ -126,5 +126,5 @@ test('seletor só na entrada, observador e proteção de dados do usuário', () 
   const ocorrencias = [...html.matchAll(/'pt-BR'/g)].length;
   assert.equal(ocorrencias, 1);
   assert.ok(html.includes('function _i18nLocale()'));
-  assert.ok(html.includes("const APP_VERSION = '1.4.11';"));
+  assert.ok(html.includes("const APP_VERSION = '1.4.12';"));
 });

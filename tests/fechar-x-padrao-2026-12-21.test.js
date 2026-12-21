@@ -31,17 +31,20 @@ test('decorador troca texto/ícone por × desenhado e preserva ação', () => {
   assert.ok(html.includes('class="biblioteca-close"'));
 });
 
-test('30 cabeçalhos cobertos; voltar/limpar não viram fechar', () => {
+test('cabeçalhos cobertos; voltar/limpar não viram fechar', () => {
   const conf = (bloco.match(/^\s+\['/gm) || []).length;
-  assert.ok(conf >= 30, 'CONF+TITULOS=' + conf);
+  // 29: Notificações saiu do padrão a pedido dele (simples, sem ×).
+  assert.ok(conf >= 29, 'CONF+TITULOS=' + conf);
   // fechar identificados também onde antes era null
   for (const sel of ['button[aria-label^="Fechar"]', ':scope > button',
       '.perfil-hero-close'])
     assert.ok(bloco.includes(sel), 'seletor fechar ausente: ' + sel);
-  // evento: botão é voltar (chevron); notif ganhou × próprio, limpar é secundário
+  // evento: botão é voltar (chevron); notificações simples, sem ×
   assert.match(bloco, /\['\.evento-detalhe-header','\.evento-detalhe-title',null,/);
   assert.match(bloco, /\['#cal-overlay > div:first-child','#cal-title','\.cal-close',null,/);
-  assert.match(bloco, /\['\.notif-panel-header','h3','\.notif-close',/);
+  assert.ok(!bloco.includes("['.notif-panel-header','h3'"),
+    'notificações fora do padrão, sem ×');
+  assert.ok(!html.includes('class="notif-close"'));
   assert.ok(html.includes('class="evento-detalhe-back"'));
   assert.ok(html.includes('class="notif-clear-btn"'));
 });

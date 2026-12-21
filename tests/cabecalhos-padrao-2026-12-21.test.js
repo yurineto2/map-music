@@ -29,7 +29,7 @@ test('todos os menus/painéis/modais estão na lista do padrão', () => {
     '.rede-scan-topo', '.mm-picker-head', '.pads-header',
     '.metro-panel-head', '.cc-title-row', '.tp-title-row',
     '.rep-title-row', '.mapa-nota-head', '.hp-header',
-    '.notif-panel-header', '#cal-overlay > div:first-child',
+    '#cal-overlay > div:first-child',
     '#admin-painel > .adm-header',
     '#modal-historico-shows > div > div:first-child',
     '#modal-stats > div > div:first-child', '.modal-addmusica-header',
