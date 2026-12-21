@@ -38,7 +38,7 @@ function elemento(id) {
 function montarMenu() {
   const ids = ['album-ctx-menu', 'ctx-fav-label', 'ctx-fav', 'ctx-editar-musica',
     'ctx-editar-secoes', 'ctx-duplicar', 'ctx-deletar', 'ctx-show', 'ctx-remover',
-    'ctx-abrir', 'ctx-compartilhar', 'ev-more-drop'];
+    'ctx-abrir', 'ctx-compartilhar'];
   const els = {};
   ids.forEach(id => { els[id] = elemento(id); });
   const ouvintes = {};

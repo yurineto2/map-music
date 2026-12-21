@@ -1,6 +1,6 @@
 // Ajuste micro — 2026-12-15: só mostrar o cantor/artista salvo no
 // evento (cartões e lista do +) e no setlist compartilhado
-// (texto, modal, link público e PDF). Nada mais muda.
+// (texto, modal e link público). Nada mais muda.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -126,7 +126,7 @@ test('compartilhar setlist leva cantor no texto, modal e dados do link', async (
   assert.strictEqual(dadosPublicos.musicas[1].artista, '', 'sem cantor vai vazio, sem inventar');
 });
 
-test('tela do link público e PDF do setlist mostram cantor', async () => {
+test('tela do link público do setlist mostra cantor', async () => {
   const els = {
     'setlist-readonly-view': elemento(),
     'srv-titulo': elemento(),
@@ -147,7 +147,7 @@ test('tela do link público e PDF do setlist mostram cantor', async () => {
     },
   };
   ctx.URLSearchParams = URLSearchParams;
-  vm.runInContext(trecho('async function _verificarSetlistPublico()', 'function exportarSetlistPDF()'), ctx);
+  vm.runInContext(trecho('async function _verificarSetlistPublico()', '// Backup em arquivo:'), ctx);
   await vm.runInContext('_verificarSetlistPublico()', ctx);
   const lista = els['srv-lista'].innerHTML;
   assert.ok(lista.includes('Água Viva') && lista.includes('Cantor Um') && lista.includes('72 BPM'),
@@ -155,13 +155,6 @@ test('tela do link público e PDF do setlist mostram cantor', async () => {
   assert.ok(lista.includes('Sem Cantor') && !lista.includes('undefined'),
     'setlist antigo sem cantor não quebra');
 
-  let pdfHtml = '';
-  ctx.window.open = () => ({ document: { write(h) { pdfHtml = h; }, close() {} } });
-  vm.runInContext(trecho('function exportarSetlistPDF()', '// Backup em arquivo:'), ctx);
-  vm.runInContext('exportarSetlistPDF()', ctx);
-  assert.ok(pdfHtml.includes('Água Viva') && pdfHtml.includes('Cantor Um'),
-    'PDF/imagem do setlist mostra cantor');
-  assert.ok(pdfHtml.includes('72 BPM'), 'BPM preservado no PDF');
 });
 
 test('contrato: cantor sanitizado no payload público e texto sem estourar', () => {
