@@ -39,7 +39,7 @@ test('admin: transições de status seguras, banido e pendente bloqueado têm sa
   // UI: banir com confirmação forte, desbanir no mesmo botão.
   assert.match(html, /id="adm-btn-banir" data-adm-action="alternar-banimento"/);
   assert.match(html, /forte: 'BANIR'/);
-  assert.match(html, /inputForte\.value\.trim\(\)\.toUpperCase\(\) === c\.forte/);
+  assert.match(html, /\[c\.forte, 'BAN', 'BANEAR'\]\.indexOf\(inputForte\.value\.trim\(\)\.toUpperCase\(\)\) !== -1/);
 });
 
 test('admin: gerar e revogar chave, detalhe com foto/ID/copiar/estado da chave', () => {
