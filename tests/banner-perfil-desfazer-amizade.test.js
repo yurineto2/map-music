@@ -21,10 +21,11 @@ test('banner ao abrir perfil pré-carrega com fallback elegante e url citada', (
   assert.match(html, /_bannerBackgroundSize\(u\.bannerZoom \|\| 100\)/);
 });
 
-test('cura automática do banner só local ao abrir o próprio perfil', () => {
-  assert.match(html, /function _curarBannerLocal\(\)/);
-  assert.match(html, /_bannerSincronizado === assinatura/);
-  assert.match(html, /_aplicarBannerFoto\(_pb\.bannerFoto \|\| null\);\s*_curarBannerLocal\(\);/);
+test('cura do banner velho aposentada; abrir o Perfil lê a capa da nuvem', () => {
+  assert.doesNotMatch(html, /function _curarBannerLocal\(\)/);
+  assert.doesNotMatch(html, /_curarBannerLocal\(\);/);
+  assert.match(html, /_aplicarBannerFoto\(perfil\.bannerFoto \|\| null\);/);
+  assert.match(html, /_perfilSincronizarNuvem\(perfil\);/);
 });
 
 test('sem botão Ver nos cards; toque no card abre perfil; lixeirinha desfaz com confirmação', () => {

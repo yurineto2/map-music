@@ -91,7 +91,7 @@ test('visitante continua sem SALA flutuante e sala segue Wi-Fi sem STUN/TURN', (
 });
 
 test('versão 1.4.21 com notas nos três idiomas', () => {
-  assert.ok(html.includes("const APP_VERSION = '1.4.21';"));
+  assert.ok(html.includes("const APP_VERSION = '1.4.22';"));
   const ini = html.indexOf("'1.4.21': {");
   const bloco = html.slice(ini, html.indexOf("'1.4.20': {", ini));
   for (const lang of ['pt:', 'en:', 'es:']) assert.ok(bloco.includes(lang), lang);

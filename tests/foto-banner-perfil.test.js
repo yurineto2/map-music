@@ -7,11 +7,13 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const rules = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules.txt'), 'utf8');
 
 test('banner sincroniza com o Firestore (antes ficava só no aparelho)', () => {
-  // upload, editor, remoção e salvar perfil enviam bannerFoto
+  // upload e remoção enviam bannerFoto; editor sobe só posição e salvar
+  // sem tocar nunca grava null por campo não carregado (1.4.22)
   assert.match(html, /_sincronizarBannerPerfil\(\{ bannerFoto: base64/);
-  assert.match(html, /_sincronizarBannerPerfil\(\{ bannerFoto: perfil\.bannerFoto \|\| null,/);
+  assert.doesNotMatch(html, /_sincronizarBannerPerfil\(\{ bannerFoto: perfil\.bannerFoto/);
   assert.match(html, /_sincronizarBannerPerfil\(\{ bannerFoto: null,/);
-  assert.match(html, /fbData\.bannerFoto = perfil\.bannerFoto \|\| null;/);
+  assert.match(html, /if \(bannerConhecido && perfil\.bannerFoto\) fbData\.bannerFoto = perfil\.bannerFoto;/);
+  assert.doesNotMatch(html, /fbData\.bannerFoto = perfil\.bannerFoto \|\| null;/);
   // regras publicadas já aceitam o campo com folga sobre o orçamento do cliente
   assert.match(rules, /optionalProfileString\('bannerFoto', 700000\)/);
   assert.match(html, /_PERFIL_IMG_MAX_CHARS = 650000/);
