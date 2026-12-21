@@ -8,15 +8,16 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const bloco = html.slice(html.indexOf('mm-cabecalhos-padrao-style'),
   html.indexOf('</script>', html.indexOf('mm-cabecalhos-padrao-script')));
 
-test('limiar claro: 84px ou puxada rápida a partir de 36px', () => {
+test('limiar claro: 120px ou puxada rápida a partir de 48px', () => {
   const m = bloco.match(/var GESTO_LIMIAR=(\d+), GESTO_MIN_VELOCIDADE=(\d+), GESTO_VELOCIDADE=([\d.]+);/);
   assert.ok(m, 'constantes do gesto');
   const [limiar, minVel, vel] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  assert.strictEqual(limiar, 84);
+  assert.strictEqual(limiar, 120);
+  assert.strictEqual(minVel, 48);
   const deve = (dy, v) => dy >= limiar || (dy >= minVel && v >= vel);
-  assert.strictEqual(deve(83, 0), false, 'antes do limiar volta');
-  assert.strictEqual(deve(84, 0), true, 'no limiar fecha');
-  assert.strictEqual(deve(50, 0.6), true, 'puxada rápida fecha');
+  assert.strictEqual(deve(119, 0), false, 'antes do limiar volta');
+  assert.strictEqual(deve(120, 0), true, 'no limiar fecha');
+  assert.strictEqual(deve(60, 0.6), true, 'puxada rápida fecha');
   assert.strictEqual(deve(30, 2), false, 'toque curto não fecha');
   assert.match(bloco, /mm-gesto-pronto/);
 });
