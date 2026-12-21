@@ -1312,6 +1312,19 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       return destino;
     },
 
+    // Antes de as regras novas serem publicadas no Console, o campo idioma
+    // pode ser recusado: o perfil salva sem ele e a escolha fica pendente
+    // local (por UID) para sincronizar depois, sem travar cadastro/perfil.
+    async _setPerfilPrivado(uid, privado) {
+      let salvo = await _set('usuarios/' + uid, privado, true);
+      if (!salvo && privado && privado.idioma) {
+        const semIdioma = { ...privado };
+        delete semIdioma.idioma;
+        salvo = await _set('usuarios/' + uid, semIdioma, true);
+      }
+      return salvo;
+    },
+
     // Publica somente campos de exibição; dados privados nunca entram aqui.
     async salvarPerfilPublico(uid, dados) {
       if (!_authSession || _authSession.uid !== uid || !uid || uid.indexOf('/') !== -1) return false;
@@ -1343,11 +1356,11 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         });
         if (privado.instrumento !== undefined) {
           privado.instrumento = window._instrumentoNome(privado.instrumento) || null;
+          dados = { ...dados, instrumento: privado.instrumento };
         }
         if (privado.idioma !== undefined &&
             ['pt','en','es'].indexOf(privado.idioma) === -1) {
           delete privado.idioma;
-          dados = { ...dados, instrumento: privado.instrumento };
         }
         const existente = await _get('usuarios/' + uid);
         if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
@@ -1356,7 +1369,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           dados = { ...dados, nome: privado.nome, nomeUsuario: privado.nomeUsuario };
         }
         if (!existente) privado.status = 'pendente';
-        const salvo = await _set('usuarios/' + uid, privado, true);
+        const salvo = await this._setPerfilPrivado(uid, privado);
         if (!salvo) return false;
         return await this.salvarPerfilPublico(uid, dados || {});
       } catch(e) { return false; }
@@ -1713,18 +1726,18 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         }
         if (privado.instrumento !== undefined) {
           privado.instrumento = window._instrumentoNome(privado.instrumento) || null;
+          dados = { ...dados, instrumento: privado.instrumento };
         }
         if (privado.idioma !== undefined &&
             ['pt','en','es'].indexOf(privado.idioma) === -1) {
           delete privado.idioma;
-          dados = { ...dados, instrumento: privado.instrumento };
         }
         if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
           privado.nomeLower = String(privado.nomeUsuario || '').trim().toLowerCase();
           // O perfil público recebe o Nome já protegido, nunca o tentado.
           dados = { ...dados, nome: privado.nome, nomeUsuario: privado.nomeUsuario };
         }
-        const salvo = await _set('usuarios/' + uid, privado, true);
+        const salvo = await this._setPerfilPrivado(uid, privado);
         if (salvo !== true) return false;
         if (ehDono) {
           if (!(await this.salvarPerfilPublico(uid, dados || {}))) {
@@ -1781,7 +1794,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           atualizadoEm: agora,
           status: 'ativo'
         };
-        const salvo = await _set('usuarios/' + uid, dados, true);
+        const salvo = await this._setPerfilPrivado(uid, dados);
         if (!salvo) return null;
         return await _get('usuarios/' + uid);
       } catch(e) {
@@ -3529,7 +3542,8 @@ async function terminarOnboarding() {
     console.error('Falha ao gravar perfil do cadastro:', e && e.message ? e.message : e);
   }
   if (perfilSalvoNoFirestore) {
-    try { localStorage.removeItem(_i18nChaveEscolha(uid)); } catch(e) {}
+    // Confirma o idioma no servidor; sem as regras novas, fica pendente local.
+    await _i18nSincronizarConta(uid, {});
   }
   if (!perfilSalvoNoFirestore && typeof showToast === 'function') {
     showToast('Conta criada, mas o perfil não foi gravado no Firestore. Os dados locais foram preservados.');

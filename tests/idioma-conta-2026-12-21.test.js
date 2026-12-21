@@ -30,6 +30,8 @@ test('cadastro e login gravam a escolha no perfil privado da conta', () => {
   assert.ok(html.includes('idioma: _i18nEscolhaEntrada'));
   assert.ok(html.includes('_i18nRegistrarEscolhaConta(uid, idiomaEscolhidoNaEntrada)'));
   assert.ok(html.includes('async salvarIdiomaConta(uid, idioma)'));
+  assert.ok(html.includes('async _setPerfilPrivado(uid, privado)'));
+  assert.ok(html.includes('delete semIdioma.idioma'));
   assert.ok(html.includes("['pt','en','es'].indexOf(idioma) === -1"));
   // Público nunca recebe idioma: whitelist pública não contém o campo.
   const publico = trecho('async salvarPerfilPublico', 'async salvarPerfil(uid');
