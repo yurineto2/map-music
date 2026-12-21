@@ -56,8 +56,8 @@ test('regras só aceitam URL canônica do Instagram em perfis_links', () => {
 });
 
 test('versão e notas PT EN ES da sincronização do Instagram', () => {
-  assert.match(html, /const APP_VERSION = '1\.4\.21';/);
-  assert.match(html, /id="ob-versao">Versão 1\.4\.21</);
+  assert.match(html, /const APP_VERSION = '1\.4\.22';/);
+  assert.match(html, /id="ob-versao">Versão 1\.4\.22</);
   assert.match(html, /'1\.4\.20': \{[\s\S]*?sincroniza entre aparelhos[\s\S]*?syncs across devices[\s\S]*?se sincroniza entre aparatos/);
   assert.match(html, /'1\.4\.19': \{[\s\S]*?usa a foto do seu perfil do Map Music/);
 });
@@ -92,22 +92,31 @@ test('fotinha usa a foto do Map Music no Perfil próprio e no amigo, ícone só 
 });
 
 // ── Sincronização entre aparelhos (1.4.20) ──────────────────────────────
+function mesclador() {
+  const ini = html.indexOf('function _perfilMesclarNuvem(local, nuvem, uid) {');
+  const fim = html.indexOf('function _perfilLocalMinimo(uid, email, status) {', ini);
+  assert.ok(ini > 0 && fim > ini);
+  return new Function(html.slice(ini, fim) + '; return _perfilMesclarNuvem;')();
+}
 function sincronizador(ambiente) {
   const ini = html.indexOf('var _perfilInstagramEstado =');
   const fim = html.indexOf('function _perfilMostrarInstagramSalvo(valor) {', ini);
   assert.ok(ini > 0 && fim > ini);
   const corpo = html.slice(ini, fim);
-  return new Function('window', '_getUid', '_lsGet', '_lsSet', '_perfilMostrarInstagramSalvo', 'showToast',
-    corpo + '; return { sincronizar: _perfilInstagramSincronizar, estado: _perfilInstagramEstado, marcar: _perfilInstagramMarcarEditado };'
+  return new Function('window', '_getUid', '_lsGet', '_lsSet', '_perfilMostrarInstagramSalvo', 'showToast', '_perfilMesclarNuvem',
+    corpo + '; return { sincronizar: _perfilSincronizarNuvem, estado: _perfilInstagramEstado, imagens: _perfilImagensEstado, marcar: _perfilInstagramMarcarEditado };'
   )(ambiente.window, ambiente._getUid, ambiente._lsGet, ambiente._lsSet,
-    ambiente._perfilMostrarInstagramSalvo, ambiente.showToast);
+    ambiente._perfilMostrarInstagramSalvo, ambiente.showToast, mesclador());
 }
 function ambienteSync({ uid = 'u1', local = {}, nuvem = null, falha = false } = {}) {
   const amb = { local: { ...local }, mostrado: null, toasts: [], uidAtual: uid };
   amb.window = { _instagramNormalizar: normalizador(),
-    _fb: { carregarLinkPerfilProprio: async (u) => {
+    _fb: { carregarPerfilPorUid: async (u) => {
       if (falha) { const e = new Error('network'); e.status = 0; throw e; }
-      return u === uid ? nuvem : null;
+      if (u !== uid) return null;
+      const n = normalizador()(nuvem || '');
+      return { uid, nome: 'Neto', link: n && !n.vazio ? n.url : '',
+        instagram: n && !n.vazio ? n.usuario : '' };
     } } };
   amb._getUid = () => amb.uidAtual;
   amb._lsGet = () => ({ ...amb.local });
@@ -173,12 +182,12 @@ test('dono lê o próprio perfis_links; erro lança, ausência é null', () => {
   assert.match(html, /mesclado\.link = \(igProprio && !igProprio\.vazio\) \? igProprio\.url : '';/);
   assert.match(html, /catch\(e\) \{\s*delete mesclado\.link;\s*delete mesclado\.instagram;/);
   // abrir o Perfil sincroniza da nuvem
-  assert.match(html, /_perfilMostrarInstagramSalvo\(perfil\.link \|\| ''\);\s*_perfilInstagramSincronizar\(perfil\);/);
+  assert.match(html, /_perfilMostrarInstagramSalvo\(perfil\.link \|\| ''\);\s*_perfilSincronizarNuvem\(perfil\);/);
 });
 
 test('trava: salvar sem tocar no Instagram não apaga; remover intencional apaga', () => {
   // fbData só ganha a chave link quando conhecido/editado
-  assert.match(html, /var instaConhecido = !!\(_perfilInstagramEstado\.editado \|\| _perfilInstagramEstado\.carregado\);/);
+  assert.match(html, /var instaConhecido = localDaConta\s*&& !!\(_perfilInstagramEstado\.editado \|\| _perfilInstagramEstado\.carregado\);/);
   assert.match(html, /if \(instaConhecido\) \{\s*perfil\.link = instagram\.vazio \? '' : instagram\.url;/);
   assert.match(html, /if \(instaConhecido\) fbData\.link = perfil\.link \|\| null;/);
   assert.doesNotMatch(html, /criadoEm: perfil\.criadoEm \|\| Date\.now\(\),\s*link:/);
