@@ -44,5 +44,5 @@ test('claro/escuro e celular/tablet/PC sem apertar', () => {
   assert.match(bloco, /body\.theme-light \.adm-stat\{/);
   assert.match(bloco, /@media\(max-width:560px\)\{[\s\S]*?\.adm-toolbar\{padding:11px 12px 10px\}/);
   assert.match(bloco, /@media\(min-width:561px\) and \(max-width:900px\)\{[\s\S]*?\.adm-toolbar\{padding-left:22px/);
-  assert.match(bloco, /\.adm-header-inner\{width:100%;max-width:1120px/);
+  assert.match(bloco, /#admin-painel \.adm-header-inner\{width:100%;max-width:1120px/);
 });
