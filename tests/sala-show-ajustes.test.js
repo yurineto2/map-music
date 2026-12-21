@@ -1,0 +1,30 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const html = fs.readFileSync(__dirname + '/../index.html', 'utf8');
+
+test('botão flutuante SALA só para o anfitrião', () => {
+  assert.match(html, /fab\.classList\.toggle\('visivel', !!isHost\)/);
+  assert.match(html, /if \(!painel \|\| !isHost\) \{ if \(painel\) painel\.classList\.remove\('aberto'\); return; \}/);
+  assert.ok(!html.includes("fab.classList.toggle('visivel', emSala)"));
+});
+
+
+
+test('celular mostra música atual; próxima na notificação de 10s nos dois papéis', () => {
+  assert.ok(html.includes('.perf-next{display:none !important}'));
+  assert.match(html, /\.perf-song-name\{max-width:none;min-width:0;font-size:14px\}/);
+  // Alerta único compartilhado anfitrião/visitante, ~10s
+  assert.match(html, /function _mostrarAlertaProximaNome\(nome, bpmProx, chave\)/);
+  assert.match(html, /\}, 10000\); \/\/ notificação da próxima música por ~10 segundos/);
+});
+
+test('visitante salva cifra da sala na própria biblioteca sem duplicar', () => {
+  assert.strictEqual((html.match(/class="salvar-cifra-sala-btn"/g) || []).length, 2, 'show + configurações da cifra');
+  assert.match(html, /el\.style\.display = isViewer \? '' : 'none'/);
+  assert.match(html, /function salvarCifraDaSala\(\) \{\s+if \(!isViewer\) return;/);
+  assert.ok(html.includes('já está na sua biblioteca'));
+  assert.ok(html.includes('salva na sua biblioteca!'));
+  assert.ok(html.includes('currentSongArtista') && html.includes('currentSongTags'));
+  assert.match(html, /updateStorage\(\); \/\/ escopado na conta do visitante/);
+});
