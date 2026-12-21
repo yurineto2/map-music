@@ -1,0 +1,244 @@
+// Gesto de voltar do iPhone: arrastar da borda esquerda para a direita
+// aciona o voltar/fechar existente (detalhe do evento -> Eventos,
+// painel -> fecha e o retorno ao menu lateral segue valendo).
+// Show e sala ficam fora; rolagem, botões e swipe das seções intactos.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+const ini = html.indexOf('<script id="mm-cabecalhos-padrao-script">');
+const fim = html.indexOf('</script>', ini);
+const script = html.slice(html.indexOf('>', ini) + 1, fim);
+
+class El {
+  constructor(tag, cls) {
+    this.tagName = (tag || 'div').toUpperCase();
+    this.children = [];
+    this.parentNode = null;
+    this.parentElement = null;
+    this.dataset = {};
+    this.style = {};
+    this.attrs = {};
+    this.listeners = [];
+    this.isConnected = true;
+    this._cls = new Set((cls || '').split(/\s+/).filter(Boolean));
+    const self = this;
+    this.classList = {
+      add: (...c) => c.forEach(x => self._cls.add(x)),
+      remove: (...c) => c.forEach(x => self._cls.delete(x)),
+      contains: c => self._cls.has(c),
+      toggle: (c, on) => { if (on) self._cls.add(c); else self._cls.delete(c); }
+    };
+  }
+  get className() { return [...this._cls].join(' '); }
+  set className(v) { this._cls = new Set(String(v).split(/\s+/).filter(Boolean)); }
+  setAttribute(k, v) { this.attrs[k] = v; if (k === 'id') this.id = v; }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  appendChild(c) { c.parentNode = this; c.parentElement = this; this.children.push(c); return c; }
+  insertBefore(c, ref) {
+    c.parentNode = this; c.parentElement = this;
+    const i = this.children.indexOf(ref);
+    if (i < 0) this.children.push(c); else this.children.splice(i, 0, c);
+    return c;
+  }
+  set innerHTML(v) { this._html = v; this.children = []; }
+  get innerHTML() { return this._html || ''; }
+  set textContent(v) { this._text = v; }
+  get textContent() { return this._text || ''; }
+  matches(sel) {
+    return sel.split(',').some(s => {
+      s = s.trim();
+      if (s.startsWith('.')) return this._cls.has(s.slice(1));
+      if (s.startsWith('#')) return this.id === s.slice(1);
+      return this.tagName === s.toUpperCase();
+    });
+  }
+  closest(sel) {
+    let n = this;
+    while (n) { if (n.matches && n.matches(sel)) return n; n = n.parentNode; }
+    return null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const walk = n => n.children.forEach(c => { if (c.matches(sel)) out.push(c); walk(c); });
+    walk(this);
+    return out;
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  addEventListener(type, fn, opts) {
+    this.listeners.push({ type, fn, capture: !!(opts && opts.capture), once: !!(opts && opts.once) });
+  }
+  removeEventListener(type, fn, capture) {
+    this.listeners = this.listeners.filter(l => !(l.type === type && l.fn === fn && l.capture === !!capture));
+  }
+  click() { this.listeners.filter(l => l.type === 'click').forEach(l => l.fn({ target: this })); }
+}
+
+function montar(largura, opcoes) {
+  opcoes = opcoes || {};
+  const body = new El('body');
+  const app = new El('div', opcoes.show ? 'performance-mode' : '');
+  app.id = 'app-body';
+  body.appendChild(app);
+  const overlay = new El('div', 'biblioteca-overlay show');
+  overlay.id = 'biblioteca-overlay';
+  overlay.getBoundingClientRect = () => ({ width: largura, height: 800 });
+  const detalhe = new El('div', 'evento-detalhe' + (opcoes.semDetalhe ? '' : ' show'));
+  detalhe.id = 'evento-detalhe';
+  detalhe.getBoundingClientRect = () => ({ width: largura, height: 800 });
+  const conteudo = new El('div', 'biblioteca-grid');
+  const botao = new El('button', 'evento-acao-btn');
+  detalhe.appendChild(conteudo);
+  detalhe.appendChild(botao);
+  overlay.appendChild(detalhe);
+  body.appendChild(overlay);
+  if (opcoes.sala) {
+    const sala = new El('div', 'modal-overlay show');
+    sala.id = 'modal-sala';
+    body.appendChild(sala);
+  }
+
+  const acoes = { voltar: 0, fecharBiblioteca: 0 };
+  const docListeners = [];
+  const document = {
+    body, readyState: 'complete',
+    createElement: t => new El(t),
+    querySelectorAll: sel => body.querySelectorAll(sel),
+    querySelector: sel => body.querySelector(sel),
+    getElementById: id => body.querySelector('#' + id),
+    addEventListener: (type, fn, opts) =>
+      docListeners.push({ type, fn, capture: !!(opts && opts.capture), once: !!(opts && opts.once) }),
+    removeEventListener: (type, fn, capture) => {
+      const i = docListeners.findIndex(l => l.type === type && l.fn === fn && l.capture === !!capture);
+      if (i >= 0) docListeners.splice(i, 1);
+    }
+  };
+  const timers = [];
+  const sandbox = {
+    document, console, window: null,
+    innerWidth: largura,
+    getComputedStyle: () => ({ transform: 'none', opacity: '1' }),
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: () => {},
+    setInterval: () => 0, clearInterval: () => {},
+    MutationObserver: undefined,
+    Date,
+    voltarEventos: () => { acoes.voltar++; detalhe.classList.remove('show'); },
+    fecharBiblioteca: () => { acoes.fecharBiblioteca++; overlay.classList.remove('show'); }
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(script, sandbox);
+  const disparar = ev => {
+    ev.target = ev.target || conteudo;
+    ev.cancelable = true;
+    ev.preventDefault = () => { ev.defaultPrevented = true; };
+    ev.stopPropagation = () => { ev._stop = true; };
+    [...docListeners].forEach(l => {
+      if (l.type !== ev.type) return;
+      if (l.once) document.removeEventListener(l.type, l.fn, l.capture);
+      l.fn(ev);
+    });
+    return ev;
+  };
+  const rodarTimers = () => { while (timers.length) timers.shift().fn(); };
+  return { overlay, detalhe, conteudo, botao, acoes, disparar, rodarTimers, sandbox };
+}
+
+function arrastar(cena, dx, duracaoMs, inicio) {
+  inicio = inicio || {};
+  const x0 = inicio.x ?? 8, y0 = inicio.y ?? 300;
+  const alvo = inicio.alvo || cena.conteudo;
+  cena.disparar({ type: 'pointerdown', pointerId: 1, pointerType: 'touch',
+    isPrimary: true, clientX: x0, clientY: y0, timeStamp: 0, target: alvo });
+  const passos = 6;
+  for (let i = 1; i <= passos; i++) {
+    cena.disparar({ type: 'pointermove', pointerId: 1, pointerType: 'touch',
+      clientX: x0 + (dx * i) / passos,
+      clientY: y0 + ((inicio.dy || 0) * i) / passos,
+      timeStamp: (duracaoMs * i) / passos, target: alvo });
+  }
+  cena.disparar({ type: inicio.cancel ? 'pointercancel' : 'pointerup',
+    pointerId: 1, pointerType: 'touch', clientX: x0 + dx,
+    clientY: y0 + (inicio.dy || 0), timeStamp: duracaoMs, target: alvo });
+  cena.rodarTimers();
+}
+
+for (const [nome, largura] of [['celular', 390], ['tablet', 820], ['PC', 1280]]) {
+  test(`detalhe do evento ${nome}: borda esquerda volta para Eventos`, () => {
+    const cena = montar(largura);
+    arrastar(cena, 150, 600);
+    assert.strictEqual(cena.acoes.voltar, 1, 'voltarEventos acionado');
+    assert.strictEqual(cena.acoes.fecharBiblioteca, 0, 'Biblioteca não fecha junto');
+    assert.ok(cena.overlay.classList.contains('show'), 'continua na Biblioteca/Eventos');
+  });
+
+  test(`detalhe do evento ${nome}: curto devagar cancela, rápido volta`, () => {
+    const a = montar(largura);
+    arrastar(a, 40, 600);
+    assert.strictEqual(a.acoes.voltar, 0, '40px devagar cancela');
+    assert.ok(a.detalhe.classList.contains('show'), 'detalhe continua aberto');
+    const b = montar(largura);
+    arrastar(b, 55, 70);
+    assert.strictEqual(b.acoes.voltar, 1, 'rápida a partir de ~40px volta');
+  });
+}
+
+test('segue o dedo 1:1 e pointercancel após o limiar volta', () => {
+  const cena = montar(390);
+  cena.disparar({ type: 'pointerdown', pointerId: 1, pointerType: 'touch',
+    isPrimary: true, clientX: 8, clientY: 300, timeStamp: 0 });
+  cena.disparar({ type: 'pointermove', pointerId: 1, pointerType: 'touch',
+    clientX: 128, clientY: 300, timeStamp: 300 });
+  assert.match(cena.detalhe.style.transform, /translateX\(120px\)/);
+  cena.disparar({ type: 'pointercancel', pointerId: 1, pointerType: 'touch',
+    clientX: 128, clientY: 300, timeStamp: 320 });
+  cena.rodarTimers();
+  assert.strictEqual(cena.acoes.voltar, 1);
+});
+
+test('sem detalhe, borda fecha o painel pela ação existente', () => {
+  const cena = montar(390, { semDetalhe: true });
+  arrastar(cena, 150, 600);
+  assert.strictEqual(cena.acoes.fecharBiblioteca, 1);
+  assert.strictEqual(cena.acoes.voltar, 0);
+});
+
+test('não rouba botão, rolagem vertical nem swipe fora da borda', () => {
+  const a = montar(390);
+  arrastar(a, 180, 500, { alvo: a.botao });
+  assert.strictEqual(a.acoes.voltar, 0, 'começar no botão não vira gesto');
+  const b = montar(390);
+  arrastar(b, 30, 500, { dy: 220 });
+  assert.strictEqual(b.acoes.voltar, 0, 'rolagem vertical continua do conteúdo');
+  const c = montar(390);
+  arrastar(c, 180, 500, { x: 120 });
+  assert.strictEqual(c.acoes.voltar, 0, 'fora da borda é swipe da tela, não voltar');
+});
+
+test('Show e sala abertos: gesto não sai nem fecha', () => {
+  const a = montar(390, { show: true });
+  arrastar(a, 200, 500);
+  assert.strictEqual(a.acoes.voltar, 0, 'Show intacto');
+  const b = montar(390, { sala: true });
+  arrastar(b, 200, 500);
+  assert.strictEqual(b.acoes.voltar, 0, 'sala intacta');
+  assert.strictEqual(b.acoes.fecharBiblioteca, 0, 'tela atrás da sala intacta');
+});
+
+test('contrato: origem do menu e telas com voltar mapeadas', () => {
+  for (const trecho of [
+    "['evento-detalhe','show',_bChamar('voltarEventos')]",
+    "['biblioteca-overlay','show',_bChamar('fecharBiblioteca')]",
+    "['cal-form-overlay','visivel',_bChamar('fecharFormEvento')]",
+    "['modal-addmusica','show',_bChamar('fecharAddMusica')]",
+    "['admin-painel','visivel'",
+    "['m-drop','show'",
+    'instalarGestoBordaVoltar();',
+    'performance-mode',
+    "'modal-sala','show'",
+  ]) assert.ok(html.includes(trecho), trecho);
+});
