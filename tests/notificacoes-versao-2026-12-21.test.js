@@ -1,5 +1,6 @@
-// Notificações (2026-12-21): cabeçalho com título menor em uma linha,
-// × padrão e Limpar tudo secundário; toda versão gera, uma vez por conta,
+// Notificações (2026-12-21): cabeçalho simples e delicado como antes
+// (só título + Limpar tudo discreto, sem logo/×/kicker — ele achou o
+// padrão dos menus ridículo aqui); toda versão gera, uma vez por conta,
 // "Aplicativo atualizado para a versão X" com melhorias detalhadas
 // PT/EN/ES guardadas no histórico. Notas da versão são obrigatórias.
 const test = require('node:test');
@@ -17,33 +18,40 @@ function trecho(inicio, fim) {
   return html.slice(a, b);
 }
 
-test('cabeçalho: título menor em uma linha, × padrão, limpar secundário', () => {
+test('cabeçalho simples: só título e Limpar tudo, sem logo/×/kicker', () => {
   const painel = trecho('<div class="notif-panel" id="notif-panel">',
     '<!-- MENU DE CONTEXTO DO ÁLBUM -->');
   const cab = painel.indexOf('notif-panel-header');
   const titulo = painel.indexOf('<h3>Notificações</h3>');
-  const fechar = painel.indexOf('class="notif-close"');
   const limpar = painel.indexOf('class="notif-clear-btn"');
-  assert.ok(cab >= 0 && titulo > cab && fechar > titulo && limpar > fechar,
-    'ordem cabeçalho: título, ×, depois limpar');
-  assert.ok(painel.includes('onclick="fecharNotifPanel()"'));
-  assert.ok(painel.includes('<div class="notif-clear-row">'),
-    'Limpar tudo fora da linha do título');
-  // Padrão dos outros menus: logo M + kicker + × vermelho vidro neutro.
-  assert.ok(html.includes(
-    "['.notif-panel-header','h3','.notif-close','MAP MUSIC PRO · ELITE EDITION','sheet']"));
-  // Letra menor, sem caixa alta espaçada, uma linha só, painel mais largo.
-  assert.match(html, /\.notif-panel\{width:min\(360px,calc\(100vw - 24px\)\)!important\}/);
-  assert.match(html, /\.notif-panel-header \.mm-std-title\{font-size:13\.5px!important;letter-spacing:\.1px!important;text-transform:none!important;white-space:nowrap!important/);
-  assert.match(html, /\.notif-clear-row\{display:flex;justify-content:flex-end/);
+  assert.ok(cab >= 0 && titulo > cab && limpar > titulo,
+    'ordem cabeçalho: título, depois Limpar tudo discreto');
+  // Nada do padrão dos menus aqui: sem ×, sem linha extra, sem logo.
+  assert.ok(!painel.includes('notif-close'), 'sem × no cabeçalho');
+  assert.ok(!painel.includes('notif-clear-row'), 'sem linha extra');
+  assert.ok(!painel.includes('icon-192'), 'sem logo M');
+  assert.ok(!html.includes("['.notif-panel-header','h3'"),
+    'fora da padronização de cabeçalhos');
+  // Simples como antes: painel enxuto, título delicado de uma linha.
+  assert.match(html, /\.notif-panel\{width:min\(320px,calc\(100vw - 24px\)\)!important\}/);
+  assert.match(html, /\.notif-panel-header h3 \{\s*font-size: 11px; font-weight: 900; letter-spacing: 1\.5px;/);
+  assert.match(html, /\.notif-panel-header h3\{white-space:nowrap\}/);
   assert.match(html, /\.notif-desc\{white-space:pre-line\}/);
-  // Largura útil do título: painel - padding - logo - × - respiros.
+  // NOTIFICACIONES (14) a 11px/900 + Limpiar todo cabem sem quebrar:
+  // título ≈ 14×9.4=132px, limpar ≈ 72px, padding 32px.
   for (const tela of [320, 390, 820, 1280]) {
-    const painelW = Math.min(360, tela - 24);
-    const util = painelW - 32 - 38 - 9 - 44 - 10;
-    // NOTIFICACIONES a 13.5px/900 ≈ 14 caracteres × 8.4px.
-    assert.ok(util >= 120, 'tela ' + tela + ': útil ' + util);
+    const painelW = Math.min(320, tela - 24);
+    assert.ok(painelW - 32 >= 132 + 72, 'tela ' + tela + ': painel ' + painelW);
   }
+  // Fechar sem ×: gesto de puxar, borda esquerda, fora, Escape e sino.
+  assert.ok(html.includes("instalarGesto(h,null,'.notif-panel-header')"),
+    'gesto de puxar o cabeçalho mantido');
+  assert.ok(html.includes("'.notif-panel-header':function(){if(typeof window.fecharNotifPanel==='function')window.fecharNotifPanel();}"));
+  assert.ok(html.includes("['notif-panel','show',_bChamar('fecharNotifPanel')]"),
+    'borda esquerda fecha');
+  assert.ok(html.includes("e.key === 'Escape' && notifPanelOpen"), 'Escape fecha');
+  assert.ok(html.includes('function toggleNotifPanel(e)'), 'sino abre/fecha');
+  assert.ok(html.includes("panel.contains(e.target)"), 'tocar fora fecha');
 });
 
 test('varredura: nenhum título de cabeçalho quebra palavra no meio', () => {
