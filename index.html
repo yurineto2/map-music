@@ -8476,6 +8476,61 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
   .tuner-fonte-btn { min-height:42px; padding:8px 11px; }
 }
 
+/* ── Buscar tom (etapa 1) ── */
+#buscar-tom-overlay { z-index: 300600; }
+.bt-box {
+  width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 32px);
+  overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  background: var(--bg-secondary); color: var(--text-primary);
+  border: 1px solid var(--border-color); border-radius: 22px;
+  box-shadow: 0 24px 64px rgba(0,0,0,.55); padding: 20px; box-sizing: border-box;
+  text-align: left;
+}
+.bt-head { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; margin-bottom:14px; }
+.bt-title { font-size:20px; font-weight:800; letter-spacing:-.02em; line-height:1.1; }
+.bt-subtitle { font-size:12px; font-weight:600; color:var(--text-secondary); opacity:.8; margin-top:4px; line-height:1.45; }
+.bt-close { width:44px; height:44px; flex:0 0 44px; border-radius:50%; border:1px solid var(--border-color); background:var(--glass-bg); color:var(--text-secondary); font:700 22px/1 inherit; cursor:pointer; touch-action:manipulation; }
+.bt-close:active { background:rgba(10,158,110,.16); color:var(--accent-primary); }
+.bt-display { background:var(--bg-tertiary); border:1px solid var(--border-color); border-radius:18px; padding:18px; text-align:center; }
+.bt-resultado { font-size:52px; font-weight:800; letter-spacing:-.03em; line-height:1; min-height:52px; font-variant-numeric:tabular-nums; }
+.bt-resultado.achou { color:var(--accent-primary); }
+.bt-status { font-size:14px; font-weight:700; color:var(--text-secondary); margin-top:8px; min-height:20px; line-height:1.45; }
+.bt-nota-atual { font-size:12px; font-weight:800; letter-spacing:1.2px; color:var(--text-secondary); opacity:.75; text-transform:uppercase; margin-top:6px; min-height:16px; }
+.bt-progresso { height:6px; border-radius:99px; background:var(--border-color); margin-top:14px; overflow:hidden; opacity:0; transition:opacity .2s; }
+.bt-progresso.ativo { opacity:1; }
+.bt-progresso-barra { height:100%; width:0; border-radius:99px; background:var(--accent-primary); transition:width .12s linear; }
+.bt-fonte { font-size:12px; font-weight:600; color:var(--text-secondary); opacity:.8; margin-top:10px; text-align:center; overflow-wrap:anywhere; }
+.bt-candidatos { display:grid; gap:8px; margin-top:14px; }
+.bt-candidatos:empty { display:none; }
+.bt-candidato {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  min-height:56px; padding:10px 16px; border-radius:16px; cursor:pointer;
+  border:1px solid var(--border-color); background:var(--glass-bg);
+  color:var(--text-primary); font-family:inherit; touch-action:manipulation; text-align:left;
+}
+.bt-candidato .bt-cand-tom { font-size:22px; font-weight:800; line-height:1; }
+.bt-candidato .bt-cand-conf { font-size:12px; font-weight:800; color:var(--text-secondary); font-variant-numeric:tabular-nums; }
+.bt-candidato.sel { border-color:var(--accent-primary); background:rgba(10,158,110,.13); box-shadow:inset 0 0 0 1px var(--accent-primary); }
+.bt-candidato.sel .bt-cand-tom, .bt-candidato.sel .bt-cand-conf { color:var(--accent-primary); }
+.bt-acoes { display:grid; gap:8px; margin-top:14px; }
+.bt-btn {
+  min-height:54px; padding:12px 16px; border-radius:16px; cursor:pointer;
+  border:1px solid var(--border-color); background:var(--bg-tertiary);
+  color:var(--text-primary); font-family:inherit; font-size:15px; font-weight:800;
+  touch-action:manipulation;
+}
+.bt-btn.principal { background:var(--accent-primary); border-color:var(--accent-primary); color:#04120c; }
+.bt-btn.parar { background:rgba(217,95,87,.14); border-color:#d95f57; color:#ff8a80; }
+.bt-btn:disabled { opacity:.45; cursor:default; }
+.bt-btn:active:not(:disabled) { transform:scale(.98); }
+.bt-btn:focus-visible, .bt-candidato:focus-visible, .bt-close:focus-visible { outline:2px solid var(--accent-primary); outline-offset:2px; }
+body.viewer-mode #menu-item-buscar-tom { display:none !important; }
+@media (max-width:767px) {
+  .bt-box { padding:16px; border-radius:20px; }
+  .bt-resultado { font-size:44px; min-height:44px; }
+  .bt-btn { min-height:50px; }
+}
+
 /* ── Chat Global ── */
 #modal-chat-global {
   position: fixed; inset: 0; z-index: 301000;
@@ -10704,6 +10759,33 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
   </div>
 </div>
 
+<!-- BUSCAR TOM -->
+<div class="modal-overlay" id="buscar-tom-overlay" role="dialog" aria-modal="true" aria-label="Buscar tom" aria-hidden="true" onclick="if(event.target===this)fecharBuscarTom()">
+  <div class="bt-box">
+    <div class="bt-head">
+      <div>
+        <div class="bt-title">Buscar tom</div>
+        <div class="bt-subtitle">Ouça a pessoa cantando, confira o tom achado e só então o pad toca.</div>
+      </div>
+      <button type="button" class="bt-close" onclick="fecharBuscarTom()" aria-label="Fechar Buscar tom">×</button>
+    </div>
+    <div class="bt-display">
+      <div class="bt-resultado" id="bt-resultado">—</div>
+      <div class="bt-status" id="bt-status" aria-live="polite">Aperte Ouvir e a pessoa canta uma frase.</div>
+      <div class="bt-nota-atual" id="bt-nota-atual" aria-hidden="true"></div>
+      <div class="bt-progresso" id="bt-progresso" aria-hidden="true"><div class="bt-progresso-barra" id="bt-progresso-barra"></div></div>
+    </div>
+    <div class="bt-fonte" id="bt-fonte">Fonte: Microfone do aparelho · análise local, sem gravar</div>
+    <div class="bt-candidatos" id="bt-candidatos"></div>
+    <div class="bt-acoes">
+      <button type="button" class="bt-btn principal" id="bt-btn-ouvir" onclick="_btOuvir()">Ouvir</button>
+      <button type="button" class="bt-btn" id="bt-btn-tocar" onclick="_btTocarPad()" disabled>Tocar pad</button>
+      <button type="button" class="bt-btn parar" id="bt-btn-parar-pad" onclick="_btPararPad()" hidden>Parar pad</button>
+      <button type="button" class="bt-btn" id="bt-btn-cancelar" onclick="fecharBuscarTom()">Cancelar</button>
+    </div>
+  </div>
+</div>
+
 <!-- CHAT GLOBAL -->
 <div id="modal-chat-global" role="dialog" aria-modal="true" aria-label="Chat Global" onclick="if(event.target===this)fecharChatGlobal()">
   <div class="chat-global-sheet">
@@ -10862,6 +10944,10 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
           <div role="button" tabindex="0" class="menu-item" onclick="event.stopPropagation();fecharMenu({target:document.body});abrirPads()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="9" height="9" rx="2"/><rect x="13" y="3" width="9" height="9" rx="2"/><rect x="2" y="13" width="9" height="9" rx="2"/><rect x="13" y="13" width="9" height="9" rx="2"/></svg>
             <span id="menu-pads">Pads</span>
+          </div>
+          <div role="button" tabindex="0" class="menu-item" id="menu-item-buscar-tom" onclick="event.stopPropagation();fecharMenu({target:document.body});abrirBuscarTom()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            <span>Buscar tom</span>
           </div>
           <div role="button" tabindex="0" class="menu-item" onclick="event.stopPropagation();fecharMenu({target:document.body});abrirModalStats()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -15236,6 +15322,7 @@ function _fecharOutrosPaineis(exceto) {
   fechar('dicionario', function() { if (aberto('chord-dictionary-overlay') && window.fecharDicionarioAcordes) window.fecharDicionarioAcordes(); });
   fechar('mapa-nota', function() { if (aberto('mapa-nota-popup') && window.fecharMapaNota) window.fecharMapaNota(); });
   fechar('pads', function() { if (aberto('pads-overlay') && typeof fecharPads === 'function') fecharPads(); });
+  fechar('buscar-tom', function() { if (aberto('buscar-tom-overlay') && typeof fecharBuscarTom === 'function') fecharBuscarTom(); });
   fechar('tuner', function() { if (typeof _tunerAberto !== 'undefined' && _tunerAberto && typeof toggleTuner === 'function') toggleTuner(false); });
   fechar('metro', function() { if (typeof _metroFabOpen !== 'undefined' && _metroFabOpen && typeof toggleMetroFab === 'function') toggleMetroFab(false); });
   fechar('config-cifra', function() { if (typeof fecharConfigCifra === 'function') fecharConfigCifra(); });
@@ -23181,6 +23268,342 @@ function _tunerSetLeds(cents) {
 }
 
 // ── Fim Afinador ──────────────────────────────────────────────────────────────
+// ─── Buscar tom (etapa 1) ──────────────────────────────────────
+// Menu ⋮ → Buscar tom: ouve a pessoa cantando pelo microfone do
+// aparelho (ou pela interface já escolhida no afinador), estima o
+// tom maior/menor com candidatos e confiança, e só toca o pad
+// depois que o usuário confirma o candidato e aperta Tocar.
+// Áudio é analisado localmente, quadro a quadro: nada é gravado,
+// salvo ou enviado. Não transpõe a música nem salva tom nesta etapa.
+var _btAberto = false;
+var _btOuvindo = false;
+var _btStream = null;
+var _btCtx = null;
+var _btAnalyser = null;
+var _btRaf = null;
+var _btGen = 0;
+var _btHist = null;
+var _btInicio = 0;
+var _btUltimoQuadro = 0;
+var _btCandidatos = [];
+var _btSelecionado = null;
+var _btPadIdx = null;
+var _BT_DURACAO_MS = 8000;
+
+function _btNovoHistograma() {
+  return {
+    pesos: [0,0,0,0,0,0,0,0,0,0,0,0],
+    quadros: [0,0,0,0,0,0,0,0,0,0,0,0],
+    total: 0, quadrosTotal: 0
+  };
+}
+// Acumula uma leitura de pitch: classe da nota ponderada por
+// duração/confiança (peso) e pela distância em cents da nota
+// temperada — vibrato conta, deslize entre notas quase não.
+function _btAcumularNota(hist, freq, peso) {
+  if (!hist || !(freq >= 65 && freq <= 1200) || !(peso > 0)) return -1;
+  var midiFloat = 12 * Math.log2(freq / 440) + 69;
+  var midi = Math.round(midiFloat);
+  var cents = Math.abs((midiFloat - midi) * 100);
+  if (cents > 45) return -1;
+  var pc = ((midi % 12) + 12) % 12;
+  var w = peso * (1 - cents / 90);
+  hist.pesos[pc] += w;
+  hist.quadros[pc] += 1;
+  hist.total += w;
+  hist.quadrosTotal += 1;
+  return pc;
+}
+// Perfis de tonalidade (Krumhansl–Kessler): correlação do histograma
+// de classes com cada tom maior/menor. Devolve candidatos ordenados
+// com confiança honesta (0–95) e a alternativa relativa sempre na
+// lista (D maior ↔ B menor), porque melodia sozinha confunde os dois.
+var _BT_PERFIL_MAIOR = [6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88];
+var _BT_PERFIL_MENOR = [6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
+function _btCorrelacao(pesos, perfil, tonicaIdx) {
+  var n = 12, somaX = 0, somaY = 0;
+  for (var i = 0; i < n; i++) { somaX += pesos[i]; somaY += perfil[i]; }
+  var mx = somaX / n, my = somaY / n, num = 0, dx = 0, dy = 0;
+  for (var j = 0; j < n; j++) {
+    var x = pesos[(tonicaIdx + j) % 12] - mx;
+    var y = perfil[j] - my;
+    num += x * y; dx += x * x; dy += y * y;
+  }
+  if (!dx || !dy) return 0;
+  return num / Math.sqrt(dx * dy);
+}
+function _btEstimativa(hist) {
+  var vazio = { candidatos: [], notasDistintas: 0, suficiente: false, confiancaBaixa: true };
+  if (!hist || hist.total <= 0 || hist.quadrosTotal < 8) return vazio;
+  var distintas = hist.quadros.filter(function(q) { return q >= 3; }).length;
+  var todos = [];
+  for (var i = 0; i < 12; i++) {
+    [false, true].forEach(function(menor) {
+      var r = _btCorrelacao(hist.pesos, menor ? _BT_PERFIL_MENOR : _BT_PERFIL_MAIOR, i);
+      todos.push({ tonicaIdx: i, tonica: notesArr[i], menor: menor, r: r });
+    });
+  }
+  todos.sort(function(a, b) { return b.r - a.r; });
+  var margem = todos[0].r - todos[1].r;
+  // Evidência: poucas notas distintas ou pouca voz ouvida derrubam a
+  // confiança mesmo com correlação alta.
+  var evidencia = Math.min(1, distintas / 5) * Math.min(1, hist.quadrosTotal / 45);
+  todos.forEach(function(c, pos) {
+    var base = Math.max(0, Math.min(1, (c.r - 0.15) / 0.8));
+    var conf = base * (0.45 + 0.55 * evidencia);
+    if (pos === 0) conf *= 0.82 + Math.min(0.18, margem * 0.9);
+    c.confianca = Math.max(5, Math.min(95, Math.round(conf * 100)));
+    c.rotulo = _rotuloTom(c.tonica, c.menor);
+  });
+  var lista = todos.slice(0, 3);
+  // Alternativa relativa do primeiro sempre visível.
+  var topo = todos[0];
+  var relIdx = topo.menor ? (topo.tonicaIdx + 3) % 12 : (topo.tonicaIdx + 9) % 12;
+  var relativa = todos.filter(function(c) {
+    return c.tonicaIdx === relIdx && c.menor === !topo.menor;
+  })[0];
+  if (relativa && lista.indexOf(relativa) === -1) lista[2] = relativa;
+  var suficiente = distintas >= 4 && hist.quadrosTotal >= 25;
+  return {
+    candidatos: lista,
+    notasDistintas: distintas,
+    suficiente: suficiente,
+    confiancaBaixa: !suficiente || lista[0].confianca < 55
+  };
+}
+function _btEl(id) { return document.getElementById(id); }
+function _btStatus(texto) {
+  var el = _btEl('bt-status');
+  if (el) el.textContent = texto;
+}
+function _btFonteRotulo() {
+  if (typeof _tunerFonteEscolha !== 'undefined' && _tunerFonteEscolha &&
+      _tunerFonteEscolha.tipo === 'placa') return _tunerFonteEscolha.label;
+  return 'Microfone do aparelho';
+}
+function _btRender() {
+  var resultado = _btEl('bt-resultado');
+  var notaAtual = _btEl('bt-nota-atual');
+  var fonte = _btEl('bt-fonte');
+  var lista = _btEl('bt-candidatos');
+  var btnOuvir = _btEl('bt-btn-ouvir');
+  var btnTocar = _btEl('bt-btn-tocar');
+  var btnPararPad = _btEl('bt-btn-parar-pad');
+  if (fonte) fonte.textContent = 'Fonte: ' + _btFonteRotulo() + ' · análise local, sem gravar';
+  var padTocando = _btPadIdx != null && typeof padNodes !== 'undefined' && !!padNodes[_btPadIdx];
+  if (!padTocando) _btPadIdx = null;
+  if (resultado) {
+    resultado.textContent = _btSelecionado ? _btSelecionado.rotulo : '—';
+    resultado.classList.toggle('achou', !!_btSelecionado && !_btOuvindo);
+  }
+  if (lista) {
+    lista.innerHTML = _btCandidatos.map(function(c, i) {
+      var sel = _btSelecionado === c;
+      return '<button type="button" class="bt-candidato' + (sel ? ' sel' : '') + '"' +
+        ' aria-pressed="' + (sel ? 'true' : 'false') + '" onclick="_btEscolherCandidato(' + i + ')">' +
+        '<span class="bt-cand-tom">' + c.rotulo + '</span>' +
+        '<span class="bt-cand-conf">' + c.confianca + '% de confiança</span></button>';
+    }).join('');
+  }
+  if (btnOuvir) {
+    btnOuvir.textContent = _btOuvindo ? 'Concluir' : (_btCandidatos.length ? 'Ouvir de novo' : 'Ouvir');
+    btnOuvir.classList.toggle('principal', !_btSelecionado && !padTocando);
+  }
+  if (btnTocar) {
+    btnTocar.hidden = padTocando;
+    btnTocar.disabled = !_btSelecionado || _btOuvindo;
+    btnTocar.textContent = _btSelecionado
+      ? 'Tocar pad em ' + _btSelecionado.rotulo : 'Tocar pad';
+    btnTocar.classList.toggle('principal', !!_btSelecionado && !padTocando);
+  }
+  if (btnPararPad) {
+    btnPararPad.hidden = !padTocando;
+    if (padTocando) btnPararPad.textContent = 'Parar pad em ' + _PAD_TOM_NOTAS[_btPadIdx];
+  }
+  if (notaAtual && !_btOuvindo) notaAtual.textContent = '';
+}
+function abrirBuscarTom() {
+  if (typeof isViewer !== 'undefined' && isViewer) {
+    showToast && showToast('Buscar tom fica com o anfitrião da sala.', 'warning');
+    return;
+  }
+  _fecharOutrosPaineis('buscar-tom');
+  _btAberto = true;
+  var overlay = _btEl('buscar-tom-overlay');
+  if (overlay) {
+    overlay.classList.add('show');
+    overlay.setAttribute('aria-hidden', 'false');
+  }
+  if (!_btOuvindo && !_btCandidatos.length)
+    _btStatus('Aperte Ouvir e a pessoa canta uma frase. Eu estimo o tom e você confirma.');
+  _btRender();
+}
+function fecharBuscarTom() {
+  _btAberto = false;
+  _btPararMic();
+  var overlay = _btEl('buscar-tom-overlay');
+  if (overlay) {
+    overlay.classList.remove('show');
+    overlay.setAttribute('aria-hidden', 'true');
+  }
+  // Pad confirmado continua tocando ao fechar (como no painel de
+  // pads); reabrir Buscar tom mostra o Parar.
+}
+function _btPararMic() {
+  _btGen++;
+  _btOuvindo = false;
+  if (_btRaf) { cancelAnimationFrame(_btRaf); _btRaf = null; }
+  if (_btStream) { _btStream.getTracks().forEach(function(t) { t.stop(); }); _btStream = null; }
+  if (_btCtx) { try { _btCtx.close(); } catch(e) {} _btCtx = null; }
+  _btAnalyser = null;
+  var prog = _btEl('bt-progresso');
+  if (prog) prog.classList.remove('ativo');
+  var barra = _btEl('bt-progresso-barra');
+  if (barra) barra.style.width = '0';
+}
+async function _btOuvir() {
+  if (_btOuvindo) { _btConcluir(); return; }
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    _btStatus('Microfone indisponível neste navegador.');
+    return;
+  }
+  var gen = ++_btGen;
+  _btHist = _btNovoHistograma();
+  _btCandidatos = [];
+  _btSelecionado = null;
+  _btStatus('Abrindo o microfone…');
+  _btRender();
+  var stream = null, ctx = null;
+  try {
+    var audioConstraints = {
+      echoCancellation: false, noiseSuppression: false, autoGainControl: false
+    };
+    if (typeof _tunerFonteEscolha !== 'undefined' && _tunerFonteEscolha &&
+        _tunerFonteEscolha.tipo === 'placa') {
+      audioConstraints.deviceId = { exact: _tunerFonteEscolha.id };
+    }
+    stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints, video: false });
+    if (gen !== _btGen || !_btAberto) {
+      stream.getTracks().forEach(function(t) { t.stop(); });
+      return;
+    }
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await ctx.resume();
+    if (gen !== _btGen || !_btAberto) {
+      stream.getTracks().forEach(function(t) { t.stop(); });
+      try { await ctx.close(); } catch(e) {}
+      return;
+    }
+    if (ctx.state !== 'running') throw new Error('AudioContext suspenso');
+    _btStream = stream;
+    _btCtx = ctx;
+    _btAnalyser = ctx.createAnalyser();
+    _btAnalyser.fftSize = 8192;
+    ctx.createMediaStreamSource(stream).connect(_btAnalyser);
+    stream.getAudioTracks().forEach(function(track) {
+      track.onended = function() {
+        if (_btStream === stream && _btOuvindo) {
+          _btPararMic();
+          _btStatus('Microfone desconectado. Ouça de novo quando voltar.');
+          _btRender();
+        }
+      };
+    });
+    _btOuvindo = true;
+    _btInicio = performance.now();
+    _btUltimoQuadro = 0;
+    var prog = _btEl('bt-progresso');
+    if (prog) prog.classList.add('ativo');
+    _btStatus('Ouvindo… canta uma frase inteira, sem parar na primeira nota.');
+    _btRender();
+    _btLoop();
+  } catch(e) {
+    if (stream) stream.getTracks().forEach(function(t) { t.stop(); });
+    if (ctx) { try { await ctx.close(); } catch(e2) {} }
+    if (gen !== _btGen) return;
+    var msg = 'Não consegui abrir o microfone.';
+    if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError'))
+      msg = 'Permissão do microfone negada. Libere o microfone para buscar o tom.';
+    else if (e && (e.name === 'NotFoundError' || e.name === 'OverconstrainedError'))
+      msg = 'Fonte de áudio não encontrada. Confira a interface ou use o microfone do aparelho no afinador.';
+    else if (e && e.name === 'NotReadableError')
+      msg = 'Microfone ocupado por outro app.';
+    _btStatus(msg);
+    _btRender();
+  }
+}
+function _btLoop(timestamp) {
+  if (!_btOuvindo || !_btAnalyser || !_btCtx) return;
+  timestamp = timestamp || performance.now();
+  var decorrido = timestamp - _btInicio;
+  var barra = _btEl('bt-progresso-barra');
+  if (barra) barra.style.width = Math.min(100, decorrido / _BT_DURACAO_MS * 100) + '%';
+  if (decorrido >= _BT_DURACAO_MS) { _btConcluir(); return; }
+  if (timestamp - _btUltimoQuadro >= 90) {
+    _btUltimoQuadro = timestamp;
+    var buf = new Float32Array(_btAnalyser.fftSize);
+    _btAnalyser.getFloatTimeDomainData(buf);
+    var soma = 0;
+    for (var i = 0; i < buf.length; i++) soma += buf[i] * buf[i];
+    var rms = Math.sqrt(soma / buf.length);
+    var freq = _tunerACF(buf, _btCtx.sampleRate);
+    if (freq > 0) {
+      var pc = _btAcumularNota(_btHist, freq, Math.min(1, rms * 7));
+      var notaAtual = _btEl('bt-nota-atual');
+      if (notaAtual && pc >= 0) notaAtual.textContent = 'Ouvindo ' + notesArr[pc];
+    }
+  }
+  _btRaf = requestAnimationFrame(_btLoop);
+}
+function _btConcluir() {
+  var hist = _btHist;
+  _btPararMic();
+  var est = _btEstimativa(hist);
+  _btCandidatos = est.candidatos;
+  _btSelecionado = est.candidatos[0] || null;
+  if (!est.candidatos.length) {
+    _btStatus('Não ouvi notas suficientes. Chegue mais perto do microfone e ouça de novo.');
+  } else if (est.confiancaBaixa) {
+    _btStatus('Confiança baixa — poucas notas ou muito ruído. Confira pelo ouvido ou ouça de novo antes de tocar o pad.');
+  } else {
+    _btStatus('Achei ' + _btSelecionado.rotulo + '. Se bateu com a voz, aperte Tocar pad em ' + _btSelecionado.rotulo + '.');
+  }
+  _btRender();
+}
+function _btEscolherCandidato(i) {
+  if (!_btCandidatos[i]) return;
+  _btSelecionado = _btCandidatos[i];
+  _btStatus('Candidato ' + _btSelecionado.rotulo + ' escolhido. Aperte Tocar pad em ' + _btSelecionado.rotulo + ' para confirmar.');
+  _btRender();
+}
+async function _btTocarPad() {
+  if (!_btSelecionado || _btOuvindo) return;
+  var idx = _PAD_TOM_NOTAS.indexOf(_btSelecionado.tonica);
+  if (idx < 0) return;
+  // Pad do Buscar tom substitui o da música sem religar sozinho ao
+  // trocar de música; fonte/volume/oitava atuais valem no iniciar.
+  _padPlayIntent = false;
+  _padPlayIdx = null;
+  _padPlayPararOutros(idx);
+  var ok = padNodes[idx] ? true : await _padPlayIniciar(idx);
+  if (ok) {
+    _btPadIdx = idx;
+    _btStatus('Pad tocando em ' + _btSelecionado.rotulo + '. Feche o painel que ele continua; reabra para parar.');
+  } else {
+    _btPadIdx = null;
+    _btStatus('Não consegui tocar o pad nessa fonte. Segure o play da música e confira o painel de pads.');
+  }
+  _btRender();
+  if (typeof _padPlayAtualizarUI === 'function') _padPlayAtualizarUI();
+}
+function _btPararPad() {
+  if (_btPadIdx != null && padNodes[_btPadIdx]) pararPad(_btPadIdx);
+  _btPadIdx = null;
+  _btStatus('Pad parado.');
+  _btRender();
+  if (typeof _padPlayAtualizarUI === 'function') _padPlayAtualizarUI();
+}
+
 
 // Escape (PC/teclado) fecha um painel por vez: estatísticas/histórico/BPM,
 // pads, afinador, metrônomo e configurações da cifra.
@@ -23206,6 +23629,7 @@ document.addEventListener('keydown', function(e) {
   else if (hist && hist.style.display && hist.style.display !== 'none') fechar = fecharHistoricoShows;
   else if (bpmMic && bpmMic.style.display && bpmMic.style.display !== 'none') fechar = fecharBpmMic;
   else if (pads && pads.classList.contains('show')) fechar = fecharPads;
+  else if (typeof _btAberto !== 'undefined' && _btAberto) fechar = fecharBuscarTom;
   else if (_tunerAberto) fechar = function() { toggleTuner(false); };
   else if (menuSom && menuSom.style.display === 'block') fechar = function() {
     menuSom.style.display = 'none';
