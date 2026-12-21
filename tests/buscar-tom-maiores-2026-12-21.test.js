@@ -28,12 +28,12 @@ const freqNota = (nome, oitava, cents) =>
 function montar() {
   const ctx = { console, Math, notesArr: NOTAS };
   vm.createContext(ctx);
-  const perfis = html.slice(html.indexOf('var _BT_PERFIL_MAIOR'),
+  const perfis = html.slice(html.indexOf('var _BT_GRAFIAS'),
     html.indexOf('function _btCorrelacao'));
   return vm.runInContext(perfis + [
     '_btNovoHistograma', '_btMediana', '_btDescartarPendente',
     '_btConfirmarPendente', '_btAcumularNota', '_btPesoVoz', '_btRegistrarSilencio', '_btRegistrarQuadroSilencio',
-    '_btFecharFrase', '_btTrilhaTexto', '_btCorrelacao', '_btEstimativa',
+    '_btFecharFrase', '_btGrafia', '_btNomeNota', '_btTrilhaTexto', '_btCorrelacao', '_btEstimativa',
     '_btProvavelAoVivo',
   ].map(fn).join('\n') +
   '\n;({ _btNovoHistograma, _btAcumularNota, _btRegistrarSilencio,' +

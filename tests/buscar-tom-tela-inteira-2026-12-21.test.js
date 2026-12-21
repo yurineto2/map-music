@@ -107,11 +107,11 @@ function montar(opcoes) {
   vm.createContext(ctx);
   const vars = html.slice(html.indexOf('var _btAberto'),
     html.indexOf('function _btNovoHistograma'));
-  const perfis = html.slice(html.indexOf('var _BT_PERFIL_MAIOR'),
+  const perfis = html.slice(html.indexOf('var _BT_GRAFIAS'),
     html.indexOf('function _btCorrelacao'));
   ctx.__api = vm.runInContext(vars + perfis + [
     '_btNovoHistograma', '_btMediana', '_btDescartarPendente',
-    '_btConfirmarPendente', '_btAcumularNota', '_btPesoVoz', '_btRegistrarSilencio', '_btRegistrarQuadroSilencio', '_btFecharFrase', '_btTrilhaTexto', '_btCorrelacao', '_btEstimativa', '_btProvavelAoVivo',
+    '_btConfirmarPendente', '_btAcumularNota', '_btPesoVoz', '_btRegistrarSilencio', '_btRegistrarQuadroSilencio', '_btFecharFrase', '_btGrafia', '_btNomeNota', '_btTrilhaTexto', '_btCorrelacao', '_btEstimativa', '_btProvavelAoVivo',
     '_btEl', '_btStatus', '_btFonteRotulo', '_btEsc', '_btPadTipos',
     '_btPadRotulo', '_btInicializarPad', '_btEscolherBanco',
     '_btEscolherBancoLocal', '_btVolumeMudar', '_btOitavaMudar',

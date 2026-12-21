@@ -23603,6 +23603,7 @@ var _btPadVolume = null;
 var _btPadOitava = null;
 var _btPadTipoTocando = null;
 var _btPadBancoTocando = null;
+var _btPadNomeTocando = null;
 var _btFontesExternas = [];
 var _btUltimoLive = 0;
 var _BT_DURACAO_MS = 30000;
@@ -23773,10 +23774,65 @@ function _btFecharFrase(hist) {
     _btConfirmarPendente(hist, 2);
   _btRegistrarSilencio(hist);
 }
-function _btTrilhaTexto(hist) {
+// Grafia musical por contexto: a altura é a mesma, a escrita muda
+// com a armadura. Tônica maior teórica (A#/D#/G#) perde para a
+// simples (Bb/Eb/Ab); Db vence C# pela simplicidade (5 bemóis
+// contra 7 sustenidos); F#/Gb empatam em acidentes e quem decide
+// é o campo ouvido (F natural puxa Gb, B natural puxa F#) e o
+// lado dos candidatos vizinhos. Sexta relativa acompanha a grafia.
+var _BT_GRAFIAS = [
+  { tonica:'C',  sexta:'Am',  bemol:false, escala:['C','D','E','F','G','A','B'] },
+  { tonica:'Db', sexta:'Bbm', bemol:true,  escala:['Db','Eb','F','Gb','Ab','Bb','C'] },
+  { tonica:'D',  sexta:'Bm',  bemol:false, escala:['D','E','F#','G','A','B','C#'] },
+  { tonica:'Eb', sexta:'Cm',  bemol:true,  escala:['Eb','F','G','Ab','Bb','C','D'] },
+  { tonica:'E',  sexta:'C#m', bemol:false, escala:['E','F#','G#','A','B','C#','D#'] },
+  { tonica:'F',  sexta:'Dm',  bemol:true,  escala:['F','G','A','Bb','C','D','E'] },
+  null, // pc 6: F# ou Gb, decidido em _btGrafia
+  { tonica:'G',  sexta:'Em',  bemol:false, escala:['G','A','B','C','D','E','F#'] },
+  { tonica:'Ab', sexta:'Fm',  bemol:true,  escala:['Ab','Bb','C','Db','Eb','F','G'] },
+  { tonica:'A',  sexta:'F#m', bemol:false, escala:['A','B','C#','D','E','F#','G#'] },
+  { tonica:'Bb', sexta:'Gm',  bemol:true,  escala:['Bb','C','D','Eb','F','G','A'] },
+  { tonica:'B',  sexta:'G#m', bemol:false, escala:['B','C#','D#','E','F#','G#','A#'] }
+];
+var _BT_GRAFIA_FS = { tonica:'F#', sexta:'D#m', bemol:false,
+  escala:['F#','G#','A#','B','C#','D#','E#'] };
+var _BT_GRAFIA_GB = { tonica:'Gb', sexta:'Ebm', bemol:true,
+  escala:['Gb','Ab','Bb','Cb','Db','Eb','F'] };
+var _BT_NOTAS_BEMOL = ['C','Db','D','Eb','E','F','Gb','G','Ab','A','Bb','B'];
+function _btGrafia(hist, tonicaIdx, todos) {
+  if (tonicaIdx !== 6) return _BT_GRAFIAS[tonicaIdx];
+  var peso = function(pc) {
+    return hist ? (hist.pesos[pc] || 0) + (hist.finais[pc] || 0) : 0;
+  };
+  // F natural é a sensível de Gb (em F# seria E#); B natural é o
+  // quarto grau de F# (em Gb seria Cb). Nota firme decide.
+  var evidenciaGb = peso(5) * 1.4;
+  var evidenciaFs = peso(11) * 1.4;
+  // Contexto dos vizinhos: candidatos fortes do lado bemol ou do
+  // lado sustenido inclinam a grafia empatada.
+  if (todos) todos.forEach(function(c) {
+    if (c.tonicaIdx === 6 || !(c.score > 0)) return;
+    if ([5,10,3,8,1].indexOf(c.tonicaIdx) >= 0) evidenciaGb += c.score * 2;
+    if ([7,2,9,4,11].indexOf(c.tonicaIdx) >= 0) evidenciaFs += c.score * 2;
+  });
+  return evidenciaGb > evidenciaFs ? _BT_GRAFIA_GB : _BT_GRAFIA_FS;
+}
+function _btNomeNota(pc, grafia) {
+  if (grafia) {
+    var tonicaIdx = grafia.tonica === 'F#' || grafia.tonica === 'Gb'
+      ? 6 : _BT_GRAFIAS.indexOf(grafia);
+    var grau = _BT_GRAUS_MAIOR.indexOf(((pc - tonicaIdx) % 12 + 12) % 12);
+    if (grau >= 0) return grafia.escala[grau];
+    return grafia.bemol ? _BT_NOTAS_BEMOL[pc] : notesArr[pc];
+  }
+  return notesArr[pc];
+}
+function _btTrilhaTexto(hist, candidato) {
   if (!hist || !hist.trilha || !hist.trilha.length) return '';
+  var grafia = candidato && candidato.grafia ? candidato.grafia
+    : (hist.liveIdx >= 0 ? _btGrafia(hist, hist.liveIdx) : null);
   var ultimas = hist.trilha.slice(-18).map(function(pc) {
-    return notesArr[pc];
+    return _btNomeNota(pc, grafia);
   });
   return 'Notas firmes: ' + ultimas.join(' · ');
 }
@@ -23849,10 +23905,22 @@ function _btEstimativa(hist) {
       (0.72 + 0.28 * Math.min(1, c.encaixe));
     if (pos === 0) conf *= 0.84 + Math.min(0.16, margem * 0.8);
     c.confianca = Math.max(5, Math.min(95, Math.round(conf * 100)));
+    // Grafia escolhida pelo contexto (armadura/campo/simplicidade),
+    // nunca A#/D#/G# maior. A altura (tonicaIdx) não muda.
+    c.grafia = _btGrafia(hist, c.tonicaIdx, todos);
+    c.tonica = c.grafia.tonica;
+    c.sexta = c.grafia.sexta;
     c.rotulo = c.tonica;
     c.rotuloCompleto = c.tonica + ' maior';
     c.sextaTexto = (c.comecaSexta || c.finalSexta)
       ? 'começa na sexta ' + c.sexta : 'sexta ' + c.sexta;
+  });
+  // Lista sempre pela confiança mostrada, maior em cima. O bônus
+  // do topo e o encaixe podem inverter score x % — quem manda na
+  // ordem é o % que a pessoa lê; desempate pelo score e estável.
+  todos.sort(function(a, b) {
+    return (b.confianca - a.confianca) || (b.score - a.score) ||
+      (a.tonicaIdx - b.tonicaIdx);
   });
   var lista = todos.slice(0, 3);
   var suficiente = distintas >= 4 && hist.quadrosTotal >= 25 && qualidade >= 0.55;
@@ -23886,7 +23954,8 @@ function _btProvavelAoVivo(hist, est) {
     hist.liveDesafianteVezes = 0;
     return topo;
   }
-  var margem = topo.score - atual.score;
+  var margem = Math.max((topo.confianca - atual.confianca) / 100,
+    topo.score - atual.score);
   var trocar = margem >= 0.22;
   if (!trocar && margem >= 0.07) {
     if (hist.liveDesafianteIdx === topo.tonicaIdx)
@@ -24067,7 +24136,7 @@ function _btRender() {
     fonteAcoes.innerHTML = botoesFonte.join('');
   }
   var padTocando = _btPadIdx != null && typeof padNodes !== 'undefined' && !!padNodes[_btPadIdx];
-  if (!padTocando) { _btPadIdx = null; _btPadTipoTocando = null; _btPadBancoTocando = null; }
+  if (!padTocando) { _btPadIdx = null; _btPadTipoTocando = null; _btPadBancoTocando = null; _btPadNomeTocando = null; }
   var mesmoBanco = padTocando && _btPadTipoTocando === _btPadTipo &&
     (_btPadTipo !== 'local' || _btPadBancoTocando === _btPadBancoLocalId);
   if (resultado && !_btOuvindo) {
@@ -24162,10 +24231,10 @@ function _btRender() {
   }
   if (btnPararPad) {
     btnPararPad.hidden = !padTocando;
-    if (padTocando) btnPararPad.textContent = 'Parar pad em ' + _PAD_TOM_NOTAS[_btPadIdx];
+    if (padTocando) btnPararPad.textContent = 'Parar pad em ' + (_btPadNomeTocando || _PAD_TOM_NOTAS[_btPadIdx]);
   }
   if (notaAtual && !_btOuvindo) notaAtual.textContent = '';
-  if (trilha) trilha.textContent = _btTrilhaTexto(_btHist);
+  if (trilha) trilha.textContent = _btTrilhaTexto(_btHist, _btSelecionado || _btCandidatos[0]);
 }
 function _btPararPadDaTela() {
   // Só desliga o pad que esta tela iniciou (_btPadIdx é o dono).
@@ -24176,6 +24245,7 @@ function _btPararPadDaTela() {
   _btPadIdx = null;
   _btPadTipoTocando = null;
   _btPadBancoTocando = null;
+  _btPadNomeTocando = null;
   if (typeof _padPlayAtualizarUI === 'function') _padPlayAtualizarUI();
 }
 function _btLimparEstado() {
@@ -24333,7 +24403,7 @@ function _btLoop(timestamp) {
     } else {
       var pc = _btAcumularNota(_btHist, freq, pesoVoz);
       var notaAtual = _btEl('bt-nota-atual');
-      if (notaAtual && pc >= 0) notaAtual.textContent = 'Ouvindo ' + notesArr[pc];
+      if (notaAtual && pc >= 0) notaAtual.textContent = 'Ouvindo ' + _btNomeNota(pc, _btHist.liveIdx >= 0 ? _btGrafia(_btHist, _btHist.liveIdx) : null);
       var trilhaLive = _btEl('bt-trilha');
       if (trilhaLive) trilhaLive.textContent = _btTrilhaTexto(_btHist);
     }
@@ -24426,7 +24496,7 @@ async function _btIniciarPadEscolhido(idx) {
 }
 async function _btTocarPad() {
   if (!_btSelecionado || _btOuvindo) return;
-  var idx = _PAD_TOM_NOTAS.indexOf(_btSelecionado.tonica);
+  var idx = _btSelecionado.tonicaIdx; // altura; grafia Bb toca o mesmo pc
   if (idx < 0) return;
   if (!_btBancoPronto()) {
     _btStatus('Escolha um banco local com áudios ou um banco do aplicativo antes de tocar.');
@@ -24445,6 +24515,7 @@ async function _btTocarPad() {
   var ok = mesmoBanco ? true : await _btIniciarPadEscolhido(idx);
   if (ok === true) {
     _btPadIdx = idx;
+    _btPadNomeTocando = _btSelecionado.rotulo;
     _btPadTipoTocando = _btPadTipo;
     _btPadBancoTocando = _btPadTipo === 'local' ? _btPadBancoLocalId : null;
     _btStatus('Pad tocando em ' + _btSelecionado.rotulo + ' · ' +
@@ -24453,6 +24524,7 @@ async function _btTocarPad() {
     _btPadIdx = null;
     _btPadTipoTocando = null;
     _btPadBancoTocando = null;
+    _btPadNomeTocando = null;
     if (ok === 'sem-audio') {
       _btStatus('Este banco local não tem áudio para ' +
         _btSelecionado.tonica + '. Escolha outro banco ou adicione o áudio no painel de pads.');
