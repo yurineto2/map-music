@@ -33701,15 +33701,13 @@ window.addEventListener('firebase-ready', function() {
 </script>
 
 <script>
-// ─── Swipe Down to Close — Amigos, Perfil, Áudio, Chat Global ─────────────────
+// ─── Swipe Down to Close — Perfil (Amigos/Chat: gesto universal dos cabeçalhos) ──
 (function() {
 
   var THRESHOLD = 90;
   var VELOCITY  = 0.4;
 
   var CONFIGS = [
-    { overlayId:'modal-amigos',       sheetSel:'.amigos-sheet',          headerSel:'.amigos-header',                          closeFn:'fecharModalAmigos', usesShow:true  },
-    { overlayId:'modal-chat-global',  sheetSel:'.chat-global-sheet',     headerSel:'.chat-global-header',                     closeFn:'fecharChatGlobal',  usesShow:true  },
     { overlayId:'modal-perfil',       sheetSel:'#modal-perfil>div',      headerSel:'#perfil-hero-banner',                     closeFn:'fecharModalPerfil', usesShow:false }
   ];
 
@@ -34369,6 +34367,11 @@ body.theme-light .mm-std-title{color:#1a1a1e!important}
 body.theme-light .mm-std-close{background:linear-gradient(145deg,rgba(255,255,255,.72),rgba(255,255,255,.38))!important;border-color:rgba(24,24,27,.1)!important;color:#d92d3d!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 6px 16px rgba(0,0,0,.08)}
 body.theme-light .mm-std-mark,body.theme-light .chdict-mark{border-color:rgba(10,158,110,.38);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 4px 12px rgba(10,80,55,.14)}
 body.theme-light .mm-std-subtitle{color:rgba(24,24,27,.55)!important}
+.mm-std-header{touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.mm-std-header.mm-gesto-arrastando{cursor:grabbing}
+.mm-std-header.mm-gesto-pronto{box-shadow:0 14px 30px rgba(10,158,110,.28)}
+.mm-std-header.mm-gesto-pronto .mm-std-close{transform:scale(1.08)}
+.mm-std-close{transition:transform .16s ease}
 @media(max-width:560px){
   .mm-std-header{padding-left:14px!important;padding-right:14px!important;gap:10px!important}
   .mm-std-header.mm-std-compact{padding-left:0!important;padding-right:0!important}
@@ -34442,7 +34445,143 @@ body.theme-light .mm-std-subtitle{color:rgba(24,24,27,.55)!important}
     b.setAttribute('title','Fechar');
     b.innerHTML=X_SVG;
   }
-  function decorarCabecalho(h,titulo,fechar,kicker,variante){
+
+  // Gesto universal: pressionar o cabeçalho padronizado e puxar pra baixo
+  // fecha o painel pela ação de fechar que já existe. Só o cabeçalho:
+  // conteúdo rolando, botões e campos nunca são roubados.
+  var GESTO_LIMIAR=84, GESTO_MIN_VELOCIDADE=36, GESTO_VELOCIDADE=0.55;
+  function gestoDeveFechar(dy,velocidade){
+    return dy>=GESTO_LIMIAR || (dy>=GESTO_MIN_VELOCIDADE && velocidade>=GESTO_VELOCIDADE);
+  }
+  var RAIZ_GESTO='.modal-box,.bt-box,.mm-picker-box,.amigos-sheet,.chat-global-sheet,'+
+    '.modal-addmusica-box,.modal-editar-box,.modal-evento-box,'+
+    '#modal-stats > div,#modal-historico-shows > div,#modal-bpm-mic > div,'+
+    '#modal-alterar-senha > div,#modal-esqueci-senha > div,'+
+    '#perf-repertorio-painel,#rede-scan-painel,#sala-painel,#tuner-panel,'+
+    '#mapa-nota-popup,#harmonic-popup,#cifra-config-panel,.teleprompter-panel,'+
+    '#metro-fab-panel,.notif-panel,#evento-detalhe';
+  function raizDoPainel(h){
+    var raiz=h.closest?h.closest(RAIZ_GESTO):null;
+    if(raiz)return raiz;
+    raiz=h.closest?h.closest('[role="dialog"]'):null;
+    if(raiz)return raiz;
+    return (h.parentElement&&h.parentElement!==document.body)?h.parentElement:h;
+  }
+  function alvoInterativo(alvo){
+    return !!(alvo&&alvo.closest&&alvo.closest(
+      'button,input,select,textarea,a,label,[role="button"],[contenteditable="true"],.ev-more-drop'));
+  }
+  // Painéis sem × próprio: gesto usa o fechar/voltar que já existe.
+  var FECHAR_GESTO={
+    '.evento-detalhe-header':function(h){var b=h.querySelector('.evento-detalhe-back');if(b)b.click();},
+    '.notif-panel-header':function(){if(typeof window.fecharNotifPanel==='function')window.fecharNotifPanel();},
+    '#cal-overlay > div:first-child':function(){if(typeof window.fecharCalendario==='function')window.fecharCalendario();},
+    '#admin-painel > div:first-child':function(){
+      var ap=document.getElementById('admin-painel');
+      if(ap)ap.style.display='none';
+      if(typeof window.admNavSel==='function')window.admNavSel('usuarios');
+    }
+  };
+  function instalarGesto(h,fechar,seletor){
+    if(!h||h.dataset.mmHeaderGesture)return;
+    h.dataset.mmHeaderGesture='1';
+    h.setAttribute('title','Puxe para baixo para fechar');
+    var estado=null;
+    function restaurar(animar){
+      if(!estado)return;
+      var raiz=estado.raiz,base=estado;
+      h.classList.remove('mm-gesto-arrastando','mm-gesto-pronto');
+      raiz.style.transition=animar?
+        'transform .28s cubic-bezier(.34,1.25,.64,1),opacity .2s ease':base.transicao;
+      raiz.style.transform=base.transform;
+      raiz.style.opacity=base.opacidade;
+      if(animar)setTimeout(function(){
+        raiz.style.transition=base.transicao;
+        raiz.style.transform=base.transform;
+        raiz.style.opacity=base.opacidade;
+      },300);
+    }
+    function cancelar(){
+      if(!estado)return;
+      var estavaArrastando=estado.arrastando;
+      restaurar(estavaArrastando);
+      estado=null;
+    }
+    h.addEventListener('pointerdown',function(e){
+      if(estado||e.isPrimary===false)return;
+      if(e.pointerType==='mouse'&&e.button!==0)return;
+      if(alvoInterativo(e.target))return;
+      var raiz=raizDoPainel(h);
+      var cs=window.getComputedStyle?getComputedStyle(raiz):null;
+      estado={id:e.pointerId,x:e.clientX,y:e.clientY,raiz:raiz,arrastando:false,
+        amostras:[{y:e.clientY,t:e.timeStamp||Date.now()}],
+        transform:raiz.style.transform,opacidade:raiz.style.opacity,
+        transicao:raiz.style.transition,
+        base:(cs&&cs.transform&&cs.transform!=='none')?cs.transform+' ':'',
+        baseOpacidade:cs?parseFloat(cs.opacity):1};
+      if(isNaN(estado.baseOpacidade))estado.baseOpacidade=1;
+      try{h.setPointerCapture(e.pointerId);}catch(err){}
+    });
+    h.addEventListener('pointermove',function(e){
+      if(!estado||e.pointerId!==estado.id)return;
+      var dy=e.clientY-estado.y,dx=e.clientX-estado.x;
+      if(!estado.arrastando){
+        if(Math.abs(dx)>Math.abs(dy)+4&&Math.abs(dx)>8){cancelar();return;}
+        if(dy<6||dy<=Math.abs(dx))return;
+        estado.arrastando=true;
+        h.classList.add('mm-gesto-arrastando');
+        estado.raiz.style.transition='none';
+      }
+      e.preventDefault();
+      var desloc=Math.max(0,dy);
+      estado.dy=desloc;
+      estado.amostras.push({y:e.clientY,t:e.timeStamp||Date.now()});
+      while(estado.amostras.length>2&&
+        estado.amostras[estado.amostras.length-1].t-estado.amostras[0].t>120)
+        estado.amostras.shift();
+      estado.raiz.style.transform=estado.base+'translateY('+desloc+'px)';
+      estado.raiz.style.opacity=String(Math.max(.55,
+        estado.baseOpacidade-Math.min(.35,desloc/700)));
+      h.classList.toggle('mm-gesto-pronto',desloc>=GESTO_LIMIAR);
+    });
+    function terminar(e){
+      if(!estado||e.pointerId!==estado.id)return;
+      var atual=estado;
+      if(!atual.arrastando){estado=null;return;}
+      var dy=Math.max(0,e.clientY-atual.y);
+      var a=atual.amostras[0],b=atual.amostras[atual.amostras.length-1];
+      var velocidade=(b&&a&&b.t>a.t)?(b.y-a.y)/(b.t-a.t):0;
+      // clique fantasma do fim do arrasto não aciona nada atrás
+      var suprimir=function(ev){ev.preventDefault();ev.stopPropagation();};
+      h.addEventListener('click',suprimir,{capture:true,once:true});
+      setTimeout(function(){h.removeEventListener('click',suprimir,true);},350);
+      if(gestoDeveFechar(dy,velocidade)){
+        h.classList.remove('mm-gesto-arrastando','mm-gesto-pronto');
+        atual.raiz.style.transition='transform .18s ease-in,opacity .16s ease-in';
+        atual.raiz.style.transform=atual.base+'translateY('+Math.max(130,dy+70)+'px)';
+        atual.raiz.style.opacity='0';
+        estado=null;
+        setTimeout(function(){
+          atual.raiz.style.transition=atual.transicao;
+          atual.raiz.style.transform=atual.transform;
+          atual.raiz.style.opacity=atual.opacidade;
+          if(fechar&&fechar.isConnected!==false)fechar.click();
+          else if(seletor&&FECHAR_GESTO[seletor])FECHAR_GESTO[seletor](h);
+        },185);
+      }else{
+        restaurar(true);
+        estado=null;
+      }
+    }
+    h.addEventListener('pointerup',terminar);
+    h.addEventListener('pointercancel',function(e){
+      if(estado&&e.pointerId===estado.id)cancelar();
+    });
+    h.addEventListener('lostpointercapture',function(e){
+      if(estado&&e.pointerId===estado.id&&estado.arrastando)cancelar();
+    });
+  }
+  function decorarCabecalho(h,titulo,fechar,kicker,variante,seletor){
     if(!h||h.dataset.mmStdHeader)return;
     h.dataset.mmStdHeader='1';
     h.classList.add('mm-std-header');
@@ -34476,6 +34615,7 @@ body.theme-light .mm-std-subtitle{color:rgba(24,24,27,.55)!important}
     // ações vizinhas (voltar, ajuda, limpar, novo) no mesmo tamanho de toque
     h.querySelectorAll(':scope > button, :scope > span > button, :scope > div > button')
       .forEach(function(b){if(!b.classList.contains('mm-std-close'))b.classList.add('mm-std-action');});
+    instalarGesto(h,fechar,seletor);
   }
   function decorarTituloSolto(t,kicker,acao){
     if(!t||t.dataset.mmStdHeader)return;
@@ -34497,6 +34637,7 @@ body.theme-light .mm-std-subtitle{color:rgba(24,24,27,.55)!important}
         if(typeof window[acao]==='function')window[acao]();
       });
       padronizarFechar(b);h.appendChild(b);
+      instalarGesto(h,b,null);
     }
   }
   function aplicar(raiz){
@@ -34505,7 +34646,7 @@ body.theme-light .mm-std-subtitle{color:rgba(24,24,27,.55)!important}
       doc.querySelectorAll(c[0]).forEach(function(h){
         decorarCabecalho(h,
           c[1]?h.querySelector(c[1]):null,
-          c[2]?h.querySelector(c[2]):null,c[3],c[4]);
+          c[2]?h.querySelector(c[2]):null,c[3],c[4],c[0]);
       });
     });
     doc.querySelectorAll('.mm-std-mark,.chdict-mark').forEach(padronizarMarca);
@@ -34536,6 +34677,7 @@ body.theme-light .mm-std-subtitle{color:rgba(24,24,27,.55)!important}
     document.addEventListener('DOMContentLoaded',iniciar);
   else iniciar();
   window._mmCabecalhosPadrao=aplicar;
+  window._mmGestoCabecalho={deveFechar:gestoDeveFechar,limiar:GESTO_LIMIAR};
 })();
 </script>
 </body>
