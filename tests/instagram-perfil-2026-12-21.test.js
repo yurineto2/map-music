@@ -55,7 +55,44 @@ test('regras só aceitam URL canônica do Instagram em perfis_links', () => {
   assert.match(rules, /acceptedFriend\(uid\)/);
 });
 
-test('versão e notas PT EN ES do Instagram', () => {
-  assert.match(html, /const APP_VERSION = '1\.4\.17';/);
-  assert.match(html, /'1\.4\.17': \{[\s\S]*?Instagram de verdade[\s\S]*?real Instagram[\s\S]*?Instagram de verdad/);
+test('versão e notas PT EN ES da foto real do Instagram', () => {
+  assert.match(html, /const APP_VERSION = '1\.4\.18';/);
+  assert.match(html, /id="ob-versao">Versão 1\.4\.18</);
+  assert.match(html, /'1\.4\.18': \{[\s\S]*?foto real do seu perfil do Instagram[\s\S]*?real Instagram profile photo[\s\S]*?foto real de tu perfil de Instagram/);
+});
+
+function fotoUrl() {
+  const ini = html.indexOf('function _instagramNormalizar(valor) {');
+  const fim = html.indexOf('window._instagramFotoUrl = _instagramFotoUrl;', ini);
+  assert.ok(ini > 0 && fim > ini);
+  return new Function('window', html.slice(ini, fim) + '; return _instagramFotoUrl;')({});
+}
+
+test('foto real deriva só do @ validado, com fallback=false', () => {
+  const f = fotoUrl();
+  assert.equal(f('neto._guitars'),
+    'https://unavatar.io/instagram/neto._guitars?fallback=false');
+  for (const v of ['', 'alice bob', '.alice', 'al..ice', 'explore',
+      'https://example.com/alice', 'a/b', 'a?x=1']) {
+    assert.equal(f(v), '', v);
+  }
+});
+
+test('foto real no Perfil próprio e no amigo, ícone só de reserva', () => {
+  for (const id of ['perfil-instagram-foto', 'perfil-instagram-img',
+      'pp-instagram-foto', 'pp-instagram-img']) {
+    assert.ok(html.includes('id="' + id + '"'), id);
+  }
+  assert.match(html, /class="instagram-foto-real"[^>]*loading="lazy"[^>]*referrerpolicy="no-referrer"/);
+  assert.match(html, /_instagramAplicarFoto\('perfil-instagram-foto', 'perfil-instagram-img', instagram\.usuario\)/);
+  assert.match(html, /_instagramAplicarFoto\('pp-instagram-foto', 'pp-instagram-img', instagramAmigo\.usuario\)/);
+  // Falha volta ao ícone, sem imagem quebrada; limpar remove a foto.
+  assert.match(html, /img\.onerror = function\(\) \{[\s\S]*?classList\.remove\('com-foto-real'\)[\s\S]*?removeAttribute\('src'\)/);
+  assert.match(html, /\.com-foto-real \.instagram-foto-icone\{display:none\}/);
+  assert.match(html, /_instagramAplicarFoto\('perfil-instagram-foto', 'perfil-instagram-img', ''\)/);
+  assert.match(html, /_instagramAplicarFoto\('pp-instagram-foto', 'pp-instagram-img', ''\)/);
+  // Editar/Remover e privacidade do amigo preservados.
+  assert.match(html, /onclick="_perfilEditarInstagram\(\)">Editar/);
+  assert.match(html, /onclick="_perfilRemoverInstagram\(\)">Remover/);
+  assert.match(html, /const linkAmigo = ehAmigo \? await window\._fb\.carregarLinkPerfilAmigo\(uid\) : null;/);
 });
