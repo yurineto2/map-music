@@ -34474,9 +34474,16 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
   // Gesto universal: pressionar o cabeçalho padronizado e puxar pra baixo
   // fecha o painel pela ação de fechar que já existe. Só o cabeçalho:
   // conteúdo rolando, botões e campos nunca são roubados.
-  var GESTO_LIMIAR=84, GESTO_MIN_VELOCIDADE=36, GESTO_VELOCIDADE=0.55;
-  function gestoDeveFechar(dy,velocidade){
-    return dy>=GESTO_LIMIAR || (dy>=GESTO_MIN_VELOCIDADE && velocidade>=GESTO_VELOCIDADE);
+  var GESTO_LIMIAR=120, GESTO_MIN_VELOCIDADE=48, GESTO_VELOCIDADE=0.55;
+  // Puxada clara fecha: 120px, ou 25% da altura em painel baixo
+  // (mínimo 72px); puxada rápida fecha com menos. Antes disso volta.
+  function gestoLimiar(altura){
+    if(!altura||altura<=0)return GESTO_LIMIAR;
+    return Math.min(GESTO_LIMIAR,Math.max(72,altura*0.25));
+  }
+  function gestoDeveFechar(dy,velocidade,altura){
+    return dy>=gestoLimiar(altura) ||
+      (dy>=GESTO_MIN_VELOCIDADE && velocidade>=GESTO_VELOCIDADE);
   }
   var RAIZ_GESTO='.modal-box,.bt-box,.mm-picker-box,.amigos-sheet,.chat-global-sheet,'+
     '.modal-addmusica-box,.modal-editar-box,.modal-evento-box,'+
@@ -34538,8 +34545,11 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       if(alvoInterativo(e.target))return;
       var raiz=raizDoPainel(h);
       var cs=window.getComputedStyle?getComputedStyle(raiz):null;
+      var alturaRaiz=(raiz.getBoundingClientRect?
+        raiz.getBoundingClientRect().height:0)||window.innerHeight||0;
       estado={id:e.pointerId,x:e.clientX,y:e.clientY,raiz:raiz,arrastando:false,
-        amostras:[{y:e.clientY,t:e.timeStamp||Date.now()}],
+        dy:0,ultimoY:e.clientY,limiar:gestoLimiar(alturaRaiz),altura:alturaRaiz,
+        amostras:[{y:e.clientY,t:(typeof e.timeStamp==='number'?e.timeStamp:Date.now())}],
         transform:raiz.style.transform,opacidade:raiz.style.opacity,
         transicao:raiz.style.transition,
         base:(cs&&cs.transform&&cs.transform!=='none')?cs.transform+' ':'',
@@ -34560,36 +34570,46 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       e.preventDefault();
       var desloc=Math.max(0,dy);
       estado.dy=desloc;
-      estado.amostras.push({y:e.clientY,t:e.timeStamp||Date.now()});
+      estado.ultimoY=e.clientY;
+      estado.amostras.push({y:e.clientY,t:(typeof e.timeStamp==='number'?e.timeStamp:Date.now())});
       while(estado.amostras.length>2&&
         estado.amostras[estado.amostras.length-1].t-estado.amostras[0].t>120)
         estado.amostras.shift();
       estado.raiz.style.transform=estado.base+'translateY('+desloc+'px)';
       estado.raiz.style.opacity=String(Math.max(.55,
         estado.baseOpacidade-Math.min(.35,desloc/700)));
-      h.classList.toggle('mm-gesto-pronto',desloc>=GESTO_LIMIAR);
+      h.classList.toggle('mm-gesto-pronto',desloc>=estado.limiar);
     });
     function terminar(e){
       if(!estado||e.pointerId!==estado.id)return;
       var atual=estado;
       if(!atual.arrastando){estado=null;return;}
-      var dy=Math.max(0,e.clientY-atual.y);
+      var yFinal=(typeof e.clientY==='number')?e.clientY:atual.ultimoY;
+      var dy=Math.max(0,yFinal-atual.y);
       var a=atual.amostras[0],b=atual.amostras[atual.amostras.length-1];
       var velocidade=(b&&a&&b.t>a.t)?(b.y-a.y)/(b.t-a.t):0;
-      // clique fantasma do fim do arrasto não aciona nada atrás
-      var suprimir=function(ev){ev.preventDefault();ev.stopPropagation();};
+      // Clique fantasma do fim do arrasto não aciona nada atrás — mas
+      // nunca suprime o clique do próprio botão fechar: ele mora dentro
+      // do cabeçalho e o clique programático borbulha por aqui (era isso
+      // que fazia o painel voltar sem fechar).
+      var suprimir=function(ev){
+        if(fechar&&(ev.target===fechar||
+          (fechar.contains&&ev.target&&fechar.contains(ev.target))))return;
+        ev.preventDefault();ev.stopPropagation();
+      };
       h.addEventListener('click',suprimir,{capture:true,once:true});
       setTimeout(function(){h.removeEventListener('click',suprimir,true);},350);
-      if(gestoDeveFechar(dy,velocidade)){
+      if(gestoDeveFechar(dy,velocidade,atual.altura)){
         h.classList.remove('mm-gesto-arrastando','mm-gesto-pronto');
         atual.raiz.style.transition='transform .18s ease-in,opacity .16s ease-in';
-        atual.raiz.style.transform=atual.base+'translateY('+Math.max(130,dy+70)+'px)';
+        atual.raiz.style.transform=atual.base+'translateY('+Math.max(160,dy+70)+'px)';
         atual.raiz.style.opacity='0';
         estado=null;
         setTimeout(function(){
           atual.raiz.style.transition=atual.transicao;
           atual.raiz.style.transform=atual.transform;
           atual.raiz.style.opacity=atual.opacidade;
+          h.removeEventListener('click',suprimir,true);
           if(fechar&&fechar.isConnected!==false)fechar.click();
           else if(seletor&&FECHAR_GESTO[seletor])FECHAR_GESTO[seletor](h);
         },185);
@@ -34599,11 +34619,12 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       }
     }
     h.addEventListener('pointerup',terminar);
-    h.addEventListener('pointercancel',function(e){
-      if(estado&&e.pointerId===estado.id)cancelar();
-    });
+    // iOS/Android podem cancelar o ponteiro no meio da puxada: se já
+    // passou do limiar, fecha igual; antes disso, volta suave.
+    h.addEventListener('pointercancel',terminar);
     h.addEventListener('lostpointercapture',function(e){
-      if(estado&&e.pointerId===estado.id&&estado.arrastando)cancelar();
+      if(estado&&e.pointerId===estado.id&&estado.arrastando)
+        terminar({pointerId:e.pointerId,clientY:estado.ultimoY});
     });
   }
   function decorarCabecalho(h,titulo,fechar,kicker,variante,seletor){
@@ -34793,7 +34814,7 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
     document.addEventListener('DOMContentLoaded',iniciar);
   else iniciar();
   window._mmCabecalhosPadrao=aplicar;
-  window._mmGestoCabecalho={deveFechar:gestoDeveFechar,limiar:GESTO_LIMIAR};
+  window._mmGestoCabecalho={deveFechar:gestoDeveFechar,limiar:GESTO_LIMIAR,limiarPara:gestoLimiar};
   window._mmRetornoMenu={paineis:MENU_PAINEIS};
 })();
 </script>
