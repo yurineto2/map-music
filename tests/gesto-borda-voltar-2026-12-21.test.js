@@ -137,11 +137,12 @@ function montar(largura, opcoes) {
     ev.cancelable = true;
     ev.preventDefault = () => { ev.defaultPrevented = true; };
     ev.stopPropagation = () => { ev._stop = true; };
-    [...docListeners].forEach(l => {
-      if (l.type !== ev.type) return;
+    for (const l of [...docListeners]) {
+      if (ev._stop) break; // stopPropagation na captura barra o alvo
+      if (l.type !== ev.type) continue;
       if (l.once) document.removeEventListener(l.type, l.fn, l.capture);
       l.fn(ev);
-    });
+    }
     return ev;
   };
   const rodarTimers = () => { while (timers.length) timers.shift().fn(); };
@@ -241,4 +242,61 @@ test('contrato: origem do menu e telas com voltar mapeadas', () => {
     'performance-mode',
     "'modal-sala','show'",
   ]) assert.ok(html.includes(trecho), trecho);
+});
+
+// Arrasto forte (relato dele): iOS cancela o ponteiro com o dedo ainda
+// na tela, a ação roda e o touchend/clique ao soltar caía no nível
+// seguinte, fechando ele também — detalhe ia direto pra tela principal.
+for (const [nome, largura] of [['celular', 390], ['tablet', 820], ['PC', 1280]]) {
+  test(`forte/longo ${nome}: um gesto volta um nível só, fantasma não fecha Eventos`, () => {
+    const cena = montar(largura);
+    // fundo da Biblioteca fecharia no touchend/clique, como no aparelho
+    cena.sandbox.document.addEventListener('touchend', () => cena.acoes.fecharBiblioteca++);
+    cena.sandbox.document.addEventListener('click', () => cena.acoes.fecharBiblioteca++);
+    arrastar(cena, Math.round(largura * 0.85), 110, { cancel: true });
+    assert.strictEqual(cena.acoes.voltar, 1, 'voltou um nível');
+    // dedo solta depois da ação: fantasma tardio, sem toque novo antes
+    cena.disparar({ type: 'touchend', pointerId: 1, clientX: largura - 20, clientY: 300, timeStamp: 900 });
+    cena.disparar({ type: 'click', clientX: largura - 20, clientY: 300, timeStamp: 920 });
+    assert.strictEqual(cena.acoes.fecharBiblioteca, 0, 'fantasma não fecha o nível seguinte');
+    assert.ok(cena.overlay.classList.contains('show'), 'parou em Eventos');
+  });
+
+  test(`forte/rápido ${nome}: pointerup + clique fantasma também é um nível só`, () => {
+    const cena = montar(largura);
+    cena.sandbox.document.addEventListener('click', () => cena.acoes.fecharBiblioteca++);
+    arrastar(cena, 300, 80);
+    cena.disparar({ type: 'pointerup', pointerId: 1, pointerType: 'touch',
+      clientX: 308, clientY: 300, timeStamp: 90 }); // repetição não refaz
+    cena.disparar({ type: 'click', clientX: 308, clientY: 300, timeStamp: 100 });
+    assert.strictEqual(cena.acoes.voltar, 1, 'uma ação só');
+    assert.strictEqual(cena.acoes.fecharBiblioteca, 0);
+  });
+}
+
+test('painel do menu: forte fecha o painel e o fantasma não fecha o menu que voltou', () => {
+  const cena = montar(390, { semDetalhe: true });
+  let cliquesMenu = 0;
+  cena.sandbox.document.addEventListener('click', () => cliquesMenu++);
+  arrastar(cena, 330, 100, { cancel: true });
+  assert.strictEqual(cena.acoes.fecharBiblioteca, 1, 'painel fechou uma vez');
+  cena.disparar({ type: 'touchend', pointerId: 1, clientX: 340, clientY: 300, timeStamp: 800 });
+  cena.disparar({ type: 'click', clientX: 340, clientY: 300, timeStamp: 820 });
+  assert.strictEqual(cliquesMenu, 0, 'menu lateral que voltou continua aberto');
+  assert.strictEqual(cena.acoes.fecharBiblioteca, 1);
+});
+
+test('toque legítimo depois do gesto não é engolido', () => {
+  const cena = montar(390);
+  let cliques = 0;
+  cena.sandbox.document.addEventListener('click', () => cliques++);
+  arrastar(cena, 320, 100, { cancel: true });
+  cena.disparar({ type: 'click', clientX: 330, clientY: 300, timeStamp: 300 });
+  assert.strictEqual(cliques, 0, 'fantasma engolido');
+  cena.disparar({ type: 'pointerdown', pointerId: 2, pointerType: 'touch',
+    isPrimary: true, clientX: 200, clientY: 300, timeStamp: 500 });
+  cena.disparar({ type: 'pointerup', pointerId: 2, pointerType: 'touch',
+    clientX: 200, clientY: 300, timeStamp: 560 });
+  cena.disparar({ type: 'click', clientX: 200, clientY: 300, timeStamp: 570 });
+  assert.strictEqual(cliques, 1, 'toque novo passa');
 });

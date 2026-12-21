@@ -34849,6 +34849,23 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
     if(!document.addEventListener||document._mmBordaVoltar)return;
     document._mmBordaVoltar=true;
     var estado=null;
+    // Um gesto = uma ação, com qualquer força. No arrasto forte o iOS
+    // cancela o ponteiro com o dedo ainda na tela: a ação roda e, ao
+    // soltar, o touchend/clique fantasma caía no nível seguinte e
+    // fechava ele também (detalhe -> tela principal, sem parar em
+    // Eventos). Por isso o fantasma fica armado até o clique dele
+    // chegar — sem prazo curto — e só um toque novo (pointerdown/
+    // touchstart) desarma: toque legítimo seguinte nunca é engolido.
+    var fantasmaAte=0,executando=false;
+    function engolirFantasma(ev){
+      if(!fantasmaAte)return;
+      if(Date.now()>fantasmaAte){fantasmaAte=0;return;}
+      if(ev.cancelable)ev.preventDefault();
+      ev.stopPropagation();
+      if(ev.type==='click')fantasmaAte=0;
+    }
+    document.addEventListener('touchend',engolirFantasma,true);
+    document.addEventListener('click',engolirFantasma,true);
     function restaurar(animar){
       if(!estado)return;
       var raiz=estado.raiz,base=estado;
@@ -34863,7 +34880,9 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       },300);
     }
     document.addEventListener('pointerdown',function(e){
-      if(estado||e.isPrimary===false)return;
+      if(e.isPrimary===false)return;
+      fantasmaAte=0; // toque novo: o que vier é legítimo, não fantasma
+      if(estado||executando)return;
       if(e.pointerType==='mouse'&&e.button!==0)return;
       if(typeof e.clientX!=='number'||e.clientX>BORDA_LARGURA)return;
       if(alvoInterativo(e.target))return;
@@ -34916,11 +34935,13 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       var dx=Math.max(0,xFinal-atual.x);
       var a=atual.amostras[0],b=atual.amostras[atual.amostras.length-1];
       var velocidade=(b&&a&&b.t>a.t)?(b.x-a.x)/(b.t-a.t):0;
-      // Clique fantasma do fim do arrasto não aciona o que ficou atrás.
-      var suprimir=function(ev){ev.preventDefault();ev.stopPropagation();};
-      document.addEventListener('click',suprimir,{capture:true,once:true});
-      setTimeout(function(){document.removeEventListener('click',suprimir,true);},350);
+      if(atual.concluido)return;
+      atual.concluido=true;
+      // Arma o fantasma antes de qualquer ação: touchend/clique do
+      // mesmo dedo, quando chegarem, não acionam o nível seguinte.
+      fantasmaAte=Date.now()+2500;
       if(bordaDeveVoltar(dx,velocidade,atual.largura)){
+        executando=true;
         atual.raiz.style.transition='transform .18s ease-in,opacity .16s ease-in';
         atual.raiz.style.transform=atual.base+
           'translateX('+Math.max(180,dx+80)+'px)';
@@ -34930,7 +34951,7 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
           atual.raiz.style.transition=atual.transicao;
           atual.raiz.style.transform=atual.transform;
           atual.raiz.style.opacity=atual.opacidade;
-          atual.acao();
+          try{atual.acao();}finally{executando=false;}
         },185);
       }else{
         restaurar(true);
