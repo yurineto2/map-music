@@ -2036,13 +2036,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     ouvirNotificacoes(uid, callback) {
       if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
-      // Cota: uso comum consulta a cada 45s. Com notificações, Amigos ou
-      // Sala abertos, volta a 5s para convite de sala aparecer quase na
-      // hora; abrir um desses painéis também acorda uma consulta única.
+      // Cota: uso comum consulta a cada 15s (45s deixava o convite da
+      // Sala esperando demais com os painéis fechados). Com notificações,
+      // Amigos ou Sala abertos, volta a 5s; abrir um desses painéis
+      // também acorda uma consulta única.
       return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, function() {
         const rapido = document.querySelector(
           '#notif-panel.show, #modal-amigos.show, #modal-sala.show');
-        return rapido ? 5000 : 45000;
+        return rapido ? 5000 : 15000;
       });
     },
     async marcarNotificacaoLida(uid, id) {
@@ -3092,7 +3093,11 @@ var _i18nPadroes = [
   [/^[Hh]á (\d+) dias?$/, function(m, en) { return en ? m[1] + (m[1] === '1' ? ' day ago' : ' days ago') : 'hace ' + m[1] + (m[1] === '1' ? ' día' : ' días'); }],
   [/^(\d+)% de confiança$/, function(m, en) { return m[1] + (en ? '% confidence' : '% de confianza'); }],
   [/^(.+) está digitando\.\.\.$/, function(m, en) { return m[1] + (en ? ' is typing...' : ' está escribiendo...'); }],
-  [/^(.+) · (\d+) músicas?$/, function(m, en) { return m[1] + ' · ' + m[2] + (en ? (m[2] === '1' ? ' song' : ' songs') : (m[2] === '1' ? ' canción' : ' canciones')); }]
+  [/^(.+) · (\d+) músicas?$/, function(m, en) { return m[1] + ' · ' + m[2] + (en ? (m[2] === '1' ? ' song' : ' songs') : (m[2] === '1' ? ' canción' : ' canciones')); }],
+  [/^Convite enviado para (.+) há (\d+)s — aguardando aceitar\.$/, function(m, en) { return en ? 'Invite sent to ' + m[1] + ' ' + m[2] + 's ago — waiting for them to accept.' : 'Invitación enviada a ' + m[1] + ' hace ' + m[2] + 's — esperando que acepte.'; }],
+  [/^Pedido enviado para (.+) há (\d+)s — aguardando ele aceitar\.$/, function(m, en) { return en ? 'Request sent to ' + m[1] + ' ' + m[2] + 's ago — waiting for them to accept.' : 'Solicitud enviada a ' + m[1] + ' hace ' + m[2] + 's — esperando que acepte.'; }],
+  [/^Conectando com (.+)\.\.\. \(mesmo Wi-Fi\) há (\d+)s$/, function(m, en) { return en ? 'Connecting to ' + m[1] + '... (same Wi-Fi) for ' + m[2] + 's' : 'Conectando con ' + m[1] + '... (misma Wi-Fi) hace ' + m[2] + 's'; }],
+  [/^Convidando (.+)\.\.\. há (\d+)s$/, function(m, en) { return en ? 'Inviting ' + m[1] + '... for ' + m[2] + 's' : 'Invitando a ' + m[1] + '... hace ' + m[2] + 's'; }]
 ];
 
 function _i18nTraduzirNucleo(core) {
@@ -10218,7 +10223,7 @@ html, body { max-width: 100%; overflow-x: hidden; overflow-x: clip; overscroll-b
 
     </div><!-- /ob-painel-cadastro -->
   </div><!-- /ob-form -->
-  <div class="ob-versao" id="ob-versao">Versão 1.4.20</div>
+  <div class="ob-versao" id="ob-versao">Versão 1.4.21</div>
 </div><!-- /onboarding-overlay -->
 
 <!-- MODAL PERFIL -->
@@ -13196,6 +13201,8 @@ var _redeGuestSinal = null;      // {codigo, hostUid, respondido}
 var _redeGuestTimer = null;
 var _redeGuestErros = 0;
 var _redePedidosNotificados = {}; // pedidoId -> true (não ressuscita se limpar o sino)
+var _redeConvidando = {}; // guestUid -> true enquanto cria oferta/convida (sem clique duplo)
+var _redeEsperaTimer = null; // relógio discreto da espera (convite/conectando)
 
 // [rede-puro-inicio] — funções puras (testáveis sem DOM)
 function _redeB64UrlCodificar(texto) {
@@ -13332,6 +13339,23 @@ function _redeTotalOnline() {
 function _redeStatus(id, msg) {
   var el = document.getElementById(id);
   if (el) el.innerText = msg;
+}
+// Espera com tempo decorrido: atualiza o status a cada segundo enquanto
+// `ativo()` for verdade, para a conexão nunca parecer travada. Um único
+// relógio por vez; qualquer status novo fora da espera deve parar o anterior
+// via _redePararEspera() nos pontos de saída.
+function _redeEsperaStatus(id, montar, ativo) {
+  _redePararEspera();
+  var inicio = Date.now();
+  var pintar = function() {
+    if (!ativo()) { _redePararEspera(); return; }
+    _redeStatus(id, montar(Math.floor((Date.now() - inicio) / 1000)));
+  };
+  pintar();
+  _redeEsperaTimer = setInterval(pintar, 1000);
+}
+function _redePararEspera() {
+  if (_redeEsperaTimer) { clearInterval(_redeEsperaTimer); _redeEsperaTimer = null; }
 }
 function _redeEnviar(dc, objeto) {
   if (!dc || dc.readyState !== 'open') return false;
@@ -13592,7 +13616,16 @@ async function _redePollSinaisHost() {
       if (sinal.status === 'conectando' && sinal.resposta && _redeOfertasSimples[guestUid]) {
         var oferta = _redeOfertasSimples[guestUid];
         delete _redeOfertasSimples[guestUid];
-        _redeStatus('rede-host-status', 'Conectando com ' + (sinal.guestNome || 'músico') + '... (mesmo Wi-Fi)');
+        (function(nomeConectando, uidConectando) {
+          _redeEsperaStatus('rede-host-status',
+            function(seg) { return 'Conectando com ' + nomeConectando + '... (mesmo Wi-Fi) há ' + seg + 's'; },
+            function() {
+              var jaConectou = Object.keys(_redePeers).some(function(id) {
+                return _redePeers[id].guestUid === uidConectando && _redePeers[id].estado === 'conectado';
+              });
+              return isHost && _redeSimplesAtivo && !jaConectou;
+            });
+        })(sinal.guestNome || 'músico', guestUid);
         try {
           await _redeAplicarRespostaPeer(oferta.id, oferta.pc, oferta.dc, sinal.resposta, sinal.guestNome, guestUid);
         } catch (e) {
@@ -13602,6 +13635,7 @@ async function _redePollSinaisHost() {
         }
       }
       if (sinal.status === 'recusado') {
+        _redePararEspera();
         _redeStatus('rede-host-status', (sinal.guestNome || 'O músico') + ' recusou o convite.');
         window._fb.redeExcluirSinal(_redeCodigoCurto, guestUid).catch(function() {});
         delete mapa[guestUid];
@@ -13617,11 +13651,12 @@ async function _redePollSinaisHost() {
       return;
     }
   }
-  // Cota: rajada curta de 2s logo após criar/convidar/aceitar/abrir;
-  // 4s enquanto alguém está entrando; ocioso, 12s.
+  // Cota: rajada curta de 1s logo após criar/convidar/aceitar/abrir
+  // (janela limitada, nunca infinita); 4s enquanto alguém está
+  // entrando; ocioso, 12s.
   var atraso = _redeSinalErros
     ? Math.min(12000 * Math.pow(2, Math.min(_redeSinalErros, 4)), 120000)
-    : (Date.now() < _redePollRajadaAte ? 2000 : (pendente ? 4000 : 12000));
+    : (Date.now() < _redePollRajadaAte ? 1000 : (pendente ? 4000 : 12000));
   _redeAgendarPollSinais(atraso);
 }
 function _redePedidoNotifId(codigo, guestUid, criadoEm) {
@@ -13705,8 +13740,8 @@ async function redeRenderAmigosConvite(atualizar) {
   lista.innerHTML = _redeAmigosConvite.map(function(a) {
     var sinal = _redeSinaisHost[a.uid];
     var conectado = Object.keys(_redePeers).some(function(id) { return _redePeers[id].guestUid === a.uid && _redePeers[id].estado === 'conectado'; });
-    var rotulo = conectado ? 'Conectado' : (sinal ? (sinal.status === 'conectando' ? 'Conectando…' : 'Convidado') : 'Convidar');
-    var desativado = conectado || !!sinal || !_redeSimplesAtivo;
+    var rotulo = conectado ? 'Conectado' : (_redeConvidando[a.uid] ? 'Convidando…' : (sinal ? (sinal.status === 'conectando' ? 'Conectando…' : 'Convidado') : 'Convidar'));
+    var desativado = conectado || !!sinal || !_redeSimplesAtivo || !!_redeConvidando[a.uid];
     return '<div class="rede-amigo"><span class="rede-amigo-nome">' + _ve(a.nome || 'Músico') + '</span>'
       + '<button type="button" class="modal-btn ' + (desativado ? 'secondary' : 'primary') + '" ' + (desativado ? 'disabled ' : '')
       + 'data-uid="' + String(a.uid || '').replace(/"/g, '') + '" data-nome="' + _ve(a.nome || '').replace(/"/g, '&quot;') + '" '
@@ -13745,11 +13780,15 @@ async function _redeEnviarOfertaSimples(guestUid, guestNome, origem) {
   return true;
 }
 async function redeConvidarAmigo(nome, amigoUid) {
-  if (!isHost || !amigoUid) return;
-  _redeStatus('rede-host-status', 'Convidando ' + (nome || 'amigo') + '...');
+  if (!isHost || !amigoUid || _redeConvidando[amigoUid]) return;
+  _redeConvidando[amigoUid] = true;
+  redeRenderAmigosConvite(false);
+  _redeEsperaStatus('rede-host-status',
+    function(seg) { return 'Convidando ' + (nome || 'amigo') + '... há ' + seg + 's'; },
+    function() { return !!_redeConvidando[amigoUid]; });
   try {
     var ok = await _redeEnviarOfertaSimples(amigoUid, nome, 'convite');
-    if (!ok) return;
+    if (!ok) { _redePararEspera(); return; }
     var notificado = false;
     try {
       notificado = await window._fb.enviarNotifParaUsuario(amigoUid, {
@@ -13758,12 +13797,24 @@ async function redeConvidarAmigo(nome, amigoUid) {
         codigo: _redeCodigoCurto, de: _getSalaUid(), deNome: _redeNomeLocal(), criadoEm: Date.now()
       });
     } catch (e) {}
-    _redeStatus('rede-host-status', notificado
-      ? 'Convite enviado para ' + (nome || 'amigo') + '. Quando ele tocar Aceitar, conecta sozinho.'
-      : 'Convite criado para ' + (nome || 'amigo') + ', mas a notificação não saiu. Peça para ele abrir SALA → Via rede → Entrar e digitar ' + _redeCodigoCurto + '.');
+    if (notificado) {
+      _redeEsperaStatus('rede-host-status',
+        function(seg) { return 'Convite enviado para ' + (nome || 'amigo') + ' há ' + seg + 's — aguardando aceitar.'; },
+        function() {
+          var s = _redeSinaisHost[amigoUid];
+          return isHost && _redeSimplesAtivo && !!s && s.status === 'convidado';
+        });
+    } else {
+      _redePararEspera();
+      _redeStatus('rede-host-status', 'Convite criado para ' + (nome || 'amigo') + ', mas a notificação não saiu. Peça para ele abrir SALA → Via rede → Entrar e digitar ' + _redeCodigoCurto + '.');
+    }
     showToast('Convite enviado para ' + (nome || 'amigo'));
   } catch (e) {
+    _redePararEspera();
     _redeStatus('rede-host-status', 'Não foi possível convidar: ' + (e.message || e));
+  } finally {
+    delete _redeConvidando[amigoUid];
+    redeRenderAmigosConvite(false);
   }
 }
 async function redeAceitarPedido(guestUid) {
@@ -13867,7 +13918,7 @@ async function redeAceitarConviteSimples() {
       _redeStatus('rede-entrar-status', 'Este convite expirou. Peça um convite novo ao anfitrião.');
       return;
     }
-    _redeGuestSinal = { codigo: convite.codigo, hostUid: sinal.hostUid || convite.hostUid, respondido: false };
+    _redeGuestSinal = { codigo: convite.codigo, hostUid: sinal.hostUid || convite.hostUid, respondido: false, inicio: Date.now() };
     var resposta = await _redeCriarRespostaDeConvite(sinal.oferta);
     var resultado = await window._fb.redeGravarSinal(convite.codigo, uid, {
       status: 'conectando', resposta: resposta, atualizadoEm: Date.now()
@@ -13882,7 +13933,9 @@ async function redeAceitarConviteSimples() {
     }, 'aceita');
     var banner = document.getElementById('rede-convite-banner');
     if (banner) banner.style.display = 'none';
-    _redeStatus('rede-entrar-status', 'Conectando com ' + convite.hostNome + '... (mesmo Wi-Fi)');
+    _redeEsperaStatus('rede-entrar-status',
+      function(seg) { return 'Conectando com ' + convite.hostNome + '... (mesmo Wi-Fi) há ' + seg + 's'; },
+      function() { return !!_redeGuestSinal && !isViewer; });
     _redeAgendarPollGuest(1000);
   } catch (e) {
     _redeStatus('rede-entrar-status', e && e.status === 403 ? _redeErroSimples('permissao') : 'Não foi possível aceitar o convite. Tente o código curto ou a reserva por QR.');
@@ -13934,7 +13987,9 @@ async function redeEntrarCodigoCurto() {
     if (!resultado || !resultado.ok) { _redeStatus('rede-entrar-status', _redeErroSimples(resultado && resultado.erro)); return; }
     _redeHostNome = sala.data.hostNome || 'Anfitrião';
     _redeGuestSinal = { codigo: codigo, hostUid: sala.data.hostUid, respondido: false, inicio: agora };
-    _redeStatus('rede-entrar-status', 'Pedido enviado para ' + _redeHostNome + '. Aguardando ele aceitar...');
+    _redeEsperaStatus('rede-entrar-status',
+      function(seg) { return 'Pedido enviado para ' + _redeHostNome + ' há ' + seg + 's — aguardando ele aceitar.'; },
+      function() { return !!_redeGuestSinal && !_redeGuestSinal.respondido && !isViewer; });
     _redeAgendarPollGuest(1000);
   } catch (e) {
     _redeStatus('rede-entrar-status', e && e.status === 403 ? _redeErroSimples('permissao') : 'Não foi possível pedir entrada. Tente de novo ou use a reserva por QR.');
@@ -13978,16 +14033,22 @@ async function _redePollGuest() {
         return;
       }
       _redeGuestSinal.respondido = true;
-      _redeStatus('rede-entrar-status', 'Conectando com ' + (_redeHostNome || 'anfitrião') + '... (mesmo Wi-Fi)');
+      _redeEsperaStatus('rede-entrar-status',
+        function(seg) { return 'Conectando com ' + (_redeHostNome || 'anfitrião') + '... (mesmo Wi-Fi) há ' + seg + 's'; },
+        function() { return !!_redeGuestSinal && !isViewer; });
     }
   } catch (e) {
     _redeGuestErros++;
     if (e && e.status === 403) { _redeStatus('rede-entrar-status', _redeErroSimples('permissao')); return; }
   }
+  // Rajada de 1s só nos primeiros 60s após aceitar/pedir entrada;
+  // depois volta a 4s. Erro mantém o backoff.
   var _guestRapido = _redeGuestSinal && _redeGuestSinal.inicio && (Date.now() - _redeGuestSinal.inicio < 60000);
-  _redeAgendarPollGuest(_redeGuestErros ? Math.min(4000 * Math.pow(2, Math.min(_redeGuestErros, 4)), 60000) : (_guestRapido ? 2000 : 4000));
+  _redeAgendarPollGuest(_redeGuestErros ? Math.min(4000 * Math.pow(2, Math.min(_redeGuestErros, 4)), 60000) : (_guestRapido ? 1000 : 4000));
 }
 function _redePararSimples() {
+  _redePararEspera();
+  _redeConvidando = {};
   if (_redeSinalTimer) { clearTimeout(_redeSinalTimer); _redeSinalTimer = null; }
   if (_redeGuestTimer) { clearTimeout(_redeGuestTimer); _redeGuestTimer = null; }
   if (_redeRenovarTimer) { clearInterval(_redeRenovarTimer); _redeRenovarTimer = null; }
@@ -27211,7 +27272,7 @@ const _origSalvarPerfil = window.salvarPerfil;
 
 
 // ─── SISTEMA DE NOTIFICAÇÕES ──────────────────────────────────────────────────
-const APP_VERSION = '1.4.20';
+const APP_VERSION = '1.4.21';
 // Versão discreta e centralizada no rodapé da entrada/cadastro, sempre
 // vinda da mesma constante (nunca um número solto que fica defasado).
 (function(){ var el=document.getElementById('ob-versao'); if(el) el.textContent='Versão '+APP_VERSION; })();
@@ -27516,6 +27577,27 @@ function verificarEventosProximos() {
 // tests/notificacoes-versao-2026-12-21.test.js reprova versão sem notas
 // nos três idiomas — atualização nunca chega sem falar as melhorias.
 const APP_CHANGELOG = {
+  '1.4.21': {
+    lancadaEm: Date.parse('2026-12-21T20:12:00Z'),
+    pt: [
+      'A Sala com amigo conecta mais rápido: o convite agora aparece para o amigo em até 15 segundos mesmo com os painéis fechados, em vez de esperar até 45 segundos.',
+      'Logo depois de convidar ou aceitar, a apresentação entre os aparelhos confere a cada segundo por um minuto, então a conexão abre sem aquela pausa no meio.',
+      'Enquanto espera, a tela mostra o tempo decorrido — convite enviado há tantos segundos, aguardando aceitar, conectando — para nunca parecer travado, e o botão Convidar não aceita clique duplo.',
+      'A Sala continua direta no mesmo Wi-Fi, sem gastar o limite diário no meio do show, no celular, no tablet e no PC.'
+    ],
+    en: [
+      'The room with a friend connects faster: the invite now reaches your friend within 15 seconds even with the panels closed, instead of waiting up to 45 seconds.',
+      'Right after inviting or accepting, the introduction between devices checks every second for a minute, so the connection opens without that pause in the middle.',
+      'While you wait, the screen shows the elapsed time — invite sent seconds ago, waiting for them to accept, connecting — so it never looks stuck, and the Invite button ignores double taps.',
+      'The room stays direct on the same Wi-Fi, without using up the daily limit in the middle of the show, on phone, tablet and PC.'
+    ],
+    es: [
+      'La sala con un amigo conecta más rápido: la invitación ahora le llega al amigo en hasta 15 segundos incluso con los paneles cerrados, en vez de esperar hasta 45 segundos.',
+      'Justo después de invitar o aceptar, la presentación entre los aparatos comprueba cada segundo durante un minuto, así la conexión abre sin esa pausa en el medio.',
+      'Mientras esperas, la pantalla muestra el tiempo transcurrido — invitación enviada hace tantos segundos, esperando que acepte, conectando — para que nunca parezca trabado, y el botón Invitar no acepta doble toque.',
+      'La sala sigue directa en la misma Wi-Fi, sin gastar el límite diario en medio del show, en el celular, la tableta y la PC.'
+    ]
+  },
   '1.4.20': {
     lancadaEm: Date.parse('2026-12-21T19:29:00Z'),
     pt: [
