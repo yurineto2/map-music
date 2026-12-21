@@ -8,11 +8,14 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const bloco = html.slice(html.indexOf('mm-cabecalhos-padrao-style'),
   html.indexOf('</script>', html.indexOf('mm-cabecalhos-padrao-script')));
 
-test('quadradinho vidrado vermelho 44px nos dois temas', () => {
+test('só o × vermelho; quadradinho vidro neutro 44px nos dois temas', () => {
   assert.match(bloco, /\.mm-std-close\{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;flex:0 0 44px!important/);
-  assert.match(bloco, /border:1px solid rgba\(255,90,105,\.48\)!important;background:linear-gradient\(145deg,rgba\(255,90,105,\.2\),rgba\(255,90,105,\.07\)\)!important;color:#ff5b6a!important;border-radius:12px!important/);
+  assert.match(bloco, /border:1px solid rgba\(255,255,255,\.14\)!important;background:linear-gradient\(145deg,rgba\(255,255,255,\.09\),rgba\(255,255,255,\.03\)\)!important;color:#ff5b6a!important;border-radius:12px!important/);
   assert.match(bloco, /backdrop-filter:blur\(10px\) saturate\(1\.35\);-webkit-backdrop-filter:blur\(10px\) saturate\(1\.35\)/);
-  assert.match(bloco, /body\.theme-light \.mm-std-close\{[^}]*color:#d92d3d!important/);
+  assert.match(bloco, /body\.theme-light \.mm-std-close\{[^}]*border-color:rgba\(24,24,27,\.1\)!important;color:#d92d3d!important/);
+  // nenhum fundo/borda/sombra vermelha no quadradinho (só o símbolo)
+  assert.ok(!/\.mm-std-close[^}]*rgba\(255,(90|60),/.test(bloco));
+  assert.ok(!/body\.theme-light \.mm-std-close\{[^}]*rgba\(220,53,69/.test(bloco));
   assert.match(bloco, /\.mm-std-close svg\{width:16px;height:16px/);
 });
 

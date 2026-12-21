@@ -16,7 +16,7 @@ test('referência do dicionário intacta e padrão espelha suas medidas', () => 
   assert.match(bloco, /\.mm-std-mark img,\.chdict-mark img\{width:100%;height:100%;display:block;object-fit:cover/);
   assert.match(bloco, /\.mm-std-title\{font-size:15px!important;font-weight:900!important;letter-spacing:\.35px!important/);
   assert.match(bloco, /\.mm-std-kicker\{font-size:8px;font-weight:800;letter-spacing:1\.8px;color:#0a9e6e/);
-  assert.match(bloco, /\.mm-std-close\{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;[^}]*border:1px solid rgba\(255,90,105,\.48\)!important;background:linear-gradient\(145deg,rgba\(255,90,105,\.2\),rgba\(255,90,105,\.07\)\)!important;color:#ff5b6a!important;border-radius:12px!important;padding:0!important/);
+  assert.match(bloco, /\.mm-std-close\{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;[^}]*border:1px solid rgba\(255,255,255,\.14\)!important;background:linear-gradient\(145deg,rgba\(255,255,255,\.09\),rgba\(255,255,255,\.03\)\)!important;color:#ff5b6a!important;border-radius:12px!important;padding:0!important/);
 });
 
 test('todos os menus/painéis/modais estão na lista do padrão', () => {
