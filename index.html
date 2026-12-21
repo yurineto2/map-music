@@ -3721,10 +3721,10 @@ function _encerrarSessaoDefinitiva(mensagem) {
   location.reload();
 }
 
-// Selo discreto de estado de conexão no topo do app + reconfirmação
-// automática em segundo plano. Substitui o banner inferior que cobria
-// cifras e botões (Salvar Música / Modo Show). No modo show o cabeçalho
-// inteiro some, então o selo também não atrapalha a leitura da cifra.
+// Indicador bem pequeno de sincronização/conexão no canto esquerdo,
+// acima da fileira Salvar/Modo Show e fora do cabeçalho: não cobre
+// nome, botões nem cifra, não captura toque e some rápido ao concluir.
+// No Show fica escondido para não disputar o canto do pad/SALA.
 var _offlineRetryTimer = null;
 var _estadoConexao = null; // null | 'offline' | 'cota'
 var _estadoSyncSelo = null; // null | 'pendente' | 'sincronizando' | 'sincronizado'
@@ -3737,24 +3737,34 @@ function _atualizarSeloConexao() {
     selo.id = 'mm-conexao-selo';
     selo.setAttribute('role', 'status');
     selo.setAttribute('aria-live', 'polite');
-    var acoes = document.querySelector('.app-header .header-actions');
-    if (acoes) acoes.insertBefore(selo, acoes.firstChild);
-    else if (document.body) document.body.appendChild(selo);
+    // Fora do cabeçalho: nunca empurra nome nem botões.
+    if (document.body) document.body.appendChild(selo);
     else return;
   }
+  var lang = (typeof _i18nLang !== 'undefined' && ['pt','en','es'].indexOf(_i18nLang) !== -1)
+    ? _i18nLang : 'pt';
+  var rotulos = {
+    pt: { cota: 'LIMITE DIÁRIO', offline: 'OFF-LINE', sync: 'SINCRONIZANDO…', ok: 'SINCRONIZADO',
+      cotaTitulo: 'Servidor no limite diário — usando dados salvos neste aparelho',
+      offlineTitulo: 'Sem conexão — usando dados salvos neste aparelho' },
+    en: { cota: 'DAILY LIMIT', offline: 'OFFLINE', sync: 'SYNCING…', ok: 'SYNCED',
+      cotaTitulo: 'Server at the daily limit — using data saved on this device',
+      offlineTitulo: 'No connection — using data saved on this device' },
+    es: { cota: 'LÍMITE DIARIO', offline: 'SIN CONEXIÓN', sync: 'SINCRONIZANDO…', ok: 'SINCRONIZADO',
+      cotaTitulo: 'Servidor en el límite diario — usando datos guardados en este dispositivo',
+      offlineTitulo: 'Sin conexión — usando datos guardados en este dispositivo' }
+  }[lang];
   var texto = '', classe = '';
-  if (_estadoConexao === 'cota') texto = 'LIMITE DIÁRIO';
-  else if (_estadoConexao === 'offline') texto = 'MODO OFF-LINE';
-  else if (_estadoSyncSelo === 'sincronizando') { texto = 'SINCRONIZANDO…'; classe = 'estado-sync'; }
-  else if (_estadoSyncSelo === 'pendente') texto = 'MODO OFF-LINE';
-  else if (_estadoSyncSelo === 'sincronizado') { texto = 'SINCRONIZADO'; classe = 'estado-ok'; }
+  if (_estadoConexao === 'cota') { texto = rotulos.cota; classe = 'estado-erro'; }
+  else if (_estadoConexao === 'offline') { texto = rotulos.offline; classe = 'estado-offline'; }
+  else if (_estadoSyncSelo === 'sincronizando') { texto = rotulos.sync; classe = 'estado-sync'; }
+  else if (_estadoSyncSelo === 'pendente') { texto = rotulos.offline; classe = 'estado-offline'; }
+  else if (_estadoSyncSelo === 'sincronizado') { texto = rotulos.ok; classe = 'estado-ok'; }
   selo.textContent = texto;
   selo.className = texto ? ('visivel' + (classe ? ' ' + classe : '')) : '';
-  selo.title = _estadoConexao === 'cota'
-    ? 'Servidor no limite diário — usando dados salvos neste aparelho'
+  selo.title = _estadoConexao === 'cota' ? rotulos.cotaTitulo
     : (_estadoConexao === 'offline' || _estadoSyncSelo === 'pendente')
-      ? 'Sem conexão — usando dados salvos neste aparelho'
-      : '';
+      ? rotulos.offlineTitulo : '';
 }
 function _mostrarAvisoOffline(erro) {
   _estadoConexao = _ehCotaEsgotada(erro) ? 'cota' : 'offline';
@@ -6077,12 +6087,22 @@ body { font-family: -apple-system, 'Inter', BlinkMacSystemFont, 'Segoe UI', sans
 /* Selo discreto de estado de conexão no topo (substitui o banner inferior
    que cobria cifras e botões). Some no modo show junto com o cabeçalho. */
 #mm-conexao-selo {
-  display:none; align-items:center; gap:6px; flex:0 0 auto;
-  padding:5px 10px; border-radius:999px; pointer-events:none;
-  border:1px solid rgba(142,170,157,.45); background:rgba(8,13,18,.85);
-  color:#cfe3d8; font:800 9px/1 Arial,sans-serif; letter-spacing:.14em;
-  text-transform:uppercase; white-space:nowrap;
+  position:fixed; z-index:2050;
+  left:max(12px, env(safe-area-inset-left, 0px));
+  bottom:calc(var(--acoes-bottom) + var(--acoes-altura) + 10px);
+  display:none; align-items:center; gap:5px;
+  max-width:min(190px, calc(100vw - 24px));
+  padding:5px 8px; border-radius:999px; pointer-events:none;
+  border:1px solid rgba(142,170,157,.4); background:rgba(8,13,18,.88);
+  color:#cfe3d8; font:800 8.5px/1 Arial,sans-serif; letter-spacing:.1em;
+  text-transform:uppercase; white-space:nowrap; overflow:hidden;
+  text-overflow:ellipsis; box-shadow:0 6px 18px rgba(0,0,0,.32);
 }
+/* SALA visível no mesmo canto: o indicador sobe e não sobrepõe o botão. */
+body:has(#sala-fab.visivel) #mm-conexao-selo {
+  bottom:calc(var(--acoes-bottom) + var(--acoes-altura) + 64px);
+}
+body.performance-mode #mm-conexao-selo { display:none !important; }
 #mm-conexao-selo.visivel { display:inline-flex; }
 #mm-conexao-selo::before {
   content:''; width:6px; height:6px; border-radius:50%;
@@ -6090,6 +6110,9 @@ body { font-family: -apple-system, 'Inter', BlinkMacSystemFont, 'Segoe UI', sans
 }
 #mm-conexao-selo.estado-sync::before { background:#38bdf8; animation:pulse 1.2s infinite; }
 #mm-conexao-selo.estado-ok::before { background:#2ee6a8; }
+#mm-conexao-selo.estado-offline::before { background:#f5b544; }
+#mm-conexao-selo.estado-erro { color:#ffd7d7; border-color:rgba(255,107,107,.5); }
+#mm-conexao-selo.estado-erro::before { background:#ff6b6b; }
 body.theme-light #mm-conexao-selo { background:rgba(240,248,244,.92); color:#14532d; border-color:rgba(20,83,45,.35); }
 /* Tema claro nos painéis da etapa 7: pads e estatísticas claros; o afinador
    afinador usa os mesmos tokens do app nos dois temas. */
@@ -11130,7 +11153,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 
     </div><!-- /ob-painel-cadastro -->
   </div><!-- /ob-form -->
-  <div class="ob-versao" id="ob-versao">Versão 1.4.10</div>
+  <div class="ob-versao" id="ob-versao">Versão 1.4.11</div>
 </div><!-- /onboarding-overlay -->
 
 <!-- MODAL PERFIL -->
@@ -11484,6 +11507,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
   <button class="sp-acao sp-sair" type="button" onclick="_salaPainelSair()">Sair da sala</button>
 </div>
 
+<span id="mm-conexao-selo" role="status" aria-live="polite"></span>
 <header class="app-header">
   <div class="header-content">
     <div class="app-logo" style="position:relative;">
@@ -11494,7 +11518,6 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 
     </div>
     <div class="header-actions" style="display:flex; align-items:center; gap:12px;">
-      <span id="mm-conexao-selo" role="status" aria-live="polite"></span>
       <button id="mm-fullscreen-toggle" type="button" aria-label="Ativar tela cheia" title="Tela cheia">
   <svg id="mm-fullscreen-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M3 16v3a2 2 0 0 0 2 2h3"/>
@@ -12362,7 +12385,7 @@ var _CHAVES_CONTA = {
   'map_pro_elite_v1': 1, 'map_pro_eventos_v1': 1, 'map_backup_ts_v1': 1,
   'map_backup_hash_v1': 1, 'map_dados_locais_ts_v1': 1,
   'map_backup_anterior_v1': 1, 'map_historico_shows_v1': 1, 'map_notifs_v1': 1,
-  'map_cal_eventos_v1': 1,
+  'map_cal_eventos_v1': 1, 'map_ultima_versao_v1': 1,
   'map_sync_queue_v1': 1, 'map_acesso_confirmado_v1': 1
 };
 var _uidAnteriorAparelho = null;
@@ -26314,7 +26337,7 @@ function _ocultarAvisoSync() {
     _seloOkTimer = setTimeout(function() {
       _seloOkTimer = null;
       if (_estadoSyncSelo === 'sincronizado') { _estadoSyncSelo = null; _atualizarSeloConexao(); }
-    }, 2500);
+    }, 1400);
     return;
   }
   _atualizarSeloConexao();
@@ -28127,19 +28150,33 @@ const _origSalvarPerfil = window.salvarPerfil;
 
 
 // ─── SISTEMA DE NOTIFICAÇÕES ──────────────────────────────────────────────────
-const APP_VERSION = '1.4.10';
+const APP_VERSION = '1.4.11';
 // Versão discreta e centralizada no rodapé da entrada/cadastro, sempre
 // vinda da mesma constante (nunca um número solto que fica defasado).
 (function(){ var el=document.getElementById('ob-versao'); if(el) el.textContent='Versão '+APP_VERSION; })();
-let notificacoes = (_lsGet('map_notifs_v1', []) || []).filter(n => !n.ts || (Date.now() - n.ts) < (24 * 60 * 60 * 1000));
+let notificacoes = (_lsGet('map_notifs_v1', []) || []).filter(n =>
+  n && (n.tipo === 'update' || !n.ts || (Date.now() - n.ts) < (24 * 60 * 60 * 1000)));
 let notifPanelOpen = false;
 
 const NOTIF_EXPIRY_MS = 24 * 60 * 60 * 1000; // 24 horas
 
+function _notifExpirada(n, agora) {
+  // A nota de atualização é histórico da versão: não some em 24h.
+  if (!n || n.tipo === 'update' || !n.ts) return false;
+  return ((agora || Date.now()) - n.ts) >= NOTIF_EXPIRY_MS;
+}
+function _notifLimitar() {
+  if (notificacoes.length <= 30) return;
+  var updates = notificacoes.filter(n => n.tipo === 'update');
+  var outras = notificacoes.filter(n => n.tipo !== 'update')
+    .slice(0, Math.max(0, 30 - updates.length));
+  notificacoes = updates.concat(outras)
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+}
 function salvarNotifs() {
-  // Remove notificacoes com mais de 4h antes de salvar
   const agora = Date.now();
-  notificacoes = notificacoes.filter(n => !n.ts || (agora - n.ts) < NOTIF_EXPIRY_MS);
+  notificacoes = notificacoes.filter(n => !_notifExpirada(n, agora));
+  _notifLimitar();
   _lsSet('map_notifs_v1', notificacoes);
 }
 
@@ -28168,7 +28205,7 @@ function adicionarNotif(tipo, titulo, desc, id, action, destino) {
   if (destino) notif.destino = destino;
   else if (action) notif.destino = { tipo: 'acao' };
   notificacoes.unshift(notif);
-  if (notificacoes.length > 30) notificacoes = notificacoes.slice(0, 30);
+  _notifLimitar();
   salvarNotifs();
   renderNotifPanel();
   atualizarBadge();
@@ -28180,7 +28217,7 @@ function adicionarNotif(tipo, titulo, desc, id, action, destino) {
 window._notifCleanupInterval = setInterval(function() {
   const agora = Date.now();
   const antes = notificacoes.length;
-  notificacoes = notificacoes.filter(n => !n.ts || (agora - n.ts) < NOTIF_EXPIRY_MS);
+  notificacoes = notificacoes.filter(n => !_notifExpirada(n, agora));
   if (notificacoes.length !== antes) {
     salvarNotifs();
     renderNotifPanel();
@@ -28346,6 +28383,11 @@ function renderNotifPanel() {
           : '')
         + '</div>';
     }
+    var tituloNotif = n.titulo, descNotif = n.desc;
+    if (n.tipo === 'update' && n.notaVersao && typeof _notaVersaoTexto === 'function') {
+      var nota = _notaVersaoTexto(n.notaVersao);
+      if (nota) { tituloNotif = nota.titulo; descNotif = nota.desc; }
+    }
     var rotuloEstado = n.estado === 'aceita' ? 'Aceito' : n.estado === 'recusada' ? 'Recusado' : n.estado === 'expirada' ? 'Expirado' : '';
     var chip = resolvida ? '<span class="notif-estado-chip ' + n.estado + '">' + rotuloEstado + '</span>' : '';
     var clicavel = !resolvida && !!(n.destino || n.action);
@@ -28354,8 +28396,8 @@ function renderNotifPanel() {
       + (clicavel ? ' role="button" tabindex="0" onclick="abrirDestinoNotif(\'' + escapeHtml(String(n.id || '')) + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();abrirDestinoNotif(\'' + escapeHtml(String(n.id || '')) + '\')}"' : '') + '>'
       + '<div class="notif-icon ' + n.tipo + '">' + (icons[n.tipo] || icons.alert) + '</div>'
       + '<div class="notif-body">'
-      +   '<div class="notif-title">' + escapeHtml(n.titulo) + '</div>'
-      +   '<div class="notif-desc">' + escapeHtml(n.desc) + '</div>'
+      +   '<div class="notif-title">' + escapeHtml(tituloNotif) + '</div>'
+      +   '<div class="notif-desc">' + escapeHtml(descNotif) + '</div>'
       +   actionBtn + chip
       +   '<div class="notif-time">' + formatNotifTime(n.ts) + '</div>'
       + '</div>'
@@ -28408,30 +28450,89 @@ function verificarEventosProximos() {
 }
 
 // ── Changelog por versão ──────────────────────────────────────────────────────
+// OBRIGATÓRIO a cada versão nova: notas detalhadas em PT, EN e ES aqui,
+// junto do bump de APP_VERSION. O teste
+// tests/notificacoes-versao-2026-12-21.test.js reprova versão sem notas
+// nos três idiomas — atualização nunca chega sem falar as melhorias.
 const APP_CHANGELOG = {
-  '1.4.10': 'Idioma escolhido na entrada e salvo na conta; seletor fora do menu.',
-  '1.4.9': 'Traduções PT, EN e ES em todo o aplicativo.',
-  '1.4.8': 'Busca de letras melhorada (não apenas gospel), correção de erros de script e ajustes de estabilidade.',
-  '1.4.7': 'Histórico de shows no perfil, detecção de tom por microfone e modo offline completo.',
-  '1.4.6': 'Menu de contexto nos álbuns, presença online na sala e melhorias de performance.',
-  '1.4.5': 'Vocalista: aulas, letras e vídeos integrados. Busca com API Claude.',
-  '1.4.4': 'Setlist compartilhável por link público e exportação em PDF.',
-  '1.4.3': 'Sistema de amigos, sala colaborativa e notificações de eventos.',
+  '1.4.11': {
+    pt: [
+      'Cabeçalho de Notificações refeito: título menor, em uma linha, com logo M, kicker e × vermelho no padrão dos outros menus.',
+      '“Limpar tudo” saiu da linha do título e virou ação secundária abaixo do cabeçalho, sem apertar o nome.',
+      'Títulos longos dos cabeçalhos revisados em português, inglês e espanhol: palavra nenhuma quebra no meio.',
+      'Toda atualização agora gera uma notificação por conta, “Aplicativo atualizado para a versão X”, com as melhorias detalhadas e guardada no histórico.',
+      '“Sincronizando” virou indicador bem pequeno no canto esquerdo, acima dos botões e fora do cabeçalho, sem cobrir nome nem botões; some rápido ao concluir e offline/limite ficam claros sem faixa grande.'
+    ],
+    en: [
+      'Notifications header rebuilt: smaller one-line title with the M logo, kicker and red ×, matching the other menus.',
+      '“Clear all” left the title row and became a secondary action below the header, without squeezing the name.',
+      'Long header titles reviewed in Portuguese, English and Spanish: no word breaks in the middle.',
+      'Every update now creates one notification per account, “App updated to version X”, with the detailed improvements kept in history.',
+      '“Syncing” became a very small indicator in the left corner, above the buttons and outside the header, covering neither name nor buttons; it disappears quickly when done, and offline/limit states stay clear without a large banner.'
+    ],
+    es: [
+      'Encabezado de Notificaciones rehecho: título más pequeño, en una línea, con logo M, kicker y × roja, en el patrón de los demás menús.',
+      '“Limpiar todo” salió de la línea del título y pasó a ser una acción secundaria debajo del encabezado, sin apretar el nombre.',
+      'Títulos largos de los encabezados revisados en portugués, inglés y español: ninguna palabra se parte en el medio.',
+      'Cada actualización ahora genera una notificación por cuenta, “Aplicación actualizada a la versión X”, con las mejoras detalladas y guardada en el historial.',
+      '“Sincronizando” se convirtió en un indicador muy pequeño en la esquina izquierda, encima de los botones y fuera del encabezado, sin cubrir nombre ni botones; desaparece rápido al terminar y sin conexión/límite quedan claros sin una franja grande.'
+    ]
+  },
+  '1.4.10': {
+    pt: ['Idioma escolhido na entrada e salvo na conta; seletor fora do menu.'],
+    en: ['Language chosen at sign-in and saved to the account; selector removed from the menu.'],
+    es: ['Idioma elegido al entrar y guardado en la cuenta; selector fuera del menú.']
+  },
+  '1.4.9': {
+    pt: ['Traduções PT, EN e ES em todo o aplicativo.'],
+    en: ['PT, EN and ES translations throughout the app.'],
+    es: ['Traducciones PT, EN y ES en toda la aplicación.']
+  }
 };
 
-// ── Verificar versão / novidades ──────────────────────────────────────────────
-function verificarAtualizacoes() {
-  const lastVer = localStorage.getItem('map_last_version');
-  if (lastVer !== APP_VERSION) {
-    localStorage.setItem('map_last_version', APP_VERSION);
-    if (lastVer) { // Não é primeira abertura
-      const preview = APP_CHANGELOG[APP_VERSION] || 'Melhorias gerais e correções de estabilidade.';
-      adicionarNotif('update', 'Atualizado para v' + APP_VERSION,
-        preview,
-        'update_' + APP_VERSION);
-    }
-  }
+function _notaVersaoTexto(versao) {
+  var notas = APP_CHANGELOG[versao];
+  if (!notas) return null;
+  var lang = (typeof _i18nLang !== 'undefined' && notas[_i18nLang]) ? _i18nLang : 'pt';
+  var itens = notas[lang];
+  if (!Array.isArray(itens) || !itens.length) return null;
+  var rotulos = {
+    pt: ['Aplicativo atualizado para a versão ', 'Melhorias:'],
+    en: ['App updated to version ', 'Improvements:'],
+    es: ['Aplicación actualizada a la versión ', 'Mejoras:']
+  };
+  return {
+    titulo: rotulos[lang][0] + versao,
+    desc: rotulos[lang][1] + '\n' + itens.map(function(i) { return '• ' + i; }).join('\n')
+  };
 }
+
+// ── Verificar versão / novidades ──────────────────────────────────────────────
+// Uma vez por versão e por conta (marcador escopado por UID): outra conta
+// no mesmo aparelho recebe a dela; a mesma conta nunca recebe duplicada.
+// Sem conta conhecida ainda, espera o acesso confirmado — nada é marcado
+// no escopo errado.
+function verificarAtualizacoes() {
+  var uid = (typeof _uidContaLocal === 'function') ? _uidContaLocal() : null;
+  if (!uid) return false;
+  if (_contaRawGet('map_ultima_versao_v1') === APP_VERSION) return false;
+  var nota = _notaVersaoTexto(APP_VERSION);
+  if (!nota) return false; // sem notas não inventa melhoria nem marca visto
+  var id = 'update_' + APP_VERSION;
+  var jaExiste = notificacoes.some(function(n) { return n.id === id; });
+  if (!jaExiste) {
+    var criada = adicionarNotif('update', nota.titulo, nota.desc, id);
+    if (!criada) return false;
+    var nova = notificacoes.find(function(n) { return n.id === id; });
+    if (nova) { nova.notaVersao = APP_VERSION; salvarNotifs(); renderNotifPanel(); }
+  }
+  _contaRawSet('map_ultima_versao_v1', APP_VERSION);
+  try { localStorage.setItem('map_last_version', APP_VERSION); } catch(e) {}
+  return true;
+}
+window.addEventListener('mm-acesso-confirmado', function() {
+  verificarAtualizacoes();
+});
 
 
 // ── Init ao carregar ───────────────────────────────────────────────────────────
@@ -32594,6 +32695,9 @@ async function _fbFazerBackupAgora(btn) {
 <div class="notif-panel" id="notif-panel">
   <div class="notif-panel-header">
     <h3>Notificações</h3>
+    <button type="button" class="notif-close" aria-label="Fechar" onclick="fecharNotifPanel()"></button>
+  </div>
+  <div class="notif-clear-row">
     <button type="button" class="notif-clear-btn" onclick="limparNotificacoes()">Limpar tudo</button>
   </div>
   <div class="notif-list" id="notif-list">
@@ -34599,7 +34703,7 @@ _mapaSwipe(document.getElementById('mapa-nota-popup'));
 .mm-std-mark,.chdict-mark{width:38px;height:38px;flex:0 0 38px;display:flex;align-items:center;justify-content:center;border-radius:12px;overflow:hidden;background:#06060c;border:1px solid rgba(46,230,168,.32);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 4px 12px rgba(0,0,0,.18);padding:0;line-height:0}
 .mm-std-mark img,.chdict-mark img{width:100%;height:100%;display:block;object-fit:cover;pointer-events:none;-webkit-user-drag:none;user-select:none}
 .mm-std-titlewrap{min-width:0;flex:1 1 auto}
-.mm-std-title{font-size:15px!important;font-weight:900!important;letter-spacing:.25px!important;line-height:1.18!important;color:var(--text-primary,#f4f7fb)!important;margin:0!important;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word;text-wrap:balance}
+.mm-std-title{font-size:15px!important;font-weight:900!important;letter-spacing:.25px!important;line-height:1.18!important;color:var(--text-primary,#f4f7fb)!important;margin:0!important;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:normal;word-break:normal;hyphens:none;text-wrap:balance}
 .mm-std-kicker{font-size:8px;font-weight:800;letter-spacing:1.8px;color:#0a9e6e;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mm-std-subtitle{font-size:11px!important;line-height:1.45!important;color:var(--text-secondary,rgba(220,230,242,.58))!important;margin-top:3px}
 .mm-std-close{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;flex:0 0 44px!important;border:none!important;background:transparent!important;color:#ff5b6a!important;border-radius:12px!important;padding:0!important;margin:0!important;font-family:inherit;cursor:pointer;display:inline-flex!important;align-items:center;justify-content:center;touch-action:manipulation;line-height:1;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
@@ -34642,6 +34746,15 @@ body.theme-light .adm-stat-rotulo{color:rgba(24,24,27,.48)}
 #admin-painel>.adm-header .adm-header-title{font-size:15px!important;font-weight:900!important;letter-spacing:.25px!important;line-height:1.18!important}
 #admin-painel>.adm-header .mm-std-kicker{font-size:8px!important;letter-spacing:1.8px!important;margin-top:4px!important;color:#0a9e6e!important}
 #admin-painel>.adm-header .adm-header-close{flex:0 0 44px!important;margin-left:auto}
+/* Notificações: título menor em uma linha, × padrão, Limpar tudo
+   secundário abaixo — NOTIFICACIONES não quebra mais no meio */
+.notif-panel{width:min(360px,calc(100vw - 24px))!important}
+.notif-panel-header.mm-std-header{padding:14px 16px 12px!important;min-height:64px}
+.notif-panel-header .mm-std-title{font-size:13.5px!important;letter-spacing:.1px!important;text-transform:none!important;white-space:nowrap!important;overflow:hidden;text-overflow:ellipsis}
+.notif-clear-row{display:flex;justify-content:flex-end;padding:2px 10px 0;flex-shrink:0}
+.notif-clear-row .notif-clear-btn{min-height:40px;padding:2px 10px}
+.notif-desc{white-space:pre-line}
+body.theme-light .notif-clear-row .notif-clear-btn{background:transparent!important;border-color:transparent!important}
 /* Show: painel opaco, engrenagem some aberto, AFINAR não sobrepõe */
 .teleprompter-panel{background:#07070b!important}
 body.theme-light .teleprompter-panel{background:#ffffff!important}
@@ -34727,7 +34840,7 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
     ['.rep-title-row','.rep-title','.rep-close',null,'sheet'],
     ['.mapa-nota-head','.mapa-nota-nome','.mapa-nota-x',null,'compact'],
     ['.hp-header','.hp-key','.hp-close','MAP MUSIC PRO · ELITE EDITION','compact'],
-    ['.notif-panel-header','h3',null,'MAP MUSIC PRO · ELITE EDITION','sheet'],
+    ['.notif-panel-header','h3','.notif-close','MAP MUSIC PRO · ELITE EDITION','sheet'],
     ['#cal-overlay > div:first-child','#cal-title','.cal-close',null,''],
     ['#admin-painel > .adm-header','.adm-header-title','.adm-header-close',null,''],
     ['#modal-historico-shows > div > div:first-child',null,'button[aria-label^="Fechar histórico"]',null,'sheet'],
