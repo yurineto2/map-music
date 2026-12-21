@@ -19,7 +19,7 @@ test('painéis cifra/show mais largos, × ao lado do título', () => {
 test('título longo não fica sob o × nem corta feio', () => {
   assert.match(bloco, /\.mm-std-brand\{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto\}/);
   assert.match(bloco, /\.mm-std-titlewrap\{min-width:0;flex:1 1 auto\}/);
-  assert.match(bloco, /\.mm-std-title\{[^}]*white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word/);
+  assert.match(bloco, /\.mm-std-title\{[^}]*white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:normal;word-break:normal/);
   assert.match(bloco, /\.mm-std-header\.mm-std-compact\{gap:9px!important\}/);
   assert.match(bloco, /\.mm-std-header>\.mm-std-close,\.mm-std-header>\.mm-std-action\{flex-shrink:0!important\}/);
   // Geometria celular: logo 38 + gaps 9+9 + toque × 44 = 100; sobra pro
