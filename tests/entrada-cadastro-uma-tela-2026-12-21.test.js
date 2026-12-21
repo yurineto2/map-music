@@ -32,9 +32,9 @@ test('fluxo preservado: login, esqueci, idioma, cadastro em 2 etapas', () => {
   assert.match(html, /step2:'Etapa 2 de 2/);
 });
 
-test('uma tela: hero compacto, dvh, teclado encolhe, grade tablet/PC', () => {
+test('uma tela: hero grande ocupando o vazio, dvh, teclado encolhe, grade tablet/PC', () => {
   assert.match(html, /#onboarding-overlay \{ height: 100dvh; \}/);
-  assert.match(html, /#onboarding-overlay \.ob-hero \{\n  flex: 0 0 auto; min-height: 0;/);
+  assert.match(html, /#onboarding-overlay \.ob-hero \{\n  flex: 1 1 auto; min-height: 0; justify-content: center;/);
   assert.match(html, /@media \(max-height: 520px\)/);
   assert.match(html, /@media \(max-height: 720px\)/);
   assert.match(html, /#ob-step-2\[style\*="flex"\] \{\n    display: grid !important;/);
