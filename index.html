@@ -884,22 +884,60 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
   });
 
   function _pollQuery(col, filters, callback, intervalMs, limitN, opcoes) {
-    intervalMs = intervalMs || 4000;
     let last = null;
     let stopped = false;
     let errCount = 0;
     let timer = null;
+    let running = false;
+    let paused = false;
+    let lastCheckAt = 0;
+
+    function currentInterval() {
+      const value = typeof intervalMs === 'function' ? intervalMs() : intervalMs;
+      return Math.max(1000, Number(value) || 4000);
+    }
 
     function schedule(delay) {
+      if (timer) clearTimeout(timer);
+      timer = null;
       if (!stopped) timer = setTimeout(check, delay);
     }
 
+    function wake(force) {
+      if (stopped || running || window._appPaused ||
+          (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+      // Abrir painel/voltar ao app acelera sem rajada: se acabou de
+      // consultar, só encurta a espera para o intervalo rápido atual.
+      const wait = currentInterval() - (Date.now() - lastCheckAt);
+      if (!force && lastCheckAt && wait > 0) schedule(wait);
+      else check();
+    }
+
+    function onVisible() {
+      if (document.visibilityState === 'visible' && paused) {
+        paused = false;
+        wake(true);
+      }
+    }
+    function onOnline() {
+      if (paused) {
+        paused = false;
+        wake(true);
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+
     async function check() {
-      if (stopped) return;
+      if (stopped || running) return;
       if (window._appPaused || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        paused = true;
         schedule(2000);
         return;
       }
+      paused = false;
+      running = true;
+      lastCheckAt = Date.now();
 
       try {
         // Consultas de polling precisam distinguir erro de resultado vazio.
@@ -920,25 +958,32 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (opcoes && typeof opcoes.onError === 'function') {
           try { opcoes.onError(e); } catch(err) {}
         }
+      } finally {
+        running = false;
       }
 
       if (!stopped) {
         // Preserva o último estado conhecido durante falhas e reduz carga.
+        const base = currentInterval();
         const delay = errCount > 0
-          ? Math.min(intervalMs * Math.pow(2, Math.min(errCount, 7)), 300000)
-          : intervalMs;
+          ? Math.min(base * Math.pow(2, Math.min(errCount, 7)), 300000)
+          : base;
         schedule(delay);
       }
     }
 
     check();
-    return function() {
+    const stop = function() {
       stopped = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
       if (timer) {
         clearTimeout(timer);
         timer = null;
       }
     };
+    stop.acordar = wake;
+    return stop;
   }
 
   // ── API pública ──────────────────────────────────────────────────────────────
@@ -1907,9 +1952,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
     ouvirNotificacoes(uid, callback) {
       if (!_authSession || uid !== _authSession.uid || typeof callback !== 'function') return function(){};
-      // 5s: convite de sala precisa aparecer quase na hora. Em segundo plano
-      // o _pollQuery pausa sem consultar, então a cota fica protegida.
-      return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, 5000);
+      // Cota: uso comum consulta a cada 45s. Com notificações, Amigos ou
+      // Sala abertos, volta a 5s para convite de sala aparecer quase na
+      // hora; abrir um desses painéis também acorda uma consulta única.
+      return _pollQuery('notificacoes', [['para','==',uid],['lida','==',false]], callback, function() {
+        const rapido = document.querySelector(
+          '#notif-panel.show, #modal-amigos.show, #modal-sala.show');
+        return rapido ? 5000 : 45000;
+      });
     },
     async marcarNotificacaoLida(uid, id) {
       try {
@@ -16327,6 +16377,7 @@ function abrirModalSala() {
   _lockScroll();
   _mso.style.pointerEvents = '';
   _mso.classList.add('show');
+  if (typeof _notificacoesListener !== 'undefined' && _notificacoesListener && _notificacoesListener.acordar) _notificacoesListener.acordar();
   var _btnSala = document.getElementById('btn-sala');
   if (_btnSala) _btnSala.setAttribute('aria-expanded', 'true');
   if (isHost) {
@@ -24478,6 +24529,7 @@ var _chatGlobalCache    = [];   // últimas mensagens conhecidas (dedupe/render)
 var _chatGlobalPollGen  = 0;    // geração do loop: reiniciar invalida o antigo
 var _chatGlobalPollTimer = null;
 var _chatGlobalUltimaCompleta = 0;
+var _chatGlobalUltimoInicioPolling = 0;
 var _chatGlobalLimiteDiario = false; // 429: pausa profissional, sem apagar histórico
 var _chatGlobalLimiteAte = 0;        // quando tentar de novo (sem consultar antes)
 
@@ -24634,7 +24686,7 @@ function fecharChatGlobal() {
   if (modal) modal.classList.remove('show');
   _chatGlobalAberto = false;
   _chatGlobalSalvarLido();
-  // Fechado, o polling rápido e enxuto mantém badge/sino em poucos segundos.
+  // Fechado, consulta enxuta a cada 25s só para badge/sino economizar cota.
   _chatGlobalIniciarPolling();
 }
 
@@ -24763,9 +24815,9 @@ function _chatGlobalAplicarDestaquePendente() {
   }
 }
 
-// Polling adaptativo rápido sem estourar a cota:
-// - Aberto: a cada 3s. Fechado (app visível): a cada 4s, para a
-//   notificação/badge aparecer em poucos segundos (antes: 60s fechado).
+// Polling adaptativo sem estourar a cota:
+// - Aberto: a cada 3s. Fechado (app visível): a cada 25s, só para
+//   notificação/badge; abrir o chat consulta na hora.
 // - A consulta é enxuta: depois da carga inicial (50 mais recentes),
 //   busca só mensagens com _t >= cursor (a última já vista entra para
 //   não perder mensagem no mesmo milissegundo; dedupe por id). Sem
@@ -24826,6 +24878,11 @@ function _chatGlobalProcessar(msgs, uid, completa) {
 }
 
 async function _chatGlobalIniciarPolling(forcarCompleta) {
+  // Voltar ao app pode disparar visível + online quase juntos: uma
+  // consulta só. Abrir o chat (forçado) sempre consulta na hora.
+  const agoraInicio = Date.now();
+  if (!forcarCompleta && agoraInicio - _chatGlobalUltimoInicioPolling < 1500) return;
+  _chatGlobalUltimoInicioPolling = agoraInicio;
   _chatGlobalPararPolling();
   var gen = _chatGlobalPollGen;
   if (!window._fb || !window._fb._query) return;
@@ -24859,7 +24916,7 @@ async function _chatGlobalIniciarPolling(forcarCompleta) {
     if (typeof window._acessoConfirmadoPara === 'function' &&
         !window._acessoConfirmadoPara(uid)) return; // acesso caiu: para
     if (_chatGlobalSessaoUid() !== uid) { _chatGlobalIniciarPolling(); return; }
-    var intervalo = _chatGlobalAberto ? 3000 : 4000;
+    var intervalo = _chatGlobalAberto ? 3000 : 25000;
     // Limite diário: pausa sem consultar (não gasta cota à toa); tenta de
     // novo sozinho depois da espera. A carga completa pendente se preserva.
     if (_chatGlobalLimiteDiario && Date.now() < _chatGlobalLimiteAte) {
@@ -27273,6 +27330,7 @@ async function abrirModalAmigos() {
     _atualizarBannerSala();
     _iniciarPontosOnlineAmigos();
     if (_fbReady) _iniciarListenerSolicitacoes();
+    if (_notificacoesListener && _notificacoesListener.acordar) _notificacoesListener.acordar();
     await _atualizarSolEnviadas();
     await _renderAmigos();
   } catch(e) {
@@ -27835,6 +27893,7 @@ function toggleNotifPanel(e) {
     salvarNotifs();
     atualizarBadge();
     renderNotifPanel();
+    if (typeof _notificacoesListener !== 'undefined' && _notificacoesListener && _notificacoesListener.acordar) _notificacoesListener.acordar();
   }
 }
 

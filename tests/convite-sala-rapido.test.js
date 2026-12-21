@@ -3,8 +3,10 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const html = fs.readFileSync(__dirname + '/../index.html', 'utf8');
 
-test('convite aparece rápido: polling de notificações em 5s, pausa em background', () => {
-  assert.match(html, /_pollQuery\('notificacoes', \[\['para','==',uid\],\['lida','==',false\]\], callback, 5000\)/);
+test('convite rápido com painel aberto; uso comum economiza cota', () => {
+  assert.match(html, /#notif-panel\.show, #modal-amigos\.show, #modal-sala\.show/);
+  assert.match(html, /return rapido \? 5000 : 45000;/);
+  assert.match(html, /_notificacoesListener\.acordar\(\)/);
   const poll = html.slice(html.indexOf('function _pollQuery'), html.indexOf('// ── API pública'));
   assert.match(poll, /if \(window\._appPaused \|\|/);
   assert.match(poll, /e\.status === 429/); // cota: recua, não martela
