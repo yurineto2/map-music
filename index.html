@@ -2997,13 +2997,31 @@ function obToggleChip(el) {
 }
 
 // ── Step-1: nome ─────────────────────────────────────────────────────────────
+// Verificar fica abaixo de nome + email e só ativa com os dois preenchidos.
+function _obAtualizarBtnVerificar() {
+  const nome = (document.getElementById('ob-nome')?.value || '').trim();
+  const email = (document.getElementById('ob-email')?.value || '').trim();
+  const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  const btn = document.getElementById('ob-btn-verificar');
+  const pronto = nome.length >= 2 && emailOk;
+  if (btn) {
+    btn.disabled = !pronto;
+    btn.style.opacity = pronto ? '1' : '0.4';
+    btn.setAttribute('aria-disabled', pronto ? 'false' : 'true');
+  }
+  const emailMsg = document.getElementById('ob-email-msg');
+  if (emailMsg) {
+    if (email && !emailOk) { emailMsg.textContent = _i18n('invalidEmail'); emailMsg.style.color = '#ff4444'; }
+    else if (emailOk) { emailMsg.textContent = ''; }
+  }
+  return pronto;
+}
 function obNomeInput() {
   const val = (document.getElementById('ob-nome')?.value || '').trim();
   _obNomeDisponivel = false;
   const btn = document.getElementById('ob-btn-verificar');
   const msg = document.getElementById('ob-nome-msg');
   const st  = document.getElementById('ob-nome-status');
-  if (btn) { btn.disabled = val.length < 2; btn.style.opacity = val.length >= 2 ? '1' : '0.4'; }
   if (msg) msg.textContent = val.length >= 2 ? _i18n('nameCheckHint') : '';
   if (st)  st.textContent = '';
   _obValidarCta();
@@ -3020,7 +3038,7 @@ async function obVerificarNome() {
   if (btn) { btn.disabled = true; btn.textContent = _i18n('verifying'); }
   if (!window._fb) {
     if (msg) msg.textContent = 'Carregando... tente em 1 segundo.';
-    if (btn) { btn.disabled = false; btn.textContent = _i18n('verifyName'); }
+    if (btn) { btn.textContent = _i18n('verifyName'); } _obAtualizarBtnVerificar();
     setTimeout(obVerificarNome, 1000);
     return;
   }
@@ -3028,7 +3046,7 @@ async function obVerificarNome() {
   _obNomeDisponivel = disponivel;
   if (st) { st.textContent = disponivel ? '✓' : '✗'; st.style.color = disponivel ? '#0A9E6E' : '#ff5555'; }
   if (msg) { msg.textContent = disponivel ? _i18n('nameAvailable') : _i18n('nameTaken'); msg.style.color = disponivel ? '#0A9E6E' : '#ff5555'; }
-  if (btn) { btn.disabled = false; btn.textContent = _i18n('verifyName'); }
+  if (btn) { btn.textContent = _i18n('verifyName'); } _obAtualizarBtnVerificar();
   if (disponivel) {
     const tag = document.getElementById('ob-nome-tag');
     if (tag) tag.textContent = '@' + val;
@@ -3040,7 +3058,7 @@ async function obVerificarNome() {
     const btn = document.getElementById('ob-btn-verificar');
     const msg = document.getElementById('ob-nome-msg');
     const st = document.getElementById('ob-nome-status');
-    if (btn) { btn.disabled = false; btn.textContent = _i18n('verifyName'); }
+    if (btn) { btn.textContent = _i18n('verifyName'); } _obAtualizarBtnVerificar();
     if (st) { st.textContent = '!'; st.style.color = '#ffb454'; }
     if (msg) { msg.textContent = 'Não foi possível verificar agora. Confira a conexão e tente novamente.'; msg.style.color = '#ffb454'; }
     _obValidarCta();
@@ -3078,9 +3096,8 @@ function _obValidarCta() {
   const btnVerif = document.getElementById('ob-btn-verificar');
 
   if (step1Visible) {
-    // Step 1: activa botão verificar se nome >= 2 chars
-    const nome = (document.getElementById('ob-nome')?.value || '').trim();
-    if (btnVerif) btnVerif.disabled = nome.length < 2;
+    // Step 1: verificar só com nome + email preenchidos
+    _obAtualizarBtnVerificar();
     return;
   }
 
@@ -10743,16 +10760,16 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
             <div id="ob-nome-status" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:14px;"></div>
           </div>
           <div id="ob-nome-msg" class="ob-field-msg"></div>
-          <button id="ob-btn-verificar" onclick="obVerificarNomeEAvancar()" disabled
-            style="width:100%;margin-top:8px;padding:12px;border-radius:10px;background:rgba(10,158,110,0.12);border:1px solid rgba(10,158,110,0.25);color:rgba(10,158,110,0.8);font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;letter-spacing:1px;transition:0.2s;opacity:0.4;touch-action:manipulation;">
-            Verificar disponibilidade
-          </button>
         </div>
         <div class="ob-field">
           <label class="ob-label">Email</label>
           <input id="ob-email" type="email" inputmode="email" class="ob-input" placeholder="seu@email.com" autocomplete="email" oninput="_obValidarCta()">
           <div id="ob-email-msg" class="ob-field-msg"></div>
         </div>
+        <button id="ob-btn-verificar" onclick="obVerificarNomeEAvancar()" disabled
+            style="width:100%;margin-top:4px;padding:12px;border-radius:10px;background:rgba(10,158,110,0.12);border:1px solid rgba(10,158,110,0.25);color:rgba(10,158,110,0.8);font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;letter-spacing:1px;transition:0.2s;opacity:0.4;touch-action:manipulation;">
+            Verificar disponibilidade
+          </button>
       </div><!-- /ob-step-1 -->
 
       <!-- ETAPA 2: Senha + PIN + Instrumento -->
@@ -29231,7 +29248,6 @@ function fecharBpmMic() {
 function _bpmMicValidar() {
   const val = (document.getElementById('bpm-mic-input')?.value || '').trim();
   const btn = document.getElementById('bpm-mic-buscar-btn');
-  if (btn) { btn.disabled = val.length < 2; btn.style.opacity = val.length >= 2 ? '1' : '0.4'; }
 }
 
 var _bpmSpeechRecog = null;
