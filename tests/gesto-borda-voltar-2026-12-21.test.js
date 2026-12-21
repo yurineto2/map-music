@@ -300,3 +300,87 @@ test('toque legítimo depois do gesto não é engolido', () => {
   cena.disparar({ type: 'click', clientX: 200, clientY: 300, timeStamp: 570 });
   assert.strictEqual(cliques, 1, 'toque novo passa');
 });
+
+// Relato seguinte dele: aba verde presa na esquerda e tocar qualquer
+// botão voltava pra principal. Causa: interrupção do toque sem
+// pointerup/pointercancel (lostpointercapture/touchcancel do sistema)
+// deixava o painel deslocado com estado preso; o toque seguinte caía
+// fora/atrás e fechava tudo. Limpeza total em qualquer fim/interrupção.
+function comecarArrasto(cena, dx) {
+  cena.disparar({ type: 'pointerdown', pointerId: 1, pointerType: 'touch',
+    isPrimary: true, clientX: 8, clientY: 300, timeStamp: 0 });
+  cena.disparar({ type: 'pointermove', pointerId: 1, pointerType: 'touch',
+    clientX: 8 + dx, clientY: 300, timeStamp: 200 });
+}
+function tocarBotao(cena, id) {
+  let cliques = 0;
+  const ouvir = () => cliques++;
+  cena.sandbox.document.addEventListener('click', ouvir);
+  cena.disparar({ type: 'pointerdown', pointerId: id, pointerType: 'touch',
+    isPrimary: true, clientX: 200, clientY: 300, timeStamp: 1000, target: cena.botao });
+  cena.disparar({ type: 'touchend', pointerId: id, clientX: 200, clientY: 300, timeStamp: 1060, target: cena.botao });
+  cena.disparar({ type: 'click', clientX: 200, clientY: 300, timeStamp: 1070, target: cena.botao });
+  cena.sandbox.document.removeEventListener('click', ouvir, false);
+  return cliques;
+}
+
+for (const [nome, largura] of [['celular', 390], ['tablet', 820], ['PC', 1280]]) {
+  test(`interrompido ${nome}: lostpointercapture não deixa aba deslocada nem estado preso`, () => {
+    const cena = montar(largura);
+    comecarArrasto(cena, 90);
+    assert.match(cena.detalhe.style.transform, /translateX/);
+    cena.disparar({ type: 'lostpointercapture', pointerId: 1, pointerType: 'touch', timeStamp: 250 });
+    cena.rodarTimers();
+    assert.strictEqual(cena.detalhe.style.transform || '', '', 'sem deslocamento preso');
+    assert.strictEqual(cena.detalhe.style.opacity || '', '', 'sem fade preso');
+    assert.strictEqual(tocarBotao(cena, 2), 1, 'botão seguinte funciona normal');
+    assert.ok(cena.overlay.classList.contains('show'), 'não caiu pra principal');
+  });
+
+  test(`forte ${nome} e depois vários botões: todos normais, um voltar só`, () => {
+    const cena = montar(largura);
+    arrastar(cena, Math.round(largura * 0.85), 110, { cancel: true });
+    cena.disparar({ type: 'touchend', pointerId: 1, clientX: largura - 20, clientY: 300, timeStamp: 900 });
+    cena.disparar({ type: 'click', clientX: largura - 20, clientY: 300, timeStamp: 920 });
+    assert.strictEqual(cena.acoes.voltar, 1);
+    for (let i = 0; i < 3; i++)
+      assert.strictEqual(tocarBotao(cena, 10 + i), 1, 'botão ' + (i + 1) + ' normal');
+    assert.strictEqual(cena.acoes.fecharBiblioteca, 0, 'nenhum botão fechou pra principal');
+    assert.ok(cena.overlay.classList.contains('show'));
+  });
+}
+
+test('touchcancel do sistema limpa deslocamento e supressor', () => {
+  const cena = montar(390);
+  comecarArrasto(cena, 60);
+  cena.disparar({ type: 'touchcancel', pointerId: 1, clientX: 68, clientY: 300, timeStamp: 250 });
+  cena.rodarTimers();
+  assert.strictEqual(cena.detalhe.style.transform || '', '');
+  assert.strictEqual(tocarBotao(cena, 3), 1);
+});
+
+test('estado preso de gesto anterior nunca bloqueia o toque seguinte', () => {
+  const cena = montar(390);
+  comecarArrasto(cena, 90); // sem fim: sistema engoliu o término
+  assert.strictEqual(tocarBotao(cena, 7), 1, 'botão funciona mesmo com estado preso');
+  cena.rodarTimers();
+  assert.strictEqual(cena.detalhe.style.transform || '', '', 'deslocamento limpo no toque novo');
+  assert.ok(cena.overlay.classList.contains('show'));
+});
+
+test('painel não fica translúcido durante o arrasto (sem aba verde atrás)', () => {
+  const cena = montar(390);
+  comecarArrasto(cena, 120);
+  assert.ok(!cena.detalhe.style.opacity || cena.detalhe.style.opacity === '1',
+    'opacidade cheia: ' + cena.detalhe.style.opacity);
+});
+
+test('foto: Biblioteca deslocada com faixa verde alinha em 0 no toque novo', () => {
+  const cena = montar(390, { semDetalhe: true });
+  cena.overlay.style.transform = 'translateX(180px)'; // resíduo da foto
+  cena.overlay.style.opacity = '0.65';
+  assert.strictEqual(tocarBotao(cena, 21), 1, 'botão normal');
+  assert.strictEqual(cena.overlay.style.transform, '', 'alinhado em 0');
+  assert.strictEqual(cena.overlay.style.opacity, '', 'sem fade residual');
+  assert.ok(cena.overlay.classList.contains('show'), 'não caiu pra principal');
+});
