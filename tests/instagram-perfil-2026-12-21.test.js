@@ -56,8 +56,8 @@ test('regras só aceitam URL canônica do Instagram em perfis_links', () => {
 });
 
 test('versão e notas PT EN ES da sincronização do Instagram', () => {
-  assert.match(html, /const APP_VERSION = '1\.4\.20';/);
-  assert.match(html, /id="ob-versao">Versão 1\.4\.20</);
+  assert.match(html, /const APP_VERSION = '1\.4\.21';/);
+  assert.match(html, /id="ob-versao">Versão 1\.4\.21</);
   assert.match(html, /'1\.4\.20': \{[\s\S]*?sincroniza entre aparelhos[\s\S]*?syncs across devices[\s\S]*?se sincroniza entre aparatos/);
   assert.match(html, /'1\.4\.19': \{[\s\S]*?usa a foto do seu perfil do Map Music/);
 });

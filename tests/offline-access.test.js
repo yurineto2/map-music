@@ -47,5 +47,5 @@ test('cota esgotada (429) não é disfarçada de falha de rede', () => {
   assert.match(html, /'solicitacoes'.*60000/);
   // Notificações: 45s no uso comum; 5s com painel/Amigos/Sala abertos
   // para convite aparecer quase na hora. Background pausa sem consultar.
-  assert.match(html, /return rapido \? 5000 : 45000;/);
+  assert.match(html, /return rapido \? 5000 : 15000;/);
 });

@@ -59,9 +59,9 @@ test('5: limpar seções não ressuscita título/cantor no visitante', () => {
 
 test('6: solicitação acelera com rajada curta e poll imediato ao voltar/abrir', () => {
   assert.match(html, /function _redePollRajada\(segundos\)/);
-  assert.match(html, /Date\.now\(\) < _redePollRajadaAte \? 2000/);
+  assert.match(html, /Date\.now\(\) < _redePollRajadaAte \? 1000/);
   assert.match(html, /_redeAgendarPollGuest\(1000\);/);
-  assert.match(html, /_guestRapido \? 2000 : 4000/);
+  assert.match(html, /_guestRapido \? 1000 : 4000/);
   assert.match(html, /else if \(_redeGuestSinal\) \{ _redeAgendarPollGuest\(0\); \}/);
 });
 

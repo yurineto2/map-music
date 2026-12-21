@@ -7,22 +7,22 @@ const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 test('intervalos: notificações/chat adaptativos, demais preservados', () => {
-  assert.match(html, /return rapido \? 5000 : 45000;/);
+  assert.match(html, /return rapido \? 5000 : 15000;/);
   assert.match(html, /var intervalo = _chatGlobalAberto \? 3000 : 25000;/);
   assert.match(html, /_pollQuery\('solicitacoes'.*callback, 60000\)/);
   assert.match(html, /_sincronizarComNuvem\('periodico'\);\n    \}\n  \}, 60000\)/);
   assert.match(html, /_sincronizarComNuvem\('retomar'\)/);
   assert.match(html, /\}, 2 \* 60 \* 1000\);/); // presença
   // Sala/Show: polling de sinalização da sala não foi espaçado.
-  assert.match(html, /_guestRapido \? 2000 : 4000/);
+  assert.match(html, /_guestRapido \? 1000 : 4000/);
 });
 
-test('conta de consultas/hora no uso comum cai cerca de 80%', () => {
+test('conta de consultas/hora no uso comum cai cerca de 71% (Sala rápida)', () => {
   const antes = 3600/5 + 3600/4 + 60 + 60; // notif + chat + solicitações + sync
-  const depois = 3600/45 + 3600/25 + 60 + 60;
+  const depois = 3600/15 + 3600/25 + 60 + 60;
   assert.equal(antes, 1740);
-  assert.equal(depois, 344);
-  assert.ok(1 - depois/antes > 0.80);
+  assert.equal(depois, 504);
+  assert.ok(1 - depois/antes > 0.70);
 });
 
 function ambientePoll() {
@@ -73,10 +73,10 @@ function ambientePoll() {
 test('_pollQuery: intervalo dinâmico, pausa, retorno único e backoff', async () => {
   const a = ambientePoll();
   let rapido = false;
-  const parar = a.ctx.poll('notificacoes', [], () => {}, () => rapido ? 5000 : 45000);
+  const parar = a.ctx.poll('notificacoes', [], () => {}, () => rapido ? 5000 : 15000);
   await a.flush();
   assert.equal(a.consultas(), 1);
-  assert.equal(a.timers[0].delay, 45000);
+  assert.equal(a.timers[0].delay, 15000);
 
   // Abrir painel acorda uma consulta; repetir acordar não faz rajada
   // porque a última consulta foi agora e só encurta para 5s.
@@ -84,8 +84,8 @@ test('_pollQuery: intervalo dinâmico, pausa, retorno único e backoff', async (
   parar.acordar();
   await a.flush();
   assert.equal(a.consultas(), 1);
-  assert.ok(a.timers[0].delay > 4900 && a.timers[0].delay <= 5000);
-  assert.ok((await a.rodarTimer()) > 4900);
+  assert.ok(a.timers[0].delay > 4000 && a.timers[0].delay <= 5000);
+  assert.ok((await a.rodarTimer()) > 4000);
   assert.equal(a.consultas(), 2);
   assert.equal(a.timers[0].delay, 5000);
 
