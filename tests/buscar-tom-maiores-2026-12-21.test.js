@@ -31,8 +31,10 @@ function montar() {
   const perfis = html.slice(html.indexOf('var _BT_PERFIL_MAIOR'),
     html.indexOf('function _btCorrelacao'));
   return vm.runInContext(perfis + [
-    '_btNovoHistograma', '_btAcumularNota', '_btRegistrarSilencio',
-    '_btFecharFrase', '_btCorrelacao', '_btEstimativa',
+    '_btNovoHistograma', '_btMediana', '_btDescartarPendente',
+    '_btConfirmarPendente', '_btAcumularNota', '_btPesoVoz', '_btRegistrarSilencio', '_btRegistrarQuadroSilencio',
+    '_btFecharFrase', '_btTrilhaTexto', '_btCorrelacao', '_btEstimativa',
+    '_btProvavelAoVivo',
   ].map(fn).join('\n') +
   '\n;({ _btNovoHistograma, _btAcumularNota, _btRegistrarSilencio,' +
   ' _btFecharFrase, _btEstimativa })', ctx);
