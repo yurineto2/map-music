@@ -34764,6 +34764,184 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       window._fecharOutrosPaineis=embrulhada;
     }
   }
+  // Gesto de voltar do iPhone: arrastar da borda esquerda para a direita
+  // aciona o voltar/fechar que a tela já tem. Só começa na borda, segue o
+  // dedo e cancela voltando suave; Show e sala ficam fora para o gesto
+  // nunca sair do show nem fechar a sala por engano. Sem painel aberto,
+  // nada acontece — o swipe das seções/músicas continua dono do toque.
+  var BORDA_LARGURA=28, BORDA_MIN_VELOCIDADE=40, BORDA_VELOCIDADE=0.55;
+  function bordaLimiar(largura){
+    if(!largura||largura<=0)return 88;
+    return Math.min(110,Math.max(64,largura*0.22));
+  }
+  function bordaDeveVoltar(dx,velocidade,largura){
+    return dx>=bordaLimiar(largura) ||
+      (dx>=BORDA_MIN_VELOCIDADE && velocidade>=BORDA_VELOCIDADE);
+  }
+  function _bEl(id){return document.getElementById(id);}
+  function _bClasse(id,c){var e=_bEl(id);return !!(e&&e.classList.contains(c));}
+  function _bVisivel(id){var e=_bEl(id);return !!(e&&e.style.display&&e.style.display!=='none');}
+  function _bChamar(nome){
+    return function(){if(typeof window[nome]==='function')window[nome]();};
+  }
+  function alvoBordaVoltar(){
+    var app=_bEl('app-body');
+    if((app&&app.classList.contains('performance-mode'))||
+       (document.body&&document.body.classList&&
+        document.body.classList.contains('performance-mode')))return null;
+    // Sala aberta: o gesto não fecha a sala nem a tela atrás dela.
+    if(_bClasse('modal-sala','show')||_bClasse('sala-painel','aberto')||
+       _bVisivel('rede-scan-painel'))return null;
+    var alvos=[
+      ['mm-picker-overlay','aberto',_bChamar('mmFecharSeletor')],
+      ['cal-form-overlay','visivel',_bChamar('fecharFormEvento')],
+      ['modal-addmusica','show',_bChamar('fecharAddMusica')],
+      ['modal-editar-musica','show',_bChamar('fecharEditarMusica')],
+      ['modal-evento','show',_bChamar('fecharModalEvento')],
+      ['modal-adm-acao','visivel',function(){var e=_bEl('modal-adm-acao');if(e)e.style.display='none';}],
+      ['foto-editor-modal','visivel',_bChamar('fecharEditorFoto')],
+      ['modal-excluir-conta','visivel',_bChamar('_fecharExcluirConta')],
+      ['modal-formalizar-conta','visivel',_bChamar('fecharFormalizarConta')],
+      ['modal-perfil-publico','visivel',_bChamar('fecharPerfilPublico')],
+      ['modal-alterar-senha','visivel',_bChamar('fecharAlterarSenha')],
+      ['modal-esqueci-senha','visivel',_bChamar('fecharEsqueciSenha')],
+      ['modal-bpm-mic','visivel',_bChamar('fecharBpmMic')],
+      ['modal-historico-shows','visivel',_bChamar('fecharHistoricoShows')],
+      ['modal-stats','existe',function(){var e=_bEl('modal-stats');if(e)e.remove();}],
+      ['modal-recuperacao-local','existe',function(){var e=_bEl('modal-recuperacao-local');if(e)e.remove();}],
+      ['modal-perfil','visivel',_bChamar('fecharModalPerfil')],
+      ['admin-painel','visivel',function(){
+        var b=document.querySelector('#admin-painel .adm-header-close');
+        if(b)b.click();
+        else{var e=_bEl('admin-painel');if(e)e.style.display='none';}
+      }],
+      ['cal-overlay','visivel',_bChamar('fecharCalendario')],
+      // Detalhe do evento volta para Eventos, sem fechar a Biblioteca.
+      ['evento-detalhe','show',_bChamar('voltarEventos')],
+      ['biblioteca-overlay','show',_bChamar('fecharBiblioteca')],
+      ['modal-amigos','show',_bChamar('fecharModalAmigos')],
+      ['modal-chat-global','show',_bChamar('fecharChatGlobal')],
+      ['pads-overlay','show',_bChamar('fecharPads')],
+      ['buscar-tom-overlay','show',_bChamar('fecharBuscarTom')],
+      ['chord-dictionary-overlay','show',_bChamar('fecharDicionarioAcordes')],
+      ['mapa-nota-popup','show',_bChamar('fecharMapaNota')],
+      ['notif-panel','show',_bChamar('fecharNotifPanel')],
+      ['album-ctx-menu','show',_bChamar('fecharCtxMenu')],
+      ['tuner-panel','open',function(){if(typeof window.toggleTuner==='function')window.toggleTuner(false);}],
+      ['metro-fab-panel','visivel',function(){if(typeof window.toggleMetroFab==='function')window.toggleMetroFab(false);}],
+      ['cifra-config-panel','visivel',_bChamar('fecharConfigCifra')],
+      ['harmonic-popup','visible',_bChamar('fecharHarmonic')],
+      ['m-drop','show',function(){
+        var m=_bEl('m-drop');if(m)m.classList.remove('show');
+        var b=_bEl('main-menu-toggle');if(b)b.setAttribute('aria-expanded','false');
+      }]
+    ];
+    for(var i=0;i<alvos.length;i++){
+      var id=alvos[i][0],tipo=alvos[i][1],aberto=false;
+      if(tipo==='visivel')aberto=_bVisivel(id);
+      else if(tipo==='existe')aberto=!!_bEl(id);
+      else aberto=_bClasse(id,tipo);
+      if(aberto)return {id:id,raiz:_bEl(id),acao:alvos[i][2]};
+    }
+    return null;
+  }
+  function instalarGestoBordaVoltar(){
+    if(!document.addEventListener||document._mmBordaVoltar)return;
+    document._mmBordaVoltar=true;
+    var estado=null;
+    function restaurar(animar){
+      if(!estado)return;
+      var raiz=estado.raiz,base=estado;
+      raiz.style.transition=animar?
+        'transform .28s cubic-bezier(.34,1.25,.64,1),opacity .2s ease':base.transicao;
+      raiz.style.transform=base.transform;
+      raiz.style.opacity=base.opacidade;
+      if(animar)setTimeout(function(){
+        raiz.style.transition=base.transicao;
+        raiz.style.transform=base.transform;
+        raiz.style.opacity=base.opacidade;
+      },300);
+    }
+    document.addEventListener('pointerdown',function(e){
+      if(estado||e.isPrimary===false)return;
+      if(e.pointerType==='mouse'&&e.button!==0)return;
+      if(typeof e.clientX!=='number'||e.clientX>BORDA_LARGURA)return;
+      if(alvoInterativo(e.target))return;
+      var alvo=alvoBordaVoltar();
+      if(!alvo||!alvo.raiz)return;
+      var raiz=alvo.raiz;
+      var cs=window.getComputedStyle?getComputedStyle(raiz):null;
+      var largura=(raiz.getBoundingClientRect?
+        raiz.getBoundingClientRect().width:0)||window.innerWidth||0;
+      estado={id:e.pointerId,x:e.clientX,y:e.clientY,raiz:raiz,acao:alvo.acao,
+        arrastando:false,dx:0,ultimoX:e.clientX,largura:largura,
+        amostras:[{x:e.clientX,t:(typeof e.timeStamp==='number'?e.timeStamp:Date.now())}],
+        transform:raiz.style.transform,opacidade:raiz.style.opacity,
+        transicao:raiz.style.transition,
+        base:(cs&&cs.transform&&cs.transform!=='none')?cs.transform+' ':'',
+        baseOpacidade:cs?parseFloat(cs.opacity):1};
+      if(isNaN(estado.baseOpacidade))estado.baseOpacidade=1;
+    },true);
+    document.addEventListener('pointermove',function(e){
+      if(!estado||e.pointerId!==estado.id)return;
+      var dx=e.clientX-estado.x,dy=e.clientY-estado.y;
+      if(!estado.arrastando){
+        if(Math.abs(dy)>Math.abs(dx)+4&&Math.abs(dy)>8){
+          restaurar(false);estado=null;return; // rolagem vertical é do conteúdo
+        }
+        if(dx<8||dx<=Math.abs(dy))return;
+        estado.arrastando=true;
+        estado.raiz.style.transition='none';
+      }
+      if(e.cancelable)e.preventDefault();
+      e.stopPropagation();
+      var desloc=Math.max(0,dx);
+      estado.dx=desloc;
+      estado.ultimoX=e.clientX;
+      estado.amostras.push({x:e.clientX,t:(typeof e.timeStamp==='number'?e.timeStamp:Date.now())});
+      while(estado.amostras.length>2&&
+        estado.amostras[estado.amostras.length-1].t-estado.amostras[0].t>120)
+        estado.amostras.shift();
+      estado.raiz.style.transform=estado.base+'translateX('+desloc+'px)';
+      estado.raiz.style.opacity=String(Math.max(.55,
+        estado.baseOpacidade-Math.min(.35,desloc/700)));
+    },true);
+    function terminar(e){
+      if(!estado||e.pointerId!==estado.id)return;
+      var atual=estado;
+      if(!atual.arrastando){estado=null;return;}
+      if(e.cancelable)e.preventDefault();
+      e.stopPropagation();
+      var xFinal=(typeof e.clientX==='number')?e.clientX:atual.ultimoX;
+      var dx=Math.max(0,xFinal-atual.x);
+      var a=atual.amostras[0],b=atual.amostras[atual.amostras.length-1];
+      var velocidade=(b&&a&&b.t>a.t)?(b.x-a.x)/(b.t-a.t):0;
+      // Clique fantasma do fim do arrasto não aciona o que ficou atrás.
+      var suprimir=function(ev){ev.preventDefault();ev.stopPropagation();};
+      document.addEventListener('click',suprimir,{capture:true,once:true});
+      setTimeout(function(){document.removeEventListener('click',suprimir,true);},350);
+      if(bordaDeveVoltar(dx,velocidade,atual.largura)){
+        atual.raiz.style.transition='transform .18s ease-in,opacity .16s ease-in';
+        atual.raiz.style.transform=atual.base+
+          'translateX('+Math.max(180,dx+80)+'px)';
+        atual.raiz.style.opacity='0';
+        estado=null;
+        setTimeout(function(){
+          atual.raiz.style.transition=atual.transicao;
+          atual.raiz.style.transform=atual.transform;
+          atual.raiz.style.opacity=atual.opacidade;
+          atual.acao();
+        },185);
+      }else{
+        restaurar(true);
+        estado=null;
+      }
+    }
+    document.addEventListener('pointerup',terminar,true);
+    // iOS/Android podem cancelar o ponteiro no meio: passou do limiar,
+    // volta igual; antes disso, cancela voltando suave.
+    document.addEventListener('pointercancel',terminar,true);
+  }
   function aplicar(raiz){
     var doc=raiz&&raiz.querySelector?raiz:document;
     CONF.forEach(function(c){
@@ -34782,6 +34960,7 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
   function iniciar(){
     aplicar(document);
     instalarRetornoMenu();
+    instalarGestoBordaVoltar();
     // painéis criados depois (Estatísticas, diálogos) entram no padrão
     if(window.MutationObserver&&document.body){
       var pendente=false;
@@ -34804,6 +34983,8 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
   window._mmCabecalhosPadrao=aplicar;
   window._mmGestoCabecalho={deveFechar:gestoDeveFechar,limiar:GESTO_LIMIAR,limiarPara:gestoLimiar};
   window._mmRetornoMenu={paineis:MENU_PAINEIS};
+  window._mmGestoBordaVoltar={deveVoltar:bordaDeveVoltar,
+    limiarPara:bordaLimiar,alvo:alvoBordaVoltar};
 })();
 </script>
 </body>
