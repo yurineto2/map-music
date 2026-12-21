@@ -33761,31 +33761,6 @@ window.addEventListener('firebase-ready', function() {
 })();
 // ── Fim Swipe Down to Close ───────────────────────────────────────────────────
 </script>
-<script>
-(function() {
-  var _swX=null,_swY=null,_swActive=false,_swEl=null;
-  var _ind=document.createElement('div');
-  _ind.style.cssText='position:fixed;top:0;left:0;bottom:0;width:4px;background:linear-gradient(180deg,transparent,#0A9E6E,transparent);opacity:0;z-index:9999999;pointer-events:none;transition:opacity 0.15s;border-radius:0 4px 4px 0';
-  document.body.appendChild(_ind);
-  function _getFechar() {
-    var checks=[
-      [function(){return document.getElementById('pads-overlay')&&document.getElementById('pads-overlay').classList.contains('show');},function(){if(typeof fecharPads==='function')fecharPads();}],
-      [function(){return document.getElementById('biblioteca-overlay')&&document.getElementById('biblioteca-overlay').classList.contains('show');},function(){if(typeof fecharBiblioteca==='function')fecharBiblioteca();}],
-      [function(){var m=document.getElementById('modal-perfil');return m&&(m.style.display==='flex'||m.style.display==='block');},function(){if(typeof fecharModalPerfil==='function')fecharModalPerfil();}],
-      [function(){var m=document.getElementById('modal-perfil-publico');return m&&(m.style.display==='flex'||m.style.display==='block');},function(){if(typeof fecharPerfilPublico==='function')fecharPerfilPublico();}],
-      [function(){return document.getElementById('modal-sala')&&document.getElementById('modal-sala').classList.contains('show');},function(){if(typeof fecharModal==='function')fecharModal();}],
-      [function(){return document.getElementById('modal-amigos')&&document.getElementById('modal-amigos').classList.contains('show');},function(){if(typeof fecharModalAmigos==='function')fecharModalAmigos();}],
-      [function(){var t=document.getElementById('tuner-panel');return t&&t.classList.contains('open');},function(){if(typeof toggleTuner==='function')toggleTuner();}],
-    ];
-    for(var i=0;i<checks.length;i++){try{if(checks[i][0]())return checks[i][1];}catch(e){}}
-    return null;
-  }
-  function _inHScroll(el){while(el&&el!==document.body){var oy=window.getComputedStyle(el).overflowX;if((oy==='auto'||oy==='scroll')&&el.scrollWidth>el.clientWidth+2)return true;el=el.parentElement;}return false;}
-  document.addEventListener('touchstart',function(e){if(e.touches.length!==1)return;var t=e.touches[0];if(t.clientX>40)return;if(!_getFechar())return;_swX=t.clientX;_swY=t.clientY;_swActive=false;_swEl=e.target;},{passive:true});
-  document.addEventListener('touchmove',function(e){if(_swX===null||e.touches.length!==1)return;var t=e.touches[0],dx=t.clientX-_swX,dy=Math.abs(t.clientY-_swY);if(dy>dx*1.2&&!_swActive){_swX=null;return;}if(!_swActive&&_inHScroll(_swEl)){_swX=null;return;}if(dx>12){_swActive=true;var p=Math.min(dx/200,1);_ind.style.opacity=String(p*0.85);_ind.style.width=Math.round(4+p*8)+'px';}},{passive:true});
-  document.addEventListener('touchend',function(e){_ind.style.opacity='0';_ind.style.width='4px';if(!_swActive||_swX===null){_swX=null;_swActive=false;return;}var t=e.changedTouches[0],dx=t.clientX-_swX,dy=Math.abs(t.clientY-_swY);_swX=null;_swActive=false;if(dx<72||dy>dx*0.8)return;var fn=_getFechar();if(fn){e.preventDefault();fn();}},{passive:true});
-})();
-</script>
 
 <script id="mm-fullscreen-controller">
 (function () {
@@ -34602,7 +34577,7 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
           else if(seletor&&FECHAR_GESTO[seletor])FECHAR_GESTO[seletor](h);
         },185);
       }else{
-        restaurar(true);
+        restaurar();
         estado=null;
       }
     }
@@ -34765,11 +34740,15 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
     }
   }
   // Gesto de voltar do iPhone: arrastar da borda esquerda para a direita
-  // aciona o voltar/fechar que a tela já tem. Só começa na borda, segue o
-  // dedo e cancela voltando suave; Show e sala ficam fora para o gesto
-  // nunca sair do show nem fechar a sala por engano. Sem painel aberto,
-  // nada acontece — o swipe das seções/músicas continua dono do toque.
-  var BORDA_LARGURA=28, BORDA_MIN_VELOCIDADE=40, BORDA_VELOCIDADE=0.55;
+  // aciona o voltar/fechar que a tela já tem — UM gesto só no app inteiro.
+  // Havia um segundo gesto antigo (touch, indicador verde na esquerda)
+  // que fechava a Biblioteca direto no touchend, sem passar pelo detalhe
+  // do evento: era ele que jogava pra tela principal e pintava a faixa
+  // verde. Foi removido; este é o único dono da borda. Sem transform nem
+  // fade no painel: só detecta o arrasto e age uma vez, então nada fica
+  // deslocado. Show e sala fora; sem painel aberto, nada acontece e o
+  // swipe das seções/músicas continua dono do toque.
+  var BORDA_LARGURA=36, BORDA_MIN_VELOCIDADE=40, BORDA_VELOCIDADE=0.55;
   function bordaLimiar(largura){
     if(!largura||largura<=0)return 88;
     return Math.min(110,Math.max(64,largura*0.22));
@@ -34856,7 +34835,7 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
     // Eventos). Por isso o fantasma fica armado até o clique dele
     // chegar — sem prazo curto — e só um toque novo (pointerdown/
     // touchstart) desarma: toque legítimo seguinte nunca é engolido.
-    var fantasmaAte=0,executando=false;
+    var fantasmaAte=0,executandoAte=0;
     function engolirFantasma(ev){
       if(!fantasmaAte)return;
       if(Date.now()>fantasmaAte){fantasmaAte=0;return;}
@@ -34871,15 +34850,9 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       raiz.style.transform=base?base.transform:'';
       raiz.style.opacity=base?base.opacidade:'';
     }
-    function restaurar(animar){
+    function restaurar(){
       if(!estado)return;
-      var raiz=estado.raiz,base=estado;
-      if(!animar){limparVisual(raiz,base);return;}
-      raiz.style.transition=
-        'transform .28s cubic-bezier(.34,1.25,.64,1),opacity .2s ease';
-      raiz.style.transform=base.transform;
-      raiz.style.opacity=base.opacidade;
-      setTimeout(function(){limparVisual(raiz,base);},300);
+      limparVisual(estado.raiz,estado);
     }
     // Limpeza total: nenhum fim/interrupção deixa painel deslocado,
     // supressor armado ou trava presa — botão seguinte é sempre normal.
@@ -34910,9 +34883,10 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       });
     }
     document.addEventListener('touchstart',function(){
-      // toque novo desarma o fantasma e limpa gesto preso sem término
-      if(estado&&!estado.arrastando)estado=null;
-      else if(estado)limparTudo();
+      // No iPhone o pointerdown do MESMO toque chega antes do touchstart:
+      // matar o estado aqui matava o gesto inteiro antes do arrasto (e
+      // quem fechava era o gesto antigo removido). Touchstart só desarma
+      // o fantasma de um gesto já terminado e varre resíduo visual.
       fantasmaAte=0;
       varrerResiduos();
     },true);
@@ -34921,35 +34895,30 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       fantasmaAte=0; // toque novo: o que vier é legítimo, não fantasma
       if(estado&&e.pointerId!==estado.id)limparTudo();
       varrerResiduos();
-      if(estado||executando)return;
+      if(estado||Date.now()<executandoAte)return;
       if(e.pointerType==='mouse'&&e.button!==0)return;
       if(typeof e.clientX!=='number'||e.clientX>BORDA_LARGURA)return;
       if(alvoInterativo(e.target))return;
       var alvo=alvoBordaVoltar();
       if(!alvo||!alvo.raiz)return;
       var raiz=alvo.raiz;
-      var cs=window.getComputedStyle?getComputedStyle(raiz):null;
       var largura=(raiz.getBoundingClientRect?
         raiz.getBoundingClientRect().width:0)||window.innerWidth||0;
       estado={id:e.pointerId,x:e.clientX,y:e.clientY,raiz:raiz,acao:alvo.acao,
         arrastando:false,dx:0,ultimoX:e.clientX,largura:largura,
         amostras:[{x:e.clientX,t:(typeof e.timeStamp==='number'?e.timeStamp:Date.now())}],
         transform:raiz.style.transform,opacidade:raiz.style.opacity,
-        transicao:raiz.style.transition,
-        base:(cs&&cs.transform&&cs.transform!=='none')?cs.transform+' ':'',
-        baseOpacidade:cs?parseFloat(cs.opacity):1};
-      if(isNaN(estado.baseOpacidade))estado.baseOpacidade=1;
+        transicao:raiz.style.transition};
     },true);
     document.addEventListener('pointermove',function(e){
       if(!estado||e.pointerId!==estado.id)return;
       var dx=e.clientX-estado.x,dy=e.clientY-estado.y;
       if(!estado.arrastando){
         if(Math.abs(dy)>Math.abs(dx)+4&&Math.abs(dy)>8){
-          restaurar(false);estado=null;return; // rolagem vertical é do conteúdo
+          restaurar();estado=null;return; // rolagem vertical é do conteúdo
         }
         if(dx<8||dx<=Math.abs(dy))return;
         estado.arrastando=true;
-        estado.raiz.style.transition='none';
       }
       if(e.cancelable)e.preventDefault();
       e.stopPropagation();
@@ -34960,7 +34929,6 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       while(estado.amostras.length>2&&
         estado.amostras[estado.amostras.length-1].t-estado.amostras[0].t>120)
         estado.amostras.shift();
-      estado.raiz.style.transform=estado.base+'translateX('+desloc+'px)';
     },true);
     function terminar(e){
       if(!estado||e.pointerId!==estado.id)return;
@@ -34978,17 +34946,13 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       // mesmo dedo, quando chegarem, não acionam o nível seguinte.
       fantasmaAte=Date.now()+2500;
       if(bordaDeveVoltar(dx,velocidade,atual.largura)){
-        executando=true;
-        atual.raiz.style.transition='transform .18s ease-in';
-        atual.raiz.style.transform=atual.base+
-          'translateX('+Math.max(180,dx+80)+'px)';
+        // Uma ação só, imediata, sem animação de saída: o mesmo dedo
+        // não recomeça outro gesto de borda por 700ms, mas botão e
+        // toque normais seguem livres (fantasma desarma no toque novo).
+        executandoAte=Date.now()+700;
         estado=null;
-        setTimeout(function(){
-          limparVisual(atual.raiz,atual);
-          try{atual.acao();}finally{executando=false;varrerResiduos();}
-        },185);
-        // trava nunca fica presa, mesmo se algo falhar no caminho
-        setTimeout(function(){executando=false;},1200);
+        limparVisual(atual.raiz,atual);
+        try{atual.acao();}finally{varrerResiduos();}
       }else{
         restaurar(true);
         estado=null;

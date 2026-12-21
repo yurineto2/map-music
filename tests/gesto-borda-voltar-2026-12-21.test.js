@@ -188,13 +188,13 @@ for (const [nome, largura] of [['celular', 390], ['tablet', 820], ['PC', 1280]])
   });
 }
 
-test('segue o dedo 1:1 e pointercancel após o limiar volta', () => {
+test('sem transform no painel e pointercancel após o limiar volta', () => {
   const cena = montar(390);
   cena.disparar({ type: 'pointerdown', pointerId: 1, pointerType: 'touch',
     isPrimary: true, clientX: 8, clientY: 300, timeStamp: 0 });
   cena.disparar({ type: 'pointermove', pointerId: 1, pointerType: 'touch',
     clientX: 128, clientY: 300, timeStamp: 300 });
-  assert.match(cena.detalhe.style.transform, /translateX\(120px\)/);
+  assert.ok(!cena.detalhe.style.transform, 'painel não desloca: nada fica preso');
   cena.disparar({ type: 'pointercancel', pointerId: 1, pointerType: 'touch',
     clientX: 128, clientY: 300, timeStamp: 320 });
   cena.rodarTimers();
@@ -328,7 +328,7 @@ for (const [nome, largura] of [['celular', 390], ['tablet', 820], ['PC', 1280]])
   test(`interrompido ${nome}: lostpointercapture não deixa aba deslocada nem estado preso`, () => {
     const cena = montar(largura);
     comecarArrasto(cena, 90);
-    assert.match(cena.detalhe.style.transform, /translateX/);
+    assert.ok(!cena.detalhe.style.transform, 'sem deslocamento durante o arrasto');
     cena.disparar({ type: 'lostpointercapture', pointerId: 1, pointerType: 'touch', timeStamp: 250 });
     cena.rodarTimers();
     assert.strictEqual(cena.detalhe.style.transform || '', '', 'sem deslocamento preso');
@@ -383,4 +383,82 @@ test('foto: Biblioteca deslocada com faixa verde alinha em 0 no toque novo', () 
   assert.strictEqual(cena.overlay.style.transform, '', 'alinhado em 0');
   assert.strictEqual(cena.overlay.style.opacity, '', 'sem fade residual');
   assert.ok(cena.overlay.classList.contains('show'), 'não caiu pra principal');
+});
+
+
+// Causa real encontrada no relato seguinte: existia um SEGUNDO gesto de
+// borda antigo (touch, indicador verde) que fechava a Biblioteca direto
+// no touchend, sem passar pelo detalhe do evento — principal direto e
+// faixa verde. E o touchstart do mesmo toque (pointerdown vem antes no
+// iPhone) matava o estado do gesto novo. Um gesto só, sequência real.
+test('contrato: gesto antigo duplicado removido, sem indicador verde', () => {
+  assert.ok(!html.includes('_swX'), 'sem gesto touch antigo');
+  assert.ok(!html.includes('_getFechar'), 'sem fechar direto antigo');
+  assert.ok(!html.includes('linear-gradient(180deg,transparent,#0A9E6E,transparent)'), 'sem faixa verde');
+});
+
+for (const [nome, largura] of [['celular', 390], ['tablet', 820], ['PC', 1280]]) {
+  test(`sequência iPhone ${nome}: pointerdown, touchstart do mesmo toque, forte, touchend e clique`, () => {
+    const cena = montar(largura);
+    let cliquesFundo = 0;
+    cena.sandbox.document.addEventListener('click', () => cliquesFundo++);
+    const x0 = 32; // zona que só o gesto antigo (40px) pegava
+    cena.disparar({ type: 'pointerdown', pointerId: 1, pointerType: 'touch',
+      isPrimary: true, clientX: x0, clientY: 300, timeStamp: 0 });
+    cena.disparar({ type: 'touchstart', pointerId: 1, clientX: x0, clientY: 300, timeStamp: 5 });
+    for (let i = 1; i <= 6; i++) {
+      const x = x0 + ((largura * 0.85) * i) / 6;
+      cena.disparar({ type: 'pointermove', pointerId: 1, pointerType: 'touch',
+        clientX: x, clientY: 300, timeStamp: i * 18 });
+      cena.disparar({ type: 'touchmove', pointerId: 1, clientX: x, clientY: 300, timeStamp: i * 18 + 2 });
+    }
+    // iOS cancela o ponteiro com o dedo ainda na tela; soltar vem depois
+    cena.disparar({ type: 'pointercancel', pointerId: 1, pointerType: 'touch',
+      clientX: x0 + largura * 0.85, clientY: 300, timeStamp: 120 });
+    assert.strictEqual(cena.acoes.voltar, 1, 'voltou pro Eventos na hora');
+    assert.strictEqual(cena.acoes.fecharBiblioteca, 0, 'Biblioteca não fechou');
+    cena.disparar({ type: 'touchend', pointerId: 1, clientX: largura - 20, clientY: 300, timeStamp: 700 });
+    cena.disparar({ type: 'click', clientX: largura - 20, clientY: 300, timeStamp: 720 });
+    assert.strictEqual(cliquesFundo, 0, 'clique do mesmo dedo engolido');
+    assert.ok(cena.overlay.classList.contains('show'), 'parou em Eventos');
+    assert.ok(!cena.detalhe.style.transform, 'sem resíduo');
+    for (let i = 0; i < 3; i++)
+      assert.strictEqual(tocarBotao(cena, 30 + i), 1, 'botão seguinte normal');
+    assert.strictEqual(cena.acoes.fecharBiblioteca, 0);
+  });
+
+  test(`sequência iPhone ${nome}: touchend antes do pointerup não fecha a Biblioteca`, () => {
+    const cena = montar(largura);
+    cena.disparar({ type: 'pointerdown', pointerId: 1, pointerType: 'touch',
+      isPrimary: true, clientX: 10, clientY: 300, timeStamp: 0 });
+    cena.disparar({ type: 'touchstart', pointerId: 1, clientX: 10, clientY: 300, timeStamp: 5 });
+    cena.disparar({ type: 'pointermove', pointerId: 1, pointerType: 'touch',
+      clientX: 220, clientY: 300, timeStamp: 90 });
+    cena.disparar({ type: 'touchend', pointerId: 1, clientX: 220, clientY: 300, timeStamp: 100 });
+    assert.strictEqual(cena.acoes.fecharBiblioteca, 0, 'touchend sozinho não fecha nada');
+    cena.disparar({ type: 'pointerup', pointerId: 1, pointerType: 'touch',
+      clientX: 220, clientY: 300, timeStamp: 105 });
+    assert.strictEqual(cena.acoes.voltar, 1, 'um voltar só');
+    cena.disparar({ type: 'click', clientX: 220, clientY: 300, timeStamp: 120 });
+    assert.strictEqual(cena.acoes.fecharBiblioteca, 0);
+    assert.ok(cena.overlay.classList.contains('show'));
+  });
+}
+
+test('touchcancel antes do pointercancel: um voltar só, clique engolido', () => {
+  const cena = montar(390);
+  let cliques = 0;
+  cena.sandbox.document.addEventListener('click', () => cliques++);
+  cena.disparar({ type: 'pointerdown', pointerId: 1, pointerType: 'touch',
+    isPrimary: true, clientX: 10, clientY: 300, timeStamp: 0 });
+  cena.disparar({ type: 'touchstart', pointerId: 1, clientX: 10, clientY: 300, timeStamp: 5 });
+  cena.disparar({ type: 'pointermove', pointerId: 1, pointerType: 'touch',
+    clientX: 200, clientY: 300, timeStamp: 80 });
+  cena.disparar({ type: 'touchcancel', pointerId: 1, clientX: 200, clientY: 300, timeStamp: 90 });
+  cena.disparar({ type: 'pointercancel', pointerId: 1, pointerType: 'touch',
+    clientX: 200, clientY: 300, timeStamp: 95 });
+  cena.disparar({ type: 'click', clientX: 200, clientY: 300, timeStamp: 400 });
+  assert.strictEqual(cena.acoes.voltar, 1);
+  assert.strictEqual(cliques, 0);
+  assert.strictEqual(tocarBotao(cena, 41), 1, 'botão depois normal');
 });
