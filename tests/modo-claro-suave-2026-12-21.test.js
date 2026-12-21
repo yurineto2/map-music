@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-const bloco = html.slice(html.indexOf('mm-modo-claro-suave'));
+const bloco = html.slice(html.indexOf('mm-modo-claro-grafite'));
 
 function luminancia(hex) {
   const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
@@ -20,27 +20,32 @@ function contraste(a, b) {
   return (x + 0.05) / (y + 0.05);
 }
 
-test('paleta suave sem branco puro e contraste acessível', () => {
-  for (const token of ['--bg-primary:#E9E7E1', '--bg-secondary:#DEDBD3',
-      '--mm-surface:#F1EFE9', '--text-primary:#202127',
-      '--text-secondary:#4B4D57', '--mm-muted:#5A5D66',
-      '--accent-primary:#076B4B']) {
+test('paleta grafite meio escura sem bege dominante e contraste acessível', () => {
+  for (const token of ['--bg-primary:#272C34', '--bg-secondary:#30363F',
+      '--mm-surface:#343B45', '--mm-surface-2:#3E4652',
+      '--text-primary:#F4F6F8', '--text-secondary:#D3D9E1',
+      '--mm-muted:#B8C0CC', '--accent-primary:#43D69A',
+      '--note-color:#F7F9FB']) {
     assert.ok(bloco.includes(token), token);
   }
   assert.ok(!/background\s*:\s*(#fff\b|#ffffff\b|white\b)/i.test(bloco),
     'nenhuma superfície branca pura no claro novo');
-  assert.ok(!bloco.includes('#FAF9F7') && !bloco.includes('#EEECEA'));
+  assert.ok(!/#E9E7E1|#F1EFE9|#DEDBD3|#E4E1D9|#FAF9F7|#EEECEA/.test(bloco), 'sem bege lavado');
   // Texto normal >= 4.5:1 sobre fundo e superfície elevada.
-  for (const fg of ['#202127', '#4B4D57', '#5A5D66', '#076B4B']) {
-    for (const bg of ['#E9E7E1', '#F1EFE9']) {
+  for (const fg of ['#F4F6F8', '#D3D9E1', '#B8C0CC', '#43D69A', '#F7F9FB']) {
+    for (const bg of ['#272C34', '#343B45', '#3E4652', '#2D333D']) {
       assert.ok(contraste(fg, bg) >= 4.5, fg + ' sobre ' + bg +
         ' = ' + contraste(fg, bg).toFixed(2));
     }
   }
-  assert.ok(html.includes("isLight ? '#E9E7E1'"), 'barra do sistema acompanha');
+  assert.ok(html.includes("isLight ? '#272C34'"), 'barra do sistema acompanha');
+  // Fundo é meio escuro de verdade (luminância baixa), cartão um tom acima.
+  assert.ok(luminancia('#272C34') < 0.05 && luminancia('#343B45') > luminancia('#272C34'));
+  assert.ok(bloco.includes('.chord-area{background:#2D333D!important;color:#F7F9FB!important'),
+    'cifra forte, sem cinza lavado');
 });
 
-test('todas as áreas cobertas no claro suave', () => {
+test('todas as áreas cobertas no claro grafite', () => {
   const areas = {
     entrada: ['#onboarding-overlay', '.ob-form', '.ob-input', '#pin-lock-screen',
       '#mm-ativacao-overlay'],
@@ -70,8 +75,8 @@ test('todas as áreas cobertas no claro suave', () => {
     }
   }
   // Cabeçalho padrão claro sem branco e × só vermelho.
-  assert.match(bloco, /\.mm-std-header\{background:rgba\(241,239,233,\.97\)!important/);
-  assert.match(bloco, /\.mm-std-close\{color:#C81E2B!important\}/);
+  assert.match(bloco, /\.mm-std-header\{background:rgba\(52,59,69,\.97\)!important/);
+  assert.match(bloco, /\.mm-std-close\{color:#FF8A91!important\}/);
 });
 
 test('claro não quebra escuro nem conteúdo do usuário', () => {
@@ -89,7 +94,7 @@ test('claro não quebra escuro nem conteúdo do usuário', () => {
   }
 });
 
-test('auditoria fina: Show/stats/ADM/picker/chat/sala sem meio-claro', () => {
+test('auditoria fina: Show/stats/ADM/picker/chat/sala no grafite', () => {
   for (const sel of ['body.theme-light.performance-mode', '.stats-valor',
       '.stats-secao', '.mm-picker-opcao', '.adm-stat-pendentes',
       '.chat-global-send', '#sala-painel .sp-estado', '.prox-nome',
