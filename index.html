@@ -34866,22 +34866,61 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
     }
     document.addEventListener('touchend',engolirFantasma,true);
     document.addEventListener('click',engolirFantasma,true);
+    function limparVisual(raiz,base){
+      raiz.style.transition=base?base.transicao:'';
+      raiz.style.transform=base?base.transform:'';
+      raiz.style.opacity=base?base.opacidade:'';
+    }
     function restaurar(animar){
       if(!estado)return;
       var raiz=estado.raiz,base=estado;
-      raiz.style.transition=animar?
-        'transform .28s cubic-bezier(.34,1.25,.64,1),opacity .2s ease':base.transicao;
+      if(!animar){limparVisual(raiz,base);return;}
+      raiz.style.transition=
+        'transform .28s cubic-bezier(.34,1.25,.64,1),opacity .2s ease';
       raiz.style.transform=base.transform;
       raiz.style.opacity=base.opacidade;
-      if(animar)setTimeout(function(){
-        raiz.style.transition=base.transicao;
-        raiz.style.transform=base.transform;
-        raiz.style.opacity=base.opacidade;
-      },300);
+      setTimeout(function(){limparVisual(raiz,base);},300);
     }
+    // Limpeza total: nenhum fim/interrupção deixa painel deslocado,
+    // supressor armado ou trava presa — botão seguinte é sempre normal.
+    function limparTudo(){
+      if(estado){limparVisual(estado.raiz,estado);estado=null;}
+      fantasmaAte=0;
+      varrerResiduos();
+    }
+    // Foto dele: Biblioteca deslocada pra direita com faixa verde na
+    // esquerda = transform residual no painel. Qualquer translateX
+    // inline fora de arrasto ativo é resíduo: alinha em 0 na hora.
+    var BORDA_PAINEIS=['biblioteca-overlay','evento-detalhe','modal-amigos',
+      'modal-chat-global','pads-overlay','buscar-tom-overlay',
+      'chord-dictionary-overlay','cal-overlay','admin-painel','modal-perfil',
+      'notif-panel','m-drop','modal-addmusica','modal-editar-musica',
+      'modal-evento','mm-picker-overlay','cal-form-overlay','tuner-panel',
+      'metro-fab-panel','cifra-config-panel','mapa-nota-popup','harmonic-popup'];
+    function varrerResiduos(){
+      BORDA_PAINEIS.forEach(function(id){
+        var el=_bEl(id);
+        if(!el||!el.style)return;
+        if(estado&&estado.raiz===el&&estado.arrastando)return;
+        if(el.style.transform&&el.style.transform.indexOf('translateX')!==-1){
+          el.style.transition='';
+          el.style.transform='';
+          el.style.opacity='';
+        }
+      });
+    }
+    document.addEventListener('touchstart',function(){
+      // toque novo desarma o fantasma e limpa gesto preso sem término
+      if(estado&&!estado.arrastando)estado=null;
+      else if(estado)limparTudo();
+      fantasmaAte=0;
+      varrerResiduos();
+    },true);
     document.addEventListener('pointerdown',function(e){
       if(e.isPrimary===false)return;
       fantasmaAte=0; // toque novo: o que vier é legítimo, não fantasma
+      if(estado&&e.pointerId!==estado.id)limparTudo();
+      varrerResiduos();
       if(estado||executando)return;
       if(e.pointerType==='mouse'&&e.button!==0)return;
       if(typeof e.clientX!=='number'||e.clientX>BORDA_LARGURA)return;
@@ -34922,8 +34961,6 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
         estado.amostras[estado.amostras.length-1].t-estado.amostras[0].t>120)
         estado.amostras.shift();
       estado.raiz.style.transform=estado.base+'translateX('+desloc+'px)';
-      estado.raiz.style.opacity=String(Math.max(.55,
-        estado.baseOpacidade-Math.min(.35,desloc/700)));
     },true);
     function terminar(e){
       if(!estado||e.pointerId!==estado.id)return;
@@ -34942,17 +34979,16 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       fantasmaAte=Date.now()+2500;
       if(bordaDeveVoltar(dx,velocidade,atual.largura)){
         executando=true;
-        atual.raiz.style.transition='transform .18s ease-in,opacity .16s ease-in';
+        atual.raiz.style.transition='transform .18s ease-in';
         atual.raiz.style.transform=atual.base+
           'translateX('+Math.max(180,dx+80)+'px)';
-        atual.raiz.style.opacity='0';
         estado=null;
         setTimeout(function(){
-          atual.raiz.style.transition=atual.transicao;
-          atual.raiz.style.transform=atual.transform;
-          atual.raiz.style.opacity=atual.opacidade;
-          try{atual.acao();}finally{executando=false;}
+          limparVisual(atual.raiz,atual);
+          try{atual.acao();}finally{executando=false;varrerResiduos();}
         },185);
+        // trava nunca fica presa, mesmo se algo falhar no caminho
+        setTimeout(function(){executando=false;},1200);
       }else{
         restaurar(true);
         estado=null;
@@ -34962,6 +34998,28 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
     // iOS/Android podem cancelar o ponteiro no meio: passou do limiar,
     // volta igual; antes disso, cancela voltando suave.
     document.addEventListener('pointercancel',terminar,true);
+    // Interrupção do sistema sem pointerup/cancel (gesto nativo, chamada,
+    // troca de app): termina pelo último ponto ou limpa tudo — nunca
+    // deixa aba deslocada nem estado preso pro toque seguinte.
+    document.addEventListener('lostpointercapture',function(e){
+      if(estado&&e.pointerId===estado.id&&estado.arrastando)
+        terminar({pointerId:e.pointerId,clientX:estado.ultimoX,
+          cancelable:false,preventDefault:function(){},stopPropagation:function(){}});
+    },true);
+    document.addEventListener('touchcancel',function(){
+      if(!estado)return;
+      if(estado.arrastando)
+        terminar({pointerId:estado.id,clientX:estado.ultimoX,
+          cancelable:false,preventDefault:function(){},stopPropagation:function(){}});
+      else limparTudo();
+    },true);
+    document.addEventListener('visibilitychange',function(){
+      if(document.hidden)limparTudo();
+    },true);
+    if(window.addEventListener){
+      window.addEventListener('blur',limparTudo);
+      window.addEventListener('pageshow',limparTudo);
+    }
   }
   function aplicar(raiz){
     var doc=raiz&&raiz.querySelector?raiz:document;
