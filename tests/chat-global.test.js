@@ -17,9 +17,9 @@ test('chat: renderização sem XSS (DOM/texto, foto e hora validadas, sem onclic
   assert.match(bloco, /a\.rel = 'noopener noreferrer'/);
 });
 
-test('chat: notificação rápida (poucos segundos) com consulta enxuta por cursor', () => {
-  // Aberto 3s, fechado 4s: detecção em poucos segundos, não 15-60s.
-  assert.match(bloco, /var intervalo = _chatGlobalAberto \? 3000 : 4000;/);
+test('chat: aberto rápido, fechado econômico, consulta enxuta por cursor', () => {
+  // Aberto 3s; fechado 25s só para badge, abrir consulta na hora.
+  assert.match(bloco, /var intervalo = _chatGlobalAberto \? 3000 : 25000;/);
   assert.doesNotMatch(bloco, /8000 : 60000/);
   // Depois da carga inicial, só busca o que é novo (_t >= cursor),
   // ordenado por _t; sem novidade, custo mínimo de 1 leitura/consulta.

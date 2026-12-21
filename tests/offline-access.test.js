@@ -45,7 +45,7 @@ test('cota esgotada (429) não é disfarçada de falha de rede', () => {
   // Reconfirmação espaçada e polling social menos frequente (economia de cota).
   assert.match(html, /30 \* 60 \* 1000/);
   assert.match(html, /'solicitacoes'.*60000/);
-  // Notificações a 5s: convite da sala via rede precisa aparecer quase
-  // na hora; em segundo plano o polling pausa sem consultar (cota).
-  assert.match(html, /'notificacoes'.*5000/);
+  // Notificações: 45s no uso comum; 5s com painel/Amigos/Sala abertos
+  // para convite aparecer quase na hora. Background pausa sem consultar.
+  assert.match(html, /return rapido \? 5000 : 45000;/);
 });
