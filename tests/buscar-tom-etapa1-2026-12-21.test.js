@@ -89,7 +89,8 @@ function montar() {
   const perfis = html.slice(html.indexOf('var _BT_PERFIL_MAIOR'),
     html.indexOf('function _btCorrelacao'));
   ctx.__api = vm.runInContext(vars + perfis + [
-    '_btNovoHistograma', '_btAcumularNota', '_btCorrelacao', '_btEstimativa',
+    '_btNovoHistograma', '_btAcumularNota', '_btRegistrarSilencio',
+    '_btFecharFrase', '_btCorrelacao', '_btEstimativa',
     '_btEl', '_btStatus', '_btFonteRotulo', '_btEsc', '_btPadTipos',
     '_btPadRotulo', '_btInicializarPad', '_btEscolherBanco',
     '_btEscolherBancoLocal', '_btVolumeMudar', '_btOitavaMudar',
@@ -126,7 +127,7 @@ function cantar(api, frase, quadrosPorNota, centsFn) {
   return hist;
 }
 
-test('melodia em D maior: D no topo, Bm como alternativa relativa', () => {
+test('melodia em D maior: D maior no topo, sexta Bm de canto', () => {
   const { ctx } = montarApi();
   const api = ctx.__api || montarApi().ctx;
   // API exposta pelo retorno guardado em __api quando presente;
@@ -135,20 +136,23 @@ test('melodia em D maior: D no topo, Bm como alternativa relativa', () => {
   const hist = cantar(A, [['D',4],['F#',4],['A',4],['B',4],['A',4],['F#',4],['E',4],['D',4],['D',4]]);
   const est = A._btEstimativa(hist);
   assert.equal(est.candidatos[0].rotulo, 'D');
-  assert.ok(est.candidatos.some(c => c.rotulo === 'Bm'), 'relativa Bm na lista');
+  assert.equal(est.candidatos[0].rotuloCompleto, 'D maior');
+  assert.equal(est.candidatos[0].sexta, 'Bm');
+  assert.ok(est.candidatos.every(c => !c.menor), 'nenhum candidato menor');
   assert.ok(est.candidatos[0].confianca >= 55, 'confiança ' + est.candidatos[0].confianca);
   assert.equal(est.confiancaBaixa, false);
 });
 
-test('melodia em B menor: Bm no topo mesmo com vibrato', () => {
+test('melodia começando em Bm: D maior no topo mesmo com vibrato', () => {
   const { ctx } = montarApi();
   const A = ctx.__api || ctx;
   const hist = cantar(A,
     [['B',3],['D',4],['F#',4],['E',4],['D',4],['C#',4],['B',3],['B',3]],
     9, (i, q) => Math.sin(q / 2) * 28);
   const est = A._btEstimativa(hist);
-  assert.equal(est.candidatos[0].rotulo, 'Bm');
-  assert.ok(est.candidatos.some(c => c.rotulo === 'D'), 'relativa D na lista');
+  assert.equal(est.candidatos[0].rotuloCompleto, 'D maior');
+  assert.equal(est.candidatos[0].sexta, 'Bm');
+  assert.equal(est.candidatos[0].comecaSexta, true);
 });
 
 test('silêncio e poucas notas: sem candidato inventado / confiança baixa', () => {

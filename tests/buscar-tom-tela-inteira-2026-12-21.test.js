@@ -110,7 +110,7 @@ function montar(opcoes) {
   const perfis = html.slice(html.indexOf('var _BT_PERFIL_MAIOR'),
     html.indexOf('function _btCorrelacao'));
   ctx.__api = vm.runInContext(vars + perfis + [
-    '_btNovoHistograma', '_btAcumularNota', '_btCorrelacao', '_btEstimativa',
+    '_btNovoHistograma', '_btAcumularNota', '_btRegistrarSilencio', '_btFecharFrase', '_btCorrelacao', '_btEstimativa',
     '_btEl', '_btStatus', '_btFonteRotulo', '_btEsc', '_btPadTipos',
     '_btPadRotulo', '_btInicializarPad', '_btEscolherBanco',
     '_btEscolherBancoLocal', '_btVolumeMudar', '_btOitavaMudar',
@@ -158,7 +158,7 @@ test('escuta de 15s e candidato provável ao vivo no código', () => {
   const { A } = montar();
   assert.equal(A._BT_DURACAO_MS, 15000);
   assert.ok(html.includes('Ouvindo por até 15 segundos'));
-  assert.ok(html.includes("provável ' + provavel.rotulo"));
+  assert.ok(html.includes("provável ' + provavel.rotuloCompleto"));
   assert.ok(html.includes("'% até agora"));
   // Chance ao vivo sobe com a evidência: pouca voz < frase inteira.
   const pouca = A._btEstimativa(cantarD(A, 2));

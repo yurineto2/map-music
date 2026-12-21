@@ -10838,7 +10838,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
         <section class="bt-secao" aria-label="Tom achado">
           <div class="bt-secao-titulo">2 · Tom achado</div>
           <div class="bt-candidatos" id="bt-candidatos"></div>
-          <div class="bt-secao-ajuda">Confira pelo ouvido: maior e menor relativo são parentes e podem trocar de lugar.</div>
+          <div class="bt-secao-ajuda">O tom é sempre o maior (tônica). Se a música começa no menor relativo, ele aparece de canto como a sexta — ex.: D maior, começa na sexta Bm. Confira pelo ouvido.</div>
         </section>
         <section class="bt-secao" aria-label="Banco do pad">
           <div class="bt-secao-titulo">3 · Banco do pad</div>
@@ -23410,8 +23410,9 @@ function _tunerSetLeds(cents) {
 // ─── Buscar tom: tela inteira ──────────────────────────────────
 // Menu ⋮ → Buscar tom abre tela inteira: ouve a pessoa cantando
 // por até 15s (Concluir encerra antes) pelo microfone do aparelho
-// ou interface, mostra nota e candidato provável ao vivo, estima
-// tom maior/menor com candidatos e confiança honesta, deixa
+// ou interface, mostra nota e tom maior provável ao vivo, estima
+// só a tônica maior (menor relativo aparece de canto como a sexta,
+// ex.: D maior · começa na sexta Bm) com confiança honesta, deixa
 // escolher banco do pad (Pad Local ou bancos do aplicativo),
 // volume e oitava, e só toca depois de confirmar o candidato.
 // Áudio é analisado localmente: nada é gravado, salvo ou enviado.
@@ -23445,12 +23446,18 @@ function _btNovoHistograma() {
   return {
     pesos: [0,0,0,0,0,0,0,0,0,0,0,0],
     quadros: [0,0,0,0,0,0,0,0,0,0,0,0],
-    total: 0, quadrosTotal: 0
+    finais: [0,0,0,0,0,0,0,0,0,0,0,0],
+    total: 0, quadrosTotal: 0,
+    ultimaPc: -1, corrida: 0, inicioPc: -1, respiros: 0
   };
 }
-// Acumula uma leitura de pitch: classe da nota ponderada por
-// duração/confiança (peso) e pela distância em cents da nota
-// temperada — vibrato conta, deslize entre notas quase não.
+// Acumula uma leitura de pitch: classe ponderada por duração/
+// confiança e distância em cents (vibrato conta, deslize quase
+// não). Nota estável (mesma classe do quadro anterior) pesa mais;
+// o primeiro quadro de uma nota nova pesa menos, o que derruba
+// erro breve de harmônico/quinta e passagem rápida. Ao trocar de
+// nota, a anterior estável entra como final de nota; o silêncio
+// (respiro) marca final de frase, que pesa mais na estimativa.
 function _btAcumularNota(hist, freq, peso) {
   if (!hist || !(freq >= 65 && freq <= 1200) || !(peso > 0)) return -1;
   var midiFloat = 12 * Math.log2(freq / 440) + 69;
@@ -23458,19 +23465,41 @@ function _btAcumularNota(hist, freq, peso) {
   var cents = Math.abs((midiFloat - midi) * 100);
   if (cents > 45) return -1;
   var pc = ((midi % 12) + 12) % 12;
-  var w = peso * (1 - cents / 90);
+  var estavel = hist.ultimaPc === pc;
+  if (!estavel && hist.ultimaPc >= 0 && hist.corrida >= 3)
+    hist.finais[hist.ultimaPc] += 0.6 + Math.min(hist.corrida, 12) * 0.08;
+  hist.corrida = estavel ? hist.corrida + 1 : 1;
+  hist.ultimaPc = pc;
+  if (hist.inicioPc < 0 && hist.corrida >= 2) hist.inicioPc = pc;
+  var w = peso * (1 - cents / 90) * (estavel ? 1.18 : 0.72);
   hist.pesos[pc] += w;
   hist.quadros[pc] += 1;
   hist.total += w;
   hist.quadrosTotal += 1;
   return pc;
 }
-// Perfis de tonalidade (Krumhansl–Kessler): correlação do histograma
-// de classes com cada tom maior/menor. Devolve candidatos ordenados
-// com confiança honesta (0–95) e a alternativa relativa sempre na
-// lista (D maior ↔ B menor), porque melodia sozinha confunde os dois.
+// Silêncio/respiro depois de nota estável: final de frase.
+function _btRegistrarSilencio(hist) {
+  if (!hist || hist.ultimaPc < 0) return;
+  if (hist.corrida >= 2) {
+    hist.finais[hist.ultimaPc] += 1.6 + Math.min(hist.corrida, 14) * 0.16;
+    hist.respiros += 1;
+  }
+  hist.ultimaPc = -1;
+  hist.corrida = 0;
+}
+// Fecha a última nota como final de frase ao concluir a escuta.
+function _btFecharFrase(hist) { _btRegistrarSilencio(hist); }
+// Perfis de tonalidade (Krumhansl–Kessler). Regra do usuário:
+// trabalha SÓ com tom maior/tônica — o menor relativo nunca é
+// candidato nem toca no pad; ele aparece de canto como a sexta
+// (ex.: D maior · começa na sexta Bm; E maior · sexta C#m).
+// Precisão: além da correlação, entram encaixe no campo maior
+// (fora do campo penaliza), ênfase em tônica/dominante/terça/
+// sexta e finais de frase (respiro/concluir), que apontam a
+// tônica — ou a sexta, quando a música começa nela.
 var _BT_PERFIL_MAIOR = [6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88];
-var _BT_PERFIL_MENOR = [6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
+var _BT_GRAUS_MAIOR = [0,2,4,5,7,9,11];
 function _btCorrelacao(pesos, perfil, tonicaIdx) {
   var n = 12, somaX = 0, somaY = 0;
   for (var i = 0; i < n; i++) { somaX += pesos[i]; somaY += perfil[i]; }
@@ -23487,33 +23516,52 @@ function _btEstimativa(hist) {
   var vazio = { candidatos: [], notasDistintas: 0, suficiente: false, confiancaBaixa: true };
   if (!hist || hist.total <= 0 || hist.quadrosTotal < 8) return vazio;
   var distintas = hist.quadros.filter(function(q) { return q >= 3; }).length;
+  // Final tentativo da nota que ainda está soando (ao vivo), sem
+  // mutar o histograma: concluir fecha a frase de verdade.
+  var finais = hist.finais.slice();
+  if (hist.ultimaPc >= 0 && hist.corrida >= 3)
+    finais[hist.ultimaPc] += 0.8 + Math.min(hist.corrida, 14) * 0.12;
+  var finaisTotal = finais.reduce(function(a, b) { return a + b; }, 0);
   var todos = [];
   for (var i = 0; i < 12; i++) {
-    [false, true].forEach(function(menor) {
-      var r = _btCorrelacao(hist.pesos, menor ? _BT_PERFIL_MENOR : _BT_PERFIL_MAIOR, i);
-      todos.push({ tonicaIdx: i, tonica: notesArr[i], menor: menor, r: r });
+    var r = _btCorrelacao(hist.pesos, _BT_PERFIL_MAIOR, i);
+    var noCampo = 0;
+    _BT_GRAUS_MAIOR.forEach(function(g) { noCampo += hist.pesos[(i + g) % 12]; });
+    var encaixe = noCampo / hist.total; // 1 = tudo dentro do campo
+    var grau = function(g) { return hist.pesos[(i + g) % 12] / hist.total; };
+    var finalGrau = function(g) {
+      return finaisTotal > 0 ? finais[(i + g) % 12] / finaisTotal : 0;
+    };
+    // Tônica e dominante mandam; terça confirma o maior; sexta
+    // forte sustenta o relativo sem virar candidato menor.
+    var enfase = grau(0) * 0.55 + grau(7) * 0.38 + grau(4) * 0.30 + grau(9) * 0.22;
+    var finaisNota = finalGrau(0) * 0.34 + finalGrau(7) * 0.14 +
+      finalGrau(4) * 0.10 + finalGrau(9) * 0.18;
+    var score = r * 0.62 + (encaixe - 0.72) * 0.55 + enfase + finaisNota;
+    var sextaIdx = (i + 9) % 12;
+    todos.push({
+      tonicaIdx: i, tonica: notesArr[i], menor: false, r: r,
+      score: score, encaixe: encaixe,
+      sextaIdx: sextaIdx, sexta: notesArr[sextaIdx] + 'm',
+      comecaSexta: hist.inicioPc === sextaIdx,
+      finalSexta: finalGrau(9) >= 0.34 && finalGrau(9) > finalGrau(0)
     });
   }
-  todos.sort(function(a, b) { return b.r - a.r; });
-  var margem = todos[0].r - todos[1].r;
-  // Evidência: poucas notas distintas ou pouca voz ouvida derrubam a
-  // confiança mesmo com correlação alta.
+  todos.sort(function(a, b) { return b.score - a.score; });
+  var margem = todos[0].score - todos[1].score;
   var evidencia = Math.min(1, distintas / 5) * Math.min(1, hist.quadrosTotal / 45);
   todos.forEach(function(c, pos) {
-    var base = Math.max(0, Math.min(1, (c.r - 0.15) / 0.8));
-    var conf = base * (0.45 + 0.55 * evidencia);
-    if (pos === 0) conf *= 0.82 + Math.min(0.18, margem * 0.9);
+    var base = Math.max(0, Math.min(1, (c.score - 0.18) / 0.85));
+    var conf = base * (0.45 + 0.55 * evidencia) *
+      (0.72 + 0.28 * Math.min(1, c.encaixe));
+    if (pos === 0) conf *= 0.84 + Math.min(0.16, margem * 0.8);
     c.confianca = Math.max(5, Math.min(95, Math.round(conf * 100)));
-    c.rotulo = _rotuloTom(c.tonica, c.menor);
+    c.rotulo = c.tonica;
+    c.rotuloCompleto = c.tonica + ' maior';
+    c.sextaTexto = (c.comecaSexta || c.finalSexta)
+      ? 'começa na sexta ' + c.sexta : 'sexta ' + c.sexta;
   });
   var lista = todos.slice(0, 3);
-  // Alternativa relativa do primeiro sempre visível.
-  var topo = todos[0];
-  var relIdx = topo.menor ? (topo.tonicaIdx + 3) % 12 : (topo.tonicaIdx + 9) % 12;
-  var relativa = todos.filter(function(c) {
-    return c.tonicaIdx === relIdx && c.menor === !topo.menor;
-  })[0];
-  if (relativa && lista.indexOf(relativa) === -1) lista[2] = relativa;
   var suficiente = distintas >= 4 && hist.quadrosTotal >= 25;
   return {
     candidatos: lista,
@@ -23684,7 +23732,7 @@ function _btRender() {
   var mesmoBanco = padTocando && _btPadTipoTocando === _btPadTipo &&
     (_btPadTipo !== 'local' || _btPadBancoTocando === _btPadBancoLocalId);
   if (resultado && !_btOuvindo) {
-    resultado.textContent = _btSelecionado ? _btSelecionado.rotulo : '—';
+    resultado.textContent = _btSelecionado ? _btSelecionado.rotuloCompleto : '—';
     resultado.classList.toggle('achou', !!_btSelecionado);
   }
   if (lista) {
@@ -23692,8 +23740,9 @@ function _btRender() {
       var sel = _btSelecionado === c;
       return '<button type="button" class="bt-candidato' + (sel ? ' sel' : '') + '"' +
         ' aria-pressed="' + (sel ? 'true' : 'false') + '" onclick="_btEscolherCandidato(' + i + ')">' +
-        '<span class="bt-cand-tom">' + c.rotulo + '</span>' +
-        '<span class="bt-cand-conf">' + c.confianca + '% de confiança</span></button>';
+        '<span class="bt-cand-tom">' + c.rotuloCompleto + '</span>' +
+        '<span class="bt-cand-conf">' + c.confianca + '% de confiança · ' +
+        c.sextaTexto + '</span></button>';
     }).join('');
   }
   if (bancos) {
@@ -23753,7 +23802,7 @@ function _btRender() {
   if (oitMais) oitMais.disabled = _btPadOitava >= 6;
   if (resumo) {
     resumo.textContent = _btSelecionado
-      ? 'Vai tocar: pad em ' + _btSelecionado.rotulo + ' · ' +
+      ? 'Vai tocar: pad em ' + _btSelecionado.rotuloCompleto + ' · ' +
         _btPadRotulo(_btPadTipo) + ' · volume ' + _btPadVolume +
         '% · oitava ' + _btPadOitava + '.'
       : 'Escolha o banco, o volume e a oitava. O pad só toca depois que o tom for confirmado.';
@@ -23907,6 +23956,7 @@ function _btLoop(timestamp) {
     for (var i = 0; i < buf.length; i++) soma += buf[i] * buf[i];
     var rms = Math.sqrt(soma / buf.length);
     var freq = _tunerACF(buf, _btCtx.sampleRate);
+    if (freq <= 0) _btRegistrarSilencio(_btHist);
     if (freq > 0) {
       var pc = _btAcumularNota(_btHist, freq, Math.min(1, rms * 7));
       var notaAtual = _btEl('bt-nota-atual');
@@ -23922,10 +23972,11 @@ function _btLoop(timestamp) {
       var resultadoLive = _btEl('bt-resultado');
       if (provavel && _btHist.quadrosTotal >= 12) {
         if (resultadoLive) {
-          resultadoLive.textContent = provavel.rotulo;
+          resultadoLive.textContent = provavel.rotuloCompleto;
           resultadoLive.classList.add('achou');
         }
-        _btStatus('Ouvindo… provável ' + provavel.rotulo + ' · ' +
+        _btStatus('Ouvindo… provável ' + provavel.rotuloCompleto +
+          ' · ' + provavel.sextaTexto + ' · ' +
           provavel.confianca + '% até agora. Continue cantando ou aperte Concluir.');
       }
     }
@@ -23934,6 +23985,7 @@ function _btLoop(timestamp) {
 }
 function _btConcluir() {
   var hist = _btHist;
+  _btFecharFrase(hist);
   _btPararMic();
   var est = _btEstimativa(hist);
   _btCandidatos = est.candidatos;
@@ -23943,14 +23995,18 @@ function _btConcluir() {
   } else if (est.confiancaBaixa) {
     _btStatus('Confiança baixa — poucas notas ou muito ruído. Confira pelo ouvido ou ouça de novo antes de tocar o pad.');
   } else {
-    _btStatus('Achei ' + _btSelecionado.rotulo + '. Se bateu com a voz, aperte Tocar pad em ' + _btSelecionado.rotulo + '.');
+    _btStatus('Achei ' + _btSelecionado.rotuloCompleto + ' · ' +
+      _btSelecionado.sextaTexto + '. Se bateu com a voz, aperte Tocar pad em ' +
+      _btSelecionado.rotulo + '.');
   }
   _btRender();
 }
 function _btEscolherCandidato(i) {
   if (!_btCandidatos[i]) return;
   _btSelecionado = _btCandidatos[i];
-  _btStatus('Candidato ' + _btSelecionado.rotulo + ' escolhido. Aperte Tocar pad em ' + _btSelecionado.rotulo + ' para confirmar.');
+  _btStatus('Candidato ' + _btSelecionado.rotuloCompleto + ' · ' +
+    _btSelecionado.sextaTexto + ' escolhido. Aperte Tocar pad em ' +
+    _btSelecionado.rotulo + ' para confirmar.');
   _btRender();
 }
 async function _btIniciarPadEscolhido(idx) {
