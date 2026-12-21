@@ -2375,7 +2375,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         nextPageToken: data.nextPageToken || null
       };
     },
-    async admGerarChave(uid) {
+    async admGerarChave(uid, entregarNoApp) {
       if (!(await _sessionEhAdmin())) throw new Error('Sessão administrativa não confirmada.');
       if (typeof uid !== 'string' || !uid.trim() || uid.indexOf('/') !== -1 ||
           uid === 'admin_local' || uid === 'admin' || uid === _authSession.uid) {
@@ -2398,6 +2398,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return b.toString(16).padStart(2, '0');
       }).join('');
       const agora = Date.now();
+      const expiraEm = agora + 7 * 24 * 60 * 60 * 1000;
       const baseName = 'projects/' + _PROJECT + '/databases/(default)/documents';
       const userName = baseName + '/usuarios/' + uid;
       const keyName = baseName + '/chaves_ativacao/' + hash;
@@ -2408,11 +2409,46 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         },
         {
           update: { name: keyName, fields: _toFirestore({
-            uid: uid, usada: false, criadaEm: agora, criadaPor: _authSession.uid
+            uid: uid, usada: false, criadaEm: agora, expiraEm: expiraEm,
+            criadaPor: _authSession.uid
           }) },
           currentDocument: { exists: false }
         }
       ];
+      // Reenvio/geração nova revoga a chave anterior de verdade: apaga o
+      // documento antigo no mesmo commit (o hash no perfil já trocaria,
+      // mas assim a chave velha nem existe mais no servidor).
+      if (typeof perfil.chaveAtivacaoId === 'string' &&
+          /^[a-f0-9]{64}$/.test(perfil.chaveAtivacaoId) &&
+          perfil.chaveAtivacaoId !== hash) {
+        writes.push({ delete: baseName + '/chaves_ativacao/' + perfil.chaveAtivacaoId });
+      }
+      if (entregarNoApp) {
+        // Entrega privada dentro do app: só ADM e o destinatário pendente
+        // leem (regras entregas_chave). A chave em texto existe só aqui,
+        // por no máximo 7 dias, e some ao resgatar/expirar/revogar.
+        writes.push({
+          update: { name: baseName + '/entregas_chave/' + uid, fields: _toFirestore({
+            uid: uid, chave: chave, chaveId: hash, criadaEm: agora,
+            expiraEm: expiraEm, criadaPor: _authSession.uid
+          }) }
+        });
+        const notifId = agora + '_' + Math.random().toString(36).slice(2, 7);
+        writes.push({
+          update: { name: baseName + '/notificacoes/' + uid + '_' + notifId,
+            fields: _toFirestore({
+              id: notifId, para: uid, lida: false, tipo: 'admin_chave',
+              titulo: 'Chave de acesso recebida',
+              desc: 'O administrador enviou sua chave. Abra a tela de ativação para usar.',
+              criadoEm: agora, icone: 'chave', origem: 'admin', ts: agora
+            }) },
+          currentDocument: { exists: false }
+        });
+      } else {
+        // Chave manual nova substitui qualquer entrega antiga no app,
+        // para a tela de ativação nunca mostrar uma chave já revogada.
+        writes.push({ delete: baseName + '/entregas_chave/' + uid });
+      }
       const response = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2420,9 +2456,32 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       });
       if (!response.ok) {
         const detail = await response.json().catch(function(){ return {}; });
-        throw new Error('Não foi possível gerar a chave (Firestore ' + response.status + ').');
+        throw new Error(response.status === 403
+          ? 'O servidor recusou. Publique as regras novas do Firestore e tente de novo.'
+          : 'Não foi possível gerar a chave (Firestore ' + response.status + ').');
       }
-      return { ok: true, chave: chave };
+      // No envio pelo app a chave não volta para a tela do ADM.
+      return entregarNoApp
+        ? { ok: true, enviada: true, expiraEm: expiraEm }
+        : { ok: true, chave: chave, expiraEm: expiraEm };
+    },
+    async admEnviarChave(uid) {
+      return await this.admGerarChave(uid, true);
+    },
+    // Entrega da própria chave (conta pendente, e-mail confirmado).
+    // Retorna null sem entrega; expirada é apagada e sinalizada.
+    async buscarEntregaChave() {
+      if (!_authSession || !_authSession.uid) return null;
+      const uid = _authSession.uid;
+      const entrega = await _get('entregas_chave/' + uid);
+      if (!entrega || entrega.uid !== uid ||
+          typeof entrega.chave !== 'string' ||
+          !/^[a-f0-9]{48}$/.test(entrega.chave)) return null;
+      if (typeof entrega.expiraEm === 'number' && entrega.expiraEm <= Date.now()) {
+        try { await _delete('entregas_chave/' + uid); } catch(e) {}
+        return { expirada: true };
+      }
+      return entrega;
     },
 
     async resgatarChave(chaveInformada) {
@@ -2440,6 +2499,12 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         return b.toString(16).padStart(2, '0');
       }).join('');
       if (hash !== perfil.chaveAtivacaoId) throw new Error('Chave inválida ou substituída.');
+      const docChave = await _get('chaves_ativacao/' + hash);
+      if (docChave && typeof docChave.expiraEm === 'number' &&
+          docChave.expiraEm <= Date.now()) {
+        throw new Error('Esta chave expirou. Peça uma nova ao administrador.');
+      }
+      const entrega = await _get('entregas_chave/' + uid).catch(function(){ return null; });
       const agora = Date.now();
       const baseName = 'projects/' + _PROJECT + '/databases/(default)/documents';
       const writes = [
@@ -2454,6 +2519,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           updateMask: { fieldPaths: ['status', 'ativadoEm', 'chaveResgatadaId', 'atualizadoEm'] }
         }
       ];
+      // A entrega em texto some no mesmo commit que ativa a conta.
+      if (entrega && entrega.uid === uid) {
+        writes.push({ delete: baseName + '/entregas_chave/' + uid });
+      }
       const response = await _ftFirestore(_BASE + ':commit?key=' + _API_KEY, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2517,6 +2586,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
       const baseName = 'projects/' + _PROJECT + '/databases/(default)/documents';
       const writes = [
         { delete: baseName + '/chaves_ativacao/' + perfil.chaveAtivacaoId },
+        { delete: baseName + '/entregas_chave/' + uid },
         {
           update: { name: baseName + '/usuarios/' + uid, fields: _toFirestore({
             chaveAtivacaoId: null, chaveRevogadaEm: agora, atualizadoEm: agora
@@ -3832,6 +3902,14 @@ function _pinVerificar() {
       + '#mm-ativacao-overlay #mm-ativacao-validar:disabled{opacity:.55;}'
       + '#mm-ativacao-overlay #mm-ativacao-erro{min-height:16px;font:12px/1.5 Arial,sans-serif;color:#e58b82;text-align:center;}'
       + '#mm-ativacao-overlay #mm-ativacao-sair{align-self:center;padding:8px 12px;border:0;background:transparent;color:rgba(203,216,208,.42);font:700 9px Arial,sans-serif;letter-spacing:.2em;text-transform:uppercase;}'
+      + '#mm-ativacao-overlay .mm-entrega{display:none;flex-direction:column;gap:10px;padding:15px;border:1px solid rgba(125,211,168,.35);border-radius:8px;background:rgba(20,60,42,.35);}'
+      + '#mm-ativacao-overlay .mm-entrega-titulo{font:900 10px Arial,sans-serif;letter-spacing:.18em;text-transform:uppercase;color:#9fd8b8;text-align:center;}'
+      + '#mm-ativacao-overlay .mm-entrega-chave{padding:12px;border-radius:6px;background:rgba(1,5,7,.75);color:#e7f0eb;font:600 12px ui-monospace,Menlo,monospace;overflow-wrap:anywhere;user-select:all;text-align:center;}'
+      + '#mm-ativacao-overlay .mm-entrega-acoes{display:flex;gap:10px;}'
+      + '#mm-ativacao-overlay .mm-entrega-acoes button{flex:1;min-height:46px;padding:12px;border-radius:6px;font:900 11px Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;}'
+      + '#mm-ativacao-overlay #mm-entrega-copiar{border:1px solid rgba(142,170,157,.4);background:transparent;color:#cfe5d8;}'
+      + '#mm-ativacao-overlay #mm-entrega-usar{border:0;background:linear-gradient(180deg,#a9c4b3,#668c76);color:#07110c;}'
+      + '#mm-ativacao-overlay .mm-entrega-validade{font:11px Arial,sans-serif;color:rgba(222,232,226,.55);text-align:center;}'
       + '@keyframes mmGearSpin{to{transform:rotate(360deg)}}@keyframes mmGearSpinReverse{to{transform:rotate(-360deg)}}'
       + '@keyframes mmCardEnter{from{opacity:0;transform:translateY(24px) scale(.975);filter:blur(7px)}to{opacity:1;transform:translateY(0) scale(1);filter:blur(0)}}'
       + '@keyframes mmTitleEnter{0%{opacity:0;transform:translateY(17px) skewX(-8deg);letter-spacing:.22em;filter:blur(8px)}65%{opacity:1}100%{opacity:1;transform:translateY(0) skewX(-4deg);letter-spacing:.055em;filter:blur(0)}}'
@@ -3848,6 +3926,11 @@ function _pinVerificar() {
       + '<div class="mm-rule"></div>'
       + '<div style="display:flex;flex-direction:column;gap:9px;"><label class="mm-label" for="mm-ativacao-chave">Chave de autorização</label>'
       + '<input id="mm-ativacao-chave" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" maxlength="48" placeholder="INSIRA SUA CHAVE"></div>'
+      + '<div id="mm-entrega" class="mm-entrega" role="status">'
+      + '<div class="mm-entrega-titulo">Chave enviada pelo administrador</div>'
+      + '<div id="mm-entrega-chave" class="mm-entrega-chave"></div>'
+      + '<div class="mm-entrega-acoes"><button id="mm-entrega-copiar" type="button">Copiar</button><button id="mm-entrega-usar" type="button">Usar agora</button></div>'
+      + '<div id="mm-entrega-validade" class="mm-entrega-validade"></div></div>'
       + '<div id="mm-ativacao-erro" role="status"></div>'
       + '<button id="mm-ativacao-validar" type="button">Validar autorização</button>'
       + '<button id="mm-ativacao-sair" type="button">Encerrar sessão</button>'
@@ -3856,6 +3939,48 @@ function _pinVerificar() {
     var input = document.getElementById('mm-ativacao-chave');
     var btn = document.getElementById('mm-ativacao-validar');
     var erro = document.getElementById('mm-ativacao-erro');
+    // Entrega da chave dentro do app: confere ao abrir e a cada 15s
+    // enquanto esta tela estiver aberta (1 leitura, sem polling pesado).
+    var _entregaChave = '';
+    var _entregaTimer = null;
+    function _pararEntrega() { if (_entregaTimer) { clearInterval(_entregaTimer); _entregaTimer = null; } }
+    async function _conferirEntrega() {
+      if (!document.body.contains(overlay)) { _pararEntrega(); return; }
+      try {
+        var entrega = await window._fb.buscarEntregaChave();
+        var caixa = document.getElementById('mm-entrega');
+        if (!caixa) { _pararEntrega(); return; }
+        if (entrega && entrega.expirada) {
+          caixa.style.display = 'none';
+          erro.textContent = 'A chave enviada expirou. Peça uma nova ao administrador.';
+          _pararEntrega();
+          return;
+        }
+        if (entrega && entrega.chave) {
+          _entregaChave = entrega.chave;
+          document.getElementById('mm-entrega-chave').textContent = entrega.chave;
+          var val = document.getElementById('mm-entrega-validade');
+          val.textContent = entrega.expiraEm
+            ? 'Válida até ' + new Date(entrega.expiraEm).toLocaleDateString('pt-BR') + ' · uso único'
+            : 'Uso único';
+          caixa.style.display = 'flex';
+          _pararEntrega();
+        }
+      } catch(e) { /* sem entrega ou regras antigas: campo manual segue */ }
+    }
+    _conferirEntrega();
+    _entregaTimer = setInterval(_conferirEntrega, 15000);
+    document.getElementById('mm-entrega-copiar').addEventListener('click', async function() {
+      var b = this;
+      try { await navigator.clipboard.writeText(_entregaChave); b.textContent = 'Copiada'; }
+      catch(e) { input.value = _entregaChave; input.select(); b.textContent = 'No campo acima'; }
+      setTimeout(function(){ b.textContent = 'Copiar'; }, 2500);
+    });
+    document.getElementById('mm-entrega-usar').addEventListener('click', function() {
+      if (!_entregaChave) return;
+      input.value = _entregaChave;
+      btn.click();
+    });
     btn.addEventListener('click', async function() {
       if (btn.disabled) return;
       btn.disabled = true;
@@ -3868,6 +3993,7 @@ function _pinVerificar() {
         _lsSet('map_perfil_v1', perfilLocal);
         _registrarAcessoConfirmado(perfilLocal.uid || localStorage.getItem('map_uid_v1'), 'ativo', false);
         if (typeof window._invalidarCachePerfil === 'function') window._invalidarCachePerfil();
+        _pararEntrega();
         overlay.remove();
         // Fecha também o onboarding (aba Entrar) que ficou atrás do painel,
         // igual ao caminho de login de conta já ativa em obFazerLogin.
@@ -31969,16 +32095,17 @@ function admAbrirGerarChave() {
   overlay.innerHTML =
     '<div style="' + _boxBg('padding:22px 18px;width:100%;max-width:360px;display:flex;flex-direction:column;gap:14px;') + '">'
     + '<div style="font-size:16px;font-weight:900;color:#fff;">Chave de acesso</div>'
-    + '<div style="font-size:12px;line-height:1.6;color:rgba(255,255,255,.58);">Será criada uma chave exclusiva para <b style="color:#fff;">' + String(u.nome || 'este usuário').replace(/[&<>"']/g, '') + '</b>. A chave anterior, se existir, deixará de funcionar.</div>'
+    + '<div style="font-size:12px;line-height:1.6;color:rgba(255,255,255,.58);">Chave exclusiva para <b style="color:#fff;">' + String(u.nome || 'este usuário').replace(/[&<>"']/g, '') + '</b>, válida por 7 dias e uma única vez. A anterior, se existir, deixa de funcionar. Enviando pelo app, ela aparece direto na tela de ativação da pessoa.</div>'
     + '<div id="_adm-chave-resultado" style="display:none;flex-direction:column;gap:10px;">'
     + '<div style="font-size:11px;color:#fbbf24;">Copie agora. Por segurança, a chave não será exibida novamente.</div>'
     + '<div id="_adm-chave-valor" style="padding:13px;border-radius:10px;background:#080d1a;border:1px solid rgba(255,255,255,.12);color:#fff;font:600 12px monospace;overflow-wrap:anywhere;user-select:all;text-align:center;"></div>'
     + '<button id="_adm-chave-copiar" type="button" style="padding:12px;border:0;border-radius:10px;background:#0a9e6e;color:#fff;font-weight:900;">Copiar chave</button>'
     + '</div>'
     + '<div id="_adm-chave-erro" style="min-height:16px;font-size:11px;color:#f87171;"></div>'
+    + '<button id="_adm-chave-enviar" type="button" style="width:100%;min-height:48px;padding:13px;border:0;border-radius:10px;background:#0a9e6e;color:#fff;font-weight:900;">Enviar chave no app</button>'
     + '<div style="display:flex;gap:10px;">'
-    + '<button id="_adm-chave-cancelar" type="button" style="flex:1;padding:12px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);color:rgba(255,255,255,.6);font-weight:700;">Fechar</button>'
-    + '<button id="_adm-chave-gerar" type="button" style="flex:1;padding:12px;border:0;border-radius:10px;background:#0a9e6e;color:#fff;font-weight:900;">Gerar chave</button>'
+    + '<button id="_adm-chave-cancelar" type="button" style="flex:1;min-height:44px;padding:12px;border-radius:10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);color:rgba(255,255,255,.6);font-weight:700;">Fechar</button>'
+    + '<button id="_adm-chave-gerar" type="button" style="flex:1;min-height:44px;padding:12px;border-radius:10px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);color:#fff;font-weight:800;">Gerar manual</button>'
     + '</div></div>';
   document.body.appendChild(overlay);
   var btnGerar = document.getElementById('_adm-chave-gerar');
@@ -31986,6 +32113,25 @@ function admAbrirGerarChave() {
   var resultado = document.getElementById('_adm-chave-resultado');
   var valor = document.getElementById('_adm-chave-valor');
   document.getElementById('_adm-chave-cancelar').onclick = function(){ overlay.remove(); };
+  var btnEnviar = document.getElementById('_adm-chave-enviar');
+  btnEnviar.onclick = async function() {
+    if (btnEnviar.disabled) return;
+    btnEnviar.disabled = true;
+    btnEnviar.textContent = 'Enviando...';
+    erro.textContent = '';
+    try {
+      var resp = await window._fb.admEnviarChave(u.uid);
+      if (!resp || !resp.ok || !resp.enviada) throw new Error('O Firebase não confirmou o envio.');
+      u.chaveAtivacaoId = 'enviada';
+      _admRegistrar('enviar_chave_app', u, 'validade 7 dias');
+      overlay.remove();
+      showToast('Chave enviada no app. Ela aparece na tela de ativação da pessoa.', 'success');
+    } catch(e) {
+      erro.textContent = e && e.message ? e.message : 'Falha ao enviar a chave.';
+      btnEnviar.disabled = false;
+      btnEnviar.textContent = 'Tentar enviar de novo';
+    }
+  };
   btnGerar.onclick = async function() {
     if (btnGerar.disabled) return;
     btnGerar.disabled = true;
@@ -32016,6 +32162,7 @@ function admAbrirGerarChave() {
       };
       u.chaveAtivacaoId = 'gerada';
       _admRegistrar('gerar_chave', u, '');
+      btnEnviar.style.display = 'none';
       showToast('Chave criada. Copie e envie ao usuário.', 'success');
     } catch(e) {
       erro.textContent = e && e.message ? e.message : 'Falha ao gerar a chave.';
