@@ -1,6 +1,6 @@
 // 2026-12-21: Configurações da cifra/show — × sobre o nome e × grande.
 // Painéis mais largos, título usa a largura restante e pode quebrar sem
-// sobreposição; ×/quadradinho menores em todos os cabeçalhos (toque 40px).
+// sobreposição; ×/quadradinho menores em todos os cabeçalhos (visual 35px, toque invisível 44px).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -22,20 +22,20 @@ test('título longo não fica sob o × nem corta feio', () => {
   assert.match(bloco, /\.mm-std-title\{[^}]*white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word/);
   assert.match(bloco, /\.mm-std-header\.mm-std-compact\{gap:9px!important\}/);
   assert.match(bloco, /\.mm-std-header>\.mm-std-close,\.mm-std-header>\.mm-std-action\{flex-shrink:0!important\}/);
-  // Geometria celular: logo 38 + gaps 9+9 + × 40 = 96; sobra pro título
-  // mesmo em 320px (painel 296 - padding 32 = 264; título fica com 168px).
+  // Geometria celular: logo 38 + gaps 9+9 + toque × 44 = 100; sobra pro
+  // título mesmo em 320px (painel 296 - padding 32 = 264; título 164px).
   for (const vw of [320, 360, 390]) {
     const painel = Math.min(380, vw - 24);
-    const titulo = painel - 32 - 96;
-    assert.ok(titulo >= 165, `vw=${vw} título=${titulo}`);
+    const titulo = painel - 32 - 100;
+    assert.ok(titulo >= 160, `vw=${vw} título=${titulo}`);
   }
 });
 
 test('× e quadradinho menores em todos, toque confortável', () => {
-  assert.match(bloco, /\.mm-std-close\{width:40px!important;height:40px!important;min-height:40px!important;min-width:40px!important;flex:0 0 40px!important/);
-  assert.match(bloco, /\.mm-std-close svg\{width:14px;height:14px/);
+  assert.match(bloco, /\.mm-std-close\{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;flex:0 0 44px!important;[^}]*background:transparent!important/);
+  assert.match(bloco, /\.mm-std-close svg\{width:13px;height:13px;padding:10px;box-sizing:content-box;[^}]*border-radius:10px/); // 13+20+2 bordas = quadradinho visual de 35px
   assert.match(bloco, /body\.theme-light \.mm-std-close\{/);
-  assert.ok(!/\.mm-std-close\{width:44px/.test(bloco));
+  assert.ok(!/\.mm-std-close svg\{width:16px/.test(bloco));
 });
 
 test('gesto e retorno ao menu preservados', () => {

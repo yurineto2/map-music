@@ -1,5 +1,5 @@
 // 2026-12-21: fechar padrão = × vermelho desenhado em quadradinho
-// vidrado 40px, sem texto Fechar no cabeçalho, aria-label Fechar.
+// vidrado visual 35px, toque invisível 44px, sem texto Fechar no cabeçalho, aria-label Fechar.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -8,15 +8,15 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const bloco = html.slice(html.indexOf('mm-cabecalhos-padrao-style'),
   html.indexOf('</script>', html.indexOf('mm-cabecalhos-padrao-script')));
 
-test('só o × vermelho; quadradinho vidro neutro 40px nos dois temas', () => {
-  assert.match(bloco, /\.mm-std-close\{width:40px!important;height:40px!important;min-height:40px!important;min-width:40px!important;flex:0 0 40px!important/);
-  assert.match(bloco, /border:1px solid rgba\(255,255,255,\.14\)!important;background:linear-gradient\(145deg,rgba\(255,255,255,\.09\),rgba\(255,255,255,\.03\)\)!important;color:#ff5b6a!important;border-radius:10px!important/);
+test('só o × vermelho; quadradinho vidro neutro visual 35px nos dois temas', () => {
+  assert.match(bloco, /\.mm-std-close\{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;flex:0 0 44px!important;[^}]*border:none!important;background:transparent!important/);
+  assert.match(bloco, /\.mm-std-close svg\{[^}]*border:1px solid rgba\(255,255,255,\.14\);background:linear-gradient\(145deg,rgba\(255,255,255,\.09\),rgba\(255,255,255,\.03\)\);border-radius:10px/);
   assert.match(bloco, /backdrop-filter:blur\(10px\) saturate\(1\.35\);-webkit-backdrop-filter:blur\(10px\) saturate\(1\.35\)/);
-  assert.match(bloco, /body\.theme-light \.mm-std-close\{[^}]*border-color:rgba\(24,24,27,\.1\)!important;color:#d92d3d!important/);
+  assert.match(bloco, /body\.theme-light \.mm-std-close\{color:#d92d3d!important\}body\.theme-light \.mm-std-close svg\{[^}]*border-color:rgba\(24,24,27,\.1\)/);
   // nenhum fundo/borda/sombra vermelha no quadradinho (só o símbolo)
   assert.ok(!/\.mm-std-close[^}]*rgba\(255,(90|60),/.test(bloco));
   assert.ok(!/body\.theme-light \.mm-std-close\{[^}]*rgba\(220,53,69/.test(bloco));
-  assert.match(bloco, /\.mm-std-close svg\{width:14px;height:14px/);
+  assert.match(bloco, /\.mm-std-close svg\{width:13px;height:13px;padding:10px;box-sizing:content-box/);
 });
 
 test('decorador troca texto/ícone por × desenhado e preserva ação', () => {
@@ -55,7 +55,7 @@ test('formulários ganham × no cabeçalho chamando o fechar existente', () => {
   assert.match(bloco, /window\[acao\]\(\)/);
 });
 
-test('celular/tablet/PC mantêm toque 40px', () => {
+test('celular/tablet/PC mantêm toque invisível 44px', () => {
   assert.match(bloco, /@media\(max-width:560px\)/);
   assert.match(bloco, /@media\(min-width:561px\) and \(max-width:900px\)/);
   assert.match(bloco, /\.mm-std-close\{[^}]*touch-action:manipulation/);
