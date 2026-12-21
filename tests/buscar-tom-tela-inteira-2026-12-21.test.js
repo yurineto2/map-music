@@ -1,7 +1,7 @@
 // 2026-12-21: Buscar tom em tela inteira — cabeçalho fixo com fechar,
 // corpo rolando em seções, escolha do banco do pad (Pad Local com
 // bancos nomeados ou bancos do aplicativo), volume/oitava, fonte
-// microfone/interface, escuta de 15s com candidato provável ao vivo
+// microfone/interface, escuta de 30s com candidato provável ao vivo
 // e confiança final honesta. O pad toca o banco escolhido no tom
 // confirmado; banco local sem áudio avisa sem tocar.
 const test = require('node:test');
@@ -154,10 +154,10 @@ test('tela inteira: overlay ocupa a tela, cabeçalho fixo, corpo rola', () => {
   assert.ok(!html.includes('width: min(420px'), 'sem abinha de 420px');
 });
 
-test('escuta de 15s e candidato provável ao vivo no código', () => {
+test('escuta de 30s e candidato provável ao vivo no código', () => {
   const { A } = montar();
-  assert.equal(A._BT_DURACAO_MS, 15000);
-  assert.ok(html.includes('Ouvindo por até 15 segundos'));
+  assert.equal(A._BT_DURACAO_MS, 30000);
+  assert.ok(html.includes('Ouvindo por até 30 segundos'));
   assert.ok(html.includes("provável ' + provavel.rotuloCompleto"));
   assert.ok(html.includes("'% até agora"));
   // Chance ao vivo sobe com a evidência: pouca voz < frase inteira.
