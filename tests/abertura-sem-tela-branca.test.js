@@ -55,7 +55,7 @@ test('primeira pintura já nasce escura: fundo, splash, manifest e metas', () =>
 test('tema claro atualiza barra do sistema sem clarear o splash', () => {
   const html = read('index.html');
   assert.match(html, /function _aplicarMetaTema\(isLight\)/);
-  assert.match(html, /var cor = isLight \? '#EEECEA' : '#06060c'/);
+  assert.match(html, /var cor = isLight \? '#E9E7E1' : '#06060c'/);
   assert.match(html, /_aplicarMetaTema\(isLight\)/);
   assert.match(html, /_aplicarMetaTema\(saved === 'light'\)/);
 });

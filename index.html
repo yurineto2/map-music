@@ -2939,7 +2939,7 @@ function _i18nAplicarInterface() {
     'menu-profile':'menuProfile','menu-library':'menuLibrary','menu-chat':'menuChat',
     'menu-calendar':'menuCalendar','menu-pads':'menuPads','menu-stats':'menuStats',
     'menu-clear':'menuClear',
-    'biblioteca-titulo':'menuLibrary','biblioteca-close':'close',
+    'biblioteca-titulo':'menuLibrary',
     'atab-amigos-label':'friends','atab-pendentes-label':'pending','atab-buscar-label':'search',
     'foto-alterar-label':'changePhoto',
     'foto-ajustar-label':'adjustPosition','foto-remover-label':'removePhoto',
@@ -2966,7 +2966,7 @@ function _i18nAplicarInterface() {
   });
   // Botões só de ícone do evento: traduz título/leitor de tela, sem apagar o desenho.
   [['btn-add-musica-evento','addToEvent'],['btn-iniciar-show-evento','startShow'],
-   ['btn-compartilhar-evento','shareSetlist']].forEach(function(par) {
+   ['btn-compartilhar-evento','shareSetlist'],['biblioteca-close','close']].forEach(function(par) {
     var btn = document.getElementById(par[0]);
     if (btn) { btn.title = _i18n(par[1]); btn.setAttribute('aria-label', _i18n(par[1])); }
   });
@@ -3523,6 +3523,17 @@ async function terminarOnboarding() {
   };
   _lsSet('map_perfil_v1', perfil);
   localStorage.setItem('map_uid_v1', uid);
+  // Baseline das notas de versão: quem acabou de se cadastrar não recebe
+  // melhorias de atualizações anteriores à entrada. O marcador pendente
+  // avança a baseline no primeiro acesso confirmado (mesmo se outra
+  // versão sair enquanto a conta aguarda e-mail/chave); depois disso, só
+  // atualizações futuras geram notificação.
+  try {
+    if (typeof APP_VERSION !== 'undefined') {
+      _contaRawSet('map_ultima_versao_v1', APP_VERSION);
+      _contaRawSet('map_versao_baseline_pendente_v1', APP_VERSION);
+    }
+  } catch(e) {}
   _i18nRegistrarEscolhaConta(uid, _i18nEscolhaEntrada);
 
   // 5. Guarda perfil no Firestore (sem PIN, sem senha)
@@ -3968,6 +3979,9 @@ function _pinVerificar() {
         pLocal.idioma = _i18nLang;
         pLocal.status = st;
         _lsSet('map_perfil_v1', pLocal);
+        if (typeof verificarAtualizacoes === 'function') {
+          verificarAtualizacoes(Object.assign({}, perfilAtual, { uid: uid }));
+        }
       } catch(e) {
         if (screen) screen.style.display = 'none';
         if (_erroSessaoDefinitivo(e)) {
@@ -4322,8 +4336,10 @@ function _pinVerificar() {
         await window._fb.resgatarChave(input.value);
         var perfilLocal = _lsGet('map_perfil_v1', {});
         perfilLocal.status = 'ativo';
+        perfilLocal.ativadoEm = Date.now();
         _lsSet('map_perfil_v1', perfilLocal);
         _registrarAcessoConfirmado(perfilLocal.uid || localStorage.getItem('map_uid_v1'), 'ativo', false);
+        if (typeof verificarAtualizacoes === 'function') verificarAtualizacoes(perfilLocal);
         if (typeof window._invalidarCachePerfil === 'function') window._invalidarCachePerfil();
         _pararEntrega();
         overlay.remove();
@@ -4589,6 +4605,7 @@ async function obFazerLogin() {
     };
     _lsSet('map_perfil_v1', perfilCompleto);
     localStorage.setItem('map_uid_v1', uid);
+    if (typeof verificarAtualizacoes === 'function') verificarAtualizacoes(perfilCompleto);
 
     // Restaurar backup da nuvem sem nunca sobrescrever no escuro:
     // fila pendente sobe primeiro (a fila vazia sobre nuvem cheia se
@@ -4974,6 +4991,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         pLocal2.idioma = _i18nLang;
         pLocal2.status = 'ativo';
         _lsSet('map_perfil_v1', pLocal2);
+        if (typeof verificarAtualizacoes === 'function') verificarAtualizacoes(pLocal2);
         _mostrarApp();
         posEntrada();
       } catch(e) {
@@ -10287,7 +10305,7 @@ html, body { max-width: 100%; overflow-x: hidden; overflow-x: clip; overscroll-b
 .perfil-sheet{background:#0c0c14;border:1px solid rgba(255,255,255,.08);border-radius:24px 24px 0 0;width:100%;max-width:520px;display:flex;flex-direction:column;overflow:hidden;max-height:94dvh;animation:slideUpModal .3s cubic-bezier(.34,1.56,.64,1)}
 #perfil-hero-banner{position:relative;height:92px;background:linear-gradient(135deg,#0d2918,#06100a);background-size:cover;background-position:center 50%;flex-shrink:0;overflow:visible}
 .perfil-hero-btn{position:absolute;top:10px;z-index:6;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.18);display:flex;align-items:center;justify-content:center;cursor:pointer;color:#fff;font-size:20px;font-family:inherit;touch-action:manipulation}
-.perfil-hero-close{left:12px}.perfil-hero-menu{right:12px}
+.perfil-hero-menu{right:12px}
 .perfil-menu{display:none;position:absolute;top:60px;right:12px;z-index:20;background:#1a1a28;border:1px solid rgba(255,255,255,.1);border-radius:14px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.6);min-width:190px}
 .perfil-menu>button{width:100%;background:none;border:none;font-family:inherit;text-align:left;min-height:48px;padding:12px 16px;font-size:13px;font-weight:700;color:#fff;cursor:pointer;display:flex;align-items:center;gap:10px}
 .perfil-menu>button+button{border-top:1px solid rgba(255,255,255,.06)}
@@ -11153,7 +11171,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 
     </div><!-- /ob-painel-cadastro -->
   </div><!-- /ob-form -->
-  <div class="ob-versao" id="ob-versao">Versão 1.4.12</div>
+  <div class="ob-versao" id="ob-versao">Versão 1.4.13</div>
 </div><!-- /onboarding-overlay -->
 
 <!-- MODAL PERFIL -->
@@ -11161,7 +11179,6 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
   <div class="perfil-sheet">
     <div id="perfil-hero-banner">
       <input type="file" id="perfil-banner-input" accept="image/*" style="display:none" onchange="perfilBannerChange(this)">
-      <button type="button" class="perfil-hero-btn perfil-hero-close" onclick="fecharModalPerfil()" aria-label="Fechar perfil"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       <button type="button" class="perfil-hero-btn perfil-hero-menu" id="perfil-banner-menu-btn" onclick="toggleBannerMenu(event)" aria-label="Opções da foto de capa" aria-haspopup="menu" aria-expanded="false">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
       </button>
@@ -12092,7 +12109,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 </div>
 
 <div id="chord-dictionary-overlay" aria-hidden="true" onclick="if(event.target===this)fecharDicionarioAcordes()">
-<div class="chdict-header"><div class="chdict-brand"><div class="chdict-mark" aria-hidden="true"><img src="/icons/icon-192.png" alt="" width="38" height="38" decoding="async" draggable="false"></div><div><div class="chdict-title">Dicionário de Acordes</div><div class="chdict-kicker">MAP MUSIC PRO · ELITE EDITION</div></div></div><button class="chdict-close" type="button" onclick="fecharDicionarioAcordes()">FECHAR</button></div>
+<div class="chdict-header"><div class="chdict-brand"><div class="chdict-mark" aria-hidden="true"><img src="/icons/icon-192.png" alt="" width="38" height="38" decoding="async" draggable="false"></div><div><div class="chdict-title">Dicionário de Acordes</div><div class="chdict-kicker">MAP MUSIC PRO · ELITE EDITION</div></div></div><button class="chdict-close" type="button" onclick="fecharDicionarioAcordes()" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>
 <div class="chdict-content"><p class="chdict-intro">Encontre acordes, entenda sua formação e visualize posições no braço do instrumento.</p>
 
 <div class="chdict-switches chdict-mode-switches" role="group" aria-label="Categoria do acorde"><button type="button" class="chdict-pill active" id="chdict-mode-chords" onclick="mapSetChordMode('acordes')">ACORDES</button><button type="button" class="chdict-pill" id="chdict-mode-triads" onclick="mapSetChordMode('triades')">TRÍADES</button><button type="button" class="chdict-pill" id="chdict-mode-power" onclick="mapSetChordMode('power')">POWER</button><button type="button" class="chdict-pill" id="chdict-mode-tetrads" onclick="mapSetChordMode('tetrades')">TÉTRADES</button><button type="button" class="chdict-pill" id="chdict-mode-suspended" onclick="mapSetChordMode('suspensos')">SUSPENSOS</button><button type="button" class="chdict-pill" id="chdict-mode-extensions" onclick="mapSetChordMode('extensoes')">EXTENSÕES</button></div>
@@ -12105,7 +12122,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 <div class="biblioteca-overlay" id="biblioteca-overlay">
   <div class="biblioteca-header">
     <div class="biblioteca-titulo" id="biblioteca-titulo">Biblioteca</div>
-    <button class="biblioteca-close" id="biblioteca-close" onclick="fecharBiblioteca()">Fechar</button>
+    <button type="button" class="biblioteca-close" id="biblioteca-close" onclick="fecharBiblioteca()" aria-label="Fechar" title="Fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
   </div>
 
   <!-- MAIN: tabs + conteúdo -->
@@ -12386,7 +12403,8 @@ var _CHAVES_CONTA = {
   'map_backup_hash_v1': 1, 'map_dados_locais_ts_v1': 1,
   'map_backup_anterior_v1': 1, 'map_historico_shows_v1': 1, 'map_notifs_v1': 1,
   'map_cal_eventos_v1': 1, 'map_ultima_versao_v1': 1,
-  'map_sync_queue_v1': 1, 'map_acesso_confirmado_v1': 1
+  'map_sync_queue_v1': 1, 'map_acesso_confirmado_v1': 1,
+  'map_versao_baseline_pendente_v1': 1
 };
 var _uidAnteriorAparelho = null;
 try { _uidAnteriorAparelho = localStorage.getItem('map_uid_v1'); } catch(e) {}
@@ -12602,7 +12620,7 @@ function _syncProfileThemeButtons() {
 }
 function _aplicarMetaTema(isLight) {
   // Barra do sistema acompanha o tema escolhido (o splash é sempre escuro).
-  var cor = isLight ? '#EEECEA' : '#06060c';
+  var cor = isLight ? '#E9E7E1' : '#06060c';
   var metaCor = document.querySelector('meta[name="theme-color"]');
   if (metaCor) metaCor.setAttribute('content', cor);
   var metaEsquema = document.querySelector('meta[name="color-scheme"]');
@@ -12672,6 +12690,7 @@ let perfilFotoBase64 = null; // foto atual em edição
           // público que ficou aguardando nome na confirmação.
           if (typeof _publicarPerfilAposAcesso === 'function') _publicarPerfilAposAcesso();
         }
+        if (typeof verificarAtualizacoes === 'function') verificarAtualizacoes(pf);
         _ocultarAvisoOffline();
         var falhaAberta = document.getElementById('mm-acesso-falha-overlay');
         if (falhaAberta) { falhaAberta.remove(); _mostrarApp(); }
@@ -25917,7 +25936,7 @@ setTimeout(_chatGlobalIniciarPolling, 3000);
     }
 
     var closeHtml =
-      '<button id="_pwa-close-btn" style="background:none;border:none;color:rgba(255,255,255,0.3);' +
+      '<button type="button" id="_pwa-close-btn" aria-label="Fechar" style="background:none;border:none;color:rgba(255,255,255,0.3);' +
       'cursor:pointer;padding:6px;flex-shrink:0;touch-action:manipulation;font-size:18px;line-height:1;">×</button>';
 
     banner.innerHTML = iconHtml + textHtml + btnHtml + closeHtml;
@@ -27721,9 +27740,14 @@ function fecharModalAmigos() {
 // Escape fecha somente o modal principal que estiver visível.
 document.addEventListener('keydown', function(e) {
   if (e.key !== 'Escape') return;
+  var _perfil = document.getElementById('modal-perfil');
   var _amigos = document.getElementById('modal-amigos');
   var _sala = document.getElementById('modal-sala');
-  if (_amigos && _amigos.classList.contains('show')) {
+  if (_perfil && _perfil.style.display && _perfil.style.display !== 'none') {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    fecharModalPerfil();
+  } else if (_amigos && _amigos.classList.contains('show')) {
     e.preventDefault();
     e.stopImmediatePropagation();
     fecharModalAmigos();
@@ -28150,7 +28174,7 @@ const _origSalvarPerfil = window.salvarPerfil;
 
 
 // ─── SISTEMA DE NOTIFICAÇÕES ──────────────────────────────────────────────────
-const APP_VERSION = '1.4.12';
+const APP_VERSION = '1.4.13';
 // Versão discreta e centralizada no rodapé da entrada/cadastro, sempre
 // vinda da mesma constante (nunca um número solto que fica defasado).
 (function(){ var el=document.getElementById('ob-versao'); if(el) el.textContent='Versão '+APP_VERSION; })();
@@ -28455,7 +28479,29 @@ function verificarEventosProximos() {
 // tests/notificacoes-versao-2026-12-21.test.js reprova versão sem notas
 // nos três idiomas — atualização nunca chega sem falar as melhorias.
 const APP_CHANGELOG = {
+  '1.4.13': {
+    lancadaEm: Date.parse('2026-12-21T18:11:00Z'),
+    pt: [
+      'Quem se cadastra depois de uma atualização não recebe mais as notas antigas: a baseline é marcada no cadastro e confirmada no primeiro acesso, e só atualizações futuras geram notificação.',
+      'Modo claro refeito com capricho: claro meio escuro e suave, sem branco doendo a vista, superfícies elegantes e contraste acessível na entrada, nos painéis, no Show, no chat, no ADM e em todas as áreas.',
+      'O × superior esquerdo do Perfil foi removido; fechar continua tocando fora, puxando para baixo, arrastando da borda esquerda, com Escape ou Cancelar, voltando ao menu quando ele foi a origem.',
+      'Na Biblioteca do tablet o cabeçalho não mostra mais o texto Fechar: volta o × vermelho no quadradinho justo, igual no celular e no PC, com varredura dos outros cabeçalhos.'
+    ],
+    en: [
+      'People who sign up after an update no longer receive old release notes: the baseline is set at sign-up and confirmed on first access, and only future updates create a notification.',
+      'Light mode carefully rebuilt: a soft, slightly darker light theme with no eye-hurting white, elegant surfaces and accessible contrast at sign-in, in panels, Show, chat, Admin and every area.',
+      'The top-left × on Profile was removed; closing still works by tapping outside, pulling down, swiping from the left edge, pressing Escape or Cancel, returning to the menu when it was the origin.',
+      'On tablet Library the header no longer shows the word Close: the red × in the snug glass square is back, as on phone and PC, with a sweep of the other headers.'
+    ],
+    es: [
+      'Quien se registra después de una actualización ya no recibe notas antiguas: la línea base se marca en el registro y se confirma en el primer acceso, y solo las actualizaciones futuras generan notificación.',
+      'Modo claro rehecho con cuidado: claro medio oscuro y suave, sin blanco que duela la vista, superficies elegantes y contraste accesible en la entrada, los paneles, Show, chat, Administración y todas las áreas.',
+      'Se quitó la × superior izquierda del Perfil; cerrar sigue tocando fuera, tirando hacia abajo, deslizando desde el borde izquierdo, con Escape o Cancelar, volviendo al menú cuando fue el origen.',
+      'En la Biblioteca de la tableta el encabezado ya no muestra el texto Cerrar: vuelve la × roja en el cuadrito justo, igual que en el celular y la PC, con revisión de los demás encabezados.'
+    ]
+  },
   '1.4.12': {
+    lancadaEm: Date.parse('2026-12-21T17:57:00Z'),
     pt: [
       'Cabeçalho de Notificações voltou a ser simples e delicado: só “Notificações” em cima e “Limpar tudo” discreto ao lado, sem logo, sem × e sem kicker.',
       'Para fechar as notificações continua igual: puxar o cabeçalho para baixo, arrastar da borda esquerda, tocar fora, Escape ou tocar no sino de novo.',
@@ -28473,6 +28519,7 @@ const APP_CHANGELOG = {
     ]
   },
   '1.4.11': {
+    lancadaEm: Date.parse('2026-12-21T17:48:00Z'),
     pt: [
       'Cabeçalho de Notificações refeito: título menor, em uma linha, com logo M, kicker e × vermelho no padrão dos outros menus.',
       '“Limpar tudo” saiu da linha do título e virou ação secundária abaixo do cabeçalho, sem apertar o nome.',
@@ -28496,11 +28543,13 @@ const APP_CHANGELOG = {
     ]
   },
   '1.4.10': {
+    lancadaEm: Date.parse('2026-12-21T17:37:00Z'),
     pt: ['Idioma escolhido na entrada e salvo na conta; seletor fora do menu.'],
     en: ['Language chosen at sign-in and saved to the account; selector removed from the menu.'],
     es: ['Idioma elegido al entrar y guardado en la cuenta; selector fuera del menú.']
   },
   '1.4.9': {
+    lancadaEm: Date.parse('2026-12-21T17:24:00Z'),
     pt: ['Traduções PT, EN e ES em todo o aplicativo.'],
     en: ['PT, EN and ES translations throughout the app.'],
     es: ['Traducciones PT, EN y ES en toda la aplicación.']
@@ -28525,16 +28574,59 @@ function _notaVersaoTexto(versao) {
 }
 
 // ── Verificar versão / novidades ──────────────────────────────────────────────
-// Uma vez por versão e por conta (marcador escopado por UID): outra conta
+// Uma vez por versão e por conta neste aparelho (marcador por UID): outra conta
 // no mesmo aparelho recebe a dela; a mesma conta nunca recebe duplicada.
-// Sem conta conhecida ainda, espera o acesso confirmado — nada é marcado
-// no escopo errado.
-function verificarAtualizacoes() {
+// Baseline: quem se cadastra/ativa depois do lançamento não recebe nota
+// antiga. O cadastro grava um marcador pendente que avança a baseline no
+// primeiro acesso confirmado; em outro aparelho, criadoEm/ativadoEm do
+// perfil comparados ao lançamento decidem. Conta existente anterior ao
+// lançamento recebe uma vez. Sem conta/perfil conhecidos, espera — nada
+// é marcado no escopo errado.
+function _versaoBaselineInstante(uid, perfil) {
+  var candidatos = [];
+  if (perfil && String(perfil.uid || uid) === String(uid)) candidatos.push(perfil);
+  try {
+    var local = _lsGet('map_perfil_v1', {});
+    if (local && String(local.uid || '') === String(uid)) candidatos.push(local);
+  } catch(e) {}
+  var instante = 0, perfilConhecido = false;
+  candidatos.forEach(function(p) {
+    if (!p) return;
+    if (p.nome || p.criadoEm || p.ativadoEm) perfilConhecido = true;
+    instante = Math.max(instante, Number(p.criadoEm) || 0, Number(p.ativadoEm) || 0);
+  });
+  return { instante: instante, perfilConhecido: perfilConhecido };
+}
+function verificarAtualizacoes(perfil) {
   var uid = (typeof _uidContaLocal === 'function') ? _uidContaLocal() : null;
   if (!uid) return false;
-  if (_contaRawGet('map_ultima_versao_v1') === APP_VERSION) return false;
+  // Só conta com acesso confirmado: pendente/bloqueado/provisório não
+  // consome baseline nem recebe nota antes da decisão de entrada.
+  if (typeof _acessoConfirmadoPara === 'function' && !_acessoConfirmadoPara(uid)) return false;
+  var vista = _contaRawGet('map_ultima_versao_v1');
+  // Primeiro acesso de conta recém-cadastrada neste aparelho: baseline
+  // vira a versão atual sem notificar, mesmo se ela mudou desde o cadastro.
+  if (_contaRawGet('map_versao_baseline_pendente_v1')) {
+    _contaRawSet('map_ultima_versao_v1', APP_VERSION);
+    _contaRawRemove('map_versao_baseline_pendente_v1');
+    try { localStorage.setItem('map_last_version', APP_VERSION); } catch(e) {}
+    return false;
+  }
+  if (vista === APP_VERSION) return false;
   var nota = _notaVersaoTexto(APP_VERSION);
   if (!nota) return false; // sem notas não inventa melhoria nem marca visto
+  var lancadaEm = Number((APP_CHANGELOG[APP_VERSION] || {}).lancadaEm) || 0;
+  var baseline = _versaoBaselineInstante(uid, perfil);
+  if (lancadaEm && baseline.instante >= lancadaEm) {
+    // Cadastro/ativação depois do lançamento: só marca a baseline.
+    _contaRawSet('map_ultima_versao_v1', APP_VERSION);
+    try { localStorage.setItem('map_last_version', APP_VERSION); } catch(e) {}
+    return false;
+  }
+  // Sem versão vista e sem perfil conhecido ainda (entrada por carimbo):
+  // espera o perfil chegar para não entregar nota antiga a conta nova.
+  // Com versão anterior vista neste aparelho, é conta existente: entrega.
+  if (!vista && !baseline.perfilConhecido) return false;
   var id = 'update_' + APP_VERSION;
   var jaExiste = notificacoes.some(function(n) { return n.id === id; });
   if (!jaExiste) {
@@ -28550,7 +28642,6 @@ function verificarAtualizacoes() {
 window.addEventListener('mm-acesso-confirmado', function() {
   verificarAtualizacoes();
 });
-
 
 // ── Init ao carregar ───────────────────────────────────────────────────────────
 
@@ -32294,7 +32385,7 @@ function admAbrirMensagem() {
   box.innerHTML =
     '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">'
   +   '<div style="font-size:15px;font-weight:900;color:#fff;">Mensagem para ' + _nomeAdmSafe + '</div>'
-  +   '<button onclick="_admMsgFechar()" style="width:28px;height:28px;border-radius:50%;background:rgba(255,255,255,0.07);border:none;color:rgba(255,255,255,0.4);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-family:inherit;">×</button>'
+  +   '<button type="button" aria-label="Fechar" onclick="_admMsgFechar()" style="width:28px;height:28px;border-radius:50%;background:rgba(255,255,255,0.07);border:none;color:rgba(255,255,255,0.4);font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-family:inherit;">×</button>'
   + '</div>'
   + '<div style="margin-bottom:10px;">'
   +   '<div style="font-size:9px;font-weight:800;letter-spacing:1.5px;color:rgba(255,255,255,0.25);text-transform:uppercase;margin-bottom:6px;">Título (opcional)</div>'
@@ -35462,7 +35553,19 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       instalarGesto(h,null,'.notif-panel-header');
     });
     doc.querySelectorAll('.mm-std-mark,.chdict-mark').forEach(padronizarMarca);
-    doc.querySelectorAll('.perfil-hero-close').forEach(padronizarFechar);
+    // Varredura residual: botão de fechar em cabeçalho nunca mostra o
+    // texto Fechar/FECHAR/× cru — vira o × vermelho no quadradinho justo.
+    // Rodapé/ação larga "Fechar" (fora de cabeçalho) não é tocado.
+    doc.querySelectorAll('button').forEach(function(b){
+      if(b.dataset.mmStdClose)return;
+      var texto=(b.textContent||'').trim();
+      if(!/^(fechar|close|cerrar|×|✕)$/i.test(texto))return;
+      var rotulo=b.getAttribute('aria-label')||'';
+      var emCabecalho=b.closest&&b.closest(
+        '.mm-std-header,[class*="header"],[class*="-head"],[class*="title-row"],'+
+        '#cal-form-overlay > div > div:first-child');
+      if(emCabecalho||/^(fechar|close|cerrar)\b/i.test(rotulo))padronizarFechar(b);
+    });
     TITULOS.forEach(function(c){
       doc.querySelectorAll(c[0]).forEach(function(t){decorarTituloSolto(t,c[1],c[2]);});
     });
@@ -35478,7 +35581,9 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
         var interessa=muts.some(function(m){
           return Array.prototype.some.call(m.addedNodes||[],function(n){
             return n.nodeType===1&&(n.id==='modal-stats'||
-              (n.querySelector&&n.querySelector('#modal-stats')));
+              (n.querySelector&&n.querySelector(
+                '#modal-stats,.mm-std-header,[class*="header"],[class*="-head"],'+
+                'button[aria-label^="Fechar"]')));
           });
         });
         if(!interessa||pendente)return;
@@ -35497,5 +35602,209 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
     limiarPara:bordaLimiar,alvo:alvoBordaVoltar};
 })();
 </script>
+
+<!-- MODO CLARO SUAVE (auditoria completa 2026-12-21) -->
+<style id="mm-modo-claro-suave">
+/* Claro meio escuro e suave: pedra/areia um tom abaixo, sem branco
+   doendo a vista. Superfícies elevadas nunca são branco puro e texto
+   secundário mantém contraste acessível em todas as telas/painéis. */
+body.theme-light{
+  color-scheme:light;
+  --bg-primary:#E9E7E1;--bg-secondary:#DEDBD3;--bg-tertiary:#D2CEC4;
+  --mm-surface:#F1EFE9;--mm-surface-2:#E4E1D9;--mm-surface-3:#D8D4CA;
+  --accent-primary:#076B4B;--accent-glow:rgba(8,122,85,.16);
+  --text-primary:#202127;--text-secondary:#4B4D57;--mm-muted:#5A5D66;
+  --border-color:rgba(32,33,39,.14);--glass-bg:rgba(233,231,225,.88);
+  --glass-border:rgba(32,33,39,.12);--note-color:#202127;--bib-bg:#E9E7E1;
+  background:var(--bg-primary)!important;color:var(--text-primary);
+}
+body.theme-light ::selection{background:rgba(8,122,85,.28)}
+body.theme-light input,body.theme-light textarea,body.theme-light select{color-scheme:light}
+body.theme-light input::placeholder,body.theme-light textarea::placeholder{color:#62656E!important;opacity:1}
+body.theme-light :focus-visible{outline-color:rgba(8,122,85,.75)}
+/* Texto miúdo legível: nada de cinza lavado em rótulo/ajuda/meta */
+body.theme-light .logo-tag,body.theme-light .menu-item small,
+body.theme-light .notif-desc,body.theme-light .notif-time,
+body.theme-light .cal-semana div,body.theme-light .cal-proximos-label,
+body.theme-light .cal-evento-meta,body.theme-light .cal-vazio,
+body.theme-light .perfil-secao-titulo,body.theme-light .perfil-campo label,
+body.theme-light #perfil-inst-display,body.theme-light .perfil-linha small,
+body.theme-light #perfil-nome-fixo-nota,body.theme-light #perfil-formalizar-hint,
+body.theme-light .adm-stat-rotulo,body.theme-light .mm-std-subtitle,
+body.theme-light .chdict-intro,body.theme-light .chdict-foot,
+body.theme-light .pads-local-hint,body.theme-light .bt-fonte,
+body.theme-light .tuner-fonte-ajuda,body.theme-light .ob-label,
+body.theme-light .ob-terms,body.theme-light .ob-hero p,
+body.theme-light .ob-versao,body.theme-light .evento-meta,
+body.theme-light .bib-meta,body.theme-light .chat-global-status{color:var(--mm-muted)!important}
+/* Cabeçalhos padrão e superfícies elevadas sem branco puro */
+body.theme-light .mm-std-header{background:rgba(241,239,233,.97)!important;border-bottom-color:rgba(32,33,39,.12)!important;box-shadow:0 8px 20px rgba(32,33,39,.07)}
+body.theme-light .mm-std-header.mm-std-compact{background:transparent!important;box-shadow:none}
+body.theme-light .mm-std-title{color:var(--text-primary)!important}
+body.theme-light .mm-std-kicker{color:var(--accent-primary)!important}
+body.theme-light .mm-std-close{color:#C81E2B!important}
+body.theme-light .mm-std-close svg{background:linear-gradient(145deg,rgba(241,239,233,.92),rgba(228,225,217,.72));border-color:rgba(32,33,39,.16);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 6px 16px rgba(32,33,39,.10)}
+body.theme-light .app-header,body.theme-light .biblioteca-header,
+body.theme-light .biblioteca-search,body.theme-light .bib-sort-bar,
+body.theme-light .evento-detalhe-header{background:rgba(233,231,225,.96)!important;border-color:var(--border-color)!important}
+body.theme-light .dropdown-menu,body.theme-light .ctx-menu,
+body.theme-light .evento-menu-drop,body.theme-light .chat-global-menu,
+body.theme-light .metro-sound-menu,body.theme-light .perfil-menu{
+  background:var(--mm-surface)!important;border-color:var(--border-color)!important;
+  color:var(--text-primary)!important;box-shadow:var(--shadow-lg)}
+body.theme-light .menu-item,body.theme-light .ctx-item{color:var(--text-primary)!important}
+body.theme-light .song-part,body.theme-light .side-panel,
+body.theme-light .metronome-card,body.theme-light .toolbar-central,
+body.theme-light .bib-card,body.theme-light .evento-card,
+body.theme-light .cal-grade-cartao,body.theme-light .cal-evento,
+body.theme-light .chdict-card,body.theme-light .pads-card{
+  background:var(--mm-surface)!important;border-color:var(--border-color)!important;
+  color:var(--text-primary)!important;box-shadow:var(--shadow-sm)}
+body.theme-light .chord-area,body.theme-light .part-title-input,
+body.theme-light .biblioteca-search input,body.theme-light .evento-search input,
+body.theme-light .modal-addmusica-search input,body.theme-light .chdict-search input,
+body.theme-light .amigos-buscar input,body.theme-light .chat-global-input,
+body.theme-light #chat-global-input{
+  background:var(--mm-surface-2)!important;border-color:var(--border-color)!important;
+  color:var(--text-primary)!important}
+/* Entrada/cadastro/PIN e telas de acesso no mesmo claro suave */
+body.theme-light #onboarding-overlay,
+body.theme-light #pin-lock-screen{background:var(--bg-primary)!important;color:var(--text-primary)}
+body.theme-light .ob-form{background:var(--mm-surface-2)!important;border-top-color:var(--border-color)!important}
+body.theme-light .ob-hero h1{color:var(--text-primary)!important}
+body.theme-light .ob-hero h1 span{color:var(--accent-primary)!important}
+body.theme-light .ob-hero-bg{background:radial-gradient(ellipse 70% 60% at 50% 40%,rgba(8,122,85,.13) 0%,transparent 70%)}
+body.theme-light .ob-hero-ring{border-color:rgba(8,122,85,.14)}
+body.theme-light .ob-input,body.theme-light .ob-pin-input{
+  background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light .ob-input:focus,body.theme-light .ob-pin-input:focus{border-color:rgba(8,122,85,.65)!important;background:var(--mm-surface)!important}
+body.theme-light .ob-chip,body.theme-light .ob-tab,body.theme-light .ob-lang-bar button{
+  background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-secondary)!important}
+body.theme-light .ob-chip.selected,body.theme-light .ob-chip.active,
+body.theme-light .ob-tab.active{color:var(--accent-primary)!important;border-color:rgba(8,122,85,.55)!important;background:rgba(8,122,85,.12)!important}
+body.theme-light .pin-key{background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light .pin-dot{border-color:rgba(32,33,39,.35)}
+body.theme-light #mm-ativacao-overlay,body.theme-light #mm-confirmacao-email-overlay,
+body.theme-light #mm-acesso-falha-overlay,body.theme-light #mm-conta-bloqueada-overlay,
+body.theme-light #mm-boas-vindas-overlay,body.theme-light #proto-warn-overlay{
+  background:rgba(32,33,39,.42)!important;color:var(--text-primary)}
+body.theme-light #mm-ativacao-overlay>div,body.theme-light #mm-confirmacao-email-overlay>div,
+body.theme-light #mm-acesso-falha-overlay>div,body.theme-light #mm-conta-bloqueada-overlay>div,
+body.theme-light #mm-boas-vindas-overlay>div,body.theme-light #proto-warn-overlay>div{
+  background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light #mm-ativacao-overlay input,body.theme-light #mm-confirmacao-email-overlay input{
+  background:var(--mm-surface-2)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+/* Modais, folhas e formulários */
+body.theme-light .modal-box,body.theme-light .modal-editar-box,
+body.theme-light .modal-evento-box,body.theme-light .modal-addmusica-box,
+body.theme-light .mm-picker-box,body.theme-light .perfil-sheet,
+body.theme-light .amigos-sheet,body.theme-light .chat-global-sheet,
+body.theme-light #modal-historico-shows>div,body.theme-light #modal-stats>div,
+body.theme-light #modal-bpm-mic>div,body.theme-light #modal-alterar-senha>div,
+body.theme-light #modal-esqueci-senha>div,body.theme-light #modal-formalizar-conta>div,
+body.theme-light #modal-excluir-conta>div,body.theme-light #cal-form-overlay>div,
+body.theme-light #modal-perfil-publico>div,body.theme-light #modal-setlist-publico .modal-box,
+body.theme-light .rede-scan-painel,body.theme-light #rede-scan-painel{
+  background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light .modal-box input,body.theme-light .modal-box textarea,
+body.theme-light .modal-box select,body.theme-light .mm-picker-box input,
+body.theme-light #cal-form-overlay input,body.theme-light #cal-form-overlay textarea,
+body.theme-light #modal-stats input,body.theme-light .perfil-input{
+  background:var(--mm-surface-2)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light #modal-perfil,body.theme-light #modal-historico-shows,
+body.theme-light #modal-perfil-publico{background:rgba(32,33,39,.46)!important}
+body.theme-light .perfil-rodape{background:var(--mm-surface)!important;border-top-color:var(--border-color)!important}
+body.theme-light #perfil-avatar{border-color:var(--mm-surface)}
+body.theme-light .perfil-tema,body.theme-light .perfil-lista{background:var(--mm-surface-2)!important;border-color:var(--border-color)!important}
+body.theme-light .perfil-linha,body.theme-light #perfil-nome-display{color:var(--text-primary)!important}
+/* Chat, amigos, sala */
+body.theme-light #modal-chat-global,body.theme-light #modal-amigos,
+body.theme-light #modal-sala,body.theme-light #sala-painel{
+  background:var(--bg-primary)!important;color:var(--text-primary)!important}
+body.theme-light .chat-global-msgs,body.theme-light #chat-global-msgs{background:var(--bg-primary)!important}
+body.theme-light .chat-msg,body.theme-light .amigo-card,body.theme-light .rede-card,
+body.theme-light .sala-card{background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light .chat-msg.propria{background:rgba(8,122,85,.16)!important}
+body.theme-light .chat-global-respondendo,body.theme-light #chat-global-respondendo{
+  background:var(--mm-surface-2)!important;border-color:var(--border-color)!important;color:var(--text-secondary)!important}
+/* Buscar tom, afinador, pads, metrônomo, config, dicionário */
+body.theme-light #buscar-tom-overlay,body.theme-light .bt-box,
+body.theme-light #tuner-panel,body.theme-light #pads-overlay,
+body.theme-light #metro-fab-panel,body.theme-light #cifra-config-panel,
+body.theme-light #chord-dictionary-overlay,body.theme-light #harmonic-popup,
+body.theme-light #mapa-nota-popup{
+  background:var(--bg-primary)!important;color:var(--text-primary)!important;border-color:var(--border-color)!important}
+body.theme-light .bt-secao,body.theme-light .bt-display,body.theme-light .bt-candidatos,
+body.theme-light .tuner-display,body.theme-light .pads-local-panel,
+body.theme-light .cc-panel,body.theme-light .chdict-result-card{
+  background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light .bt-btn,body.theme-light .bt-controle,body.theme-light .tuner-chip,
+body.theme-light .chdict-pill,body.theme-light .mapa-nota-modo{
+  background:var(--mm-surface-2)!important;border-color:var(--border-color)!important;color:var(--text-secondary)!important}
+body.theme-light .bt-btn.ativo,body.theme-light .chdict-pill.active,
+body.theme-light .mapa-nota-modo.active{color:var(--accent-primary)!important;border-color:rgba(8,122,85,.55)!important;background:rgba(8,122,85,.12)!important}
+body.theme-light .bt-trilha{background:var(--mm-surface-3)!important}
+body.theme-light #tuner-note,body.theme-light .bt-nota-atual{color:var(--text-primary)!important}
+/* Show: claro suave opaco, cifra legível, vermelho elegante preservado */
+body.theme-light .mode-show-container,body.theme-light #perf-repertorio-overlay{
+  background:var(--bg-primary)!important;color:var(--text-primary)!important}
+body.theme-light .teleprompter-panel,body.theme-light #perf-repertorio-painel{
+  background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light .mode-show-container .song-part{background:var(--mm-surface)!important}
+body.theme-light .mode-show-container .chord-area{color:var(--text-primary)!important}
+/* ADM e calendário */
+body.theme-light #admin-painel{background:var(--bg-primary)!important;color:var(--text-primary)!important}
+body.theme-light .adm-toolbar{background:rgba(241,239,233,.97)!important;border-bottom-color:var(--border-color)!important}
+body.theme-light .adm-stat{background:linear-gradient(145deg,var(--mm-surface),var(--mm-surface-2))!important;border-color:var(--border-color)!important}
+body.theme-light .adm-user-card,body.theme-light .adm-card,body.theme-light .adm-lista-item{
+  background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light #admin-painel input,body.theme-light #admin-painel textarea,
+body.theme-light #admin-painel select{background:var(--mm-surface-2)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light #cal-overlay{background:var(--bg-primary)!important;color:var(--text-primary)}
+body.theme-light .cal-mes-label,body.theme-light .cal-evento-nome{color:var(--text-primary)!important}
+body.theme-light .cal-mes-btn{background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-secondary)!important}
+body.theme-light .cal-dia-num{color:var(--text-secondary)!important}
+body.theme-light .cal-dia.hoje{background:rgba(8,122,85,.14)!important;border-color:rgba(8,122,85,.55)!important}
+body.theme-light .cal-dia.hoje .cal-dia-num{color:var(--accent-primary)!important}
+/* Notificações simples, sem branco puro */
+body.theme-light .notif-panel{background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light .notif-item{background:transparent!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light .notif-item.nao-lida{background:rgba(8,122,85,.10)!important}
+
+body.theme-light .chat-msg-bubble,body.theme-light .amigo-item,
+body.theme-light .rede-amigo,body.theme-light .rede-pedido,
+body.theme-light .rede-conectado,body.theme-light .bt-candidato,
+body.theme-light .tuner-section,body.theme-light .pads-local-card,
+body.theme-light .rep-item,body.theme-light .chdict-voicing{
+  background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-primary)!important}
+body.theme-light .chat-msg.propria .chat-msg-bubble{background:rgba(8,122,85,.16)!important}
+body.theme-light .bt-opcao,body.theme-light .bt-oitava-btn,
+body.theme-light .tuner-string,body.theme-light .tuner-fonte-btn,
+body.theme-light .pads-local-pad,body.theme-light .pads-timbre-tab,
+body.theme-light .pads-oct-btn,body.theme-light .cc-seg-btn,
+body.theme-light .tp-seg-btn,body.theme-light .cc-adj-btn,
+body.theme-light .tp-adj-btn,body.theme-light .metro-comp-btn,
+body.theme-light .metro-sub-btn,body.theme-light .chdict-root,
+body.theme-light .chdict-quality-trigger,body.theme-light .chdict-quality-option,
+body.theme-light .amigos-tab,body.theme-light .amigos-add-input,
+body.theme-light .rede-codigo-input{
+  background:var(--mm-surface-2)!important;border-color:var(--border-color)!important;color:var(--text-secondary)!important}
+body.theme-light .bt-opcao.ativo,body.theme-light .tuner-string.ativo,
+body.theme-light .pads-timbre-tab.active,body.theme-light .cc-seg-btn.ativo,
+body.theme-light .tp-seg-btn.ativo,body.theme-light .metro-comp-ativo,
+body.theme-light .metro-sub-ativo,body.theme-light .chdict-root.active,
+body.theme-light .amigos-tab.active{
+  color:var(--accent-primary)!important;border-color:rgba(8,122,85,.55)!important;background:rgba(8,122,85,.12)!important}
+body.theme-light .bt-secao-ajuda,body.theme-light .bt-controle-rotulo,
+body.theme-light .tuner-section-label,body.theme-light .tuner-cents-label,
+body.theme-light .tuner-scale-labels,body.theme-light .pads-oct-label,
+body.theme-light .cc-label,body.theme-light .tp-label,body.theme-light .tp-note,
+body.theme-light .rep-meta,body.theme-light .chdict-section-label,
+body.theme-light .chdict-voicing-sub,body.theme-light .chat-msg-hora,
+body.theme-light .chat-msg-inst,body.theme-light .amigo-inst,
+body.theme-light .adm-user-line,body.theme-light .mapa-nota-dica{
+  color:var(--mm-muted)!important}
+body.theme-light .part-conteudo,body.theme-light #cifra-config-btn{background:var(--mm-surface)!important;border-color:var(--border-color)!important;color:var(--text-secondary)!important}
+</style>
 </body>
 </html>

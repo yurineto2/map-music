@@ -119,5 +119,5 @@ test('boot, PIN e reconfirmação aplicam o idioma da conta', () => {
   assert.ok(html.includes('await _i18nSincronizarConta(uid2, pf2)'));
   assert.ok(html.includes('await _i18nSincronizarConta(uid, perfilAtual)'));
   assert.ok(html.includes('await _i18nSincronizarConta(uid, pf)'));
-  assert.ok(html.includes("const APP_VERSION = '1.4.12';"));
+  assert.ok(html.includes("const APP_VERSION = '1.4.13';"));
 });

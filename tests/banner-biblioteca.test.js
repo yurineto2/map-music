@@ -13,10 +13,11 @@ test('banner do perfil sem letras: nome/instrumento/ID abaixo da capa', () => {
   assert.match(html, /\.perfil-identidade\{[^}]*margin-top:-18px[^}]*align-items:flex-start/);
   assert.match(html, /\.perfil-identidade-txt\{[^}]*margin-top:26px/);
   assert.match(html, /#perfil-hero-banner\{[^}]*height:92px/);
-  // Fechar é ícone SVG, sem × como letra sobre a capa
+  // Sem × superior esquerdo sobre a capa (pedido dele); menu da capa fica.
   const banner = perfil.slice(perfil.indexOf('perfil-hero-banner'), perfil.indexOf('perfil-identidade'));
   assert.doesNotMatch(banner, />×</);
-  assert.match(banner, /aria-label="Fechar perfil"><svg/);
+  assert.ok(!banner.includes('perfil-hero-close'), 'sem × no Perfil');
+  assert.match(banner, /id="perfil-banner-menu-btn"/);
   // Nome, instrumento e ID continuam presentes e legíveis abaixo
   for (const id of ['perfil-nome-display', 'perfil-inst-display', 'perfil-id-display']) {
     assert.match(perfil, new RegExp('id="' + id + '"'), id);
