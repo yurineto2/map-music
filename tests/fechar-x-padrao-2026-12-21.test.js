@@ -40,7 +40,7 @@ test('30 cabeçalhos cobertos; voltar/limpar não viram fechar', () => {
     assert.ok(bloco.includes(sel), 'seletor fechar ausente: ' + sel);
   // evento/calendário: botão é voltar (chevron), notif é limpar — sem seletor fechar
   assert.match(bloco, /\['\.evento-detalhe-header','\.evento-detalhe-title',null,/);
-  assert.match(bloco, /\['#cal-overlay > div:first-child','#cal-title',null,/);
+  assert.match(bloco, /\['#cal-overlay > div:first-child','#cal-title','\.cal-close',null,/);
   assert.match(bloco, /\['\.notif-panel-header','h3',null,/);
   assert.ok(html.includes('class="evento-detalhe-back"'));
   assert.ok(html.includes('class="notif-clear-btn"'));
