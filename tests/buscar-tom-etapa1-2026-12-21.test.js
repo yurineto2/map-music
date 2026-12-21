@@ -53,8 +53,19 @@ function montar() {
     _PAD_TOM_NOTAS: NOTAS,
     padNodes: {}, _padPlayIntent: true, _padPlayIdx: 0,
     _tunerFonteEscolha: null, isViewer: false,
+    _PAD_TIPOS: ['worship','shimmer','vocalair','analogwarm','cinematic','local'],
+    _PAD_TIPO_ROTULOS: { worship:'Worship', shimmer:'Shimmer', vocalair:'Vocal Air',
+      analogwarm:'Analog', cinematic:'Cinematic', local:'Pad Local' },
+    padTipoAtual: 'worship', _padTipoInterno: false, padsLocalBancoAtual: null,
+    _tiposAplicados: [], _volumesAplicados: [], _oitavasAplicadas: [],
+    setPadType(t) { ctx.padTipoAtual = t; ctx._tiposAplicados.push(t); },
+    atualizarVolumePads(v, prog) { ctx._volumesAplicados.push([v, prog]); },
+    padsOitavaChange(o, prog) { ctx._oitavasAplicadas.push([o, prog]); },
+    renderPads() {},
+    iniciarPad(el) { ctx._iniciados.push(el.idx); ctx.padNodes[el.idx] = { idx: el.idx }; },
     _iniciados: [], _parados: [], _toasts: [], _fechouOutros: null,
-    document: { getElementById: el },
+    document: { getElementById: el, activeElement: null,
+      querySelector: () => ({ idx: 2 }) },
     showToast(m) { ctx._toasts.push(m); },
     _fecharOutrosPaineis(x) { ctx._fechouOutros = x; },
     _padPlayPararOutros(manter) {
@@ -79,10 +90,16 @@ function montar() {
     html.indexOf('function _btCorrelacao'));
   ctx.__api = vm.runInContext(vars + perfis + [
     '_btNovoHistograma', '_btAcumularNota', '_btCorrelacao', '_btEstimativa',
-    '_btEl', '_btStatus', '_btFonteRotulo', '_btRender', 'abrirBuscarTom',
+    '_btEl', '_btStatus', '_btFonteRotulo', '_btEsc', '_btPadTipos',
+    '_btPadRotulo', '_btInicializarPad', '_btEscolherBanco',
+    '_btEscolherBancoLocal', '_btVolumeMudar', '_btOitavaMudar',
+    '_btEscolherFonte', '_btBancoPronto', '_btRender', 'abrirBuscarTom',
     'fecharBuscarTom', '_btPararMic', '_btConcluir', '_btEscolherCandidato',
     '_btPararPad', '_tunerACF',
-  ].map(fn).join('\n') + '\n' + asyncFn('_btTocarPad') +
+  ].map(fn).join('\n') + '\n' + asyncFn('_btCarregarBancosLocais') +
+  '\n' + asyncFn('_btVerificarFontes') +
+  '\n' + asyncFn('_btIniciarPadEscolhido') +
+  '\n' + asyncFn('_btTocarPad') +
   '\n;({ _btNovoHistograma, _btAcumularNota, _btEstimativa, _tunerACF,' +
   ' abrirBuscarTom, fecharBuscarTom, _btPararMic, _btConcluir,' +
   ' _btEscolherCandidato, _btTocarPad, _btPararPad,' +
