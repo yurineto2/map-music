@@ -11,11 +11,11 @@ test('Meu Perfil enxuto: sem estatísticas, selo oculto nem repetições decorat
   assert.doesNotMatch(modal, /MÚSICAS|EVENTOS|radial-gradient/);
 });
 
-test('Meu Perfil agrupa Conta, Aparência e Segurança com essencial primeiro', () => {
+test('Meu Perfil agrupa Conta e Segurança com essencial primeiro, sem Aparência', () => {
   const conta = modal.indexOf('>Conta<');
-  const aparencia = modal.indexOf('>Aparência<');
   const seguranca = modal.indexOf('>Segurança<');
-  assert.ok(conta > -1 && conta < aparencia && aparencia < seguranca);
+  assert.ok(conta > -1 && conta < seguranca);
+  assert.doesNotMatch(modal, />Aparência<|perfil-theme|setAppTheme|Modo escuro|Modo claro/);
   assert.match(modal, /id="perfil-nome-input"[^>]*class="perfil-input"/);
   assert.match(modal, /id="perfil-id-display"/);
   assert.match(modal, /onclick="copiarProfileId\(event\)"/);
@@ -24,7 +24,7 @@ test('Meu Perfil agrupa Conta, Aparência e Segurança com essencial primeiro', 
 
 test('Meu Perfil mantém funções úteis e alvos grandes', () => {
   for (const fn of ['toggleBannerMenu', 'toggleFotoMenu', 'salvarPerfil', 'fecharModalPerfil',
-    'setAppTheme', 'perfilTogglePin', 'abrirAlterarSenha', 'abrirHistoricoShows',
+'perfilTogglePin', 'abrirAlterarSenha', 'abrirHistoricoShows',
     'sairDaConta', 'excluirConta', 'abrirFormalizarConta']) {
     assert.match(modal, new RegExp(fn + '\\('), fn);
   }
@@ -36,8 +36,7 @@ test('Meu Perfil mantém funções úteis e alvos grandes', () => {
   assert.ok(!modal.includes('perfil-hero-close'), 'sem × superior esquerdo');
 });
 
-test('Meu Perfil tem tema claro e rodapé só Cancelar/Salvar', () => {
-  assert.match(html, /body\.theme-light \.perfil-sheet/);
+test('Meu Perfil escuro definitivo e rodapé só Cancelar/Salvar', () => {
   const rodape = modal.slice(modal.indexOf('perfil-rodape'));
   assert.match(rodape, /perfil-btn-cancelar/);
   assert.match(rodape, /perfil-btn-salvar/);

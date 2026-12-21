@@ -34,7 +34,6 @@ test('título longo não fica sob o × nem corta feio', () => {
 test('× e quadradinho menores em todos, toque confortável', () => {
   assert.match(bloco, /\.mm-std-close\{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;flex:0 0 44px!important;[^}]*background:transparent!important/);
   assert.match(bloco, /\.mm-std-close svg\{width:16px;height:16px;padding:8px;box-sizing:content-box;[^}]*border-radius:10px/); // × 16px atual + padding 16 + bordas 2 = quadradinho justo de 34px
-  assert.match(bloco, /body\.theme-light \.mm-std-close\{/);
   assert.match(bloco, /\.mm-std-close svg\{width:16px;height:16px;padding:8px/);
 });
 

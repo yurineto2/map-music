@@ -149,12 +149,11 @@ test('inserir não parte acorde, marca salvar e atualiza sugestões', () => {
   assert.equal(estado.dirty, 3, 'digitar e inserir marcam alteração para salvar');
 });
 
-test('popup acessível, alvos grandes e tema claro legível; sem código morto', () => {
+test('popup acessível e alvos grandes; sem código morto', () => {
   assert.match(html, /role="dialog" aria-label="Sugestões do campo harmônico"/);
   assert.match(html, /class="hp-close" aria-label="Fechar sugestões" onclick="fecharHarmonic\(true\)"/);
   assert.match(html, /\.hp-close \{[\s\S]*?width: 44px; height: 44px;/);
   assert.match(html, /\.hp-chord \{[\s\S]*?min-height: 52px;/);
-  assert.match(html, /body\.theme-light \.hp-chord-name \{ color: #1A1A1E !important; \}/);
   assert.doesNotMatch(html, /CAMPOS_SET/);
   assert.doesNotMatch(html, /classList\.contains\('show'\)\) return;\n  if \(e\.target\.closest\('#harmonic-popup/);
 });

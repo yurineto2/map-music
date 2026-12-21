@@ -27,11 +27,6 @@ test('linha guia opaca do texto até o +/−, sem capturar toque', () => {
     'botão depois da linha');
 });
 
-test('tema claro tem a linha opaca equivalente', () => {
-  const r = regra('body.theme-light .modal-addmusica-item::after');
-  assert.ok(/border-top-color:\s*rgba\(0,0,0,0\.16\)/.test(r),
-    'linha opaca escura sobre fundo claro');
-});
 
 test('vizinhos intactos: +/−, escurecido, busca, ordem e cantor', () => {
   assert.ok(html.includes('modal-addmusica-minus'), '− de remover intacto');

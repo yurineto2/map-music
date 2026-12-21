@@ -1,6 +1,6 @@
 // 2026-12-21: cabeçalhos de todos os menus no padrão do
 // Dicionário de Acordes (logo oficial M, título 15/900, kicker verde,
-// fechar × vermelho em quadradinho vidrado visual 34px, toque invisível 44px, fundo/borda/sombra iguais, claro/escuro).
+// fechar × vermelho em quadradinho vidrado visual 34px, toque invisível 44px, fundo/borda/sombra iguais).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -64,10 +64,7 @@ test('decorador não duplica marca, preserva ações e cobre dinâmicos', () => 
   assert.ok(!/onclick\s*=/.test(bloco), 'bloco não pode trocar ações');
 });
 
-test('tema claro e celular/tablet/PC', () => {
-  assert.match(bloco, /body\.theme-light \.mm-std-header\{background:rgba\(250,250,248,\.97\)!important/);
-  assert.match(bloco, /body\.theme-light \.mm-std-title\{color:#1a1a1e!important\}/);
-  assert.match(bloco, /body\.theme-light \.mm-std-close\{/);
+test('celular/tablet/PC', () => {
   assert.match(bloco, /@media\(max-width:560px\)\{[\s\S]*?\.mm-std-header\{padding-left:14px!important;padding-right:14px!important/);
   assert.match(bloco, /@media\(min-width:561px\) and \(max-width:900px\)/);
   // evento com muitas ações: marca some no celular, título quebra sem sobrepor

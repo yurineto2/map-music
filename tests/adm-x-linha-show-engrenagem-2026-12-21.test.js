@@ -28,7 +28,6 @@ test('Show: engrenagem some com painel aberto e volta ao fechar', () => {
 
 test('Show: painel opaco e AFINAR escondido com painel aberto', () => {
   assert.match(html, /\.teleprompter-panel\{background:#07070b!important\}/);
-  assert.match(html, /body\.theme-light \.teleprompter-panel\{background:#ffffff!important\}/);
   assert.match(html, /body\.tp-aberto #tuner-btn\{display:none!important\}/);
   assert.match(html, /classList\.toggle\('tp-aberto', _tpAberto\)/);
 });

@@ -39,9 +39,7 @@ test('padrão, gesto e retorno ao menu ligados ao novo cabeçalho', () => {
   assert.match(bloco, /adminMostrarAba:\['admin','admin-painel','display'\]/);
 });
 
-test('claro/escuro e celular/tablet/PC sem apertar', () => {
-  assert.match(bloco, /body\.theme-light \.adm-toolbar\{/);
-  assert.match(bloco, /body\.theme-light \.adm-stat\{/);
+test('celular/tablet/PC sem apertar', () => {
   assert.match(bloco, /@media\(max-width:560px\)\{[\s\S]*?\.adm-toolbar\{padding:11px 12px 10px\}/);
   assert.match(bloco, /@media\(min-width:561px\) and \(max-width:900px\)\{[\s\S]*?\.adm-toolbar\{padding-left:22px/);
   assert.match(bloco, /\.adm-header-inner\{width:100%;max-width:1120px/);

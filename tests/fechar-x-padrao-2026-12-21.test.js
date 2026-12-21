@@ -12,10 +12,8 @@ test('só o × vermelho; quadradinho vidro neutro visual 34px nos dois temas', (
   assert.match(bloco, /\.mm-std-close\{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;flex:0 0 44px!important;[^}]*border:none!important;background:transparent!important/);
   assert.match(bloco, /\.mm-std-close svg\{[^}]*border:1px solid rgba\(255,255,255,\.14\);background:linear-gradient\(145deg,rgba\(255,255,255,\.09\),rgba\(255,255,255,\.03\)\);border-radius:10px/);
   assert.match(bloco, /backdrop-filter:blur\(10px\) saturate\(1\.35\);-webkit-backdrop-filter:blur\(10px\) saturate\(1\.35\)/);
-  assert.match(bloco, /body\.theme-light \.mm-std-close\{color:#d92d3d!important\}body\.theme-light \.mm-std-close svg\{[^}]*border-color:rgba\(24,24,27,\.1\)/);
   // nenhum fundo/borda/sombra vermelha no quadradinho (só o símbolo)
   assert.ok(!/\.mm-std-close[^}]*rgba\(255,(90|60),/.test(bloco));
-  assert.ok(!/body\.theme-light \.mm-std-close\{[^}]*rgba\(220,53,69/.test(bloco));
   assert.match(bloco, /\.mm-std-close svg\{width:16px;height:16px;padding:8px;box-sizing:content-box/);
 });
 

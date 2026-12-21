@@ -79,37 +79,25 @@ test('sincronização: edição durante a subida não perde a pendência (helper
   assert.match(html, /navigator\.onLine === false\) \{\s*_mostrarAvisoOffline\(\)/);
 });
 
-test('tema claro/escuro: aplica, salva e sincroniza botões (helper real)', () => {
-  const classes = new Set();
-  const els = {};
-  const salvo = {};
+test('modo claro extinto: preferência antiga ignorada, escuro definitivo', () => {
+  assert.doesNotMatch(html, /function setAppTheme\(/);
+  assert.doesNotMatch(html, /id="perfil-theme-(dark|light)"/);
+  const classes = new Set(['theme-light']);
+  const removidas = [];
+  const metas = {};
   const ctx = {
     document: {
-      body: { classList: {
-        toggle: (c, on) => { on ? classes.add(c) : classes.delete(c); },
-        contains: c => classes.has(c)
-      } },
-      getElementById: id => els[id] || (els[id] = {
-        attrs: {}, style: {}, setAttribute(k, v) { this.attrs[k] = v; }
-      }),
-      querySelector: () => ({ setAttribute() {} })
+      body: { classList: { remove: c => classes.delete(c) } },
+      querySelector: sel => (metas[sel] = metas[sel] || { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } })
     },
-    _lsSet: (k, v) => { salvo[k] = v; },
-    _lsGet: (k, d) => d
+    localStorage: { removeItem: k => removidas.push(k) }
   };
   vm.createContext(ctx);
-  vm.runInContext(
-    trecho('function _syncProfileThemeButtons()', '// Restaura tema salvo') +
-    '\nthis.setAppTheme=setAppTheme;', ctx);
-  ctx.setAppTheme('light');
-  assert.ok(classes.has('theme-light'));
-  assert.equal(salvo.map_pro_theme, 'light');
-  assert.equal(els['perfil-theme-light'].attrs['aria-pressed'], 'true');
-  ctx.setAppTheme('dark');
+  vm.runInContext(trecho('// ── Tema definitivo: escuro', '// ── Fim Tema definitivo'), ctx);
   assert.ok(!classes.has('theme-light'));
-  assert.equal(els['perfil-theme-dark'].attrs['aria-pressed'], 'true');
-  assert.doesNotMatch(html, /function toggleTheme\(/); // código morto removido
-  assert.match(html, /body\.theme-light \.pads-overlay/);
+  assert.deepEqual(removidas, ['map_pro_theme']);
+  assert.equal(metas['meta[name="theme-color"]'].attrs.content, '#06060c');
+  assert.equal(metas['meta[name="color-scheme"]'].attrs.content, 'dark');
 });
 
 test('metrônomo: tap recomeça após pausa/toque duplo e aceleração desliga no alvo', async () => {
@@ -220,7 +208,7 @@ test('ajustes/menu/Escape: teclado no menu e um painel por Escape', () => {
 });
 
 test('handlers da etapa apontam para funções existentes', () => {
-  for (const fn of ['setAppTheme', 'exportData', 'importData', 'toggleTuner',
+  for (const fn of ['exportData', 'importData', 'toggleTuner',
     'tunerSetInst', 'tunerSetTuning', 'tunerSetString',
     'abrirPads', 'fecharPads', 'setPadType', 'iniciarPad', 'padsOitavaStep',
     'atualizarVolumePads', 'toggleMetroFab',

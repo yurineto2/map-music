@@ -24,11 +24,6 @@ test('feixe do logo anima sem camada GPU que congela no tablet', () => {
   assert.match(logo, /display: inline-block/);
 });
 
-test('tema claro também não força camada GPU no logo', () => {
-  const claro = bloco('body.theme-light .logo-shimmer {');
-  assert.match(claro, /animation: shimmer 4s linear infinite/);
-  assert.doesNotMatch(claro, /will-change|translateZ/);
-});
 
 test('nenhuma regra limita a animação do logo a telas de celular', () => {
   assert.doesNotMatch(html, /@media \(max-width: 640px\) \{\s*\.app-header \.logo-shimmer/);

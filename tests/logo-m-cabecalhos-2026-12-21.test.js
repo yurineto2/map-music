@@ -24,12 +24,11 @@ test('decorador converte marca existente e cria as demais com a logo', () => {
   assert.ok(!/onclick\s*=/.test(bloco), 'ações intactas');
 });
 
-test('30 cabeçalhos, 38px nítido, claro/escuro e celular/tablet/PC', () => {
+test('30 cabeçalhos, 38px nítido, celular/tablet/PC', () => {
   const conf = (bloco.match(/^\s+\['/gm) || []).length;
   assert.ok(conf >= 30, 'CONF+TITULOS=' + conf);
   assert.match(bloco, /\.mm-std-mark,\.chdict-mark\{width:38px;height:38px;flex:0 0 38px/);
   assert.match(bloco, /overflow:hidden;background:#06060c/);
-  assert.match(bloco, /body\.theme-light \.mm-std-mark,body\.theme-light \.chdict-mark\{/);
   assert.match(bloco, /@media\(max-width:560px\)/);
   assert.match(bloco, /@media\(min-width:561px\) and \(max-width:900px\)/);
   assert.match(bloco, /\.evento-detalhe-header \.mm-std-mark\{display:none\}/);

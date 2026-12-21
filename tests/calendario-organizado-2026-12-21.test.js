@@ -31,12 +31,10 @@ test('Novo dentro do conteúdo, abaixo da grade, antes dos próximos', () => {
   assert.match(html, /\.cal-novo-btn\{[^}]*min-height:52px/);
 });
 
-test('conteúdo organizado e rolável, claro/escuro, celular/tablet/PC', () => {
+test('conteúdo organizado e rolável, celular/tablet/PC', () => {
   assert.match(html, /\.cal-conteudo\{flex:1;overflow-y:auto/);
   assert.match(html, /\.cal-miolo\{max-width:640px;margin:0 auto/);
   assert.match(html, /\.cal-grade-cartao\{/);
-  assert.match(html, /body\.theme-light #cal-overlay\{background:#f4f4f2\}/);
-  assert.match(html, /body\.theme-light \.cal-evento-nome\{color:#1a1a1e\}/);
   assert.match(html, /@media\(min-width:561px\)\{\.cal-conteudo\{padding:24px 22px/);
 });
 

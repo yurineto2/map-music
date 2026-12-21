@@ -52,12 +52,12 @@ test('primeira pintura já nasce escura: fundo, splash, manifest e metas', () =>
   assert.equal(manifest.theme_color, '#06060c');
 });
 
-test('tema claro atualiza barra do sistema sem clarear o splash', () => {
+test('escuro definitivo: preferência antiga ignorada e barra do sistema escura', () => {
   const html = read('index.html');
-  assert.match(html, /function _aplicarMetaTema\(isLight\)/);
-  assert.match(html, /var cor = isLight \? '#272C34' : '#06060c'/);
-  assert.match(html, /_aplicarMetaTema\(isLight\)/);
-  assert.match(html, /_aplicarMetaTema\(saved === 'light'\)/);
+  assert.doesNotMatch(html, /function setAppTheme\(/);
+  assert.match(html, /document\.body\.classList\.remove\('theme-light'\)/);
+  assert.match(html, /localStorage\.removeItem\('map_pro_theme'\)/);
+  assert.match(html, /metaCor\.setAttribute\('content', '#06060c'\)/);
 });
 
 test('splash crítico pinta antes dos scripts e CSS pesados', () => {

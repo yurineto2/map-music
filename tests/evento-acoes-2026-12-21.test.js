@@ -47,10 +47,9 @@ test('Editar evento fica no ⋮ do álbum na lista de eventos', () => {
   assert.match(html, /class="evento-menu-btn" onclick="abrirMenuEvento\(\$\{ev\.id\}, event\)"/);
 });
 
-test('ações do evento: alvo de toque, tema claro e celular/tablet/PC', () => {
+test('ações do evento: alvo de toque e celular/tablet/PC', () => {
   assert.match(html, /\.evento-detalhe-acoes \{ display: flex;[^}]*gap: 6px;/);
   assert.match(html, /\.evento-acao-btn \{[^}]*width: 40px; height: 40px;[^}]*touch-action: manipulation;/s);
-  assert.match(html, /body\.theme-light \.evento-acao-btn \{/);
   assert.match(html, /@media \(max-width: 560px\) \{\s+\.evento-detalhe-header \{ gap: 7px; \}/);
   // Cabeçalho padrão + gesto + retorno ao menu seguem ligados ao detalhe.
   assert.match(html, /\['\.evento-detalhe-header','\.evento-detalhe-title',null,'EVENTO · SETLIST',''\]/);
