@@ -103,6 +103,12 @@ test('render: abinhas com contagem, busca dentro do período, criar preservado',
   api.renderEventos('');
   assert.ok(grid.innerHTML.includes('Próximos · 3'));
   assert.ok(grid.innerHTML.includes('Anteriores · 1'));
+  // Ordem das abinhas: Anteriores à esquerda, Próximos à direita,
+  // mas abre nos Próximos (ativo) mesmo à direita.
+  assert.ok(grid.innerHTML.indexOf('Anteriores · 1') <
+    grid.innerHTML.indexOf('Próximos · 3'), 'Anteriores esquerda');
+  assert.ok(/ev-periodo-tab active" aria-selected="true" onclick="_evTrocarPeriodo\('proximos'\)"/.test(grid.innerHTML),
+    'Próximos ativo ao abrir');
   assert.ok(grid.innerHTML.includes('Culto Hoje'));
   assert.ok(grid.innerHTML.includes('Sem Data Algum'));
   assert.ok(!grid.innerHTML.includes('Culto Ontem'));
