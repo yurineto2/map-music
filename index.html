@@ -34665,6 +34665,96 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
       instalarGesto(h,b,null);
     }
   }
+
+  // Navegação: painel aberto pelo menu lateral, ao fechar (×, gesto ou
+  // Escape), volta ao menu lateral aberto. Origem diferente não retorna;
+  // Show, sala e formulários não têm retorno indevido.
+  var MENU_PAINEIS={
+    abrirModalPerfil:['perfil','modal-perfil','display'],
+    adminMostrarAba:['admin','admin-painel','display'],
+    abrirBiblioteca:['biblioteca','biblioteca-overlay','show'],
+    abrirModalAmigos:['amigos','modal-amigos','show'],
+    abrirChatGlobal:['chat','modal-chat-global','show'],
+    abrirCalendario:['calendario','cal-overlay','display'],
+    abrirPads:['pads','pads-overlay','show'],
+    abrirBuscarTom:['buscar-tom','buscar-tom-overlay','show'],
+    abrirModalStats:['stats','modal-stats','existe'],
+    abrirDicionarioAcordes:['dicionario','chord-dictionary-overlay','show']
+  };
+  var _origemMenu=null,_origemTimer=null,_suprimirRetornoAte=0;
+  function painelMenuAberto(chave){
+    var conf=null;
+    Object.keys(MENU_PAINEIS).forEach(function(k){
+      if(MENU_PAINEIS[k][0]===chave)conf=MENU_PAINEIS[k];
+    });
+    if(!conf)return false;
+    var el=document.getElementById(conf[1]);
+    if(!el)return false;
+    if(conf[2]==='show')return el.classList.contains('show');
+    if(conf[2]==='existe')return true;
+    return !!(el.style.display&&el.style.display!=='none');
+  }
+  function algumPainelMenuAberto(){
+    return Object.keys(MENU_PAINEIS).some(function(k){
+      return painelMenuAberto(MENU_PAINEIS[k][0]);
+    });
+  }
+  function reabrirMenuLateral(){
+    var menu=document.getElementById('m-drop');
+    var btn=document.getElementById('main-menu-toggle');
+    if(menu)menu.classList.add('show');
+    if(btn)btn.setAttribute('aria-expanded','true');
+  }
+  function limparOrigemMenu(){
+    _origemMenu=null;
+    if(_origemTimer){clearInterval(_origemTimer);_origemTimer=null;}
+  }
+  function vigiarRetornoMenu(){
+    if(_origemTimer)clearInterval(_origemTimer);
+    var inicio=Date.now(),viuAberto=false;
+    _origemTimer=setInterval(function(){
+      if(!_origemMenu){limparOrigemMenu();return;}
+      var aberto=painelMenuAberto(_origemMenu);
+      if(aberto){viuAberto=true;return;}
+      if(!viuAberto){
+        if(Date.now()-inicio>3000)limparOrigemMenu();
+        return;
+      }
+      // fechou: se foi pra abrir outro painel, não volta ao menu
+      if(Date.now()<_suprimirRetornoAte||algumPainelMenuAberto()){
+        limparOrigemMenu();return;
+      }
+      limparOrigemMenu();
+      reabrirMenuLateral();
+    },220);
+  }
+  function instalarRetornoMenu(){
+    var menu=document.getElementById('m-drop');
+    if(!menu||menu.dataset.mmRetornoMenu)return;
+    menu.dataset.mmRetornoMenu='1';
+    menu.addEventListener('click',function(e){
+      var item=e.target&&e.target.closest?e.target.closest('.menu-item'):null;
+      if(!item)return;
+      var acao=item.getAttribute('onclick')||'';
+      var chave=null;
+      Object.keys(MENU_PAINEIS).forEach(function(fn){
+        if(acao.indexOf(fn+'(')!==-1)chave=MENU_PAINEIS[fn][0];
+      });
+      if(chave){_origemMenu=chave;vigiarRetornoMenu();}
+      else limparOrigemMenu();
+    },true);
+    // abrir outro painel fecha o anterior sem retorno ao menu
+    if(typeof window._fecharOutrosPaineis==='function'&&
+       !window._fecharOutrosPaineis._mmRetorno){
+      var original=window._fecharOutrosPaineis;
+      var embrulhada=function(exceto){
+        _suprimirRetornoAte=Date.now()+300;
+        return original(exceto);
+      };
+      embrulhada._mmRetorno=true;
+      window._fecharOutrosPaineis=embrulhada;
+    }
+  }
   function aplicar(raiz){
     var doc=raiz&&raiz.querySelector?raiz:document;
     CONF.forEach(function(c){
@@ -34682,6 +34772,7 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
   }
   function iniciar(){
     aplicar(document);
+    instalarRetornoMenu();
     // painéis criados depois (Estatísticas, diálogos) entram no padrão
     if(window.MutationObserver&&document.body){
       var pendente=false;
@@ -34703,6 +34794,7 @@ body.theme-light .cal-vazio{color:rgba(24,24,27,.35)}
   else iniciar();
   window._mmCabecalhosPadrao=aplicar;
   window._mmGestoCabecalho={deveFechar:gestoDeveFechar,limiar:GESTO_LIMIAR};
+  window._mmRetornoMenu={paineis:MENU_PAINEIS};
 })();
 </script>
 </body>
