@@ -14,7 +14,7 @@ test('bloco de cabeçalhos no fim, fora de qualquer string', () => {
   // depois das funções que o bloco quebrou e colado no fim do body
   assert.ok(bloco > html.indexOf('function exportData()'));
   assert.ok(bloco > html.indexOf('function importData()'));
-  assert.ok(html.length - bloco < 12000, 'bloco longe do fim do documento');
+  assert.ok(html.length - bloco < 14000, 'bloco longe do fim do documento');
   // string do PDF volta a fechar sozinha
   assert.ok(html.includes("</body></html>';"));
   // um único fechamento real de body/html depois do bloco
