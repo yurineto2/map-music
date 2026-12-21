@@ -1023,3 +1023,68 @@ test('chave regenerada invalida a anterior e desbloqueio não ativa conta penden
     status: 'ativo', statusEm: Date.now()
   }));
 });
+
+test('entrega de chave no app: só ADM cria e só destinatário pendente lê', async () => {
+  await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'pendente' });
+  await seed('usuarios/bob', { uid: 'bob', nome: 'Bob', status: 'pendente' });
+  const admin = dbFor('root-admin', { admin: true });
+  const alice = dbFor('alice', { email_verified: true });
+  const bob = dbFor('bob', { email_verified: true });
+  const keyId = 'e'.repeat(64);
+  const agora = Date.now();
+  const expiraEm = agora + 7 * 24 * 60 * 60 * 1000;
+
+  const batch = writeBatch(admin);
+  batch.set(doc(admin, 'chaves_ativacao/' + keyId), {
+    uid: 'alice', usada: false, criadaEm: agora, expiraEm, criadaPor: 'root-admin'
+  });
+  batch.update(doc(admin, 'usuarios/alice'), { chaveAtivacaoId: keyId });
+  batch.set(doc(admin, 'entregas_chave/alice'), {
+    uid: 'alice', chave: 'a'.repeat(48), chaveId: keyId,
+    criadaEm: agora, expiraEm, criadaPor: 'root-admin'
+  });
+  await assertSucceeds(batch.commit());
+
+  await assertSucceeds(getDoc(doc(alice, 'entregas_chave/alice')));
+  await assertFails(getDoc(doc(bob, 'entregas_chave/alice')));
+  await assertFails(getDocs(collection(alice, 'entregas_chave')));
+  // Destinatário não cria nem altera a própria entrega.
+  await assertFails(setDoc(doc(alice, 'entregas_chave/alice'), {
+    uid: 'alice', chave: 'b'.repeat(48), chaveId: keyId,
+    criadaEm: agora, expiraEm, criadaPor: 'alice'
+  }));
+  // Resgate apaga a entrega no mesmo commit que ativa.
+  const redeem = writeBatch(alice);
+  redeem.update(doc(alice, 'chaves_ativacao/' + keyId), { usada: true, usadaEm: Date.now() });
+  redeem.update(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(), chaveResgatadaId: keyId, atualizadoEm: Date.now()
+  });
+  redeem.delete(doc(alice, 'entregas_chave/alice'));
+  await assertSucceeds(redeem.commit());
+  const entrega = await getDoc(doc(admin, 'entregas_chave/alice'));
+  assert.equal(entrega.exists(), false);
+});
+
+test('chave expirada não resgata e entrega expirada pode ser apagada pelo dono', async () => {
+  const keyId = 'f'.repeat(64);
+  const ontem = Date.now() - 24 * 60 * 60 * 1000;
+  await seed('usuarios/alice', {
+    uid: 'alice', nome: 'Alice', status: 'pendente', chaveAtivacaoId: keyId
+  });
+  await seed('chaves_ativacao/' + keyId, {
+    uid: 'alice', usada: false, criadaEm: ontem - 7 * 24 * 60 * 60 * 1000,
+    expiraEm: ontem, criadaPor: 'root-admin'
+  });
+  await seed('entregas_chave/alice', {
+    uid: 'alice', chave: 'c'.repeat(48), chaveId: keyId,
+    criadaEm: ontem - 7 * 24 * 60 * 60 * 1000, expiraEm: ontem, criadaPor: 'root-admin'
+  });
+  const alice = dbFor('alice', { email_verified: true });
+  const redeem = writeBatch(alice);
+  redeem.update(doc(alice, 'chaves_ativacao/' + keyId), { usada: true, usadaEm: Date.now() });
+  redeem.update(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(), chaveResgatadaId: keyId, atualizadoEm: Date.now()
+  });
+  await assertFails(redeem.commit());
+  await assertSucceeds(deleteDoc(doc(alice, 'entregas_chave/alice')));
+});

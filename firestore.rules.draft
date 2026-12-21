@@ -187,6 +187,8 @@ service cloud.firestore {
         && exists(activationKeyPath(keyId))
         && get(activationKeyPath(keyId)).data.uid == uid
         && get(activationKeyPath(keyId)).data.usada == false
+        && (!('expiraEm' in get(activationKeyPath(keyId)).data)
+          || get(activationKeyPath(keyId)).data.expiraEm > request.time.toMillis())
         && existsAfter(activationKeyPath(keyId))
         && getAfter(activationKeyPath(keyId)).data.uid == uid
         && getAfter(activationKeyPath(keyId)).data.usada == true;
@@ -298,11 +300,15 @@ service cloud.firestore {
       allow list: if admin();
       allow create: if admin()
         && keyId.matches('^[a-f0-9]{64}$')
-        && request.resource.data.keys().hasOnly(['uid','usada','criadaEm','criadaPor'])
+        && request.resource.data.keys().hasOnly(['uid','usada','criadaEm','expiraEm','criadaPor'])
         && request.resource.data.uid is string
         && request.resource.data.uid != request.auth.uid
         && request.resource.data.usada == false
         && request.resource.data.criadaEm is number
+        && (!('expiraEm' in request.resource.data)
+          || (request.resource.data.expiraEm is number
+            && request.resource.data.expiraEm > request.time.toMillis()
+            && request.resource.data.expiraEm <= request.resource.data.criadaEm + 7 * 24 * 60 * 60 * 1000 + 60000))
         && request.resource.data.criadaPor == request.auth.uid
         && existsAfter(/databases/$(database)/documents/usuarios/$(request.resource.data.uid))
         && getAfter(/databases/$(database)/documents/usuarios/$(request.resource.data.uid)).data.status == 'pendente'
@@ -311,6 +317,8 @@ service cloud.firestore {
         && emailConfirmed()
         && resource.data.uid == request.auth.uid
         && resource.data.usada == false
+        && (!('expiraEm' in resource.data)
+          || resource.data.expiraEm > request.time.toMillis())
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.usada == true
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usada','usadaEm'])
@@ -319,6 +327,41 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.status == 'ativo'
         && getAfter(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.chaveResgatadaId == keyId);
       allow delete: if admin();
+    }
+
+    // Entrega da chave dentro do app: documento único por destinatário.
+    // A chave em texto só existe aqui, no máximo 7 dias; só o ADM cria/
+    // substitui e só o destinatário pendente (e-mail confirmado) lê a
+    // própria entrega. Sem listagem. Some ao resgatar (mesmo commit que
+    // ativa), ao expirar, ao revogar ou ao gerar chave manual nova.
+    match /entregas_chave/{uid} {
+      allow get: if admin() || (owner(uid) && emailConfirmed()
+        && accountStatus(uid) == 'pendente');
+      allow list: if false;
+      allow create, update: if admin()
+        && request.resource.data.keys().hasOnly([
+          'uid','chave','chaveId','criadaEm','expiraEm','criadaPor'
+        ])
+        && request.resource.data.uid == uid
+        && uid != request.auth.uid
+        && request.resource.data.chave is string
+        && request.resource.data.chave.matches('^[a-f0-9]{48}$')
+        && request.resource.data.chaveId is string
+        && request.resource.data.chaveId.matches('^[a-f0-9]{64}$')
+        && request.resource.data.criadaEm is number
+        && request.resource.data.expiraEm is number
+        && request.resource.data.expiraEm > request.time.toMillis()
+        && request.resource.data.expiraEm <= request.resource.data.criadaEm + 7 * 24 * 60 * 60 * 1000 + 60000
+        && request.resource.data.criadaPor == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/usuarios/$(uid))
+        && getAfter(/databases/$(database)/documents/usuarios/$(uid)).data.status == 'pendente'
+        && getAfter(/databases/$(database)/documents/usuarios/$(uid)).data.chaveAtivacaoId == request.resource.data.chaveId;
+      allow delete: if admin() || (owner(uid) && (
+        resource.data.expiraEm <= request.time.toMillis()
+        || (existsAfter(/databases/$(database)/documents/usuarios/$(uid))
+          && getAfter(/databases/$(database)/documents/usuarios/$(uid)).data.status == 'ativo'
+          && getAfter(/databases/$(database)/documents/usuarios/$(uid)).data.chaveResgatadaId == resource.data.chaveId)
+      ));
     }
 
     // Registro de ações administrativas: só o ADM cria e lê; ninguém
@@ -422,10 +465,13 @@ service cloud.firestore {
 
     // Notifications are private to the recipient. Admin messages require claim.
     match /notificacoes/{notifId} {
-      allow get, list: if activeAccount() && resource.data.para == request.auth.uid;
+      allow get, list: if resource.data.para == request.auth.uid
+        && (activeAccount()
+          || (resource.data.tipo == 'admin_chave'
+            && accountStatus(request.auth.uid) == 'pendente'));
       allow create: if
         (admin()
-          && request.resource.data.tipo == 'admin_msg'
+          && request.resource.data.tipo in ['admin_msg', 'admin_chave']
           && request.resource.data.origem == 'admin'
           && request.resource.data.lida == false
           && request.resource.data.para is string
@@ -471,12 +517,15 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly([
             'id','para','lida','tipo','titulo','desc','criadoEm','codigo','de','deNome'
           ]));
-      allow update: if activeAccount()
+      allow update: if (activeAccount()
+          || (resource.data.tipo == 'admin_chave'
+            && accountStatus(request.auth.uid) == 'pendente'))
         && resource.data.para == request.auth.uid
         && resource.data.lida == false
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lida'])
         && request.resource.data.lida == true;
-      allow delete: if admin() || (activeAccount() && resource.data.para == request.auth.uid);
+      allow delete: if admin() || (resource.data.para == request.auth.uid
+        && (activeAccount() || resource.data.tipo == 'admin_chave'));
     }
 
     // Backups and statistics are private to their owner.
