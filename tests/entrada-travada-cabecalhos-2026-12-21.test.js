@@ -14,8 +14,8 @@ test('bloco de cabeçalhos no fim, fora de qualquer string', () => {
   // depois das funções que o bloco quebrou e colado no fim do body
   assert.ok(bloco > html.indexOf('function exportData()'));
   assert.ok(bloco > html.indexOf('function importData()'));
-  // bloco cresceu com logo M, × vidro, gestos e cabeçalho ADM renovado
-  assert.ok(html.length - bloco < 72000, 'bloco longe do fim do documento');
+  // bloco cresceu (logo M, ×, gestos, ADM) e a camada do modo claro grafite vive depois dele
+  assert.ok(html.length - bloco < 85000, 'bloco longe do fim do documento');
   // Exportar PDF foi removido em 2026-12-21: nenhuma string dele sobra
   assert.doesNotMatch(html, /exportarSetlistPDF|Exportar PDF/);
   // um único fechamento real de body/html depois do bloco
