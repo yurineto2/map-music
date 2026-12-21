@@ -39,7 +39,7 @@ let testEnv;
 
 before(async () => {
   const rules = fs.readFileSync(
-    path.join(__dirname, '..', 'firestore.rules.draft'),
+    path.join(__dirname, '..', 'firestore.rules.txt'),
     'utf8'
   );
   testEnv = await initializeTestEnvironment({
@@ -103,7 +103,8 @@ test('contas pendentes, bloqueadas ou sem perfil não acessam recursos protegido
   });
   await seed('salas/1234', {
     codigo: '1234', hostUid: 'alice', hostNome: 'Alice',
-    estado: '{}', ativa: true, onlineCount: 1
+    estado: '{}', ativa: true, onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
 
   const pending = dbFor('pending-user');
@@ -121,6 +122,92 @@ test('contas pendentes, bloqueadas ou sem perfil não acessam recursos protegido
     foto: '', texto: 'Não deve entrar', hora: '12:00'
   }));
   await assertFails(getDoc(doc(noProfile, 'salas/1234')));
+});
+
+test('claim antiga ativo não reabre pendente, bloqueado ou banido nas coleções de uso', async () => {
+  for (const [uid, status] of [
+    ['pending-claim', 'pendente'],
+    ['blocked-claim', 'bloqueado'],
+    ['banned-claim', 'banido']
+  ]) {
+    await seed('usuarios/' + uid, { uid, nome: uid, status });
+    await seed('backups/' + uid, { musicas: '[]', eventos: '[]', total: 0, totalEventos: 0, updatedAt: 1 });
+    await seed('estatisticas/' + uid, { uid, totalMusicas: 0, totalEventos: 0 });
+    await seed('presenca/' + uid, { uid, nome: uid, instrumento: 'Voz', online: true, onlineEm: 1 });
+    await seed('perfis_links/' + uid, { uid, link: 'https://example.com', atualizadoEm: 1 });
+    await seed('notificacoes/' + uid + '_n1', {
+      id: 'n1', para: uid, lida: false, tipo: 'admin_msg', origem: 'admin',
+      titulo: 'Aviso', desc: 'Teste', criadoEm: 1
+    });
+    await seed('solicitacoes/alice_' + uid, {
+      de: 'alice', deNome: 'Alice', deInst: 'Voz', para: uid,
+      paraNome: uid, paraInst: 'Voz', status: 'aceito'
+    });
+  }
+  await seed('perfis_publicos/alice', publicProfile('alice'));
+  await seed('backups/alice', { musicas: '[]', eventos: '[]', total: 0, totalEventos: 0, updatedAt: 1 });
+  await seed('salas_rede/4321', {
+    codigo: '4321', hostUid: 'alice', hostNome: 'Alice', ativa: true,
+    modo: 'rede', criadoEm: Date.now(), expiraEm: Date.now() + 60000,
+    hostUltimoSinal: new Date()
+  });
+  await seed('setlists_publicos/bloqueado1', {
+    uid: 'blocked-claim', nome: 'Não abre', data: '', criadoEm: 1, musicas: []
+  });
+  await seed('shows_voc/pending-claim-show', { ownerUid: 'pending-claim' });
+  await seed('letras_voc/blocked-claim-letra', { ownerUid: 'blocked-claim' });
+
+  for (const uid of ['pending-claim', 'blocked-claim', 'banned-claim']) {
+    const db = dbFor(uid, { ativo: true, email_verified: true });
+    // Só o próprio documento de status continua legível.
+    await assertSucceeds(getDoc(doc(db, 'usuarios/' + uid)));
+    await assertFails(getDoc(doc(db, 'backups/' + uid)));
+    await assertFails(updateDoc(doc(db, 'backups/' + uid), { total: 1 }));
+    await assertFails(getDoc(doc(db, 'estatisticas/' + uid)));
+    await assertFails(getDoc(doc(db, 'presenca/' + uid)));
+    await assertFails(getDoc(doc(db, 'perfis_links/' + uid)));
+    await assertFails(getDoc(doc(db, 'perfis_publicos/alice')));
+    await assertFails(getDocs(collection(db, 'perfis_publicos')));
+    await assertFails(getDoc(doc(db, 'solicitacoes/alice_' + uid)));
+    await assertFails(getDoc(doc(db, 'notificacoes/' + uid + '_n1')));
+    await assertFails(getDoc(doc(db, 'salas_rede/4321')));
+    await assertFails(getDocs(collection(db, 'chat_global')));
+    await assertFails(setDoc(doc(db, 'chat_global/' + uid), {
+      uid, nome: uid, instrumento: 'Voz', foto: '', texto: 'Não entra',
+      hora: '12:00', _t: String(Date.now())
+    }));
+  }
+  await assertFails(getDoc(doc(dbFor('pending-claim', { ativo: true }), 'shows_voc/pending-claim-show')));
+  await assertFails(getDoc(doc(dbFor('blocked-claim', { ativo: true }), 'letras_voc/blocked-claim-letra')));
+  await assertFails(getDoc(doc(testEnv.unauthenticatedContext().firestore(),
+    'setlists_publicos/bloqueado1')));
+
+  // Pendente conclui cadastro próprio; bloqueado não edita nem o perfil.
+  const pending = dbFor('pending-claim', { ativo: true, email_verified: true });
+  await assertSucceeds(updateDoc(doc(pending, 'usuarios/pending-claim'), {
+    instrumento: 'Guitarra', atualizadoEm: Date.now()
+  }));
+  await assertSucceeds(setDoc(doc(pending, 'perfis_publicos/pending-claim'),
+    publicProfile('pending-claim')));
+  const blocked = dbFor('blocked-claim', { ativo: true, email_verified: true });
+  await assertFails(updateDoc(doc(blocked, 'usuarios/blocked-claim'), {
+    instrumento: 'Guitarra', atualizadoEm: Date.now()
+  }));
+
+  // Ativo atual e ADM sem documento próprio continuam sem quebra.
+  const alice = dbFor('alice');
+  await assertSucceeds(getDoc(doc(alice, 'backups/alice')));
+  await assertSucceeds(setDoc(doc(alice, 'chat_global/alice-ok'), {
+    uid: 'alice', nome: 'Alice', instrumento: 'Guitarra', foto: '',
+    texto: 'Entra', hora: '12:00', _t: String(Date.now())
+  }));
+  const admin = dbFor('root-admin', { admin: true });
+  await assertSucceeds(getDocs(collection(admin, 'usuarios')));
+  await assertSucceeds(getDoc(doc(admin, 'backups/alice')));
+  await assertSucceeds(setDoc(doc(admin, 'chat_global/admin-ok'), {
+    uid: 'root-admin', nome: 'Admin', instrumento: 'Guitarra', foto: '',
+    texto: 'ADM entra', hora: '12:00', _t: String(Date.now())
+  }));
 });
 
 test('conta ativa permanece ativa mesmo com campo legado de expiração vencido', async () => {
@@ -298,7 +385,8 @@ test('participante só cria sua própria presença em sala ativa', async () => {
     hostNome: 'Host',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   await seed('solicitacoes/host_alice', {
     de: 'host',
@@ -310,18 +398,21 @@ test('participante só cria sua própria presença em sala ativa', async () => {
   await assertSucceeds(setDoc(doc(alice, 'salas/1234/participantes/alice'), {
     uid: 'alice',
     nome: 'Alice',
-    entrouEm: Date.now()
+    entrouEm: Date.now(),
+    ultimoSinal: new Date()
   }));
   await assertFails(setDoc(doc(alice, 'salas/1234/participantes/bob'), {
     uid: 'bob',
     nome: 'Bob',
-    entrouEm: Date.now()
+    entrouEm: Date.now(),
+    ultimoSinal: new Date()
   }));
   const bob = dbFor('bob');
   await assertFails(setDoc(doc(bob, 'salas/1234/participantes/bob'), {
     uid: 'bob',
     nome: 'Bob',
-    entrouEm: Date.now()
+    entrouEm: Date.now(),
+    ultimoSinal: new Date()
   }));
 });
 
@@ -332,12 +423,14 @@ test('somente anfitrião ou participante registrado pode listar participantes da
     hostNome: 'Host',
     estado: '{}',
     ativa: true,
-    onlineCount: 2
+    onlineCount: 2,
+    hostUltimoSinal: new Date()
   });
   await seed('salas/1234/participantes/alice', {
     uid: 'alice',
     nome: 'Alice',
-    entrouEm: Date.now()
+    entrouEm: Date.now(),
+    ultimoSinal: new Date()
   });
 
   const host = dbFor('host');
@@ -490,7 +583,8 @@ test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente
     hostNome: 'Alice',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   await seed('solicitacoes/alice_bob', { de: 'alice', para: 'bob', status: 'aceito' });
 
@@ -518,7 +612,8 @@ test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente
     hostNome: 'Bob',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   const wrongRoom = { ...payload, id: 'invite3', codigo: '5678' };
   await assertFails(setDoc(doc(alice, 'notificacoes/bob_invite3'), wrongRoom));
@@ -628,7 +723,8 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
     hostNome: 'Anfitrião A',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   await seed('salas/2468', {
     codigo: '2468',
@@ -636,7 +732,8 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
     hostNome: 'Anfitrião B',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   await seed('solicitacoes/hostA_alice', { de: 'hostA', para: 'alice', status: 'aceito' });
   await seed('solicitacoes/hostB_bob', { de: 'hostB', para: 'bob', status: 'aceito' });
@@ -647,10 +744,12 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
   const bob = dbFor('bob');
 
   await assertSucceeds(setDoc(doc(alice, 'salas/1357/participantes/alice'), {
-    uid: 'alice', nome: 'Alice', entrouEm: Date.now()
+    uid: 'alice', nome: 'Alice', entrouEm: Date.now(),
+    ultimoSinal: new Date()
   }));
   await assertSucceeds(setDoc(doc(bob, 'salas/2468/participantes/bob'), {
-    uid: 'bob', nome: 'Bob', entrouEm: Date.now()
+    uid: 'bob', nome: 'Bob', entrouEm: Date.now(),
+    ultimoSinal: new Date()
   }));
 
   // Cada anfitrião e participante consulta somente sua própria sala.
@@ -688,7 +787,8 @@ test('somente anfitrião pode alterar estado ou encerrar sala', async () => {
     hostNome: 'Alice',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   const alice = dbFor('alice');
   const bob = dbFor('bob');
@@ -857,7 +957,7 @@ test('ativação exige consumo da chave e atualização da conta no mesmo commit
   await seed('chaves_ativacao/' + 'b'.repeat(64), {
     uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
   });
-  const alice = dbFor('alice');
+  const alice = dbFor('alice', { email_verified: true });
 
   // Alterar somente o status não concede acesso.
   await assertFails(updateDoc(doc(alice, 'usuarios/alice'), {
@@ -900,7 +1000,7 @@ test('chave regenerada invalida a anterior e desbloqueio não ativa conta penden
     uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
   });
   const admin = dbFor('root-admin', { admin: true });
-  const alice = dbFor('alice');
+  const alice = dbFor('alice', { email_verified: true });
 
   const regen = writeBatch(admin);
   regen.set(doc(admin, 'chaves_ativacao/' + 'd'.repeat(64)), {
