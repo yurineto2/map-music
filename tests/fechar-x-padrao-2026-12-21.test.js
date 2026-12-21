@@ -36,8 +36,7 @@ test('cabeçalhos cobertos; voltar/limpar não viram fechar', () => {
   // 29: Notificações saiu do padrão a pedido dele (simples, sem ×).
   assert.ok(conf >= 29, 'CONF+TITULOS=' + conf);
   // fechar identificados também onde antes era null
-  for (const sel of ['button[aria-label^="Fechar"]', ':scope > button',
-      '.perfil-hero-close'])
+  for (const sel of ['button[aria-label^="Fechar"]', ':scope > button'])
     assert.ok(bloco.includes(sel), 'seletor fechar ausente: ' + sel);
   // evento: botão é voltar (chevron); notificações simples, sem ×
   assert.match(bloco, /\['\.evento-detalhe-header','\.evento-detalhe-title',null,/);
@@ -62,4 +61,36 @@ test('celular/tablet/PC mantêm toque invisível 44px', () => {
   assert.match(bloco, /@media\(max-width:560px\)/);
   assert.match(bloco, /@media\(min-width:561px\) and \(max-width:900px\)/);
   assert.match(bloco, /\.mm-std-close\{[^}]*touch-action:manipulation/);
+});
+
+test('Perfil sem × superior esquerdo; outros fechamentos preservados', () => {
+  const perfil = html.slice(html.indexOf('<div id="modal-perfil"'),
+    html.indexOf('<!-- MODAL HISTÓRICO DE SHOWS -->'));
+  assert.ok(!perfil.includes('perfil-hero-close'), 'sem × no banner do Perfil');
+  assert.ok(perfil.includes('id="perfil-banner-menu-btn"'), 'menu da capa preservado');
+  assert.ok(perfil.includes('id="perfil-btn-cancelar"'), 'Cancelar preservado');
+  assert.ok(html.includes("onclick=\"if(event.target===this)fecharModalPerfil()\""),
+    'tocar fora fecha');
+  assert.ok(html.includes("{ overlayId:'modal-perfil'"), 'puxar para baixo fecha');
+  assert.ok(html.includes("['modal-perfil','visivel',_bChamar('fecharModalPerfil')]"),
+    'borda esquerda fecha');
+  assert.ok(html.includes("abrirModalPerfil:['perfil','modal-perfil','display']"),
+    'retorno ao menu preservado');
+});
+
+test('Biblioteca tablet: × desenhado, i18n não volta texto Fechar', () => {
+  // Causa: mapa i18n punha textContent=Fechar no botão e apagava o SVG.
+  assert.ok(!html.includes("'biblioteca-close':'close'"), 'fora do mapa de texto');
+  assert.ok(html.includes("['biblioteca-close','close']"), 'só aria/title traduzidos');
+  const bib = html.slice(html.indexOf('class="biblioteca-header"'),
+    html.indexOf('class="biblioteca-main"'));
+  assert.ok(bib.includes('id="biblioteca-close"'), 'botão existe');
+  assert.ok(bib.includes('<svg'), '× desenhado na origem');
+  assert.ok(!/>Fechar</.test(bib), 'sem texto Fechar no cabeçalho');
+  const dic = html.slice(html.indexOf('class="chdict-header"'),
+    html.indexOf('class="chdict-content"'));
+  assert.ok(!/>FECHAR</.test(dic), 'dicionário sem FECHAR em texto');
+  // Varredura residual em qualquer cabeçalho (celular/tablet/PC).
+  assert.ok(bloco.includes('Varredura residual'), 'varredura de cabeçalhos');
+  assert.ok(bloco.includes('/^(fechar|close|cerrar|×|✕)$/i'));
 });

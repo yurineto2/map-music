@@ -73,6 +73,8 @@ function contextoVersao() {
     APP_VERSION: null,
     _i18nLang: 'pt',
     _uid: null,
+    _perfilLocal: {},
+    _acessoOk: true,
     notificacoes: [],
     localStorage: {
       getItem: k => (store.has(k) ? store.get(k) : null),
@@ -85,6 +87,9 @@ function contextoVersao() {
       return store.has(chave) ? store.get(chave) : null;
     },
     _contaRawSet(k, v) { store.set(k + '::' + ctx._uid, String(v)); return true; },
+    _contaRawRemove(k) { store.delete(k + '::' + ctx._uid); },
+    _lsGet(k, padrao) { return k === 'map_perfil_v1' ? ctx._perfilLocal : padrao; },
+    _acessoConfirmadoPara() { return ctx._acessoOk; },
     adicionarNotif(tipo, titulo, desc, id) {
       if (ctx.notificacoes.some(n => n.id === id)) return false;
       ctx.notificacoes.unshift({ tipo, titulo, desc, id, ts: Date.now(), lida: false });
@@ -132,7 +137,11 @@ test('uma vez por versão e por conta; sem conta não marca nada', () => {
   assert.equal(store.size, 0);
 
   ctx._uid = 'u1'; ctx._i18nLang = 'es';
-  assert.equal(ctx.verificarAtualizacoes(), true);
+  const lancada = ctx.APP_CHANGELOG[ctx.APP_VERSION].lancadaEm;
+  const existente = { uid: 'u1', nome: 'Antigo', criadoEm: lancada - 86400000,
+    ativadoEm: lancada - 3600000 };
+  ctx._perfilLocal = existente;
+  assert.equal(ctx.verificarAtualizacoes(existente), true);
   assert.equal(ctx.notificacoes.length, 1);
   assert.equal(ctx.notificacoes[0].titulo,
     'Aplicación actualizada a la versión ' + ctx.APP_VERSION);
@@ -143,7 +152,9 @@ test('uma vez por versão e por conta; sem conta não marca nada', () => {
 
   // Outra conta no mesmo aparelho recebe a dela, no idioma dela.
   ctx._uid = 'u2'; ctx._i18nLang = 'en'; ctx.notificacoes = [];
-  assert.equal(ctx.verificarAtualizacoes(), true);
+  const existente2 = { uid: 'u2', nome: 'Outra', criadoEm: lancada - 86400000 };
+  ctx._perfilLocal = existente2;
+  assert.equal(ctx.verificarAtualizacoes(existente2), true);
   assert.equal(ctx.notificacoes[0].titulo,
     'App updated to version ' + ctx.APP_VERSION);
   assert.equal(ctx.verificarAtualizacoes(), false);
@@ -171,4 +182,75 @@ test('nota de atualização fica no histórico, sem expirar em 24h', () => {
   assert.ok(html.includes('_notaVersaoTexto(n.notaVersao)'));
   assert.ok(html.includes("'map_ultima_versao_v1': 1"));
   assert.ok(html.includes("window.addEventListener('mm-acesso-confirmado', function() {\n  verificarAtualizacoes();"));
+});
+
+test('baseline: cadastro/ativação depois do lançamento não recebe nota antiga', () => {
+  const { ctx, store } = contextoVersao();
+  const lancada = ctx.APP_CHANGELOG[ctx.APP_VERSION].lancadaEm;
+  assert.ok(lancada > 0 && lancada <= Date.now(), 'lancadaEm real, não futuro');
+  // Novo em outro aparelho: criado e ativado depois do lançamento.
+  ctx._uid = 'novo1';
+  const novo = { uid: 'novo1', nome: 'Novo', criadoEm: lancada + 1000,
+    ativadoEm: lancada + 2000 };
+  ctx._perfilLocal = novo;
+  assert.equal(ctx.verificarAtualizacoes(novo), false);
+  assert.equal(ctx.notificacoes.length, 0);
+  assert.equal(store.get('map_ultima_versao_v1::novo1'), ctx.APP_VERSION);
+  // Pendente antigo que só ativou depois: ativadoEm manda.
+  ctx._uid = 'novo2';
+  const pendente = { uid: 'novo2', nome: 'Pendente', criadoEm: lancada - 86400000,
+    ativadoEm: lancada + 5000 };
+  ctx._perfilLocal = pendente;
+  assert.equal(ctx.verificarAtualizacoes(pendente), false);
+  assert.equal(ctx.notificacoes.length, 0);
+  // Novo neste aparelho: marcador pendente avança baseline no 1º acesso.
+  ctx._uid = 'novo3'; ctx._perfilLocal = { uid: 'novo3', nome: 'Novo3' };
+  store.set('map_versao_baseline_pendente_v1::novo3', '0.0.1');
+  assert.equal(ctx.verificarAtualizacoes(), false);
+  assert.equal(ctx.notificacoes.length, 0);
+  assert.equal(store.get('map_ultima_versao_v1::novo3'), ctx.APP_VERSION);
+  assert.equal(store.has('map_versao_baseline_pendente_v1::novo3'), false);
+});
+
+test('baseline: adia sem perfil, sem acesso confirmado não consome nada', () => {
+  const { ctx, store } = contextoVersao();
+  const lancada = ctx.APP_CHANGELOG[ctx.APP_VERSION].lancadaEm;
+  ctx._uid = 'carimbo'; ctx._perfilLocal = { uid: 'carimbo', status: 'ativo' };
+  assert.equal(ctx.verificarAtualizacoes(), false, 'perfil mínimo não decide');
+  assert.equal(store.has('map_ultima_versao_v1::carimbo'), false);
+  const novo = { uid: 'carimbo', nome: 'Novo', ativadoEm: lancada + 1000 };
+  assert.equal(ctx.verificarAtualizacoes(novo), false, 'perfil novo suprime');
+  assert.equal(ctx.notificacoes.length, 0);
+  // Pendente/bloqueado: nem nota nem consumo do marcador pendente.
+  ctx._uid = 'pend'; ctx._acessoOk = false;
+  ctx._perfilLocal = { uid: 'pend', nome: 'Pend', criadoEm: lancada - 1000 };
+  store.set('map_versao_baseline_pendente_v1::pend', ctx.APP_VERSION);
+  assert.equal(ctx.verificarAtualizacoes(ctx._perfilLocal), false);
+  assert.equal(store.has('map_versao_baseline_pendente_v1::pend'), true);
+  assert.equal(ctx.notificacoes.length, 0);
+  // Existente com versão anterior vista entrega mesmo sem perfil (offline).
+  ctx._uid = 'off'; ctx._acessoOk = true; ctx._perfilLocal = {};
+  store.set('map_ultima_versao_v1::off', '0.0.1');
+  assert.equal(ctx.verificarAtualizacoes(), true);
+  assert.equal(ctx.verificarAtualizacoes(), false);
+});
+
+test('baseline: fiação cadastro/ativação/login/boot/watch/PIN e lancadaEm', () => {
+  assert.ok(html.includes("'map_versao_baseline_pendente_v1': 1"));
+  assert.ok(html.includes("_contaRawSet('map_versao_baseline_pendente_v1', APP_VERSION)"),
+    'cadastro marca baseline pendente');
+  assert.ok(html.includes('perfilLocal.ativadoEm = Date.now();'), 'ativação grava ativadoEm local');
+  for (const chamada of ['verificarAtualizacoes(perfilCompleto)',
+      'verificarAtualizacoes(pLocal2)', 'verificarAtualizacoes(pf)',
+      'verificarAtualizacoes(perfilLocal)', 'verificarAtualizacoes(Object.assign({}, perfilAtual']) {
+    assert.ok(html.includes(chamada), chamada);
+  }
+  const { ctx } = contextoVersao();
+  const versoes = Object.keys(ctx.APP_CHANGELOG).sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  let anterior = 0;
+  for (const v of versoes) {
+    const t = ctx.APP_CHANGELOG[v].lancadaEm;
+    assert.ok(t > anterior && t <= Date.now(), v + ' lancadaEm monotônico');
+    anterior = t;
+  }
 });

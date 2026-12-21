@@ -33,7 +33,7 @@ test('Meu Perfil mantém funções úteis e alvos grandes', () => {
   assert.match(html, /\.perfil-linha\{[^}]*min-height:56px/);
   assert.match(html, /#perfil-btn-salvar\{[^}]*min-height:52px/);
   assert.match(modal, /role="dialog" aria-modal="true" aria-label="Meu Perfil"/);
-  assert.match(modal, /aria-label="Fechar perfil"/);
+  assert.ok(!modal.includes('perfil-hero-close'), 'sem × superior esquerdo');
 });
 
 test('Meu Perfil tem tema claro e rodapé só Cancelar/Salvar', () => {
