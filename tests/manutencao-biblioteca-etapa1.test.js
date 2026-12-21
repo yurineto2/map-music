@@ -124,7 +124,7 @@ test('auditoria: todo onclick/oninput da biblioteca aponta para função existen
   for (const m of html.matchAll(/window\.([A-Za-z_$][\w$]*)\s*=/g)) definidas.add(m[1]);
   const biblioteca = [
     'fecharBiblioteca', 'bibTab', '_bibDebouncedRender', '_bibOrdenar',
-    'voltarEventos', '_evMoreToggle', '_evMoreAcao', 'ativarShowEvento',
+    'voltarEventos', 'ativarShowEvento', 'compartilharSetlist',
     'abrirAddMusica', 'fecharAddMusica', 'adicionarAoEvento',
     'fecharEditarMusica', 'salvarEditarMusica', '_tagCustomAdicionar',
     'fecharModalEvento', 'salvarEvento', 'mmAbrirSeletor',
@@ -150,5 +150,5 @@ test('fechar a biblioteca fecha os menus flutuantes dela', () => {
   const fechar = trecho('function fecharBiblioteca()', 'function mostrarBibMain()');
   assert.match(fechar, /fecharCtxMenu\(\)/);
   assert.match(fechar, /_fecharMenuEvento\(\)/);
-  assert.match(fechar, /ev-more-drop/);
+  assert.doesNotMatch(fechar, /ev-more-drop/);
 });

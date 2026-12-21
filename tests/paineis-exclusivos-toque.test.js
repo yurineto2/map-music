@@ -49,7 +49,7 @@ function contexto() {
    'metro-sound-menu', 'metro-sound-trigger', 'cifra-config-panel',
    'cifra-config-btn', 'perf-repertorio-overlay', 'perf-repertorio-btn',
    'modal-stats', 'admin-painel', 'modal-historico-shows', 'album-ctx-menu',
-   'ev-more-drop', 'modal-bpm-mic', 'harmonic-popup',
+   'modal-bpm-mic', 'harmonic-popup',
   ].forEach(id => { els[id] = el(); });
   const ctx = {
     console,
@@ -151,5 +151,5 @@ test('todos os abridores de nível superior fecham o painel anterior', () => {
   // Submenus da biblioteca fecham um ao outro.
   assert.match(html, /function abrirCtxMenu[\s\S]{0,900}_fecharMenuEvento\(\)/);
   assert.match(html, /function abrirCtxMenu[\s\S]{0,1100}_fecharOutrosPaineis\(\['biblioteca', 'ctx-menu'\]\)/);
-  assert.match(html, /function _evMoreToggle\(\) \{[\s\S]{0,300}fecharCtxMenu\(\)/);
+  assert.match(html, /function abrirMenuEvento\(evId, e\) \{[\s\S]{0,300}fecharCtxMenu\(\)/);
 });

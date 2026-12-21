@@ -20,7 +20,7 @@ test('confirmação de excluir nasce acima da biblioteca e dos menus', () => {
 test('botões do álbum/evento: alvo grande e sempre visível', () => {
   assert.match(html, /\.album-menu-btn \{[^}]*width: 40px; height: 40px;[^}]*opacity: 0\.92;/);
   assert.match(html, /\.album-show-btn \{[^}]*width: 40px; height: 40px;/);
-  assert.match(html, /\.ev-more-btn \{[^}]*width: 40px; height: 40px;/);
+  assert.match(html, /\.evento-acao-btn \{[^}]*width: 40px; height: 40px;/);
   assert.doesNotMatch(html, /\.album-menu-btn \{[^}]*opacity: 0;/);
 });
 
