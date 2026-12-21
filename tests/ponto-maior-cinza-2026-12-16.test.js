@@ -18,8 +18,6 @@ test('ponto: espelho cinza maior sem mudar texto nem deslocar cursor', () => {
   assert.doesNotMatch(html, /\.cifra-ponto \{[^}]*color: (#fff|#ffffff|white|var\(--note-color\))/s);
   // Textarea transparente por cima do espelho, cursor visível nos temas.
   assert.match(html, /\.cifra-wrap \.chord-area \{[^}]*color: transparent[^}]*caret-color: var\(--note-color\)/s);
-  assert.match(html, /body\.theme-light \.cifra-wrap \.chord-area \{ color: transparent !important; caret-color: #1A1A1E; \}/);
-  assert.match(html, /body\.theme-light \.cifra-espelho \{ color: #1A1A1E; \}/);
   // Fonte da cifra e do Show acompanham o espelho (celular/tablet/PC).
   assert.match(html, /'\.chord-area,\.cifra-espelho \{ font-size:/);
   assert.match(html, /body\.performance-mode \.chord-area,body\.performance-mode \.cifra-espelho \{ font-size:/);

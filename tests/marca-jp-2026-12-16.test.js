@@ -24,7 +24,6 @@ test('marca JP: final da página, canto inferior esquerdo, nunca fixa', () => {
   assert.match(css, /margin:30px auto 0 2px/);
   assert.match(css, /color:#aeb4bc/);
   assert.match(css, /pointer-events:none/);
-  assert.match(html, /body\.theme-light \.marca-jp\{color:#6b7280;opacity:\.68\}/);
   assert.match(html, /@media \(min-width:768px\)\{\.marca-jp\{width:76px\}\}/);
 });
 

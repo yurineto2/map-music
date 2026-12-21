@@ -64,7 +64,6 @@ test('varredura: 30 cabeçalhos com gesto, sem × próprio usa o existente', () 
 
 test('entrada e vizinhos: bloco no fim, Escape e × intactos', () => {
   const fim = html.lastIndexOf('mm-cabecalhos-padrao-script');
-  // camada do modo claro grafite vive depois do bloco de cabeçalhos
   assert.ok(fim > html.length - 70000, 'bloco continua no fim do documento');
   assert.ok(!/addEventListener\('keydown'/.test(bloco), 'Escape não é tocado');
   assert.match(bloco, /dataset\.mmHeaderGesture/, 'instala uma vez só');

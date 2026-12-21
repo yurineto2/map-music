@@ -89,8 +89,7 @@ test('metrônomo: BPM seguro 40–300, 6/8 usa colcheia, parar cancela agendados
   assert.doesNotMatch(html, /if \(document\.hidden\) \{ timerID = setTimeout\(scheduler/);
   // Sem código morto do badge/contadores.
   assert.doesNotMatch(html, /metro-fab-bpm-badge|metroAccelBarCount|metroAccelInterval|metro-toggler-chevron/);
-  // Tema claro e alvos maiores.
-  assert.match(html, /body\.theme-light #metro-sound-menu/);
+  // Alvos maiores.
   assert.match(html, /\.metro-adj-btn\{min-height:48px/);
   assert.match(html, /id="play-btn"[^>]*min-height:56px/);
 });
@@ -204,9 +203,8 @@ test('afinador: detecção reconhece graves e agudos sem oitava errada', () => {
   assert.equal(vm.runInContext('_tunerACF(_buf, 48000)', ctx), -1);
 });
 
-test('metrônomo: show fecha painel, sem rajada atrasada, PARAR vermelho no claro', () => {
+test('metrônomo: show fecha painel, sem rajada atrasada, PARAR vermelho', () => {
   assert.match(html, /function _fecharPaineisShow\(exceto\) \{[\s\S]{0,400}?toggleMetroFab\(false\)/);
   assert.match(html, /while \(nextNoteTime < actx\.currentTime - 0\.08/);
-  assert.match(html, /body\.theme-light #play-btn\[aria-pressed="true"\] \{\s+background: #d95f57 !important;/);
   assert.match(html, /isFinite\(window\._metroVol\)/);
 });
