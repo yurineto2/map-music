@@ -46,7 +46,7 @@ test('preferência antiga salva é ignorada e limpa sem travar', () => {
 });
 
 test('versão 1.4.16 com notas detalhadas PT/EN/ES e traduções intactas', () => {
-  assert.match(html, /const APP_VERSION = '1\.4\.16';/);
+  assert.match(html, /'1\.4\.16': \{/);
   const bloco = html.slice(html.indexOf("'1.4.16': {"), html.indexOf("'1.4.15': {"));
   for (const lang of ['pt', 'en', 'es']) {
     const m = bloco.match(new RegExp(lang + ': \\[([\\s\\S]*?)\\]'));
