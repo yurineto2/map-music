@@ -1336,13 +1336,17 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
     async salvarPerfil(uid, dados) {
       if (!_authSession || _authSession.uid !== uid || !dados || typeof dados !== 'object' || Array.isArray(dados)) return false;
       try {
-        const campos = ['nome','nomeUsuario','instrumento','profileId','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
+        const campos = ['nome','nomeUsuario','instrumento','idioma','profileId','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
         const privado = { uid, atualizadoEm: Date.now() };
         campos.forEach(function(k) {
           if (Object.prototype.hasOwnProperty.call(dados, k)) privado[k] = dados[k];
         });
         if (privado.instrumento !== undefined) {
           privado.instrumento = window._instrumentoNome(privado.instrumento) || null;
+        }
+        if (privado.idioma !== undefined &&
+            ['pt','en','es'].indexOf(privado.idioma) === -1) {
+          delete privado.idioma;
           dados = { ...dados, instrumento: privado.instrumento };
         }
         const existente = await _get('usuarios/' + uid);
@@ -1356,6 +1360,14 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (!salvo) return false;
         return await this.salvarPerfilPublico(uid, dados || {});
       } catch(e) { return false; }
+    },
+
+    // Idioma é preferência privada da conta: nunca entra no perfil público.
+    async salvarIdiomaConta(uid, idioma) {
+      if (!_authSession || _authSession.uid !== uid || !uid || uid.indexOf('/') !== -1 ||
+          ['pt','en','es'].indexOf(idioma) === -1) return false;
+      return await _set('usuarios/' + uid,
+        { uid: uid, idioma: idioma, atualizadoEm: Date.now() }, true);
     },
 
     async buscarUsuarios(termo) {
@@ -1682,7 +1694,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         if (!ehDono && !ehAdmin) return false;
         let privado;
         if (ehDono) {
-          const campos = ['nome','nomeUsuario','email','instrumento','profileId','criadoEm','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
+          const campos = ['nome','nomeUsuario','email','instrumento','idioma','profileId','criadoEm','foto','fotoOffX','fotoOffY','fotoPosX','fotoPosY','fotoZoom','bannerFoto','bannerUrl','banner','bannerOffX','bannerOffY','bannerPosX','bannerPosY','bannerZoom'];
           privado = { uid, atualizadoEm: Date.now() };
           campos.forEach(function(k) {
             if (Object.prototype.hasOwnProperty.call(dados, k)) privado[k] = dados[k];
@@ -1701,6 +1713,10 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
         }
         if (privado.instrumento !== undefined) {
           privado.instrumento = window._instrumentoNome(privado.instrumento) || null;
+        }
+        if (privado.idioma !== undefined &&
+            ['pt','en','es'].indexOf(privado.idioma) === -1) {
+          delete privado.idioma;
           dados = { ...dados, instrumento: privado.instrumento };
         }
         if (privado.nome !== undefined || privado.nomeUsuario !== undefined) {
@@ -1759,6 +1775,7 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
           nomeLower: 'admin',
           email: emailAdmin,
           instrumento: null,
+          idioma: (typeof _i18nLang !== 'undefined' && ['pt','en','es'].indexOf(_i18nLang) !== -1) ? _i18nLang : 'pt',
           profileId: '00000000',
           criadoEm: agora,
           atualizadoEm: agora,
@@ -2712,12 +2729,29 @@ window._DEBUG = (window.location.hostname === 'localhost' || window.location.hos
 
 <script>
 // ─── INTERNACIONALIZAÇÃO: PT / EN / ES ───────────────────────────────────────
+function _i18nValido(lang) {
+  return ['pt', 'en', 'es'].indexOf(lang) !== -1 ? lang : null;
+}
 var _i18nLang = (function() {
   try {
-    var saved = localStorage.getItem('map_language_v1');
-    return ['pt', 'en', 'es'].includes(saved) ? saved : 'pt';
+    var uid = localStorage.getItem('map_uid_v1');
+    if (uid) {
+      // Escolha feita na entrada e ainda não gravada na conta (offline/cota):
+      // vale só para este UID, nunca vaza para outra conta do aparelho.
+      var escolha = _i18nValido(localStorage.getItem('map_idioma_escolha_v1:' + uid));
+      if (escolha) return escolha;
+      var perfil = JSON.parse(localStorage.getItem('map_perfil_v1') || '{}');
+      if (perfil && perfil.uid === uid && _i18nValido(perfil.idioma)) {
+        return perfil.idioma;
+      }
+    }
+    return _i18nValido(localStorage.getItem('map_language_v1')) || 'pt';
   } catch (e) { return 'pt'; }
 })();
+// Idioma mostrado/escolhido na tela de entrada. Ao entrar, ele é a escolha
+// da conta e atualiza o cadastro; dentro do app não há seletor.
+var _i18nEscolhaEntrada = _i18nLang;
+var _i18nContaUid = null;
 
 var _i18nTextos = {
   pt: {
@@ -3089,13 +3123,6 @@ function _i18nTraduzirArvore(raiz) {
       });
     });
     if (document.documentElement) document.documentElement.lang = _i18nLocale();
-    ['pt', 'en', 'es'].forEach(function(code) {
-      var btn = document.getElementById('menu-lang-' + code);
-      if (btn) {
-        btn.style.opacity = code === _i18nLang ? '1' : '0.45';
-        btn.setAttribute('aria-pressed', code === _i18nLang ? 'true' : 'false');
-      }
-    });
   } finally {
     _i18nAplicando = false;
   }
@@ -3135,14 +3162,83 @@ function _i18nObservar() {
   });
 }
 
-function obSelecionarIdioma(lang) {
-  if (!['pt','en','es'].includes(lang)) return;
+function _i18nAplicar(lang) {
+  lang = _i18nValido(lang);
+  if (!lang) return false;
   _i18nLang = lang;
+  _i18nEscolhaEntrada = lang;
   try { localStorage.setItem('map_language_v1', lang); } catch (e) {}
   _i18nAplicarOnboarding();
   _i18nAplicarInterface();
-  _i18nTraduzirArvore(document.body);
+  if (document.body) _i18nTraduzirArvore(document.body);
   _i18nObservar();
+  return true;
+}
+
+// Seletor existe só na entrada/cadastro. Dentro do app (overlay removido)
+// esta função não troca nada: para mudar, sai, escolhe na entrada e entra.
+function obSelecionarIdioma(lang) {
+  var ov = document.getElementById('onboarding-overlay');
+  if (!ov || ov.classList.contains('done')) return;
+  _i18nAplicar(lang);
+}
+
+function _i18nChaveEscolha(uid) { return 'map_idioma_escolha_v1:' + uid; }
+
+// Registra a escolha feita na entrada para esta conta. Fica pendente local
+// (escopada por UID) até o Firestore confirmar; offline/cota não perde.
+function _i18nRegistrarEscolhaConta(uid, lang) {
+  lang = _i18nValido(lang) || _i18nEscolhaEntrada;
+  if (!uid || !lang) return null;
+  _i18nContaUid = uid;
+  try { localStorage.setItem(_i18nChaveEscolha(uid), lang); } catch (e) {}
+  _i18nAplicar(lang);
+  try {
+    var perfil = JSON.parse(localStorage.getItem('map_perfil_v1') || '{}');
+    if (perfil && perfil.uid === uid && perfil.idioma !== lang) {
+      perfil.idioma = lang;
+      localStorage.setItem('map_perfil_v1', JSON.stringify(perfil));
+      if (window._invalidarCachePerfil) window._invalidarCachePerfil();
+    }
+  } catch (e) {}
+  return lang;
+}
+
+// Ao abrir a conta: escolha pendente da entrada manda e atualiza o cadastro;
+// sem escolha pendente, manda o idioma salvo no perfil. Conta antiga sem
+// idioma salvo migra o idioma atual uma única vez.
+async function _i18nSincronizarConta(uid, perfilServidor) {
+  if (!uid) return false;
+  _i18nContaUid = uid;
+  var escolha = null;
+  try { escolha = _i18nValido(localStorage.getItem(_i18nChaveEscolha(uid))); } catch (e) {}
+  var salvo = _i18nValido(perfilServidor && perfilServidor.idioma);
+  var alvo = escolha || salvo || _i18nLang;
+  _i18nAplicar(alvo);
+  try {
+    var perfil = JSON.parse(localStorage.getItem('map_perfil_v1') || '{}');
+    if (perfil && perfil.uid === uid && perfil.idioma !== alvo) {
+      perfil.idioma = alvo;
+      localStorage.setItem('map_perfil_v1', JSON.stringify(perfil));
+      if (window._invalidarCachePerfil) window._invalidarCachePerfil();
+    }
+  } catch (e) {}
+  if (salvo === alvo) {
+    try { localStorage.removeItem(_i18nChaveEscolha(uid)); } catch (e) {}
+    return true;
+  }
+  if (!escolha) {
+    try { localStorage.setItem(_i18nChaveEscolha(uid), alvo); } catch (e) {}
+  }
+  var gravado = false;
+  try {
+    gravado = !!(window._fb && typeof window._fb.salvarIdiomaConta === 'function' &&
+      await window._fb.salvarIdiomaConta(uid, alvo));
+  } catch (e) { gravado = false; }
+  if (gravado) {
+    try { localStorage.removeItem(_i18nChaveEscolha(uid)); } catch (e) {}
+  }
+  return gravado;
 }
 
 function _i18nIniciarOnboarding() {
@@ -3406,6 +3502,7 @@ async function terminarOnboarding() {
     nomeUsuario,
     email: _obEmail,
     instrumento: obInstrumentoSelecionado || null,
+    idioma: _i18nEscolhaEntrada,
     criadoEm: Date.now(),
     uid,
     profileId,
@@ -3413,6 +3510,7 @@ async function terminarOnboarding() {
   };
   _lsSet('map_perfil_v1', perfil);
   localStorage.setItem('map_uid_v1', uid);
+  _i18nRegistrarEscolhaConta(uid, _i18nEscolhaEntrada);
 
   // 5. Guarda perfil no Firestore (sem PIN, sem senha)
   let perfilSalvoNoFirestore = false;
@@ -3422,12 +3520,16 @@ async function terminarOnboarding() {
       nomeUsuario,
       email: _obEmail,
       instrumento: perfil.instrumento || null,
+      idioma: perfil.idioma,
       profileId,
       criadoEm: perfil.criadoEm,
       status: 'pendente'
     });
   } catch(e) {
     console.error('Falha ao gravar perfil do cadastro:', e && e.message ? e.message : e);
+  }
+  if (perfilSalvoNoFirestore) {
+    try { localStorage.removeItem(_i18nChaveEscolha(uid)); } catch(e) {}
   }
   if (!perfilSalvoNoFirestore && typeof showToast === 'function') {
     showToast('Conta criada, mas o perfil não foi gravado no Firestore. Os dados locais foram preservados.');
@@ -3704,12 +3806,14 @@ async function _carimboSessao() {
 function _perfilLocalMinimo(uid, email, status) {
   var atual = _lsGet('map_perfil_v1', {});
   if (atual && atual.uid === uid && atual.nome) {
-    if (status === 'ativo') { atual.status = 'ativo'; _lsSet('map_perfil_v1', atual); }
+    if (!atual.idioma) atual.idioma = _i18nLang;
+    if (status === 'ativo') atual.status = 'ativo';
+    _lsSet('map_perfil_v1', atual);
     return atual;
   }
   // Nome nunca é derivado do e-mail: sem perfil local, fica vazio
   // até o perfil do servidor baixar (ou ser definido uma única vez).
-  var minimo = { uid: uid, email: email || '', nome: '', nomeUsuario: '', status: status };
+  var minimo = { uid: uid, email: email || '', nome: '', nomeUsuario: '', idioma: _i18nLang, status: status };
   _lsSet('map_perfil_v1', minimo);
   return minimo;
 }
@@ -3812,6 +3916,7 @@ function _pinVerificar() {
         }
         var perfilAtual = await window._fb.carregarPerfilPorUid(uid);
         if (!perfilAtual) throw new Error('Não foi possível confirmar o perfil no Firestore.');
+        await _i18nSincronizarConta(uid, perfilAtual);
         var adminPin = await window._fb.sessaoEhAdmin();
         var st = adminPin ? 'ativo' : _statusAcessoEfetivo(perfilAtual);
         _registrarAcessoConfirmado(uid, st, adminPin);
@@ -3836,6 +3941,7 @@ function _pinVerificar() {
           }
         // Atualizar status local somente após confirmação do servidor.
         var pLocal = _lsGet('map_perfil_v1', {});
+        pLocal.idioma = _i18nLang;
         pLocal.status = st;
         _lsSet('map_perfil_v1', pLocal);
       } catch(e) {
@@ -4298,6 +4404,7 @@ function obLoginValidar() {
 }
 
 async function obFazerLogin() {
+  const idiomaEscolhidoNaEntrada = _i18nEscolhaEntrada;
   const email = (document.getElementById('login-email')?.value || '').trim();
   const senha = document.getElementById('login-senha')?.value || '';
   const btn   = document.getElementById('btn-login');
@@ -4353,6 +4460,7 @@ async function obFazerLogin() {
     _iniciarListenerCadastrosPendentesAdmin();
   }
   const uid = result.uid;
+  _i18nRegistrarEscolhaConta(uid, idiomaEscolhidoNaEntrada);
   let perfil = null;
   let erroConsultaPerfil = null;
   // Carimbo de conta ativa no token: entra sem ler o perfil no Firestore,
@@ -4366,6 +4474,7 @@ async function obFazerLogin() {
   }
   try { perfil = await window._fb.carregarPerfilPorUid(uid); }
   catch(e) { erroConsultaPerfil = e; console.error('Falha ao consultar perfil após login:', e); }
+  if (perfil) await _i18nSincronizarConta(uid, perfil);
 
   if (erroConsultaPerfil && _erroSessaoDefinitivo(erroConsultaPerfil)) {
     _encerrarSessaoDefinitiva('Esta conta não está mais disponível. Entre com outra conta.');
@@ -4412,6 +4521,7 @@ async function obFazerLogin() {
       const _perfilPendente = _lsGet('map_perfil_v1', {}); const pinPendente = (_perfilPendente.uid === uid ? (_perfilPendente.pin || '') : '');
       _lsSet('map_perfil_v1', Object.assign({}, perfil, {
         uid: uid,
+        idioma: _i18nLang,
         pin: perfil.pin || pinPendente
       }));
       localStorage.setItem('map_uid_v1', uid);
@@ -4449,6 +4559,7 @@ async function obFazerLogin() {
     const perfilCompleto = {
       ...perfil,
       uid,
+      idioma: _i18nLang,
       status: ehAdminSessao ? 'ativo' : perfil.status,
       pin: perfil.pin || pinAnterior
     };
@@ -4815,6 +4926,7 @@ document.addEventListener('DOMContentLoaded', async function() {
           return;
         }
         var pf2 = await window._fb.carregarPerfilPorUid(uid2);
+        if (pf2) await _i18nSincronizarConta(uid2, pf2);
         var adminBoot = !!carimboBoot.admin;
         if (!pf2 && !adminBoot) {
           _encerrarSessaoDefinitiva('Esta conta não está mais disponível. Entre com outra conta.');
@@ -4834,6 +4946,8 @@ document.addEventListener('DOMContentLoaded', async function() {
         }
         if (st2 !== 'ativo') throw new Error('O status da conta não permite acesso.');
         var pLocal2 = _lsGet('map_perfil_v1', {});
+        if (pf2 && pf2.nome) pLocal2 = Object.assign({}, pLocal2, pf2, { uid: uid2 });
+        pLocal2.idioma = _i18nLang;
         pLocal2.status = 'ativo';
         _lsSet('map_perfil_v1', pLocal2);
         _mostrarApp();
@@ -11002,7 +11116,7 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
 
     </div><!-- /ob-painel-cadastro -->
   </div><!-- /ob-form -->
-  <div class="ob-versao" id="ob-versao">Versão 1.4.9</div>
+  <div class="ob-versao" id="ob-versao">Versão 1.4.10</div>
 </div><!-- /onboarding-overlay -->
 
 <!-- MODAL PERFIL -->
@@ -11428,15 +11542,6 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
           <div role="button" tabindex="0" class="menu-item" onclick="event.stopPropagation();fecharMenu({target:document.body});abrirDicionarioAcordes()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 17h16M7 4v16M17 4v16"/><circle cx="7" cy="7" r="1.5"/><circle cx="17" cy="17" r="1.5"/></svg>
             <span>Dicionário de Acordes</span>
-          </div>
-          <div class="menu-item" style="cursor:default;" aria-label="Idioma / Language / Idioma">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-            <span>Idioma</span>
-            <span style="margin-left:auto;display:flex;gap:6px;">
-              <button type="button" id="menu-lang-pt" title="Português" aria-label="Português" onclick="event.stopPropagation();obSelecionarIdioma('pt')" style="min-width:44px;min-height:44px;padding:6px 8px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:inherit;font-weight:900;cursor:pointer;touch-action:manipulation;">PT</button>
-              <button type="button" id="menu-lang-en" title="English" aria-label="English" onclick="event.stopPropagation();obSelecionarIdioma('en')" style="min-width:44px;min-height:44px;padding:6px 8px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:inherit;font-weight:900;cursor:pointer;touch-action:manipulation;">EN</button>
-              <button type="button" id="menu-lang-es" title="Español" aria-label="Español" onclick="event.stopPropagation();obSelecionarIdioma('es')" style="min-width:44px;min-height:44px;padding:6px 8px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.05);color:inherit;font-weight:900;cursor:pointer;touch-action:manipulation;">ES</button>
-            </span>
           </div>
           <div role="button" tabindex="0" class="menu-item danger" onclick="event.stopPropagation();fecharMenu({target:document.body});resetSection()">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
@@ -12237,7 +12342,8 @@ if (typeof _ve !== 'function') {
 // calendário, fila de sync e graça offline) fica escopado por UID:
 // sair e outra pessoa entrar no mesmo aparelho não mostra nem sincroniza
 // nada da conta anterior; ao voltar, os dados da conta voltam. Preferências
-// do aparelho (tema, idioma, fonte, áudio) continuam compartilhadas.
+// do aparelho (tema, fonte, áudio) continuam compartilhadas; o idioma é da
+// conta (perfil no Firestore), escolhido só na entrada/cadastro.
 var _CHAVES_CONTA = {
   'map_pro_elite_v1': 1, 'map_pro_eventos_v1': 1, 'map_backup_ts_v1': 1,
   'map_backup_hash_v1': 1, 'map_dados_locais_ts_v1': 1,
@@ -12501,6 +12607,7 @@ let perfilFotoBase64 = null; // foto atual em edição
           !document.getElementById('mm-acesso-falha-overlay')) return;
       if (!window._fb) throw new Error('Serviço de autenticação indisponível.');
       var pf = await window._fb.carregarPerfilPorUid(uid);
+      if (pf) await _i18nSincronizarConta(uid, pf);
       var carimboWatch0 = await _carimboSessao();
       var adminWatch = !!carimboWatch0.admin;
       if (!pf && !carimboWatch0.ativo) {
@@ -12520,7 +12627,7 @@ let perfilFotoBase64 = null; // foto atual em edição
           var pLocalWatch = _lsGet('map_perfil_v1', {});
           if (!pLocalWatch.nome || pLocalWatch.status === 'provisorio') {
             _lsSet('map_perfil_v1', Object.assign({}, pf, {
-              uid: uid, status: 'ativo', pin: pf.pin || pLocalWatch.pin || ''
+              uid: uid, idioma: _i18nLang, status: 'ativo', pin: pf.pin || pLocalWatch.pin || ''
             }));
             if (typeof atualizarPreviewPerfil === 'function') atualizarPreviewPerfil();
           }
@@ -13074,6 +13181,7 @@ async function confirmarFormalizarConta() {
   const oldUid = perfil.uid;
   perfil.uid   = novoUid;
   perfil.email = email;
+  perfil.idioma = _i18nLang;
   // Garante que tem profileId e nome mínimo
   if (!perfil.profileId) {
     let pid = '';
@@ -13083,6 +13191,7 @@ async function confirmarFormalizarConta() {
   if (!perfil.nomeUsuario) perfil.nomeUsuario = perfil.nome;
   _lsSet('map_perfil_v1', perfil);
   localStorage.setItem('map_uid_v1', novoUid);
+  _i18nRegistrarEscolhaConta(novoUid, _i18nLang);
 
   // 3. Sincroniza músicas e eventos para o novo UID no Firebase
   setMsg('Salvando dados na nuvem…', 'rgba(255,200,50,0.7)');
@@ -13092,6 +13201,7 @@ async function confirmarFormalizarConta() {
       nomeUsuario: perfil.nomeUsuario || perfil.nome || '',
       email:       email,
       instrumento: perfil.instrumento || null,
+      idioma:      perfil.idioma,
       profileId:   perfil.profileId   || '',
       criadoEm:    perfil.criadoEm    || Date.now(),
       status:      'pendente'
@@ -28003,7 +28113,7 @@ const _origSalvarPerfil = window.salvarPerfil;
 
 
 // ─── SISTEMA DE NOTIFICAÇÕES ──────────────────────────────────────────────────
-const APP_VERSION = '1.4.9';
+const APP_VERSION = '1.4.10';
 // Versão discreta e centralizada no rodapé da entrada/cadastro, sempre
 // vinda da mesma constante (nunca um número solto que fica defasado).
 (function(){ var el=document.getElementById('ob-versao'); if(el) el.textContent='Versão '+APP_VERSION; })();
@@ -28285,7 +28395,8 @@ function verificarEventosProximos() {
 
 // ── Changelog por versão ──────────────────────────────────────────────────────
 const APP_CHANGELOG = {
-  '1.4.9': 'Traduções PT, EN e ES em todo o aplicativo, com seletor de idioma no menu.',
+  '1.4.10': 'Idioma escolhido na entrada e salvo na conta; seletor fora do menu.',
+  '1.4.9': 'Traduções PT, EN e ES em todo o aplicativo.',
   '1.4.8': 'Busca de letras melhorada (não apenas gospel), correção de erros de script e ajustes de estabilidade.',
   '1.4.7': 'Histórico de shows no perfil, detecção de tom por microfone e modo offline completo.',
   '1.4.6': 'Menu de contexto nos álbuns, presença online na sala e melhorias de performance.',
@@ -29264,6 +29375,7 @@ async function salvarPerfil() {
 
   perfil.nome = nome;
   perfil.nomeUsuario = nome;
+  perfil.idioma = _i18nValido(perfil.idioma) || _i18nLang;
   var linkEl = document.getElementById('perfil-link-input');
   if (linkEl) perfil.link = linkEl.value.trim();
   if (perfilFotoBase64) perfil.foto = perfilFotoBase64;
@@ -29276,6 +29388,7 @@ async function salvarPerfil() {
       const fbData = {
         nome: perfil.nome,
         instrumento: perfil.instrumento || null,
+        idioma: perfil.idioma,
         profileId: perfil.profileId || _getProfileId(),
         criadoEm: perfil.criadoEm || Date.now(),
         link: perfil.link || null

@@ -71,7 +71,7 @@ test('todo texto estático da interface tem tradução ou é nome próprio', () 
     'Map Music', 'PRO', 'Elite Edition', 'PT', 'EN', 'ES', 'BPM', 'PIN', 'ID',
     'SALA', 'PAD', 'Show', 'Pads', 'Setlist', 'Facebook', 'Instagram',
     'MAP MUSIC PRO', 'MAP MUSIC PRO · ELITE EDITION', 'A+', 'A−', 'A–Z',
-    'Versão 1.4.9', '0', '—', '×', '✕', '+', '−', '·', 'OK', '&times;',
+    'Versão 1.4.10', '0', '—', '×', '✕', '+', '−', '·', 'OK', '&times;',
     'L', 'R', 'M', '48px', '@nomeusuario', 'instagram.com/seu_perfil',
     'Idioma / Language / Idioma'
   ]);
@@ -89,14 +89,14 @@ test('motor traduz padrões dinâmicos, plural e interpolação', () => {
     ['en', {
       '1 música': '1 song', '6 músicas': '6 songs', '2 eventos': '2 events',
       'Tom original: D · Tom: B': 'Original key: D · Key: B',
-      'Versão 1.4.9': 'Version 1.4.9', '3 de 10': '3 of 10',
+      'Versão 1.4.10': 'Version 1.4.10', '3 de 10': '3 of 10',
       'REENVIAR EM 30S': 'RESEND IN 30S', 'Tocar pad em Bb': 'Play pad in Bb',
       'Culto Livre · 6 músicas': 'Culto Livre · 6 songs',
       'Administrador': 'Administrator', 'FECHAR': 'CLOSE'
     }],
     ['es', {
       '1 música': '1 canción', '6 músicas': '6 canciones',
-      'Tom: D': 'Tono: D', 'Versão 1.4.9': 'Versión 1.4.9',
+      'Tom: D': 'Tono: D', 'Versão 1.4.10': 'Versión 1.4.10',
       'Administrador': 'Administrador', 'Fechar': 'Cerrar'
     }],
     ['pt', { 'Administrador': 'Administrador', '6 músicas': '6 músicas' }]
@@ -110,10 +110,11 @@ test('motor traduz padrões dinâmicos, plural e interpolação', () => {
   }
 });
 
-test('seletor de idioma no menu, observador e proteção de dados do usuário', () => {
-  for (const id of ['menu-lang-pt', 'menu-lang-en', 'menu-lang-es']) {
+test('seletor só na entrada, observador e proteção de dados do usuário', () => {
+  for (const id of ['ob-lang-pt', 'ob-lang-en', 'ob-lang-es']) {
     assert.ok(html.includes('id="' + id + '"'), id);
   }
+  assert.ok(!html.includes('menu-lang-'), 'seletor não pode voltar ao menu');
   assert.ok(html.includes('MutationObserver'));
   assert.ok(html.includes('_i18nTraduzirArvore(document.body)'));
   // Dados do usuário fora da tradução.
@@ -125,5 +126,5 @@ test('seletor de idioma no menu, observador e proteção de dados do usuário', 
   const ocorrencias = [...html.matchAll(/'pt-BR'/g)].length;
   assert.equal(ocorrencias, 1);
   assert.ok(html.includes('function _i18nLocale()'));
-  assert.ok(html.includes("const APP_VERSION = '1.4.9';"));
+  assert.ok(html.includes("const APP_VERSION = '1.4.10';"));
 });
