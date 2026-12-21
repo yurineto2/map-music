@@ -407,7 +407,7 @@ test('vizinhos: importação vazia, formalização, timestamps e UI de recupera�
   const update = trecho('function updateStorage()', 'function loadSong(id)');
   assert.match(update, /map_dados_locais_ts_v1/);
   assert.doesNotMatch(update, /map_backup_ts_v1/);
-  const salvarEventos = trecho('function salvarEventos()', 'function albumColor(id)');
+  const salvarEventos = trecho('function salvarEventos()', 'function abrirBiblioteca()');
   assert.match(salvarEventos, /map_dados_locais_ts_v1/);
   assert.doesNotMatch(salvarEventos, /map_backup_ts_v1/);
 

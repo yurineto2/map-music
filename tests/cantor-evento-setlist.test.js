@@ -65,7 +65,7 @@ test('cartões do evento e lista do + mostram cantor junto de nome/BPM', () => {
     'modal-addmusica-search-clear': elemento(),
   };
   const ctx = contextoBase(els);
-  ctx.albumColor = () => ({ ac1: '#111', ac2: '#222' });
+  vm.runInContext(trecho('const ALBUM_PALETTES', 'function _mergeEventos'), ctx);
   ctx._initEventoDragDrop = () => {};
   vm.runInContext(trecho('function normStr(', 'function ehAcorde('), ctx);
   vm.runInContext(trecho('function renderEventoDetalhe()', 'function removerDoEvento('), ctx);

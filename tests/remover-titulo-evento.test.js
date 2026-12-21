@@ -26,7 +26,7 @@ test('regra da fonte e título na biblioteca continuam', () => {
   assert.match(html, /window\._showFonteEventoId = ev\.id; \/\/ fonte amarrada: show só do evento/);
   assert.match(html, /_musicaComAjusteEvento\(_sShow, _evShow\)/);
   // Biblioteca/Eventos mantém o título do evento
-  assert.match(html, /<div class="evento-nome">\$\{ev\.nome\}<\/div>/);
+  assert.match(html, /<div class="evento-nome">\$\{escapeHtml\(ev\.nome \|\| ''\)\}<\/div>/);
   assert.match(html, /document\.getElementById\('evento-detalhe-title'\)\.textContent = ev\.nome;/);
   // vizinhos do painel principal intactos: TOM, botão + no fim, cabeçalho com BPM
   assert.match(html, /id="btn-adicionar-parte" onclick="adicionarParte\(\)" aria-label="Adicionar parte"/);
