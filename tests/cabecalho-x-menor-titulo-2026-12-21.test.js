@@ -1,6 +1,6 @@
 // 2026-12-21: Configurações da cifra/show — × sobre o nome e × grande.
 // Painéis mais largos, título usa a largura restante e pode quebrar sem
-// sobreposição; ×/quadradinho menores em todos os cabeçalhos (visual 35px, toque invisível 44px).
+// sobreposição; ×/quadradinho menores em todos os cabeçalhos (visual 34px, toque invisível 44px).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -33,9 +33,9 @@ test('título longo não fica sob o × nem corta feio', () => {
 
 test('× e quadradinho menores em todos, toque confortável', () => {
   assert.match(bloco, /\.mm-std-close\{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;flex:0 0 44px!important;[^}]*background:transparent!important/);
-  assert.match(bloco, /\.mm-std-close svg\{width:13px;height:13px;padding:10px;box-sizing:content-box;[^}]*border-radius:10px/); // 13+20+2 bordas = quadradinho visual de 35px
+  assert.match(bloco, /\.mm-std-close svg\{width:16px;height:16px;padding:8px;box-sizing:content-box;[^}]*border-radius:10px/); // × 16px atual + padding 16 + bordas 2 = quadradinho justo de 34px
   assert.match(bloco, /body\.theme-light \.mm-std-close\{/);
-  assert.ok(!/\.mm-std-close svg\{width:16px/.test(bloco));
+  assert.match(bloco, /\.mm-std-close svg\{width:16px;height:16px;padding:8px/);
 });
 
 test('gesto e retorno ao menu preservados', () => {

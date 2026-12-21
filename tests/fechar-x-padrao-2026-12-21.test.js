@@ -1,5 +1,5 @@
 // 2026-12-21: fechar padrão = × vermelho desenhado em quadradinho
-// vidrado visual 35px, toque invisível 44px, sem texto Fechar no cabeçalho, aria-label Fechar.
+// vidrado visual 34px, toque invisível 44px, sem texto Fechar no cabeçalho, aria-label Fechar.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -8,7 +8,7 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const bloco = html.slice(html.indexOf('mm-cabecalhos-padrao-style'),
   html.indexOf('</script>', html.indexOf('mm-cabecalhos-padrao-script')));
 
-test('só o × vermelho; quadradinho vidro neutro visual 35px nos dois temas', () => {
+test('só o × vermelho; quadradinho vidro neutro visual 34px nos dois temas', () => {
   assert.match(bloco, /\.mm-std-close\{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;flex:0 0 44px!important;[^}]*border:none!important;background:transparent!important/);
   assert.match(bloco, /\.mm-std-close svg\{[^}]*border:1px solid rgba\(255,255,255,\.14\);background:linear-gradient\(145deg,rgba\(255,255,255,\.09\),rgba\(255,255,255,\.03\)\);border-radius:10px/);
   assert.match(bloco, /backdrop-filter:blur\(10px\) saturate\(1\.35\);-webkit-backdrop-filter:blur\(10px\) saturate\(1\.35\)/);
@@ -16,7 +16,7 @@ test('só o × vermelho; quadradinho vidro neutro visual 35px nos dois temas', (
   // nenhum fundo/borda/sombra vermelha no quadradinho (só o símbolo)
   assert.ok(!/\.mm-std-close[^}]*rgba\(255,(90|60),/.test(bloco));
   assert.ok(!/body\.theme-light \.mm-std-close\{[^}]*rgba\(220,53,69/.test(bloco));
-  assert.match(bloco, /\.mm-std-close svg\{width:13px;height:13px;padding:10px;box-sizing:content-box/);
+  assert.match(bloco, /\.mm-std-close svg\{width:16px;height:16px;padding:8px;box-sizing:content-box/);
 });
 
 test('decorador troca texto/ícone por × desenhado e preserva ação', () => {

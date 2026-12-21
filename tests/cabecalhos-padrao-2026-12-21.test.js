@@ -1,6 +1,6 @@
 // 2026-12-21: cabeçalhos de todos os menus no padrão do
 // Dicionário de Acordes (logo oficial M, título 15/900, kicker verde,
-// fechar × vermelho em quadradinho vidrado visual 35px, toque invisível 44px, fundo/borda/sombra iguais, claro/escuro).
+// fechar × vermelho em quadradinho vidrado visual 34px, toque invisível 44px, fundo/borda/sombra iguais, claro/escuro).
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -17,7 +17,7 @@ test('referência do dicionário intacta e padrão espelha suas medidas', () => 
   assert.match(bloco, /\.mm-std-title\{font-size:15px!important;font-weight:900!important;letter-spacing:\.25px!important/);
   assert.match(bloco, /\.mm-std-kicker\{font-size:8px;font-weight:800;letter-spacing:1\.8px;color:#0a9e6e/);
   assert.match(bloco, /\.mm-std-close\{width:44px!important;height:44px!important;min-height:44px!important;min-width:44px!important;[^}]*border:none!important;background:transparent!important;color:#ff5b6a!important/);
-  assert.match(bloco, /\.mm-std-close svg\{width:13px;height:13px;padding:10px;[^}]*border:1px solid rgba\(255,255,255,\.14\);background:linear-gradient\(145deg,rgba\(255,255,255,\.09\),rgba\(255,255,255,\.03\)\);border-radius:10px/);
+  assert.match(bloco, /\.mm-std-close svg\{width:16px;height:16px;padding:8px;[^}]*border:1px solid rgba\(255,255,255,\.14\);background:linear-gradient\(145deg,rgba\(255,255,255,\.09\),rgba\(255,255,255,\.03\)\);border-radius:10px/);
 });
 
 test('todos os menus/painéis/modais estão na lista do padrão', () => {
