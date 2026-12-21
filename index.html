@@ -8518,6 +8518,7 @@ body.theme-light .toast-info .toast-icon { background: rgba(0,0,0,0.05) !importa
 .bt-resultado.achou { color:var(--accent-primary); }
 .bt-status { font-size:15px; font-weight:700; color:var(--text-secondary); margin-top:10px; min-height:22px; line-height:1.5; }
 .bt-nota-atual { font-size:12px; font-weight:800; letter-spacing:1.2px; color:var(--text-secondary); opacity:.75; text-transform:uppercase; margin-top:6px; min-height:16px; }
+.bt-trilha { font-size:12px; font-weight:700; color:var(--text-secondary); opacity:.72; margin-top:6px; min-height:16px; line-height:1.45; overflow-wrap:anywhere; }
 .bt-progresso { height:6px; border-radius:99px; background:var(--border-color); margin-top:14px; overflow:hidden; opacity:0; transition:opacity .2s; }
 .bt-progresso.ativo { opacity:1; }
 .bt-progresso-barra { height:100%; width:0; border-radius:99px; background:var(--accent-primary); transition:width .12s linear; }
@@ -10829,11 +10830,12 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
             <div class="bt-resultado" id="bt-resultado">—</div>
             <div class="bt-status" id="bt-status" aria-live="polite">Aperte Ouvir e a pessoa canta uma frase.</div>
             <div class="bt-nota-atual" id="bt-nota-atual" aria-hidden="true"></div>
+            <div class="bt-trilha" id="bt-trilha" aria-live="polite"></div>
             <div class="bt-progresso" id="bt-progresso" aria-hidden="true"><div class="bt-progresso-barra" id="bt-progresso-barra"></div></div>
           </div>
           <div class="bt-fonte" id="bt-fonte">Fonte: Microfone do aparelho · análise local, sem gravar</div>
           <div class="bt-opcoes" id="bt-fonte-acoes" aria-label="Fonte de áudio"></div>
-          <div class="bt-secao-ajuda">A análise dura até 30 segundos e é local, quadro a quadro: nada é gravado, salvo ou enviado. Uma frase inteira acerta mais que uma nota sozinha. Concluir encerra antes.</div>
+          <div class="bt-secao-ajuda">A análise dura até 30 segundos e é local: nada é gravado, salvo ou enviado. Só notas firmes entram na conta; erro breve, eco e ruído são descartados. Uma frase inteira acerta mais que uma nota sozinha. Concluir encerra antes.</div>
         </section>
         <section class="bt-secao" aria-label="Tom achado">
           <div class="bt-secao-titulo">2 · Tom achado</div>
@@ -23448,48 +23450,173 @@ function _btNovoHistograma() {
     quadros: [0,0,0,0,0,0,0,0,0,0,0,0],
     finais: [0,0,0,0,0,0,0,0,0,0,0,0],
     total: 0, quadrosTotal: 0,
-    ultimaPc: -1, corrida: 0, inicioPc: -1, respiros: 0
+    ultimaPc: -1, corrida: 0, inicioPc: -1, respiros: 0,
+    pendente: null, atual: null, trilha: [], respirou: true,
+    silencioSeguidos: 0, rejeitadosSeguidos: 0,
+    brutos: 0, rejeitados: 0, ruidoRms: 0, picoRms: 0,
+    liveIdx: -1, liveDesafianteIdx: -1, liveDesafianteVezes: 0
   };
 }
-// Acumula uma leitura de pitch: classe ponderada por duração/
-// confiança e distância em cents (vibrato conta, deslize quase
-// não). Nota estável (mesma classe do quadro anterior) pesa mais;
-// o primeiro quadro de uma nota nova pesa menos, o que derruba
-// erro breve de harmônico/quinta e passagem rápida. Ao trocar de
-// nota, a anterior estável entra como final de nota; o silêncio
-// (respiro) marca final de frase, que pesa mais na estimativa.
+function _btMediana(valores) {
+  if (!valores.length) return 0;
+  var ordenados = valores.slice().sort(function(a, b) { return a - b; });
+  var meio = Math.floor(ordenados.length / 2);
+  return ordenados.length % 2
+    ? ordenados[meio]
+    : (ordenados[meio - 1] + ordenados[meio]) / 2;
+}
+function _btDescartarPendente(hist) {
+  if (!hist.pendente) return;
+  hist.rejeitados += hist.pendente.quadros;
+  hist.pendente = null;
+}
+function _btConfirmarPendente(hist, minimo) {
+  var pendente = hist.pendente;
+  if (!pendente || pendente.quadros < minimo) return false;
+  var midi = _btMediana(pendente.midis);
+  var pc = ((Math.round(midi) % 12) + 12) % 12;
+  var peso = pendente.peso * 1.08;
+  if (hist.atual && hist.atual.pc === pc) {
+    // Mesma classe depois de salto de oitava confirmado: continua o
+    // mesmo segmento, sem inventar final nem repetir na trilha.
+    hist.atual.midi = midi;
+    hist.atual.quadros += pendente.quadros;
+    hist.atual.peso += peso;
+  } else {
+    if (hist.atual) {
+      hist.finais[hist.atual.pc] +=
+        0.6 + Math.min(hist.atual.quadros, 12) * 0.08;
+    }
+    hist.atual = { pc: pc, midi: midi, quadros: pendente.quadros, peso: peso };
+    if (hist.inicioPc < 0) hist.inicioPc = pc;
+    if (hist.respirou || hist.trilha[hist.trilha.length - 1] !== pc) {
+      hist.trilha.push(pc);
+      if (hist.trilha.length > 40) hist.trilha.shift();
+    }
+    hist.respirou = false;
+  }
+  hist.pesos[pc] += peso;
+  hist.quadros[pc] += pendente.quadros;
+  hist.total += peso;
+  hist.quadrosTotal += pendente.quadros;
+  hist.ultimaPc = pc;
+  hist.corrida = hist.atual.quadros;
+  hist.pendente = null;
+  hist.rejeitadosSeguidos = 0;
+  return true;
+}
+// Segmentação de nota estável: um quadro isolado nunca entra no
+// histograma. A nota precisa se repetir (mediana dos quadros) para
+// confirmar; salto de oitava/harmônico exige ainda mais repetição,
+// então erro breve de oitava, quinta harmônica, eco ou ruído é
+// descartado. Vibrato em volta da mesma nota confirma normalmente.
+// Só o segmento confirmado alimenta pesos, finais e trilha.
 function _btAcumularNota(hist, freq, peso) {
   if (!hist || !(freq >= 65 && freq <= 1200) || !(peso > 0)) return -1;
+  hist.brutos += 1;
   var midiFloat = 12 * Math.log2(freq / 440) + 69;
   var midi = Math.round(midiFloat);
   var cents = Math.abs((midiFloat - midi) * 100);
-  if (cents > 45) return -1;
+  if (cents > 42 || peso < 0.22) {
+    hist.rejeitados += 1;
+    hist.rejeitadosSeguidos += 1;
+    if (hist.rejeitadosSeguidos >= 5 && hist.atual) _btRegistrarSilencio(hist);
+    return -1;
+  }
   var pc = ((midi % 12) + 12) % 12;
-  var estavel = hist.ultimaPc === pc;
-  if (!estavel && hist.ultimaPc >= 0 && hist.corrida >= 3)
-    hist.finais[hist.ultimaPc] += 0.6 + Math.min(hist.corrida, 12) * 0.08;
-  hist.corrida = estavel ? hist.corrida + 1 : 1;
-  hist.ultimaPc = pc;
-  if (hist.inicioPc < 0 && hist.corrida >= 2) hist.inicioPc = pc;
-  var w = peso * (1 - cents / 90) * (estavel ? 1.18 : 0.72);
-  hist.pesos[pc] += w;
-  hist.quadros[pc] += 1;
-  hist.total += w;
-  hist.quadrosTotal += 1;
-  return pc;
+  var w = peso * (1 - cents / 110);
+  hist.silencioSeguidos = 0;
+  // Continuação direta do segmento firme (inclui vibrato).
+  if (hist.atual && hist.atual.pc === pc &&
+      Math.abs(midiFloat - hist.atual.midi) <= 1.0) {
+    _btDescartarPendente(hist);
+    hist.atual.midi = hist.atual.midi * 0.82 + midiFloat * 0.18;
+    hist.atual.quadros += 1;
+    hist.atual.peso += w * 1.12;
+    hist.pesos[pc] += w * 1.12;
+    hist.quadros[pc] += 1;
+    hist.total += w * 1.12;
+    hist.quadrosTotal += 1;
+    hist.ultimaPc = pc;
+    hist.corrida = hist.atual.quadros;
+    hist.rejeitadosSeguidos = 0;
+    return pc;
+  }
+  var pendente = hist.pendente;
+  var combina = pendente && pendente.pc === pc &&
+    Math.abs(midiFloat - _btMediana(pendente.midis)) <= 0.78;
+  if (!combina) {
+    _btDescartarPendente(hist);
+    var saltoGrande = hist.atual &&
+      Math.abs(midiFloat - hist.atual.midi) >= 10.5;
+    pendente = hist.pendente = {
+      pc: pc, midis: [], peso: 0, quadros: 0,
+      necessarios: saltoGrande ? 5 : 3
+    };
+  }
+  pendente.midis.push(midiFloat);
+  pendente.peso += w;
+  pendente.quadros += 1;
+  hist.rejeitadosSeguidos = 0;
+  if (pendente.quadros >= pendente.necessarios &&
+      _btConfirmarPendente(hist, pendente.necessarios)) return pc;
+  return -1;
 }
-// Silêncio/respiro depois de nota estável: final de frase.
+// Gate adaptativo de voz: aprende o ruído do ambiente no silêncio,
+// corta cauda de eco muito abaixo do pico recente e devolve peso
+// pela força acima do limiar. Quadro sem voz confiável não conta.
+function _btPesoVoz(hist, rms, freq) {
+  if (!hist || !(rms >= 0)) return 0;
+  if (!(freq > 0)) {
+    hist.ruidoRms = hist.ruidoRms ? hist.ruidoRms * 0.9 + rms * 0.1 : rms;
+    return 0;
+  }
+  var limiar = Math.max(0.016, hist.ruidoRms * 1.6);
+  if (hist.picoRms > 0.08 && rms < hist.picoRms * 0.14 && rms < 0.04)
+    return 0;
+  if (rms < limiar) return 0;
+  hist.picoRms = Math.max(rms, hist.picoRms * 0.995);
+  return Math.max(0.25, Math.min(1, 0.3 + (rms - limiar) / 0.1));
+}
+// Silêncio/respiro depois de nota firme: final de frase.
 function _btRegistrarSilencio(hist) {
-  if (!hist || hist.ultimaPc < 0) return;
-  if (hist.corrida >= 2) {
-    hist.finais[hist.ultimaPc] += 1.6 + Math.min(hist.corrida, 14) * 0.16;
+  if (!hist) return;
+  _btDescartarPendente(hist);
+  if (hist.atual) {
+    hist.finais[hist.atual.pc] +=
+      1.6 + Math.min(hist.atual.quadros, 14) * 0.16;
     hist.respiros += 1;
+    hist.atual = null;
+    hist.respirou = true;
   }
   hist.ultimaPc = -1;
   hist.corrida = 0;
+  hist.silencioSeguidos = 0;
 }
-// Fecha a última nota como final de frase ao concluir a escuta.
-function _btFecharFrase(hist) { _btRegistrarSilencio(hist); }
+// No loop, um quadro mudo isolado pode ser só queda/eco: só fecha a
+// frase depois de três quadros seguidos sem voz confiável.
+function _btRegistrarQuadroSilencio(hist) {
+  if (!hist) return false;
+  hist.silencioSeguidos += 1;
+  if (hist.silencioSeguidos < 3) return false;
+  _btRegistrarSilencio(hist);
+  return true;
+}
+// Fecha a última nota como final de frase ao concluir a escuta. Um
+// pendente com dois quadros firmes no fim ainda entra; um isolado não.
+function _btFecharFrase(hist) {
+  if (!hist) return;
+  if (hist.pendente && hist.pendente.quadros >= 2)
+    _btConfirmarPendente(hist, 2);
+  _btRegistrarSilencio(hist);
+}
+function _btTrilhaTexto(hist) {
+  if (!hist || !hist.trilha || !hist.trilha.length) return '';
+  var ultimas = hist.trilha.slice(-18).map(function(pc) {
+    return notesArr[pc];
+  });
+  return 'Notas firmes: ' + ultimas.join(' · ');
+}
 // Perfis de tonalidade (Krumhansl–Kessler). Regra do usuário:
 // trabalha SÓ com tom maior/tônica — o menor relativo nunca é
 // candidato nem toca no pad; ele aparece de canto como a sexta
@@ -23519,8 +23646,8 @@ function _btEstimativa(hist) {
   // Final tentativo da nota que ainda está soando (ao vivo), sem
   // mutar o histograma: concluir fecha a frase de verdade.
   var finais = hist.finais.slice();
-  if (hist.ultimaPc >= 0 && hist.corrida >= 3)
-    finais[hist.ultimaPc] += 0.8 + Math.min(hist.corrida, 14) * 0.12;
+  if (hist.atual && hist.atual.quadros >= 3)
+    finais[hist.atual.pc] += 0.8 + Math.min(hist.atual.quadros, 14) * 0.12;
   var finaisTotal = finais.reduce(function(a, b) { return a + b; }, 0);
   var todos = [];
   for (var i = 0; i < 12; i++) {
@@ -23549,7 +23676,10 @@ function _btEstimativa(hist) {
   }
   todos.sort(function(a, b) { return b.score - a.score; });
   var margem = todos[0].score - todos[1].score;
-  var evidencia = Math.min(1, distintas / 5) * Math.min(1, hist.quadrosTotal / 45);
+  var qualidade = 1 - Math.min(0.4,
+    (hist.rejeitados / Math.max(1, hist.brutos || hist.quadrosTotal)) * 0.55);
+  var evidencia = Math.min(1, distintas / 5) *
+    Math.min(1, hist.quadrosTotal / 45) * qualidade;
   todos.forEach(function(c, pos) {
     var base = Math.max(0, Math.min(1, (c.score - 0.18) / 0.85));
     var conf = base * (0.45 + 0.55 * evidencia) *
@@ -23562,13 +23692,58 @@ function _btEstimativa(hist) {
       ? 'começa na sexta ' + c.sexta : 'sexta ' + c.sexta;
   });
   var lista = todos.slice(0, 3);
-  var suficiente = distintas >= 4 && hist.quadrosTotal >= 25;
+  var suficiente = distintas >= 4 && hist.quadrosTotal >= 25 && qualidade >= 0.55;
   return {
     candidatos: lista,
+    todos: todos,
     notasDistintas: distintas,
     suficiente: suficiente,
     confiancaBaixa: !suficiente || lista[0].confianca < 55
   };
+}
+// Histerese do provável ao vivo: o candidato mostrado não troca por
+// um quadro ou margem pequena. Desafiante precisa ganhar com margem
+// sustentada em três leituras; margem muito forte troca na hora. O
+// resultado final continua sendo a estimativa completa, sem trava.
+function _btProvavelAoVivo(hist, est) {
+  if (!hist || !est || !est.candidatos.length) return null;
+  var topo = est.candidatos[0];
+  if (hist.liveIdx < 0 || topo.tonicaIdx === hist.liveIdx) {
+    hist.liveIdx = topo.tonicaIdx;
+    hist.liveDesafianteIdx = -1;
+    hist.liveDesafianteVezes = 0;
+    return topo;
+  }
+  var atual = (est.todos || est.candidatos).filter(function(c) {
+    return c.tonicaIdx === hist.liveIdx;
+  })[0];
+  if (!atual) {
+    hist.liveIdx = topo.tonicaIdx;
+    hist.liveDesafianteIdx = -1;
+    hist.liveDesafianteVezes = 0;
+    return topo;
+  }
+  var margem = topo.score - atual.score;
+  var trocar = margem >= 0.22;
+  if (!trocar && margem >= 0.07) {
+    if (hist.liveDesafianteIdx === topo.tonicaIdx)
+      hist.liveDesafianteVezes += 1;
+    else {
+      hist.liveDesafianteIdx = topo.tonicaIdx;
+      hist.liveDesafianteVezes = 1;
+    }
+    trocar = hist.liveDesafianteVezes >= 3;
+  } else if (margem < 0.07) {
+    hist.liveDesafianteIdx = -1;
+    hist.liveDesafianteVezes = 0;
+  }
+  if (trocar) {
+    hist.liveIdx = topo.tonicaIdx;
+    hist.liveDesafianteIdx = -1;
+    hist.liveDesafianteVezes = 0;
+    return topo;
+  }
+  return atual;
 }
 function _btEl(id) { return document.getElementById(id); }
 function _btStatus(texto) {
@@ -23697,6 +23872,7 @@ function _btRender() {
   _btInicializarPad();
   var resultado = _btEl('bt-resultado');
   var notaAtual = _btEl('bt-nota-atual');
+  var trilha = _btEl('bt-trilha');
   var fonte = _btEl('bt-fonte');
   var fonteAcoes = _btEl('bt-fonte-acoes');
   var lista = _btEl('bt-candidatos');
@@ -23826,6 +24002,7 @@ function _btRender() {
     if (padTocando) btnPararPad.textContent = 'Parar pad em ' + _PAD_TOM_NOTAS[_btPadIdx];
   }
   if (notaAtual && !_btOuvindo) notaAtual.textContent = '';
+  if (trilha) trilha.textContent = _btTrilhaTexto(_btHist);
 }
 function abrirBuscarTom() {
   if (typeof isViewer !== 'undefined' && isViewer) {
@@ -23956,11 +24133,15 @@ function _btLoop(timestamp) {
     for (var i = 0; i < buf.length; i++) soma += buf[i] * buf[i];
     var rms = Math.sqrt(soma / buf.length);
     var freq = _tunerACF(buf, _btCtx.sampleRate);
-    if (freq <= 0) _btRegistrarSilencio(_btHist);
-    if (freq > 0) {
-      var pc = _btAcumularNota(_btHist, freq, Math.min(1, rms * 7));
+    var pesoVoz = _btPesoVoz(_btHist, rms, freq);
+    if (freq <= 0 || pesoVoz <= 0) {
+      _btRegistrarQuadroSilencio(_btHist);
+    } else {
+      var pc = _btAcumularNota(_btHist, freq, pesoVoz);
       var notaAtual = _btEl('bt-nota-atual');
       if (notaAtual && pc >= 0) notaAtual.textContent = 'Ouvindo ' + notesArr[pc];
+      var trilhaLive = _btEl('bt-trilha');
+      if (trilhaLive) trilhaLive.textContent = _btTrilhaTexto(_btHist);
     }
     // Candidato provável ao vivo: a chance sobe com a evidência
     // acumulada (notas distintas + tempo de voz), sem prometer o
@@ -23968,7 +24149,7 @@ function _btLoop(timestamp) {
     if (timestamp - _btUltimoLive >= 360) {
       _btUltimoLive = timestamp;
       var estLive = _btEstimativa(_btHist);
-      var provavel = estLive.candidatos[0];
+      var provavel = _btProvavelAoVivo(_btHist, estLive);
       var resultadoLive = _btEl('bt-resultado');
       if (provavel && _btHist.quadrosTotal >= 12) {
         if (resultadoLive) {
