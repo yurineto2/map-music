@@ -88,3 +88,16 @@ test('claro não quebra escuro nem conteúdo do usuário', () => {
     assert.ok(!bloco.includes(proibido), proibido);
   }
 });
+
+test('auditoria fina: Show/stats/ADM/picker/chat/sala sem meio-claro', () => {
+  for (const sel of ['body.theme-light.performance-mode', '.stats-valor',
+      '.stats-secao', '.mm-picker-opcao', '.adm-stat-pendentes',
+      '.chat-global-send', '#sala-painel .sp-estado', '.prox-nome',
+      '.chdict-quality-option.active', '.pads-local-bank.active']) {
+    assert.ok(bloco.includes(sel), sel);
+  }
+  // Estatísticas ganham classes próprias (inline branco/neon não manda).
+  for (const cls of ['stats-card', 'stats-valor', 'stats-rotulo', 'stats-btn']) {
+    assert.ok(html.includes("className = '" + cls + "'"), cls);
+  }
+});
