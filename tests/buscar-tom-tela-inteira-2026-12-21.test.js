@@ -115,7 +115,7 @@ function montar(opcoes) {
     '_btEl', '_btStatus', '_btFonteRotulo', '_btEsc', '_btPadTipos',
     '_btPadRotulo', '_btInicializarPad', '_btEscolherBanco',
     '_btEscolherBancoLocal', '_btVolumeMudar', '_btOitavaMudar',
-    '_btEscolherFonte', '_btBancoPronto', '_btRender', 'abrirBuscarTom',
+    '_btEscolherFonte', '_btBancoPronto', '_btRender', '_btPararPadDaTela', '_btLimparEstado', 'abrirBuscarTom',
     'fecharBuscarTom', '_btPararMic', '_btConcluir', '_btEscolherCandidato',
     '_btPararPad',
   ].map(fn).join('\n') + '\n' +

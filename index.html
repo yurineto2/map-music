@@ -10906,7 +10906,6 @@ body.theme-light .mapa-nota-dica{color:rgba(24,24,27,.5)}
       <button type="button" class="bt-btn principal" id="bt-btn-ouvir" onclick="_btOuvir()">Ouvir</button>
       <button type="button" class="bt-btn" id="bt-btn-tocar" onclick="_btTocarPad()" disabled>Tocar pad</button>
       <button type="button" class="bt-btn parar" id="bt-btn-parar-pad" onclick="_btPararPad()" hidden>Parar pad</button>
-      <button type="button" class="bt-btn" id="bt-btn-cancelar" onclick="fecharBuscarTom()">Cancelar</button>
     </div>
   </div>
 </div>
@@ -24117,35 +24116,66 @@ function _btRender() {
   if (notaAtual && !_btOuvindo) notaAtual.textContent = '';
   if (trilha) trilha.textContent = _btTrilhaTexto(_btHist);
 }
+function _btPararPadDaTela() {
+  // Só desliga o pad que esta tela iniciou (_btPadIdx é o dono).
+  // Pad iniciado fora daqui não tem dono aqui e continua tocando.
+  if (_btPadIdx != null && typeof padNodes !== 'undefined' &&
+      padNodes[_btPadIdx] && typeof pararPad === 'function')
+    pararPad(_btPadIdx);
+  _btPadIdx = null;
+  _btPadTipoTocando = null;
+  _btPadBancoTocando = null;
+  if (typeof _padPlayAtualizarUI === 'function') _padPlayAtualizarUI();
+}
+function _btLimparEstado() {
+  _btHist = _btNovoHistograma();
+  _btCandidatos = [];
+  _btSelecionado = null;
+  var resultado = _btEl('bt-resultado');
+  if (resultado) {
+    resultado.textContent = '—';
+    resultado.classList.remove('achou');
+  }
+  var nota = _btEl('bt-nota-atual');
+  if (nota) nota.textContent = '';
+  var trilha = _btEl('bt-trilha');
+  if (trilha) trilha.textContent = '';
+  _btStatus('Aperte Ouvir e a pessoa canta uma frase. Eu estimo o tom e você confirma.');
+}
 function abrirBuscarTom() {
   if (typeof isViewer !== 'undefined' && isViewer) {
     showToast && showToast('Buscar tom fica com o anfitrião da sala.', 'warning');
     return;
   }
   _fecharOutrosPaineis('buscar-tom');
+  // Reabrir é estado limpo: sem resultado velho e sem pad desta tela.
+  _btPararMic();
+  _btPararPadDaTela();
+  _btLimparEstado();
   _btAberto = true;
   var overlay = _btEl('buscar-tom-overlay');
   if (overlay) {
     overlay.classList.add('show');
     overlay.setAttribute('aria-hidden', 'false');
   }
-  if (!_btOuvindo && !_btCandidatos.length)
-    _btStatus('Aperte Ouvir e a pessoa canta uma frase. Eu estimo o tom e você confirma.');
   _btInicializarPad();
   if (_btBancosLocais == null) _btCarregarBancosLocais();
   _btVerificarFontes();
   _btRender();
 }
 function fecharBuscarTom() {
+  // Qualquer saída (×, Escape ou abrir outro painel) passa aqui:
+  // libera o microfone e desliga o pad iniciado nesta tela.
   _btAberto = false;
   _btPararMic();
+  _btPararPadDaTela();
+  _btLimparEstado();
   var overlay = _btEl('buscar-tom-overlay');
   if (overlay) {
     overlay.classList.remove('show');
     overlay.setAttribute('aria-hidden', 'true');
   }
-  // Pad confirmado continua tocando ao fechar (como no painel de
-  // pads); reabrir Buscar tom mostra o Parar.
+  _btRender();
 }
 function _btPararMic() {
   _btGen++;
@@ -24367,7 +24397,7 @@ async function _btTocarPad() {
     _btPadTipoTocando = _btPadTipo;
     _btPadBancoTocando = _btPadTipo === 'local' ? _btPadBancoLocalId : null;
     _btStatus('Pad tocando em ' + _btSelecionado.rotulo + ' · ' +
-      _btPadRotulo(_btPadTipo) + '. Feche a tela que ele continua; reabra para parar.');
+      _btPadRotulo(_btPadTipo) + '. Ao fechar pelo ×, o pad desliga.');
   } else {
     _btPadIdx = null;
     _btPadTipoTocando = null;
@@ -24385,13 +24415,9 @@ async function _btTocarPad() {
   if (typeof _padPlayAtualizarUI === 'function') _padPlayAtualizarUI();
 }
 function _btPararPad() {
-  if (_btPadIdx != null && padNodes[_btPadIdx]) pararPad(_btPadIdx);
-  _btPadIdx = null;
-  _btPadTipoTocando = null;
-  _btPadBancoTocando = null;
+  _btPararPadDaTela();
   _btStatus('Pad parado.');
   _btRender();
-  if (typeof _padPlayAtualizarUI === 'function') _padPlayAtualizarUI();
 }
 
 
