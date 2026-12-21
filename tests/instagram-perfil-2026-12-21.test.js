@@ -55,40 +55,33 @@ test('regras só aceitam URL canônica do Instagram em perfis_links', () => {
   assert.match(rules, /acceptedFriend\(uid\)/);
 });
 
-test('versão e notas PT EN ES da foto real do Instagram', () => {
-  assert.match(html, /const APP_VERSION = '1\.4\.18';/);
-  assert.match(html, /id="ob-versao">Versão 1\.4\.18</);
-  assert.match(html, /'1\.4\.18': \{[\s\S]*?foto real do seu perfil do Instagram[\s\S]*?real Instagram profile photo[\s\S]*?foto real de tu perfil de Instagram/);
+test('versão e notas PT EN ES da fotinha com a foto do Map Music', () => {
+  assert.match(html, /const APP_VERSION = '1\.4\.19';/);
+  assert.match(html, /id="ob-versao">Versão 1\.4\.19</);
+  assert.match(html, /'1\.4\.19': \{[\s\S]*?usa a foto do seu perfil do Map Music[\s\S]*?uses your Map Music profile photo[\s\S]*?usa la foto de tu perfil de Map Music/);
 });
 
-function fotoUrl() {
-  const ini = html.indexOf('function _instagramNormalizar(valor) {');
-  const fim = html.indexOf('window._instagramFotoUrl = _instagramFotoUrl;', ini);
-  assert.ok(ini > 0 && fim > ini);
-  return new Function('window', html.slice(ini, fim) + '; return _instagramFotoUrl;')({});
-}
-
-test('foto real deriva só do @ validado, com fallback=false', () => {
-  const f = fotoUrl();
-  assert.equal(f('neto._guitars'),
-    'https://unavatar.io/instagram/neto._guitars?fallback=false');
-  for (const v of ['', 'alice bob', '.alice', 'al..ice', 'explore',
-      'https://example.com/alice', 'a/b', 'a?x=1']) {
-    assert.equal(f(v), '', v);
-  }
+test('sem fonte externa de avatar do Instagram', () => {
+  assert.doesNotMatch(html, /unavatar|_instagramFotoUrl/);
 });
 
-test('foto real no Perfil próprio e no amigo, ícone só de reserva', () => {
+test('fotinha usa a foto do Map Music no Perfil próprio e no amigo, ícone só de reserva', () => {
   for (const id of ['perfil-instagram-foto', 'perfil-instagram-img',
       'pp-instagram-foto', 'pp-instagram-img']) {
     assert.ok(html.includes('id="' + id + '"'), id);
   }
-  assert.match(html, /class="instagram-foto-real"[^>]*loading="lazy"[^>]*referrerpolicy="no-referrer"/);
-  assert.match(html, /_instagramAplicarFoto\('perfil-instagram-foto', 'perfil-instagram-img', instagram\.usuario\)/);
-  assert.match(html, /_instagramAplicarFoto\('pp-instagram-foto', 'pp-instagram-img', instagramAmigo\.usuario\)/);
-  // Falha volta ao ícone, sem imagem quebrada; limpar remove a foto.
-  assert.match(html, /img\.onerror = function\(\) \{[\s\S]*?classList\.remove\('com-foto-real'\)[\s\S]*?removeAttribute\('src'\)/);
-  assert.match(html, /\.com-foto-real \.instagram-foto-icone\{display:none\}/);
+  assert.match(html, /class="instagram-foto-perfil"[^>]*loading="lazy"/);
+  // Próprio: foto atual do perfil (em edição ou salva), com posição.
+  assert.match(html, /src: perfilFotoBase64 \|\| perfil\.foto \|\| ''/);
+  assert.match(html, /_instagramAplicarFoto\('perfil-instagram-foto', 'perfil-instagram-img',\s*fotoPerfil\.src, fotoPerfil\.posX, fotoPerfil\.posY\)/);
+  // Trocar/remover a foto reflete no selo pelo preview do perfil.
+  assert.match(html, /salvoInsta\.style\.display === 'flex'[\s\S]*?_instagramAplicarFoto\('perfil-instagram-foto', 'perfil-instagram-img',\s*foto \|\| '', perfil\.fotoPosX, perfil\.fotoPosY\)/);
+  // Amigo: foto pública já exibida no perfil dele, só após amizade aceita.
+  assert.match(html, /_instagramAplicarFoto\('pp-instagram-foto', 'pp-instagram-img',\s*_imgSeguraAmigo\(u\.foto \|\| u\.fotoUrl \|\| u\.fotoPerfil\), u\.fotoPosX, u\.fotoPosY\)/);
+  // Só data:image ou https entram; falha volta ao ícone, sem imagem quebrada.
+  assert.match(html, /!\/\^data:image\\\//);
+  assert.match(html, /img\.onerror = function\(\) \{[\s\S]*?classList\.remove\('com-foto-perfil'\)[\s\S]*?removeAttribute\('src'\)/);
+  assert.match(html, /\.com-foto-perfil \.instagram-foto-icone\{display:none\}/);
   assert.match(html, /_instagramAplicarFoto\('perfil-instagram-foto', 'perfil-instagram-img', ''\)/);
   assert.match(html, /_instagramAplicarFoto\('pp-instagram-foto', 'pp-instagram-img', ''\)/);
   // Editar/Remover e privacidade do amigo preservados.
