@@ -18,11 +18,9 @@ function trecho(inicio, fim) {
   return html.slice(a, b);
 }
 const codigo = [
-  trecho('function midiToFreq', '\n'),
   trecho('var _TUNER_STRINGS = {', '\n};') + '\n};',
   trecho('// Auditoria 2026-12-18: a frequência alvo', 'var _TUNER_TUNING_LABELS'),
   trecho('function _tunerACF', '\nfunction _tunerUpdateDisplay'),
-  trecho('function iniciarPad(el) {', '\n// ── Biblioteca de pads locais'),
 ].join('\n');
 
 const NOTAS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
@@ -69,46 +67,12 @@ function ganhoDoOsc(osc, arestas) {
   return 0;
 }
 
-test('pads sintetizados: fundamental na nota escolhida, 5 timbres x 12 notas x oitavas', () => {
-  for (const tipo of ['worship','shimmer','vocalair','analogwarm','cinematic']) {
-    for (const oitava of [2, 3, 4, 5]) {
-      for (let idx = 0; idx < 12; idx++) {
-        const { ctx, oscs, arestas } = montarCtx();
-        const sandbox = { console, Math, padNodes: {}, padTipoAtual: tipo,
-          _getAudioCtx: () => ctx, _getPadsAudioBus: () => ctx.destination,
-          _getPadsSpaceBus: () => ctx.destination, showToast() {},
-          document: { getElementById: () => ({ value: '70' }) },
-          atualizarBtnPad() {}, padsLocalTocar() {} };
-        vm.createContext(sandbox);
-        vm.runInContext(codigo, sandbox);
-        const midi = (oitava + 1) * 12 + idx;
-        sandbox.iniciarPad({ dataset: { idx: String(idx), midi: String(midi) },
-          classList: { add() {} }, setAttribute() {} });
-        const alvo = freqExata(midi);
-        const musicais = oscs.filter(o => o.frequency.value >= 20);
-        assert.ok(musicais.length >= 3, tipo + ' tem osciladores musicais');
-        let somaG = 0, somaC = 0;
-        for (const o of musicais) {
-          const razao = o.frequency.value / alvo;
-          // Toda camada é harmônico da nota (sub/fundamental/oitavas),
-          // nunca outra nota da escala.
-          const harmonicos = [0.5, 1, 1.5, 2, 3, 4, 5, 7];
-          assert.ok(harmonicos.some(h => Math.abs(razao - h) < 0.01),
-            tipo + ' ' + NOTAS[idx] + oitava + ': razão ' + razao.toFixed(3) + ' é harmônico');
-          assert.ok(Math.abs(o.detune.value) <= 13,
-            tipo + ': detune de chorus contido (' + o.detune.value + ' cents)');
-          if (Math.abs(razao - 1) < 0.01) {
-            const g = ganhoDoOsc(o, arestas);
-            somaG += g; somaC += g * o.detune.value;
-          }
-        }
-        assert.ok(somaG > 0, tipo + ' ' + NOTAS[idx] + ' tem fundamental');
-        // Centro da fundamental (detunes simétricos) = nota exata.
-        assert.ok(Math.abs(somaC / somaG) < 0.6,
-          tipo + ' ' + NOTAS[idx] + oitava + ' centro ' + (somaC / somaG).toFixed(2) + ' cents');
-      }
-    }
-  }
+test('pad Motion: 12 notas gravadas, sem timbre sintetizado', () => {
+  // 1.4.23: os timbres sintetizados saíram; o pad do app é o Motion
+  // gravado (loop por nota) e a nota vem do índice C..B.
+  assert.ok(html.includes("const _MOTION_NOTAS = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];"));
+  assert.ok(!html.includes("padTipoAtual === 'worship'"), 'sem síntese antiga');
+  assert.ok(html.includes("source.loop = true"), 'loop contínuo');
 });
 
 function sintetizar(freq, sampleRate, harmonicos, opcoes) {

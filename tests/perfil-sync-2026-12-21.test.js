@@ -168,8 +168,8 @@ test('amigo aceito continua vendo foto, capa e Instagram', () => {
 });
 
 test('versão 1.4.22 com notas PT EN ES da sincronização', () => {
-  assert.ok(html.includes("const APP_VERSION = '1.4.22';"));
-  assert.ok(html.includes('id="ob-versao">Versão 1.4.22<'));
+  assert.ok(html.includes("const APP_VERSION = '1.4.23';"));
+  assert.ok(html.includes('id="ob-versao">Versão 1.4.23<'));
   const ini = html.indexOf("'1.4.22': {");
   const bloco = html.slice(ini, html.indexOf("'1.4.21': {", ini));
   for (const lang of ['pt:', 'en:', 'es:']) assert.ok(bloco.includes(lang), lang);
