@@ -55,7 +55,8 @@ test('vizinhos do painel intactos: oitava, fechar, notas e timbres', () => {
     'botões de oitava intactos');
   assert.ok(html.includes('onclick="fecharPads()"'), 'fechar intacto');
   assert.ok(html.includes('id="pads-grid"'), 'grade de notas intacta');
-  assert.ok(html.includes("setPadType('worship',this)"), 'timbres intactos');
+  assert.ok(html.includes("setPadType('motion',this)"), 'pad Motion presente');
+  assert.ok(html.includes("setPadType('local',this)"), 'Pad Local presente');
   // O outro slider customizado já estava centrado e não foi tocado.
   assert.ok(/\.scroll-slider::-webkit-slider-thumb \{[^}]*margin-top:-10px/.test(html),
     'slider de rolagem do Show segue centrado');

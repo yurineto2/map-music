@@ -55,10 +55,14 @@ self.addEventListener('fetch', (event) => {
   // cache de runtime para funcionar offline depois do primeiro uso online.
   const isCdnLib = url.origin === 'https://cdnjs.cloudflare.com'
     || url.origin === 'https://cdn.jsdelivr.net';
-  if (!isNavigation && !isPwaAsset && !isCdnLib) return;
+  // Pad Motion: arquivo grande carregado sob demanda; depois do
+  // primeiro uso online fica no cache de runtime e toca offline.
+  const isMotionPad = url.origin === self.location.origin
+    && url.pathname === '/pads/motion.js';
+  if (!isNavigation && !isPwaAsset && !isCdnLib && !isMotionPad) return;
 
   event.respondWith((async () => {
-    const cache = await caches.open(isCdnLib ? RUNTIME_CACHE : CACHE_NAME);
+    const cache = await caches.open((isCdnLib || isMotionPad) ? RUNTIME_CACHE : CACHE_NAME);
     const cacheKey = isNavigation ? APP_SHELL : request;
     const cached = await cache.match(cacheKey);
     const assinatura = (res) => res && (
@@ -89,7 +93,7 @@ self.addEventListener('fetch', (event) => {
       event.waitUntil(network.catch(() => {}));
       return cached;
     }
-    if (isCdnLib) {
+    if (isCdnLib || isMotionPad) {
       // Stale-while-revalidate: responde do cache e atualiza atrás.
       if (cached) {
         event.waitUntil(network.catch(() => {}));

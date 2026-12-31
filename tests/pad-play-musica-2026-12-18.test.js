@@ -62,9 +62,9 @@ function montarSandbox() {
     ],
     currentSongIndex: 0,
     padNodes: {},
-    padTipoAtual: 'worship',
+    padTipoAtual: 'motion',
     padsOitava: 3,
-    _PAD_TIPOS: ['worship','shimmer','vocalair','analogwarm','cinematic','local'],
+    _PAD_TIPOS: ['motion','local'],
     document: {
       getElementById: id => els[id] || null,
       querySelector: sel => {
@@ -120,7 +120,7 @@ test('comportamento: play toca no tom/timbre da música, pausa, troca cruza', as
   const sb = montarSandbox();
   await sb._padPlayToggle();
   assert.ok(sb.padNodes[6], 'F# (idx 6) tocando');
-  assert.strictEqual(sb.padTipoAtual, 'shimmer', 'timbre salvo da música aplicado');
+  assert.strictEqual(sb.padTipoAtual, 'motion', 'timbre antigo salvo migra p/ Motion');
   assert.ok(sb._els['btn-pad-play'].classList.contains('tocando'), 'botão em pausa');
   assert.strictEqual(sb._els['pad-play-nota'].textContent, 'F#', 'nota no botão');
   assert.ok(sb._els['pad-play-icone'].innerHTML.includes('<rect'), 'ícone duas barrinhas');
@@ -165,10 +165,10 @@ test('comportamento: segurar abre painel; timbre é rascunho até Salvar', async
   // Visitante escolhe só no aparelho dele.
   sb.isViewer = true;
   sb.window._viewerPadTom = 'D';
-  sb.window._viewerPadTipo = 'worship';
-  sb.setPadType('cinematic');
+  sb.window._viewerPadTipo = 'motion';
+  sb.setPadType('local');
   assert.strictEqual(sb.songs[0].padTipo, 'shimmer', 'visitante não altera o salvo');
-  assert.strictEqual(sb._padTipoEfetivo(), 'cinematic', 'escolha do visitante vale p/ ele');
+  assert.strictEqual(sb._padTipoEfetivo(), 'local', 'escolha do visitante vale p/ ele');
   assert.strictEqual(sb._padTomEfetivo(), 'D', 'tom vem do anfitrião');
 });
 

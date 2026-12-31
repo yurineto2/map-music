@@ -126,5 +126,5 @@ test('seletor só na entrada, observador e proteção de dados do usuário', () 
   const ocorrencias = [...html.matchAll(/'pt-BR'/g)].length;
   assert.equal(ocorrencias, 1);
   assert.ok(html.includes('function _i18nLocale()'));
-  assert.ok(html.includes("const APP_VERSION = '1.4.22';"));
+  assert.ok(html.includes("const APP_VERSION = '1.4.23';"));
 });

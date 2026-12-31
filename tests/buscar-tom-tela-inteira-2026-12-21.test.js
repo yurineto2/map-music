@@ -52,13 +52,11 @@ function montar(opcoes) {
     notesArr: NOTAS,
     _rotuloTom: (n, menor) => n + (menor ? 'm' : ''),
     _PAD_TOM_NOTAS: NOTAS,
-    _PAD_TIPOS: ['worship','shimmer','vocalair','analogwarm','cinematic','local'],
-    _PAD_TIPO_ROTULOS: { worship:'Worship', shimmer:'Shimmer',
-      vocalair:'Vocal Air', analogwarm:'Analog', cinematic:'Cinematic',
-      local:'Pad Local' },
+    _PAD_TIPOS: ['motion','local'],
+    _PAD_TIPO_ROTULOS: { motion:'Motion', local:'Pad Local' },
     PADS_LOCAL_NOTAS: NOTAS.map(k => ({ key: k })),
     padNodes: {}, _padPlayIntent: true, _padPlayIdx: 0,
-    padTipoAtual: 'worship', _padTipoInterno: false,
+    padTipoAtual: 'local', _padTipoInterno: false,
     padsLocalBancoAtual: null,
     _tunerFonteEscolha: null, isViewer: false,
     _iniciados: [], _locaisTocados: [], _tiposAplicados: [],
@@ -99,7 +97,7 @@ function montar(opcoes) {
     async padsLocaisRenderizar() {},
     async padsLocalTocar(elLocal) {
       ctx._locaisTocados.push([ctx.padsLocalBancoAtual, elLocal.idx]);
-      ctx.padNodes[elLocal.idx] = { idx: elLocal.idx, isLocal: true,
+      ctx.padNodes[elLocal.idx] = { idx: elLocal.idx, isLocal: true, tipo: 'local',
         bankId: ctx.padsLocalBancoAtual };
     },
   };
@@ -179,13 +177,13 @@ test('banco do aplicativo escolhido toca de verdade no tom confirmado', async ()
   A.hist = cantarD(A);
   A._btConcluir();
   assert.equal(A.estado.selecionado.rotulo, 'D');
-  A._btEscolherBanco('shimmer');
+  A._btEscolherBanco('motion');
   A._btVolumeMudar(45);
   A._btOitavaMudar(1);
   await A._btTocarPad();
   assert.deepEqual(ctx._iniciados, [2], 'pad em D');
-  assert.equal(ctx.padNodes[2].tipo, 'shimmer');
-  assert.ok(ctx._tiposAplicados.includes('shimmer'));
+  assert.equal(ctx.padNodes[2].tipo, 'motion');
+  assert.ok(ctx._tiposAplicados.includes('motion'));
   assert.ok(ctx._volumesAplicados.some(([v, prog]) => v === 45 && prog === true));
   assert.ok(ctx._oitavasAplicadas.some(([o, prog]) => o === 4 && prog === true));
 });
@@ -239,13 +237,13 @@ test('trocar de banco com pad tocando oferece trocar e troca', async () => {
   await A._btCarregarBancosLocais();
   A.hist = cantarD(A);
   A._btConcluir();
-  await A._btTocarPad(); // worship
-  assert.equal(ctx.padNodes[2].tipo, 'worship');
-  A._btEscolherBanco('cinematic');
+  await A._btTocarPad(); // motion
+  assert.equal(ctx.padNodes[2].tipo, 'motion');
+  A._btEscolherBancoLocal('bank_b');
   assert.equal(els['bt-btn-tocar'].hidden, false);
   assert.ok(els['bt-btn-tocar'].textContent.includes('Trocar pad para D'));
   await A._btTocarPad();
-  assert.equal(ctx.padNodes[2].tipo, 'cinematic');
+  assert.equal(ctx.padNodes[2].tipo, 'local');
   A._btPararPad();
   assert.equal(A.estado.padIdx, null);
 });
