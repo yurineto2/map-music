@@ -30,7 +30,8 @@ const {
   getDoc,
   getDocs,
   setDoc,
-  updateDoc
+  updateDoc,
+  writeBatch
 } = require('firebase/firestore');
 
 const PROJECT_ID = 'demo-map-music-rules';
@@ -38,7 +39,7 @@ let testEnv;
 
 before(async () => {
   const rules = fs.readFileSync(
-    path.join(__dirname, '..', 'firestore.rules.draft'),
+    path.join(__dirname, '..', 'firestore.rules.txt'),
     'utf8'
   );
   testEnv = await initializeTestEnvironment({
@@ -49,6 +50,19 @@ before(async () => {
 
 beforeEach(async () => {
   await testEnv.clearFirestore();
+  // Protected app features require an existing Firestore account with status ativo.
+  // Seed ordinary active users for legacy feature tests; individual tests may
+  // overwrite these profiles with pendente/bloqueado to verify denial.
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    for (const uid of [
+      'alice','bob','carol','host','hostA','hostB','outsider','mallory'
+    ]) {
+      await setDoc(doc(db, 'usuarios/' + uid), {
+        uid, nome: uid, status: 'ativo'
+      });
+    }
+  });
 });
 
 after(async () => {
@@ -80,6 +94,165 @@ test('usuário não autenticado não lê perfis privados', async () => {
   await assertFails(getDoc(doc(db, 'usuarios/alice')));
 });
 
+test('contas pendentes, bloqueadas ou sem perfil não acessam recursos protegidos', async () => {
+  await seed('usuarios/pending-user', {
+    uid: 'pending-user', nome: 'Pendente', status: 'pendente'
+  });
+  await seed('usuarios/blocked-user', {
+    uid: 'blocked-user', nome: 'Bloqueado', status: 'bloqueado'
+  });
+  await seed('salas/1234', {
+    codigo: '1234', hostUid: 'alice', hostNome: 'Alice',
+    estado: '{}', ativa: true, onlineCount: 1,
+    hostUltimoSinal: new Date()
+  });
+
+  const pending = dbFor('pending-user');
+  const blocked = dbFor('blocked-user');
+  const noProfile = dbFor('no-profile');
+
+  await assertFails(getDoc(doc(pending, 'salas/1234')));
+  await assertFails(setDoc(doc(pending, 'presenca/pending-user'), {
+    uid: 'pending-user', nome: 'Pendente', instrumento: 'Voz',
+    online: true, onlineEm: Date.now()
+  }));
+  await assertFails(getDoc(doc(blocked, 'perfis_publicos/alice')));
+  await assertFails(setDoc(doc(blocked, 'chat_global/blocked-message'), {
+    uid: 'blocked-user', nome: 'Bloqueado', instrumento: 'Voz',
+    foto: '', texto: 'Não deve entrar', hora: '12:00'
+  }));
+  await assertFails(getDoc(doc(noProfile, 'salas/1234')));
+});
+
+test('claim antiga ativo não reabre pendente, bloqueado ou banido nas coleções de uso', async () => {
+  for (const [uid, status] of [
+    ['pending-claim', 'pendente'],
+    ['blocked-claim', 'bloqueado'],
+    ['banned-claim', 'banido']
+  ]) {
+    await seed('usuarios/' + uid, { uid, nome: uid, status });
+    await seed('backups/' + uid, { musicas: '[]', eventos: '[]', total: 0, totalEventos: 0, updatedAt: 1 });
+    await seed('estatisticas/' + uid, { uid, totalMusicas: 0, totalEventos: 0 });
+    await seed('presenca/' + uid, { uid, nome: uid, instrumento: 'Voz', online: true, onlineEm: 1 });
+    await seed('perfis_links/' + uid, { uid, link: 'https://example.com', atualizadoEm: 1 });
+    await seed('notificacoes/' + uid + '_n1', {
+      id: 'n1', para: uid, lida: false, tipo: 'admin_msg', origem: 'admin',
+      titulo: 'Aviso', desc: 'Teste', criadoEm: 1
+    });
+    await seed('solicitacoes/alice_' + uid, {
+      de: 'alice', deNome: 'Alice', deInst: 'Voz', para: uid,
+      paraNome: uid, paraInst: 'Voz', status: 'aceito'
+    });
+  }
+  await seed('perfis_publicos/alice', publicProfile('alice'));
+  await seed('backups/alice', { musicas: '[]', eventos: '[]', total: 0, totalEventos: 0, updatedAt: 1 });
+  await seed('salas_rede/4321', {
+    codigo: '4321', hostUid: 'alice', hostNome: 'Alice', ativa: true,
+    modo: 'rede', criadoEm: Date.now(), expiraEm: Date.now() + 60000,
+    hostUltimoSinal: new Date()
+  });
+  await seed('setlists_publicos/bloqueado1', {
+    uid: 'blocked-claim', nome: 'Não abre', data: '', criadoEm: 1, musicas: []
+  });
+  await seed('shows_voc/pending-claim-show', { ownerUid: 'pending-claim' });
+  await seed('letras_voc/blocked-claim-letra', { ownerUid: 'blocked-claim' });
+
+  for (const uid of ['pending-claim', 'blocked-claim', 'banned-claim']) {
+    const db = dbFor(uid, { ativo: true, email_verified: true });
+    // Só o próprio documento de status continua legível.
+    await assertSucceeds(getDoc(doc(db, 'usuarios/' + uid)));
+    await assertFails(getDoc(doc(db, 'backups/' + uid)));
+    await assertFails(updateDoc(doc(db, 'backups/' + uid), { total: 1 }));
+    await assertFails(getDoc(doc(db, 'estatisticas/' + uid)));
+    await assertFails(getDoc(doc(db, 'presenca/' + uid)));
+    await assertFails(getDoc(doc(db, 'perfis_links/' + uid)));
+    await assertFails(getDoc(doc(db, 'perfis_publicos/alice')));
+    await assertFails(getDocs(collection(db, 'perfis_publicos')));
+    await assertFails(getDoc(doc(db, 'solicitacoes/alice_' + uid)));
+    await assertFails(getDoc(doc(db, 'notificacoes/' + uid + '_n1')));
+    await assertFails(getDoc(doc(db, 'salas_rede/4321')));
+    await assertFails(getDocs(collection(db, 'chat_global')));
+    await assertFails(setDoc(doc(db, 'chat_global/' + uid), {
+      uid, nome: uid, instrumento: 'Voz', foto: '', texto: 'Não entra',
+      hora: '12:00', _t: String(Date.now())
+    }));
+  }
+  await assertFails(getDoc(doc(dbFor('pending-claim', { ativo: true }), 'shows_voc/pending-claim-show')));
+  await assertFails(getDoc(doc(dbFor('blocked-claim', { ativo: true }), 'letras_voc/blocked-claim-letra')));
+  await assertFails(getDoc(doc(testEnv.unauthenticatedContext().firestore(),
+    'setlists_publicos/bloqueado1')));
+
+  // Pendente conclui cadastro próprio; bloqueado não edita nem o perfil.
+  const pending = dbFor('pending-claim', { ativo: true, email_verified: true });
+  await assertSucceeds(updateDoc(doc(pending, 'usuarios/pending-claim'), {
+    instrumento: 'Guitarra', atualizadoEm: Date.now()
+  }));
+  await assertSucceeds(setDoc(doc(pending, 'perfis_publicos/pending-claim'),
+    publicProfile('pending-claim')));
+  const blocked = dbFor('blocked-claim', { ativo: true, email_verified: true });
+  await assertFails(updateDoc(doc(blocked, 'usuarios/blocked-claim'), {
+    instrumento: 'Guitarra', atualizadoEm: Date.now()
+  }));
+
+  // Ativo atual e ADM sem documento próprio continuam sem quebra.
+  const alice = dbFor('alice');
+  await assertSucceeds(getDoc(doc(alice, 'backups/alice')));
+  await assertSucceeds(setDoc(doc(alice, 'chat_global/alice-ok'), {
+    uid: 'alice', nome: 'Alice', instrumento: 'Guitarra', foto: '',
+    texto: 'Entra', hora: '12:00', _t: String(Date.now())
+  }));
+  const admin = dbFor('root-admin', { admin: true });
+  await assertSucceeds(getDocs(collection(admin, 'usuarios')));
+  await assertSucceeds(getDoc(doc(admin, 'backups/alice')));
+  await assertSucceeds(setDoc(doc(admin, 'chat_global/admin-ok'), {
+    uid: 'root-admin', nome: 'Admin', instrumento: 'Guitarra', foto: '',
+    texto: 'ADM entra', hora: '12:00', _t: String(Date.now())
+  }));
+});
+
+test('conta ativa permanece ativa mesmo com campo legado de expiração vencido', async () => {
+  await seed('usuarios/permanent-user', {
+    uid: 'permanent-user',
+    nome: 'Conta permanente',
+    status: 'ativo',
+    chaveResgatadaId: 'f'.repeat(64),
+    acessoExpiraEm: 1
+  });
+  const user = dbFor('permanent-user');
+  await assertSucceeds(setDoc(doc(user, 'chat_global/permanent-message'), {
+    uid: 'permanent-user',
+    nome: 'Conta permanente',
+    instrumento: 'Guitarra',
+    foto: '',
+    texto: 'Acesso permanente',
+    hora: '12:00'
+  }));
+});
+
+test('administrador só altera campos administrativos permitidos e não ativa pendente manualmente', async () => {
+  await seed('usuarios/pending-admin-test', {
+    uid: 'pending-admin-test', nome: 'Pendente', status: 'pendente'
+  });
+  await seed('usuarios/blocked-admin-test', {
+    uid: 'blocked-admin-test', nome: 'Bloqueado', status: 'bloqueado',
+    chaveResgatadaId: 'e'.repeat(64)
+  });
+  const admin = dbFor('root-admin', { admin: true });
+
+  await assertFails(updateDoc(doc(admin, 'usuarios/pending-admin-test'), {
+    nome: 'Nome adulterado'
+  }));
+  await assertFails(updateDoc(doc(admin, 'usuarios/pending-admin-test'), {
+    status: 'ativo', statusEm: Date.now()
+  }));
+  await assertSucceeds(updateDoc(doc(admin, 'usuarios/pending-admin-test'), {
+    status: 'bloqueado', statusEm: Date.now()
+  }));
+  await assertSucceeds(updateDoc(doc(admin, 'usuarios/blocked-admin-test'), {
+    status: 'ativo', statusEm: Date.now()
+  }));
+});
+
 test('usuário autenticado lê apenas o próprio documento privado', async () => {
   await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'ativo' });
   await seed('usuarios/bob', { uid: 'bob', nome: 'Bob', status: 'ativo' });
@@ -90,13 +263,13 @@ test('usuário autenticado lê apenas o próprio documento privado', async () =>
 });
 
 test('cadastro comum só pode criar conta pendente', async () => {
-  const alice = dbFor('alice');
-  await assertSucceeds(setDoc(doc(alice, 'usuarios/alice'), {
-    uid: 'alice',
-    nome: 'Alice',
+  const fresh = dbFor('fresh-user');
+  await assertSucceeds(setDoc(doc(fresh, 'usuarios/fresh-user'), {
+    uid: 'fresh-user',
+    nome: 'Novo usuário',
     status: 'pendente'
   }));
-  await assertFails(setDoc(doc(alice, 'usuarios/evil'), {
+  await assertFails(setDoc(doc(fresh, 'usuarios/evil'), {
     uid: 'evil',
     nome: 'Conta indevida',
     status: 'ativo'
@@ -212,7 +385,8 @@ test('participante só cria sua própria presença em sala ativa', async () => {
     hostNome: 'Host',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   await seed('solicitacoes/host_alice', {
     de: 'host',
@@ -224,18 +398,21 @@ test('participante só cria sua própria presença em sala ativa', async () => {
   await assertSucceeds(setDoc(doc(alice, 'salas/1234/participantes/alice'), {
     uid: 'alice',
     nome: 'Alice',
-    entrouEm: Date.now()
+    entrouEm: Date.now(),
+    ultimoSinal: new Date()
   }));
   await assertFails(setDoc(doc(alice, 'salas/1234/participantes/bob'), {
     uid: 'bob',
     nome: 'Bob',
-    entrouEm: Date.now()
+    entrouEm: Date.now(),
+    ultimoSinal: new Date()
   }));
   const bob = dbFor('bob');
   await assertFails(setDoc(doc(bob, 'salas/1234/participantes/bob'), {
     uid: 'bob',
     nome: 'Bob',
-    entrouEm: Date.now()
+    entrouEm: Date.now(),
+    ultimoSinal: new Date()
   }));
 });
 
@@ -246,12 +423,14 @@ test('somente anfitrião ou participante registrado pode listar participantes da
     hostNome: 'Host',
     estado: '{}',
     ativa: true,
-    onlineCount: 2
+    onlineCount: 2,
+    hostUltimoSinal: new Date()
   });
   await seed('salas/1234/participantes/alice', {
     uid: 'alice',
     nome: 'Alice',
-    entrouEm: Date.now()
+    entrouEm: Date.now(),
+    ultimoSinal: new Date()
   });
 
   const host = dbFor('host');
@@ -284,6 +463,26 @@ test('mensagem do chat deve identificar o autor e não pode ser alterada', async
   await assertSucceeds(deleteDoc(message));
 });
 
+test('chat: ADM exclui qualquer mensagem, comum só a própria; resposta citando é aceita e validada', async () => {
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+  const admin = dbFor('root-admin', { admin: true });
+  const baseMsg = {
+    nome: 'Alice', instrumento: 'Voz', foto: '', hora: '18:00', _t: String(Date.now())
+  };
+  await assertSucceeds(setDoc(doc(alice, 'chat_global/msg-resp'), {
+    ...baseMsg, uid: 'alice', texto: 'Amém!',
+    resposta: { id: 'msg-orig', uid: 'bob', nome: 'Bob', texto: 'Deus é fiel' }
+  }));
+  // Citação inválida (texto gigante / campo extra) é recusada.
+  await assertFails(setDoc(doc(alice, 'chat_global/msg-resp-ruim'), {
+    ...baseMsg, uid: 'alice', texto: 'x',
+    resposta: { id: 'msg-orig', uid: 'bob', nome: 'Bob', texto: 'x'.repeat(281) }
+  }));
+  await assertFails(deleteDoc(doc(bob, 'chat_global/msg-resp')));
+  await assertSucceeds(deleteDoc(doc(admin, 'chat_global/msg-resp')));
+});
+
 test('Custom Claim admin permite listar usuários; usuário comum não', async () => {
   await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'pendente' });
 
@@ -292,8 +491,12 @@ test('Custom Claim admin permite listar usuários; usuário comum não', async (
 
   await assertFails(getDocs(collection(alice, 'usuarios')));
   await assertSucceeds(getDocs(collection(admin, 'usuarios')));
-  await assertSucceeds(updateDoc(doc(admin, 'usuarios/alice'), {
+  await assertFails(updateDoc(doc(admin, 'usuarios/alice'), {
     status: 'ativo',
+    statusEm: Date.now()
+  }));
+  await assertSucceeds(updateDoc(doc(admin, 'usuarios/alice'), {
+    status: 'bloqueado',
     statusEm: Date.now()
   }));
 });
@@ -380,7 +583,8 @@ test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente
     hostNome: 'Alice',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   await seed('solicitacoes/alice_bob', { de: 'alice', para: 'bob', status: 'aceito' });
 
@@ -408,7 +612,8 @@ test('convite de sala exige amizade aceita e sala ativa pertencente ao remetente
     hostNome: 'Bob',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   const wrongRoom = { ...payload, id: 'invite3', codigo: '5678' };
   await assertFails(setDoc(doc(alice, 'notificacoes/bob_invite3'), wrongRoom));
@@ -518,7 +723,8 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
     hostNome: 'Anfitrião A',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   await seed('salas/2468', {
     codigo: '2468',
@@ -526,7 +732,8 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
     hostNome: 'Anfitrião B',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   await seed('solicitacoes/hostA_alice', { de: 'hostA', para: 'alice', status: 'aceito' });
   await seed('solicitacoes/hostB_bob', { de: 'hostB', para: 'bob', status: 'aceito' });
@@ -537,10 +744,12 @@ test('duas salas de anfitriões diferentes permanecem isoladas durante entradas 
   const bob = dbFor('bob');
 
   await assertSucceeds(setDoc(doc(alice, 'salas/1357/participantes/alice'), {
-    uid: 'alice', nome: 'Alice', entrouEm: Date.now()
+    uid: 'alice', nome: 'Alice', entrouEm: Date.now(),
+    ultimoSinal: new Date()
   }));
   await assertSucceeds(setDoc(doc(bob, 'salas/2468/participantes/bob'), {
-    uid: 'bob', nome: 'Bob', entrouEm: Date.now()
+    uid: 'bob', nome: 'Bob', entrouEm: Date.now(),
+    ultimoSinal: new Date()
   }));
 
   // Cada anfitrião e participante consulta somente sua própria sala.
@@ -578,7 +787,8 @@ test('somente anfitrião pode alterar estado ou encerrar sala', async () => {
     hostNome: 'Alice',
     estado: '{}',
     ativa: true,
-    onlineCount: 1
+    onlineCount: 1,
+    hostUltimoSinal: new Date()
   });
   const alice = dbFor('alice');
   const bob = dbFor('bob');
@@ -685,12 +895,12 @@ test('commit Firestore cria duas reservas de nome atomicamente no emulador', asy
 
   assert.equal(response.ok, true, `commit falhou: ${response.status} ${await response.text()}`);
 
-  const alice = await testEnv.withSecurityRulesDisabled(context =>
-    getDoc(doc(context.firestore(), 'nomes_usuarios/alice'))
-  );
-  const bob = await testEnv.withSecurityRulesDisabled(context =>
-    getDoc(doc(context.firestore(), 'nomes_usuarios/bob'))
-  );
+  let alice;
+  let bob;
+  await testEnv.withSecurityRulesDisabled(async context => {
+    alice = await getDoc(doc(context.firestore(), 'nomes_usuarios/alice'));
+    bob = await getDoc(doc(context.firestore(), 'nomes_usuarios/bob'));
+  });
 
   assert.equal(alice.exists(), true);
   assert.equal(alice.data().uid, 'uid-alice');
@@ -708,14 +918,173 @@ test('commit Firestore rejeita conflito sem gravar parcialmente outra reserva', 
 
   assert.equal(response.ok, false, 'commit deveria falhar porque bob já existe');
 
-  const alice = await testEnv.withSecurityRulesDisabled(context =>
-    getDoc(doc(context.firestore(), 'nomes_usuarios/alice'))
-  );
-  const bob = await testEnv.withSecurityRulesDisabled(context =>
-    getDoc(doc(context.firestore(), 'nomes_usuarios/bob'))
-  );
+  let alice;
+  let bob;
+  await testEnv.withSecurityRulesDisabled(async context => {
+    alice = await getDoc(doc(context.firestore(), 'nomes_usuarios/alice'));
+    bob = await getDoc(doc(context.firestore(), 'nomes_usuarios/bob'));
+  });
 
   assert.equal(alice.exists(), false, 'alice não pode ser criada parcialmente');
   assert.equal(bob.exists(), true);
   assert.equal(bob.data().uid, 'uid-original', 'a reserva preexistente deve permanecer intacta');
+});
+
+
+test('chave de ativação é criada pelo ADM vinculada ao UID e só pode ser lida pelo titular', async () => {
+  await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'pendente' });
+  const admin = dbFor('root-admin', { admin: true });
+  const alice = dbFor('alice');
+  const bob = dbFor('bob');
+  const keyId = 'a'.repeat(64);
+
+  const batch = writeBatch(admin);
+  batch.set(doc(admin, 'chaves_ativacao/' + keyId), {
+    uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
+  });
+  batch.update(doc(admin, 'usuarios/alice'), { chaveAtivacaoId: keyId });
+  await assertSucceeds(batch.commit());
+
+  await assertSucceeds(getDoc(doc(alice, 'chaves_ativacao/' + keyId)));
+  await assertFails(getDoc(doc(bob, 'chaves_ativacao/' + keyId)));
+  await assertFails(getDocs(collection(alice, 'chaves_ativacao')));
+});
+
+test('ativação exige consumo da chave e atualização da conta no mesmo commit', async () => {
+  await seed('usuarios/alice', {
+    uid: 'alice', nome: 'Alice', status: 'pendente', chaveAtivacaoId: 'b'.repeat(64)
+  });
+  await seed('chaves_ativacao/' + 'b'.repeat(64), {
+    uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
+  });
+  const alice = dbFor('alice', { email_verified: true });
+
+  // Alterar somente o status não concede acesso.
+  await assertFails(updateDoc(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(), chaveResgatadaId: 'b'.repeat(64)
+  }));
+
+  // A chave e o perfil mudam atomicamente: os dois documentos validam getAfter().
+  const batch = writeBatch(alice);
+  batch.update(doc(alice, 'chaves_ativacao/' + 'b'.repeat(64),), {
+    usada: true, usadaEm: Date.now()
+  });
+  batch.update(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(),
+    chaveResgatadaId: 'b'.repeat(64), atualizadoEm: Date.now()
+  });
+  await assertSucceeds(batch.commit());
+
+  const profile = await getDoc(doc(alice, 'usuarios/alice'));
+  const key = await getDoc(doc(alice, 'chaves_ativacao/' + 'b'.repeat(64)));
+  assert.equal(profile.data().status, 'ativo');
+  assert.equal(key.data().usada, true);
+
+  // A mesma chave não pode ser consumida novamente.
+  const replay = writeBatch(alice);
+  replay.update(doc(alice, 'chaves_ativacao/' + 'b'.repeat(64)), {
+    usada: true, usadaEm: Date.now()
+  });
+  replay.update(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(),
+    chaveResgatadaId: 'b'.repeat(64), atualizadoEm: Date.now()
+  });
+  await assertFails(replay.commit());
+});
+
+test('chave regenerada invalida a anterior e desbloqueio não ativa conta pendente', async () => {
+  await seed('usuarios/alice', {
+    uid: 'alice', nome: 'Alice', status: 'pendente', chaveAtivacaoId: 'c'.repeat(64)
+  });
+  await seed('chaves_ativacao/' + 'c'.repeat(64), {
+    uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
+  });
+  const admin = dbFor('root-admin', { admin: true });
+  const alice = dbFor('alice', { email_verified: true });
+
+  const regen = writeBatch(admin);
+  regen.set(doc(admin, 'chaves_ativacao/' + 'd'.repeat(64)), {
+    uid: 'alice', usada: false, criadaEm: Date.now(), criadaPor: 'root-admin'
+  });
+  regen.update(doc(admin, 'usuarios/alice'), { chaveAtivacaoId: 'd'.repeat(64) });
+  await assertSucceeds(regen.commit());
+
+  const stale = writeBatch(alice);
+  stale.update(doc(alice, 'chaves_ativacao/' + 'c'.repeat(64)), {
+    usada: true, usadaEm: Date.now()
+  });
+  stale.update(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(),
+    chaveResgatadaId: 'c'.repeat(64), atualizadoEm: Date.now()
+  });
+  await assertFails(stale.commit());
+
+  await assertFails(updateDoc(doc(admin, 'usuarios/alice'), {
+    status: 'ativo', statusEm: Date.now()
+  }));
+});
+
+test('entrega de chave no app: só ADM cria e só destinatário pendente lê', async () => {
+  await seed('usuarios/alice', { uid: 'alice', nome: 'Alice', status: 'pendente' });
+  await seed('usuarios/bob', { uid: 'bob', nome: 'Bob', status: 'pendente' });
+  const admin = dbFor('root-admin', { admin: true });
+  const alice = dbFor('alice', { email_verified: true });
+  const bob = dbFor('bob', { email_verified: true });
+  const keyId = 'e'.repeat(64);
+  const agora = Date.now();
+  const expiraEm = agora + 7 * 24 * 60 * 60 * 1000;
+
+  const batch = writeBatch(admin);
+  batch.set(doc(admin, 'chaves_ativacao/' + keyId), {
+    uid: 'alice', usada: false, criadaEm: agora, expiraEm, criadaPor: 'root-admin'
+  });
+  batch.update(doc(admin, 'usuarios/alice'), { chaveAtivacaoId: keyId });
+  batch.set(doc(admin, 'entregas_chave/alice'), {
+    uid: 'alice', chave: 'a'.repeat(48), chaveId: keyId,
+    criadaEm: agora, expiraEm, criadaPor: 'root-admin'
+  });
+  await assertSucceeds(batch.commit());
+
+  await assertSucceeds(getDoc(doc(alice, 'entregas_chave/alice')));
+  await assertFails(getDoc(doc(bob, 'entregas_chave/alice')));
+  await assertFails(getDocs(collection(alice, 'entregas_chave')));
+  // Destinatário não cria nem altera a própria entrega.
+  await assertFails(setDoc(doc(alice, 'entregas_chave/alice'), {
+    uid: 'alice', chave: 'b'.repeat(48), chaveId: keyId,
+    criadaEm: agora, expiraEm, criadaPor: 'alice'
+  }));
+  // Resgate apaga a entrega no mesmo commit que ativa.
+  const redeem = writeBatch(alice);
+  redeem.update(doc(alice, 'chaves_ativacao/' + keyId), { usada: true, usadaEm: Date.now() });
+  redeem.update(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(), chaveResgatadaId: keyId, atualizadoEm: Date.now()
+  });
+  redeem.delete(doc(alice, 'entregas_chave/alice'));
+  await assertSucceeds(redeem.commit());
+  const entrega = await getDoc(doc(admin, 'entregas_chave/alice'));
+  assert.equal(entrega.exists(), false);
+});
+
+test('chave expirada não resgata e entrega expirada pode ser apagada pelo dono', async () => {
+  const keyId = 'f'.repeat(64);
+  const ontem = Date.now() - 24 * 60 * 60 * 1000;
+  await seed('usuarios/alice', {
+    uid: 'alice', nome: 'Alice', status: 'pendente', chaveAtivacaoId: keyId
+  });
+  await seed('chaves_ativacao/' + keyId, {
+    uid: 'alice', usada: false, criadaEm: ontem - 7 * 24 * 60 * 60 * 1000,
+    expiraEm: ontem, criadaPor: 'root-admin'
+  });
+  await seed('entregas_chave/alice', {
+    uid: 'alice', chave: 'c'.repeat(48), chaveId: keyId,
+    criadaEm: ontem - 7 * 24 * 60 * 60 * 1000, expiraEm: ontem, criadaPor: 'root-admin'
+  });
+  const alice = dbFor('alice', { email_verified: true });
+  const redeem = writeBatch(alice);
+  redeem.update(doc(alice, 'chaves_ativacao/' + keyId), { usada: true, usadaEm: Date.now() });
+  redeem.update(doc(alice, 'usuarios/alice'), {
+    status: 'ativo', ativadoEm: Date.now(), chaveResgatadaId: keyId, atualizadoEm: Date.now()
+  });
+  await assertFails(redeem.commit());
+  await assertSucceeds(deleteDoc(doc(alice, 'entregas_chave/alice')));
 });

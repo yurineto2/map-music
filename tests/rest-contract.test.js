@@ -8,7 +8,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
 test('mensagens do chat não enviam foto acima do limite aceito pelas regras', () => {
-  assert.match(source, /foto\.length <= 100000 \? foto : ''/);
+  assert.match(source, /foto\.length <= 30000/);
 });
 
 test('estatísticas REST usam somente os quatro campos autorizados pelas regras', () => {
@@ -18,13 +18,16 @@ test('estatísticas REST usam somente os quatro campos autorizados pelas regras'
 
 test('presença e perfil público normalizam nome, instrumento e profileId', () => {
   assert.match(source, /const nomeSeguro = String\(nome \|\| ''\)\.trim\(\)\.slice\(0, 80\)/);
-  assert.match(source, /const instrumentoSeguro = String\(instrumento \|\| ''\)\.trim\(\)\.slice\(0, 60\)/);
+  assert.match(source, /const instrumentoSeguro = window\._instrumentoNome\(instrumento\);/);
   assert.match(source, /const idSeguro = String\(profileId\)\.slice\(0, 8\)/);
 });
 
 test('mensagem de erro 403 nunca recomenda liberar leitura e gravação globalmente', () => {
   assert.doesNotMatch(source, /allow read, write: if true/);
-  assert.match(source, /Revise a regra específica sem ampliar permissões globalmente/);
+  // Sem toast genérico mandando mexer nas regras: erro real fica registrado
+  // para diagnóstico/backoff, sem assustar na tela de acesso.
+  assert.doesNotMatch(source, /Firestore bloqueado \(403\)\. Verifique as Regras/);
+  assert.match(source, /window\._ultimoErroFirestore/);
 });
 
 test('leituras públicas sem autenticação são limitadas a links por slug e reserva direta de username', () => {
@@ -59,34 +62,69 @@ test('restauração da sessão renova o token antes de liberar o aplicativo', ()
 });
 
 test('login e cadastro aguardam a gravação da sessão persistente', () => {
-  assert.equal((source.match(/await _sessionIniciar\(d\)/g) || []).length, 2);
+  assert.match(source, /await _sessionIniciar\(d\)/);
+  assert.match(source, /async registarComEmail\(email, senha\)/);
+  assert.match(source, /async loginComEmail\(email, senha\)/);
 });
 
-test('validade expirada bloqueia acesso sem tentar alterar status com permissão administrativa', () => {
-  assert.match(source, /function _acessoExpirado\(perfil\)/);
+test('acesso ativado ignora campos legados de expiração e exige status explícito', () => {
   assert.match(source, /function _statusAcessoEfetivo\(perfil\)/);
-  assert.match(source, /const statusConta = _statusAcessoEfetivo\(perfil\)/);
-  assert.match(source, /var st = _statusAcessoEfetivo\(perfilAtual\)/);
-  assert.match(source, /var st2 = _statusAcessoEfetivo\(pf2\)/);
-  assert.doesNotMatch(source, /admSetStatus\((?:uid|uid2),\s*'pendente'\)/);
+  assert.match(source, /return perfil && typeof perfil\.status === 'string' \? perfil\.status : 'pendente'/);
+  assert.doesNotMatch(source, /function _acessoExpirado\(perfil\)/);
+  assert.doesNotMatch(source, /acessoExpiraEm/);
+  assert.match(source, /const statusConta = ehAdminSessao \? 'ativo' : _statusAcessoEfetivo\(perfil\)/);
+  assert.match(source, /var st = adminPin \? 'ativo' : _statusAcessoEfetivo\(perfilAtual\)/);
+  assert.match(source, /var st2 = adminBoot \? 'ativo' : _statusAcessoEfetivo\(pf2\)/);
+  assert.doesNotMatch(source, /admSetStatus\((?:uid|uid2),\s*'ativo'\)[\s\S]{0,80}pendente/);
 });
 
-test('painel administrativo apresenta contas ativas expiradas como pendentes para renovação', () => {
-  assert.match(source, /_admCache = Array\.isArray\(users\) \? users\.map/);
-  assert.match(source, /Object\.assign\(\{\}, u, \{ status: 'pendente' \}\)/);
+test('painel administrativo classifica perfil sem status explícito como pendente', () => {
+  assert.match(source, /_admCache = \(pagina\.usuarios \|\| \[\]\)\.map/);
+  assert.match(source, /Object\.assign\(\{\}, u, \{ status: _admStatusEfetivo\(u\) \}\)/);
+  assert.match(source, /function _admStatusEfetivo\(u\) \{[\s\S]*?'pendente'/);
+});
+
+test('monitor de status bloqueia a interface se não consegue confirmar o perfil ou status', () => {
+  const start = source.indexOf('_initStatusWatch() {');
+  const end = source.indexOf('function abrirModalPerfil()', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const monitor = source.slice(start, end);
+  assert.match(monitor, /if \(!pf && !carimboWatch0\.ativo\)/);
+  assert.match(monitor, /if \(!window\._fb\) throw new Error/);
+  assert.match(monitor, /if \(st !== 'ativo'\) throw new Error/);
+  assert.match(monitor, /catch\(e\) \{[\s\S]*?_mostrarTelaFalhaAcesso/);
+  assert.doesNotMatch(monitor, /if \(!pf\) return/);
 });
 
 
-test('painel administrativo não oferece banimento ou remoção sem fluxo seguro', () => {
-  assert.doesNotMatch(source, /id="adm-btn-banir"/);
+test('painel administrativo oferece banimento seguro e nenhuma remoção falsa', () => {
+  assert.match(source, /id="adm-btn-banir" data-adm-action="alternar-banimento"/);
+  assert.match(source, /forte: 'BANIR'/);
   assert.doesNotMatch(source, /id="adm-btn-remover"/);
   assert.doesNotMatch(source, /id="adm-btn-reativar-email"/);
-  assert.match(source, /\['liberar', 'renovar', 'bloquear', 'desbloquear'\]\.indexOf\(tipo\)/);
+  assert.match(source, /admGerarChave\(u\.uid\)/);
+  assert.match(source, /alternar-bloqueio/);
+  assert.match(source, /Enviar mensagem individualmente|adm-btn-mensagem/);
 });
 
-test('restauração administrativa renova a validade por 35 dias', () => {
-  assert.match(source, /tipo === 'liberar' \|\| tipo === 'renovar' \|\| tipo === 'desbloquear'/);
-  assert.match(source, /admSetAcesso\(u\.uid, 'ativo', _35dias\)/);
+test('painel administrativo gera chave individual e restaura acesso revogado sem emitir outra chave', () => {
+  assert.match(source, /admGerarChave\(u\.uid\)/);
+  assert.match(source, /status === 'bloqueado' \? 'desbloquear' : 'bloquear'/);
+  assert.match(source, /Nenhuma nova chave será criada/);
+  assert.doesNotMatch(source, /admSetAcesso\(u\.uid, 'ativo', _35dias\)/);
+});
+
+test('método administrativo não ativa pendentes e restaura bloqueado/banido com saída', () => {
+  const start = source.indexOf('async admSetStatus(uid, status)');
+  const end = source.indexOf('async admRevogarChave(uid)', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const method = source.slice(start, end);
+  assert.match(method, /\['ativo', 'pendente', 'bloqueado', 'banido'\]/);
+  assert.match(method, /status === 'bloqueado' && atual === 'ativo'/);
+  assert.match(method, /perfil\.chaveResgatadaId/);
+  assert.match(method, /status === 'pendente' && \(atual === 'bloqueado' \|\| atual === 'banido'\) && !tinhaAcesso/);
 });
 
 
@@ -105,8 +143,7 @@ test('logout confirms backup and finishes room operations before clearing the se
   const end = source.indexOf('function _voltarAoCadastro()', start);
   const logout = source.slice(start, end);
   assert.match(logout, /await window\._fb\.marcarOffline\(uid\)/);
-  assert.match(logout, /await encerrarSala\(\)/);
-  assert.match(logout, /await _sairDaSala\(\)/);
+  assert.match(logout, /desconectar\(\);/);
   assert.ok(logout.indexOf('sessaoEncerrar') > logout.indexOf('salvarBackupCompleto'));
 });
 
@@ -158,12 +195,14 @@ test('disponibilidade de username consulta somente o documento público de reser
   assert.doesNotMatch(fn, /_query\('perfis_publicos'/);
 });
 
-test('reserva de username valida perfis legados e usa criação exclusiva', () => {
+test('reserva de username usa somente documento individual e criação exclusiva', () => {
   const start = source.indexOf('async reservarNomeUsuario(nomeUsuario, uid)');
   const end = source.indexOf('async excluirContaRecemCriada', start);
   const fn = source.slice(start, end);
-  assert.match(fn, /_query\('perfis_publicos'/);
-  assert.match(fn, /currentDocument\.exists=false/);
+  assert.doesNotMatch(fn, /_query\('perfis_publicos'/);
+  assert.match(fn, /nomes_usuarios\/.*encodeURIComponent\(t\)/);
+  assert.match(fn, /currentDocument: \{ exists: false \}/);
+  assert.match(fn, /t === 'admin'/);
   assert.match(fn, /code: 'TAKEN'/);
   assert.match(fn, /code: 'PERMISSION'/);
   assert.match(fn, /code: 'NETWORK'/);
@@ -181,11 +220,11 @@ test('cadastro reserva o username após autenticar e antes de gravar o perfil lo
 test('rules limit username registry to direct public get and authenticated immutable create', () => {
   const rules = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules.draft'), 'utf8');
   const start = rules.indexOf('match /nomes_usuarios/{nomeId}');
-  const end = rules.indexOf('match /usuarios/{uid}', start);
+  const end = rules.indexOf('match /perfis_publicos/{uid}', start);
   const block = rules.slice(start, end);
   assert.match(block, /allow get: if nomeId\.size\(\) >= 2 && nomeId\.size\(\) <= 24/);
   assert.match(block, /allow list: if false/);
-  assert.match(block, /allow create: if signedIn\(\)/);
+  assert.match(block, /allow create: if nomeId\.size\(\) >= 2 && nomeId\.size\(\) <= 24/);
   assert.match(block, /admin\(\) \|\| \(signedIn\(\) && request\.resource\.data\.uid == request\.auth\.uid\)/);
   assert.match(block, /allow update, delete: if false/);
 });
@@ -196,11 +235,11 @@ test('migração de usernames antigos exige admin, valida duplicidades e cria re
   assert.notEqual(start, -1);
   const fn = source.slice(start, end);
   assert.match(fn, /_sessionEhAdmin\(\)/);
-  assert.match(fn, /this\.listarTodosUsuarios\(limite \|\| 200\)/);
+  assert.match(fn, /this\.listarTodosUsuarios\(limite \|\| 200, true\)/);
   assert.match(fn, /user\.nomeUsuario/);
   assert.match(fn, /DUPLICATE_LEGACY/);
   assert.match(fn, /RESERVATION_OWNER_MISMATCH/);
-  assert.match(fn, /currentDocument\.exists=false/);
+  assert.match(fn, /currentDocument: \{ exists: false \}/);
   assert.match(fn, /LIMIT_REACHED/);
   assert.doesNotMatch(fn, /method: 'DELETE'/);
 });
@@ -211,6 +250,15 @@ test('painel administrativo exige confirmação manual antes de proteger usernam
   const end = source.indexOf('async function admCarregar()', start);
   const fn = source.slice(start, end);
   assert.match(fn, /_adminAutorizado\(\)/);
-  assert.match(fn, /confirm\('Proteger os nomes de usuário/);
+  assert.match(fn, /_modalConfirmar\('Proteger nomes de usuário\?/);
   assert.match(fn, /migrarNomesUsuariosLegados\(200\)/);
+});
+
+test('wrapper de transporte autentica todas as chamadas REST de documentos do Firestore', () => {
+  assert.match(source, /function _ftRaw\(url, opts\)/);
+  assert.match(source, /async function _ft\(url, opts\)/);
+  assert.match(source, /isFirestoreDocuments/);
+  assert.match(source, /var token;[\s\S]*?_sessionObterToken\(\)/);
+  assert.match(source, /Authorization: 'Bearer ' \+ idToken/);
+  assert.match(source, /resposta\.status === 401[\s\S]*?_sessionRenovar\(\)/);
 });

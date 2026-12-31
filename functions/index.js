@@ -119,3 +119,8 @@ exports.resumeAccountDeletions = onSchedule(
     }
   }
 );
+
+// Carimbo de conta ativa: pronto para quando as Functions forem
+// implantadas (exige Blaze). No Spark, quem carimba é o script
+// scripts/carimbar-contas-ativas.js — ver scripts/CARIMBO_ATIVO_SPARK.md.
+exports.carimbarContaAtiva = require('./carimbo-ativo').carimbarContaAtiva;
